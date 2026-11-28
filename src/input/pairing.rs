@@ -371,6 +371,7 @@ mod tests {
     struct TemporarilyFailingTrustStore {
         trusted: HashMap<String, String>,
         fail_next_write: bool,
+        fail_next_revoke: bool,
     }
 
     impl CompanionTrustStore for TemporarilyFailingTrustStore {
@@ -391,6 +392,10 @@ mod tests {
         }
 
         fn revoke(&mut self, device_id: &str) -> Result<bool, Self::Error> {
+            if self.fail_next_revoke {
+                self.fail_next_revoke = false;
+                return Err("credential vault temporarily unavailable");
+            }
             Ok(self.trusted.remove(device_id).is_some())
         }
     }
@@ -426,6 +431,32 @@ mod tests {
                 .expect("trusted device after retry"),
             PairingDecision::AlreadyTrusted
         );
+    }
+
+    #[test]
+    fn failed_revoke_keeps_pending_request_for_retry() {
+        let store = TemporarilyFailingTrustStore {
+            fail_next_revoke: true,
+            ..Default::default()
+        };
+        let mut coordinator = PairingCoordinator::new(store);
+        let PairingDecision::ApprovalRequired(request) = coordinator
+            .request_pairing(identity("sha256:pending"))
+            .expect("pairing request")
+        else {
+            panic!("first connection must require approval");
+        };
+
+        assert!(matches!(
+            coordinator.revoke("ios-device-01"),
+            Err(PairingError::Store(_))
+        ));
+        assert_eq!(coordinator.pending_requests(), vec![request.clone()]);
+
+        assert!(!coordinator
+            .revoke("ios-device-01")
+            .expect("retry revocation"));
+        assert!(coordinator.pending_requests().is_empty());
     }
 
     #[test]
