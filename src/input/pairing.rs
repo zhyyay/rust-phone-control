@@ -66,11 +66,29 @@ pub enum PairingDecision {
     AlreadyTrusted,
 }
 
+/// Unforgeable in-crate proof that a peer's identity has passed local approval.
+/// The token can only be issued by a coordinator after checking protected trust.
+pub struct PairingAuthorization {
+    device_id: String,
+    fingerprint: String,
+}
+
+impl PairingAuthorization {
+    pub fn device_id(&self) -> &str {
+        &self.device_id
+    }
+
+    pub fn fingerprint(&self) -> &str {
+        &self.fingerprint
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PairingError {
     InvalidIdentity(&'static str),
     TooManyPendingRequests,
     IdentityChanged,
+    NotTrusted,
     UnknownRequest,
     RequestIdExhausted,
     Store(String),
@@ -83,6 +101,9 @@ impl std::fmt::Display for PairingError {
             Self::TooManyPendingRequests => formatter.write_str("too many companion pairing requests are pending"),
             Self::IdentityChanged => formatter.write_str(
                 "trusted companion identity changed; explicit revocation and re-pairing are required",
+            ),
+            Self::NotTrusted => formatter.write_str(
+                "companion has not been approved on this device",
             ),
             Self::UnknownRequest => formatter.write_str("pairing approval request does not exist"),
             Self::RequestIdExhausted => formatter.write_str("pairing request ID space exhausted"),
@@ -160,6 +181,29 @@ impl<S: CompanionTrustStore> PairingCoordinator<S> {
             request_id,
             identity,
         }))
+    }
+
+    /// Issue a one-use authorization token only for a peer already present in
+    /// the protected trust store with the exact authenticated fingerprint.
+    pub fn authorize_peer(
+        &self,
+        identity: &CompanionIdentity,
+    ) -> Result<PairingAuthorization, PairingError> {
+        identity.validate()?;
+        let Some(trusted) = self
+            .store
+            .trusted_fingerprint(&identity.device_id)
+            .map_err(|error| PairingError::Store(error.to_string()))?
+        else {
+            return Err(PairingError::NotTrusted);
+        };
+        if trusted != identity.fingerprint {
+            return Err(PairingError::IdentityChanged);
+        }
+        Ok(PairingAuthorization {
+            device_id: identity.device_id.clone(),
+            fingerprint: identity.fingerprint.clone(),
+        })
     }
 
     /// Persist trust only after an explicit local user approval.
