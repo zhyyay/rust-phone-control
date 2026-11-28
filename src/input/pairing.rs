@@ -265,7 +265,10 @@ mod tests {
     #[test]
     fn pending_requests_returns_stable_snapshot_and_excludes_resolved_requests() {
         let mut coordinator = PairingCoordinator::new(MemoryTrustStore::default());
-        let first = match coordinator.request_pairing(identity("sha256:first")).unwrap() {
+        let first = match coordinator
+            .request_pairing(identity("sha256:first"))
+            .unwrap()
+        {
             PairingDecision::ApprovalRequired(request) => request,
             PairingDecision::AlreadyTrusted => panic!("first request must require approval"),
         };
