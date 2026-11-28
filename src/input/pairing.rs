@@ -261,7 +261,7 @@ impl<S: CompanionTrustStore> PairingCoordinator<S> {
             .ok_or(PairingError::UnknownRequest)
     }
 
-    /// Explicitly revoke a trusted device. The caller must close active sessions.
+    /// Explicitly revoke a trusted device and invalidate its live authorizations.
     pub fn revoke(&mut self, device_id: &str) -> Result<bool, PairingError> {
         if device_id.trim().is_empty() {
             return Err(PairingError::InvalidIdentity("device ID is empty"));
@@ -655,5 +655,36 @@ mod tests {
         assert!(!second.is_valid());
     }
 
+
+
+    #[test]
+    fn failed_revoke_keeps_live_authorization_valid_until_retry_succeeds() {
+        let store = TemporarilyFailingTrustStore {
+            fail_next_revoke: true,
+            ..Default::default()
+        };
+        let mut coordinator = PairingCoordinator::new(store);
+        let PairingDecision::ApprovalRequired(request) = coordinator
+            .request_pairing(identity("sha256:retry-revoke"))
+            .expect("pairing request")
+        else {
+            panic!("new peer must require approval");
+        };
+        coordinator.approve(request.request_id).expect("approve peer");
+        let authorization = coordinator
+            .authorize_peer(&identity("sha256:retry-revoke"))
+            .expect("authorized peer");
+
+        assert!(matches!(
+            coordinator.revoke("ios-device-01"),
+            Err(PairingError::Store(_))
+        ));
+        assert!(authorization.is_valid());
+
+        assert!(coordinator
+            .revoke("ios-device-01")
+            .expect("retry revoke"));
+        assert!(!authorization.is_valid());
+    }
 
 }
