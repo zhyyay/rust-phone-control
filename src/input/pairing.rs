@@ -633,4 +633,27 @@ mod tests {
             Err(PairingError::InvalidIdentity("fingerprint is empty"))
         );
     }
+
+    #[test]
+    fn successful_revoke_invalidates_every_live_authorization() {
+        let mut coordinator = PairingCoordinator::new(MemoryTrustStore::default());
+        let PairingDecision::ApprovalRequired(request) = coordinator
+            .request_pairing(identity("sha256:live"))
+            .expect("pairing request")
+        else {
+            panic!("new peer must require approval");
+        };
+        coordinator.approve(request.request_id).expect("approve peer");
+
+        let first = coordinator.authorize_peer(&identity("sha256:live")).unwrap();
+        let second = coordinator.authorize_peer(&identity("sha256:live")).unwrap();
+        assert!(first.is_valid());
+        assert!(second.is_valid());
+
+        assert!(coordinator.revoke("ios-device-01").expect("revoke peer"));
+        assert!(!first.is_valid());
+        assert!(!second.is_valid());
+    }
+
+
 }
