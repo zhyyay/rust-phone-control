@@ -54,6 +54,7 @@ pub enum PairingDecision {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PairingError {
     InvalidIdentity(&'static str),
+    TooManyPendingRequests,
     IdentityChanged,
     UnknownRequest,
     RequestIdExhausted,
@@ -64,6 +65,7 @@ impl std::fmt::Display for PairingError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidIdentity(reason) => write!(formatter, "invalid companion identity: {reason}"),
+            Self::TooManyPendingRequests => formatter.write_str("too many companion pairing requests are pending"),
             Self::IdentityChanged => formatter.write_str(
                 "trusted companion identity changed; explicit revocation and re-pairing are required",
             ),
@@ -77,6 +79,9 @@ impl std::fmt::Display for PairingError {
 impl std::error::Error for PairingError {}
 
 /// Coordinates explicit approval without silently trusting a first connection.
+/// Maximum number of simultaneous first-pair approvals retained in memory.
+pub const MAX_PENDING_PAIRING_REQUESTS: usize = 16;
+
 pub struct PairingCoordinator<S> {
     store: S,
     next_request_id: u64,
@@ -123,6 +128,10 @@ impl<S: CompanionTrustStore> PairingCoordinator<S> {
                 request_id: *request_id,
                 identity: pending.clone(),
             }));
+        }
+
+        if self.pending.len() >= MAX_PENDING_PAIRING_REQUESTS {
+            return Err(PairingError::TooManyPendingRequests);
         }
 
         let request_id = self.next_request_id;
@@ -294,6 +303,43 @@ mod tests {
         let remaining = coordinator.pending_requests();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].request_id, second.request_id);
+    }
+
+    #[test]
+    fn bounds_pending_requests_and_allows_new_request_after_resolution() {
+        let mut coordinator = PairingCoordinator::new(MemoryTrustStore::default());
+        let mut requests = Vec::new();
+
+        for index in 0..super::MAX_PENDING_PAIRING_REQUESTS {
+            let mut peer = identity(&format!("sha256:{index}"));
+            peer.device_id = format!("ios-device-{index}");
+            let PairingDecision::ApprovalRequired(request) = coordinator
+                .request_pairing(peer)
+                .expect("request within pending limit")
+            else {
+                panic!("new peer must require approval");
+            };
+            requests.push(request);
+        }
+
+        let mut overflow = identity("sha256:overflow");
+        overflow.device_id = "ios-device-overflow".into();
+        assert_eq!(
+            coordinator.request_pairing(overflow),
+            Err(PairingError::TooManyPendingRequests)
+        );
+
+        coordinator.deny(requests.remove(0).request_id).unwrap();
+        let mut replacement = identity("sha256:replacement");
+        replacement.device_id = "ios-device-replacement".into();
+        assert!(matches!(
+            coordinator.request_pairing(replacement),
+            Ok(PairingDecision::ApprovalRequired(_))
+        ));
+        assert_eq!(
+            coordinator.pending_requests().len(),
+            super::MAX_PENDING_PAIRING_REQUESTS
+        );
     }
 
     #[derive(Default)]
