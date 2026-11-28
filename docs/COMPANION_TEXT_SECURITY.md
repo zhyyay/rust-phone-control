@@ -2,7 +2,7 @@
 
 ## Status
 
-This document is an implementation contract, not a claim that companion pairing or network text injection is currently available. The current code provides bounded message framing and a guarded channel API only. There is no production companion TLS adapter, trusted-device store, or iOS companion application yet.
+This document is an implementation contract, not a claim that companion pairing or network text injection is currently available. The current code provides bounded message framing, a guarded channel API, explicit pairing policy, and a Windows Credential Manager-backed trust-store adapter. There is no production companion TLS adapter, wired pairing UI/network listener, or iOS companion application yet.
 
 ## Security goals
 
@@ -48,7 +48,7 @@ Implemented:
 Not implemented:
 - TLS 1.3 client/server adapters.
 - Device identity generation and OS-backed private-key storage.
-- First-pair approval UI, persistent trust store, key rotation, and revocation.
+- Pairing coordinator integration into the desktop UI and authenticated network lifecycle.\n- Desktop long-term identity generation/storage, key rotation UX, and real-device interoperability tests.
 - A companion app or real-device interoperability tests.
 
 Until those items are implemented and tested, Unicode text transport remains unavailable by design.
