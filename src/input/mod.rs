@@ -6,6 +6,5 @@ pub mod text;
 
 pub use event::{InputEvent, KeyModifiers, MouseButtons};
 pub use text::{
-    UnicodeTextCapability, UnicodeTextError, UnicodeTextTransport,
-    UnsupportedUnicodeTextTransport,
+    UnicodeTextCapability, UnicodeTextError, UnicodeTextTransport, UnsupportedUnicodeTextTransport,
 };
