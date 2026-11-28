@@ -316,6 +316,7 @@ mod tests {
             cursor: Cursor::new(Vec::new()),
             authenticated: true,
             identity: "ed25519:ab12",
+            shutdown: false,
         };
         let channel = SecureTextChannel::new(stream, approved_authorization())
             .expect("authenticated and locally approved stream");
@@ -384,6 +385,7 @@ mod tests {
             cursor: Cursor::new(Vec::new()),
             authenticated: true,
             identity: "ed25519:ab12",
+            shutdown: false,
         };
         let mut channel = SecureTextChannel::new(stream, approved_authorization())
             .expect("authenticated and locally approved stream");
@@ -418,6 +420,7 @@ mod tests {
             cursor: Cursor::new(Vec::new()),
             authenticated: true,
             identity: "ed25519:ab12",
+            shutdown: false,
         };
         let mut channel =
             SecureTextChannel::new(stream, authorization).expect("approved authenticated stream");
