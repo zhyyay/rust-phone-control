@@ -153,3 +153,13 @@ impl ProtectedSecretStore for WindowsCredentialStore {
         }
     }
 }
+
+/// Construct a pairing coordinator backed by the current user's Windows Credential Manager.
+pub fn windows_pairing_coordinator(
+) -> super::super::pairing::PairingCoordinator<
+    super::ProtectedCompanionTrustStore<WindowsCredentialStore>,
+> {
+    super::super::pairing::PairingCoordinator::new(super::ProtectedCompanionTrustStore::new(
+        WindowsCredentialStore,
+    ))
+}
