@@ -195,7 +195,8 @@ mod tests {
         }
 
         fn trust(&mut self, identity: &CompanionIdentity) -> Result<(), Self::Error> {
-            self.0.insert(identity.device_id.clone(), identity.fingerprint.clone());
+            self.0
+                .insert(identity.device_id.clone(), identity.fingerprint.clone());
             Ok(())
         }
 
@@ -217,8 +218,12 @@ mod tests {
         else {
             panic!("new test peer must require approval");
         };
-        coordinator.approve(request.request_id).expect("approve test peer");
-        coordinator.authorize_peer(&identity).expect("authorized peer")
+        coordinator
+            .approve(request.request_id)
+            .expect("approve test peer");
+        coordinator
+            .authorize_peer(&identity)
+            .expect("authorized peer")
     }
 
     struct TestStream {
