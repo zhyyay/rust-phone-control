@@ -643,10 +643,16 @@ mod tests {
         else {
             panic!("new peer must require approval");
         };
-        coordinator.approve(request.request_id).expect("approve peer");
+        coordinator
+            .approve(request.request_id)
+            .expect("approve peer");
 
-        let first = coordinator.authorize_peer(&identity("sha256:live")).unwrap();
-        let second = coordinator.authorize_peer(&identity("sha256:live")).unwrap();
+        let first = coordinator
+            .authorize_peer(&identity("sha256:live"))
+            .unwrap();
+        let second = coordinator
+            .authorize_peer(&identity("sha256:live"))
+            .unwrap();
         assert!(first.is_valid());
         assert!(second.is_valid());
 
