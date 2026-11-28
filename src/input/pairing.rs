@@ -111,14 +111,17 @@ impl<S: CompanionTrustStore> PairingCoordinator<S> {
             return Ok(PairingDecision::AlreadyTrusted);
         }
 
-        if let Some((request_id, _)) = self
+        if let Some((request_id, pending)) = self
             .pending
             .iter()
             .find(|(_, pending)| pending.device_id == identity.device_id)
         {
+            if pending.fingerprint != identity.fingerprint {
+                return Err(PairingError::IdentityChanged);
+            }
             return Ok(PairingDecision::ApprovalRequired(PairingApprovalRequest {
                 request_id: *request_id,
-                identity,
+                identity: pending.clone(),
             }));
         }
 
