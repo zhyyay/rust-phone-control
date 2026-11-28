@@ -428,7 +428,7 @@ mod tests {
         ));
 
         let mut peer = identity("sha256:valid");
-        peer.display_name = "iPhone\\nspoofed approval".into();
+        peer.display_name = "iPhone\nspoofed approval".into();
         assert!(matches!(
             peer.validate(),
             Err(PairingError::InvalidIdentity(_))
