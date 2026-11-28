@@ -20,11 +20,26 @@ impl CompanionIdentity {
         if self.device_id.trim().is_empty() {
             return Err(PairingError::InvalidIdentity("device ID is empty"));
         }
+        if self.device_id.len() > 256 || self.device_id.chars().any(char::is_control) {
+            return Err(PairingError::InvalidIdentity(
+                "device ID is too long or contains control characters",
+            ));
+        }
         if self.display_name.trim().is_empty() {
             return Err(PairingError::InvalidIdentity("device name is empty"));
         }
+        if self.display_name.len() > 128 || self.display_name.chars().any(char::is_control) {
+            return Err(PairingError::InvalidIdentity(
+                "device name is too long or contains control characters",
+            ));
+        }
         if self.fingerprint.trim().is_empty() {
             return Err(PairingError::InvalidIdentity("fingerprint is empty"));
+        }
+        if self.fingerprint.len() > 256 || self.fingerprint.chars().any(char::is_control) {
+            return Err(PairingError::InvalidIdentity(
+                "fingerprint is too long or contains control characters",
+            ));
         }
         Ok(())
     }
@@ -401,6 +416,30 @@ mod tests {
                 .expect("trusted device after retry"),
             PairingDecision::AlreadyTrusted
         );
+    }
+
+    #[test]
+    fn rejects_oversized_or_control_character_identity_fields() {
+        let mut peer = identity("sha256:valid");
+        peer.device_id = "d".repeat(257);
+        assert!(matches!(
+            peer.validate(),
+            Err(PairingError::InvalidIdentity(_))
+        ));
+
+        let mut peer = identity("sha256:valid");
+        peer.display_name = "iPhone\\nspoofed approval".into();
+        assert!(matches!(
+            peer.validate(),
+            Err(PairingError::InvalidIdentity(_))
+        ));
+
+        let mut peer = identity("sha256:valid");
+        peer.fingerprint = "f".repeat(257);
+        assert!(matches!(
+            peer.validate(),
+            Err(PairingError::InvalidIdentity(_))
+        ));
     }
 
     #[test]
