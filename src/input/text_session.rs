@@ -24,6 +24,7 @@ pub enum TextSessionError {
     Protocol(TextProtocolError),
     UnsupportedVersion(u16),
     UnknownRequest(u64),
+    SessionClosed,
 }
 
 impl std::fmt::Display for TextSessionError {
@@ -45,6 +46,7 @@ impl std::fmt::Display for TextSessionError {
             Self::UnknownRequest(request_id) => {
                 write!(formatter, "no pending text request with ID {request_id}")
             }
+            Self::SessionClosed => formatter.write_str("text session is closed"),
         }
     }
 }
@@ -72,6 +74,7 @@ pub struct TextSessionManager {
     timeout: Duration,
     max_in_flight: usize,
     pending: HashMap<u64, Instant>,
+    closed: bool,
 }
 
 impl Default for TextSessionManager {
@@ -95,6 +98,7 @@ impl TextSessionManager {
             timeout,
             max_in_flight,
             pending: HashMap::new(),
+            closed: false,
         })
     }
 
@@ -104,6 +108,9 @@ impl TextSessionManager {
         text: impl Into<String>,
         now: Instant,
     ) -> Result<TextRequest, TextSessionError> {
+        if self.closed {
+            return Err(TextSessionError::SessionClosed);
+        }
         if self.pending.len() >= self.max_in_flight {
             return Err(TextSessionError::TooManyPending {
                 maximum: self.max_in_flight,
@@ -122,6 +129,9 @@ impl TextSessionManager {
         &mut self,
         response: TextResponse,
     ) -> Result<CompletedTextRequest, TextSessionError> {
+        if self.closed {
+            return Err(TextSessionError::SessionClosed);
+        }
         if response.version != TEXT_PROTOCOL_VERSION {
             return Err(TextSessionError::UnsupportedVersion(response.version));
         }
@@ -151,7 +161,20 @@ impl TextSessionManager {
         expired
     }
 
-    /// Cancel a request, for example when the companion disconnects.
+    /// Close the session and discard all outstanding requests.
+    /// Returns the cancelled request IDs in ascending order. Closing is idempotent.
+    pub fn disconnect(&mut self) -> Vec<u64> {
+        self.closed = true;
+        let mut cancelled: Vec<_> = self.pending.drain().map(|(request_id, _)| request_id).collect();
+        cancelled.sort_unstable();
+        cancelled
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.closed
+    }
+
+    /// Cancel a single request while the session remains active.
     pub fn cancel(&mut self, request_id: u64) -> bool {
         self.pending.remove(&request_id).is_some()
     }
@@ -266,4 +289,29 @@ mod tests {
             Err(TextSessionError::InvalidConfiguration)
         ));
     }
+
+    #[test]
+    fn disconnect_closes_session_and_cancels_all_pending_requests() {
+        let now = Instant::now();
+        let mut session = TextSessionManager::new(Duration::from_secs(5), 4)
+            .expect("valid session configuration");
+        let first = session.begin_request("first", now).expect("first request");
+        let second = session.begin_request("second", now).expect("second request");
+
+        let mut cancelled = vec![first.request_id, second.request_id];
+        cancelled.sort_unstable();
+        assert_eq!(session.disconnect(), cancelled);
+        assert!(session.is_closed());
+        assert_eq!(session.pending_count(), 0);
+        assert!(session.disconnect().is_empty());
+        assert_eq!(
+            session.begin_request("after disconnect", now),
+            Err(TextSessionError::SessionClosed)
+        );
+        assert_eq!(
+            session.complete(TextResponse::accepted(first.request_id)),
+            Err(TextSessionError::SessionClosed)
+        );
+    }
+
 }
