@@ -493,7 +493,7 @@ fn refresh_input_state(
 }
 
 /// Validates and maps an entire message before any HID reports are sent.
-const MAX_TEXT_CHARACTERS: usize = 512;
+pub(super) const MAX_TEXT_CHARACTERS: usize = 512;
 
 fn validate_text(text: &str) -> Result<Vec<(u8, bool)>> {
     let character_count = text.chars().count();
