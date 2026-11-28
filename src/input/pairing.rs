@@ -206,10 +206,8 @@ mod tests {
         }
 
         fn trust(&mut self, identity: &CompanionIdentity) -> Result<(), Self::Error> {
-            self.0.insert(
-                identity.device_id.clone(),
-                identity.fingerprint.clone(),
-            );
+            self.0
+                .insert(identity.device_id.clone(), identity.fingerprint.clone());
             Ok(())
         }
 
@@ -236,7 +234,9 @@ mod tests {
             panic!("first connection must require approval");
         };
 
-        coordinator.approve(request.request_id).expect("approve device");
+        coordinator
+            .approve(request.request_id)
+            .expect("approve device");
         assert_eq!(
             coordinator
                 .request_pairing(identity("sha256:abc"))
