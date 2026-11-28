@@ -1,0 +1,295 @@
+//! Explicit first-pair approval and trusted companion identity policy.
+//!
+//! This module does not perform cryptographic verification or persist keys.
+//! Callers must pass a fingerprint obtained from a completed, authenticated
+//! transport handshake. Production stores must protect trusted identities using
+//! the platform credential store and must not persist private keys here.
+
+use std::collections::HashMap;
+
+/// Stable identity presented by a cryptographically authenticated peer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompanionIdentity {
+    pub device_id: String,
+    pub display_name: String,
+    pub fingerprint: String,
+}
+
+impl CompanionIdentity {
+    pub fn validate(&self) -> Result<(), PairingError> {
+        if self.device_id.trim().is_empty() {
+            return Err(PairingError::InvalidIdentity("device ID is empty"));
+        }
+        if self.display_name.trim().is_empty() {
+            return Err(PairingError::InvalidIdentity("device name is empty"));
+        }
+        if self.fingerprint.trim().is_empty() {
+            return Err(PairingError::InvalidIdentity("fingerprint is empty"));
+        }
+        Ok(())
+    }
+}
+
+/// Persistent trust-store contract. Implementations must use protected storage.
+pub trait CompanionTrustStore {
+    type Error: std::fmt::Display;
+
+    fn trusted_fingerprint(&self, device_id: &str) -> Result<Option<String>, Self::Error>;
+    fn trust(&mut self, identity: &CompanionIdentity) -> Result<(), Self::Error>;
+    fn revoke(&mut self, device_id: &str) -> Result<bool, Self::Error>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairingApprovalRequest {
+    pub request_id: u64,
+    pub identity: CompanionIdentity,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PairingDecision {
+    ApprovalRequired(PairingApprovalRequest),
+    AlreadyTrusted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PairingError {
+    InvalidIdentity(&'static str),
+    IdentityChanged,
+    UnknownRequest,
+    RequestIdExhausted,
+    Store(String),
+}
+
+impl std::fmt::Display for PairingError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidIdentity(reason) => write!(formatter, "invalid companion identity: {reason}"),
+            Self::IdentityChanged => formatter.write_str(
+                "trusted companion identity changed; explicit revocation and re-pairing are required",
+            ),
+            Self::UnknownRequest => formatter.write_str("pairing approval request does not exist"),
+            Self::RequestIdExhausted => formatter.write_str("pairing request ID space exhausted"),
+            Self::Store(error) => write!(formatter, "companion trust store failed: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for PairingError {}
+
+/// Coordinates explicit approval without silently trusting a first connection.
+pub struct PairingCoordinator<S> {
+    store: S,
+    next_request_id: u64,
+    pending: HashMap<u64, CompanionIdentity>,
+}
+
+impl<S: CompanionTrustStore> PairingCoordinator<S> {
+    pub fn new(store: S) -> Self {
+        Self {
+            store,
+            next_request_id: 1,
+            pending: HashMap::new(),
+        }
+    }
+
+    /// Check an already-verified peer identity. Unknown peers become pending;
+    /// known peers must present exactly the previously trusted fingerprint.
+    pub fn request_pairing(
+        &mut self,
+        identity: CompanionIdentity,
+    ) -> Result<PairingDecision, PairingError> {
+        identity.validate()?;
+
+        if let Some(trusted) = self
+            .store
+            .trusted_fingerprint(&identity.device_id)
+            .map_err(|error| PairingError::Store(error.to_string()))?
+        {
+            if trusted != identity.fingerprint {
+                return Err(PairingError::IdentityChanged);
+            }
+            return Ok(PairingDecision::AlreadyTrusted);
+        }
+
+        if let Some((request_id, _)) = self
+            .pending
+            .iter()
+            .find(|(_, pending)| pending.device_id == identity.device_id)
+        {
+            return Ok(PairingDecision::ApprovalRequired(PairingApprovalRequest {
+                request_id: *request_id,
+                identity,
+            }));
+        }
+
+        let request_id = self.next_request_id;
+        self.next_request_id = self
+            .next_request_id
+            .checked_add(1)
+            .ok_or(PairingError::RequestIdExhausted)?;
+        self.pending.insert(request_id, identity.clone());
+
+        Ok(PairingDecision::ApprovalRequired(PairingApprovalRequest {
+            request_id,
+            identity,
+        }))
+    }
+
+    /// Persist trust only after an explicit local user approval.
+    pub fn approve(&mut self, request_id: u64) -> Result<CompanionIdentity, PairingError> {
+        let identity = self
+            .pending
+            .remove(&request_id)
+            .ok_or(PairingError::UnknownRequest)?;
+
+        if let Some(trusted) = self
+            .store
+            .trusted_fingerprint(&identity.device_id)
+            .map_err(|error| PairingError::Store(error.to_string()))?
+        {
+            if trusted != identity.fingerprint {
+                return Err(PairingError::IdentityChanged);
+            }
+            return Ok(identity);
+        }
+
+        self.store
+            .trust(&identity)
+            .map_err(|error| PairingError::Store(error.to_string()))?;
+        Ok(identity)
+    }
+
+    /// Reject a pending first-pair request without persisting any trust.
+    pub fn deny(&mut self, request_id: u64) -> Result<(), PairingError> {
+        self.pending
+            .remove(&request_id)
+            .map(|_| ())
+            .ok_or(PairingError::UnknownRequest)
+    }
+
+    /// Explicitly revoke a trusted device. The caller must close active sessions.
+    pub fn revoke(&mut self, device_id: &str) -> Result<bool, PairingError> {
+        if device_id.trim().is_empty() {
+            return Err(PairingError::InvalidIdentity("device ID is empty"));
+        }
+        self.pending
+            .retain(|_, identity| identity.device_id != device_id);
+        self.store
+            .revoke(device_id)
+            .map_err(|error| PairingError::Store(error.to_string()))
+    }
+
+    pub fn into_store(self) -> S {
+        self.store
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::{
+        CompanionIdentity, CompanionTrustStore, PairingCoordinator, PairingDecision, PairingError,
+    };
+
+    #[derive(Default)]
+    struct MemoryTrustStore(HashMap<String, String>);
+
+    impl CompanionTrustStore for MemoryTrustStore {
+        type Error = &'static str;
+
+        fn trusted_fingerprint(&self, device_id: &str) -> Result<Option<String>, Self::Error> {
+            Ok(self.0.get(device_id).cloned())
+        }
+
+        fn trust(&mut self, identity: &CompanionIdentity) -> Result<(), Self::Error> {
+            self.0.insert(
+                identity.device_id.clone(),
+                identity.fingerprint.clone(),
+            );
+            Ok(())
+        }
+
+        fn revoke(&mut self, device_id: &str) -> Result<bool, Self::Error> {
+            Ok(self.0.remove(device_id).is_some())
+        }
+    }
+
+    fn identity(fingerprint: &str) -> CompanionIdentity {
+        CompanionIdentity {
+            device_id: "ios-device-01".into(),
+            display_name: "iPhone Companion".into(),
+            fingerprint: fingerprint.into(),
+        }
+    }
+
+    #[test]
+    fn first_pair_requires_approval_and_persists_only_after_approval() {
+        let mut coordinator = PairingCoordinator::new(MemoryTrustStore::default());
+        let request = coordinator
+            .request_pairing(identity("sha256:abc"))
+            .expect("pairing request");
+        let PairingDecision::ApprovalRequired(request) = request else {
+            panic!("first connection must require approval");
+        };
+
+        coordinator.approve(request.request_id).expect("approve device");
+        assert_eq!(
+            coordinator
+                .request_pairing(identity("sha256:abc"))
+                .expect("known device"),
+            PairingDecision::AlreadyTrusted
+        );
+    }
+
+    #[test]
+    fn denial_does_not_trust_device() {
+        let mut coordinator = PairingCoordinator::new(MemoryTrustStore::default());
+        let PairingDecision::ApprovalRequired(request) = coordinator
+            .request_pairing(identity("sha256:abc"))
+            .expect("pairing request")
+        else {
+            panic!("first connection must require approval");
+        };
+
+        coordinator.deny(request.request_id).expect("deny device");
+        assert!(matches!(
+            coordinator.approve(request.request_id),
+            Err(PairingError::UnknownRequest)
+        ));
+    }
+
+    #[test]
+    fn changed_fingerprint_is_rejected_until_explicit_revocation() {
+        let mut coordinator = PairingCoordinator::new(MemoryTrustStore::default());
+        let PairingDecision::ApprovalRequired(request) = coordinator
+            .request_pairing(identity("sha256:old"))
+            .expect("pairing request")
+        else {
+            panic!("first connection must require approval");
+        };
+        coordinator.approve(request.request_id).expect("approve device");
+
+        assert_eq!(
+            coordinator.request_pairing(identity("sha256:new")),
+            Err(PairingError::IdentityChanged)
+        );
+        assert!(coordinator.revoke("ios-device-01").expect("revoke device"));
+
+        assert!(matches!(
+            coordinator.request_pairing(identity("sha256:new")),
+            Ok(PairingDecision::ApprovalRequired(_))
+        ));
+    }
+
+    #[test]
+    fn invalid_identity_is_rejected() {
+        let mut coordinator = PairingCoordinator::new(MemoryTrustStore::default());
+        let mut invalid = identity("sha256:abc");
+        invalid.fingerprint.clear();
+        assert_eq!(
+            coordinator.request_pairing(invalid),
+            Err(PairingError::InvalidIdentity("fingerprint is empty"))
+        );
+    }
+}
