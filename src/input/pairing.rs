@@ -140,9 +140,13 @@ impl<S: CompanionTrustStore> PairingCoordinator<S> {
 
     /// Persist trust only after an explicit local user approval.
     pub fn approve(&mut self, request_id: u64) -> Result<CompanionIdentity, PairingError> {
+        // Keep the request pending until the protected store confirms the
+        // trust write. A transient credential-store failure must not silently
+        // discard the user's approval request.
         let identity = self
             .pending
-            .remove(&request_id)
+            .get(&request_id)
+            .cloned()
             .ok_or(PairingError::UnknownRequest)?;
 
         if let Some(trusted) = self
@@ -153,12 +157,14 @@ impl<S: CompanionTrustStore> PairingCoordinator<S> {
             if trusted != identity.fingerprint {
                 return Err(PairingError::IdentityChanged);
             }
+            self.pending.remove(&request_id);
             return Ok(identity);
         }
 
         self.store
             .trust(&identity)
             .map_err(|error| PairingError::Store(error.to_string()))?;
+        self.pending.remove(&request_id);
         Ok(identity)
     }
 
@@ -288,6 +294,69 @@ mod tests {
         let remaining = coordinator.pending_requests();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].request_id, second.request_id);
+    }
+
+    #[derive(Default)]
+    struct TemporarilyFailingTrustStore {
+        trusted: HashMap<String, String>,
+        fail_writes: bool,
+    }
+
+    impl CompanionTrustStore for TemporarilyFailingTrustStore {
+        type Error = &'static str;
+
+        fn trusted_fingerprint(&self, device_id: &str) -> Result<Option<String>, Self::Error> {
+            Ok(self.trusted.get(device_id).cloned())
+        }
+
+        fn trust(&mut self, identity: &CompanionIdentity) -> Result<(), Self::Error> {
+            if self.fail_writes {
+                return Err("credential vault temporarily unavailable");
+            }
+            self.trusted
+                .insert(identity.device_id.clone(), identity.fingerprint.clone());
+            Ok(())
+        }
+
+        fn revoke(&mut self, device_id: &str) -> Result<bool, Self::Error> {
+            Ok(self.trusted.remove(device_id).is_some())
+        }
+    }
+
+    #[test]
+    fn failed_trust_write_keeps_request_pending_for_retry() {
+        let mut store = TemporarilyFailingTrustStore {
+            fail_writes: true,
+            ..Default::default()
+        };
+        let mut coordinator = PairingCoordinator::new(store);
+        let PairingDecision::ApprovalRequired(request) = coordinator
+            .request_pairing(identity("sha256:retry"))
+            .expect("pairing request")
+        else {
+            panic!("first connection must require approval");
+        };
+
+        assert!(matches!(
+            coordinator.approve(request.request_id),
+            Err(PairingError::Store(_))
+        ));
+        assert_eq!(coordinator.pending_requests().len(), 1);
+
+        // Simulate the OS credential vault recovering before the user retries.
+        store = coordinator.into_store();
+        store.fail_writes = false;
+        let mut coordinator = PairingCoordinator::new(store);
+        let retried = coordinator
+            .request_pairing(identity("sha256:retry"))
+            .expect("re-request after transient failure");
+        let PairingDecision::ApprovalRequired(retry_request) = retried else {
+            panic!("failed write must not have trusted the device");
+        };
+        coordinator
+            .approve(retry_request.request_id)
+            .expect("retry approval");
+        assert!(coordinator.pending_requests().is_empty());
     }
 
     #[test]
