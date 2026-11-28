@@ -575,7 +575,9 @@ fn ascii_key(character: char) -> Option<(u8, bool)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ControllerInputState, ascii_key, refresh_input_state, validate_text};
+    use super::{
+        MAX_TEXT_CHARACTERS, ControllerInputState, ascii_key, refresh_input_state, validate_text,
+    };
     use crate::input::event::{InputEvent, KeyModifiers, MouseButtons};
 
     #[test]
