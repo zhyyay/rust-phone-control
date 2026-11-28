@@ -36,15 +36,18 @@ pub enum SecureTextChannelError {
 impl std::fmt::Display for SecureTextChannelError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::AuthenticationRequired => formatter.write_str(
-                "text channel requires an authenticated encrypted peer session",
-            ),
+            Self::AuthenticationRequired => {
+                formatter.write_str("text channel requires an authenticated encrypted peer session")
+            }
             Self::MissingPeerIdentity => {
                 formatter.write_str("authenticated peer identity must not be empty")
             }
             Self::Frame(error) => write!(formatter, "text channel frame failed: {error}"),
             Self::InvalidProtocol(error) => {
-                write!(formatter, "text channel protocol validation failed: {error}")
+                write!(
+                    formatter,
+                    "text channel protocol validation failed: {error}"
+                )
             }
         }
     }
@@ -117,9 +120,11 @@ impl<S: AuthenticatedEncryptedStream> SecureTextChannel<S> {
                 if response.request_id == 0 {
                     return Err(TextProtocolError::InvalidRequestId.into());
                 }
-                if response.message.as_ref().is_some_and(|value| {
-                    value.len() > super::text_protocol::MAX_TEXT_PAYLOAD_BYTES
-                }) {
+                if response
+                    .message
+                    .as_ref()
+                    .is_some_and(|value| value.len() > super::text_protocol::MAX_TEXT_PAYLOAD_BYTES)
+                {
                     return Err(TextProtocolError::PayloadTooLarge {
                         actual: response.message.as_ref().map_or(0, String::len),
                         maximum: super::text_protocol::MAX_TEXT_PAYLOAD_BYTES,
@@ -142,9 +147,7 @@ impl<S: AuthenticatedEncryptedStream> SecureTextChannel<S> {
 mod tests {
     use std::io::{Cursor, Read, Write};
 
-    use super::{
-        AuthenticatedEncryptedStream, SecureTextChannel, SecureTextChannelError,
-    };
+    use super::{AuthenticatedEncryptedStream, SecureTextChannel, SecureTextChannelError};
     use crate::input::text_frame::write_text_frame;
     use crate::input::text_protocol::{TextProtocolMessage, TextRequest, TextResponse};
 
