@@ -756,7 +756,7 @@ mod tests {
 
     #[test]
     fn normalizes_windows_crlf_to_one_enter_and_keeps_standalone_newlines() {
-        let keys = validate_text("first\\r\\nsecond\\nthird\\rfourth").unwrap();
+        let keys = validate_text("first\r\nsecond\nthird\rfourth").unwrap();
         assert_eq!(keys.len(), 25);
         assert_eq!(keys[5], (0x28, false));
         assert_eq!(keys[12], (0x28, false));
@@ -771,6 +771,6 @@ mod tests {
     fn validates_complete_ascii_messages() {
         assert_eq!(validate_text("Hello, World! 123").unwrap().len(), 17);
         assert!(validate_text("").unwrap().is_empty());
-        assert!(validate_text("line 1\\nline 2").is_ok());
+        assert!(validate_text("line 1\nline 2").is_ok());
     }
 }
