@@ -690,5 +690,4 @@ mod tests {
         assert!(coordinator.revoke("ios-device-01").expect("retry revoke"));
         assert!(!authorization.is_valid());
     }
-
 }
