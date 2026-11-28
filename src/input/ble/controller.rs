@@ -494,15 +494,27 @@ fn refresh_input_state(
 
 /// Validates and maps an entire message before any HID reports are sent.
 fn validate_text(text: &str) -> Result<Vec<(u8, bool)>> {
-    text.chars()
-        .map(|character| {
-            ascii_key(character).ok_or_else(|| {
-                anyhow::anyhow!(
-                    "unsupported character for BLE HID typing: {character:?}; only basic ASCII is supported"
-                )
-            })
-        })
-        .collect()
+    let mut characters = text.chars().peekable();
+    let mut keys = Vec::with_capacity(text.len());
+
+    while let Some(character) = characters.next() {
+        // Windows clipboard text commonly uses CRLF. Treat the pair as one Enter
+        // press rather than submitting two consecutive lines.
+        if character == '\r' && characters.peek() == Some(&'\n') {
+            characters.next();
+            keys.push((0x28, false));
+            continue;
+        }
+
+        let key = ascii_key(character).ok_or_else(|| {
+            anyhow::anyhow!(
+                "unsupported character for BLE HID typing: {character:?}; only basic ASCII is supported"
+            )
+        })?;
+        keys.push(key);
+    }
+
+    Ok(keys)
 }
 
 /// Maps a printable/basic control ASCII character to (USB HID usage, Shift required).
@@ -740,6 +752,22 @@ mod tests {
     fn rejects_non_ascii_text_before_typing_anything() {
         assert_eq!(ascii_key('中'), None);
         assert!(validate_text("hello 中 world").is_err());
+    }
+
+    #[test]
+    fn normalizes_windows_crlf_to_one_enter_and_keeps_standalone_newlines() {
+        assert_eq!(
+            validate_text("first\\r\\nsecond\\nthird\\rfourth").unwrap(),
+            vec![
+                (0x09, false), (0x17, false), (0x08, false), (0x12, false),
+                (0x13, false), (0x28, false),
+                (0x16, false), (0x08, false), (0x06, false), (0x0f, false),
+                (0x0e, false), (0x07, false),
+                (0x28, false),
+                (0x17, false), (0x0a, false), (0x12, false), (0x08, false),
+                (0x0e, false), (0x13, false),
+            ]
+        );
     }
 
     #[test]
