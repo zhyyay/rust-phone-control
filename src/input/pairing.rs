@@ -182,6 +182,23 @@ impl<S: CompanionTrustStore> PairingCoordinator<S> {
             .map_err(|error| PairingError::Store(error.to_string()))
     }
 
+    /// Return a stable snapshot of requests awaiting explicit local approval.
+    ///
+    /// The snapshot is sorted by request ID so a UI can render it consistently
+    /// without exposing the coordinator's internal map or holding a lock.
+    pub fn pending_requests(&self) -> Vec<PairingApprovalRequest> {
+        let mut requests: Vec<_> = self
+            .pending
+            .iter()
+            .map(|(request_id, identity)| PairingApprovalRequest {
+                request_id: *request_id,
+                identity: identity.clone(),
+            })
+            .collect();
+        requests.sort_by_key(|request| request.request_id);
+        requests
+    }
+
     pub fn into_store(self) -> S {
         self.store
     }
@@ -243,6 +260,31 @@ mod tests {
                 .expect("known device"),
             PairingDecision::AlreadyTrusted
         );
+    }
+
+    #[test]
+    fn pending_requests_returns_stable_snapshot_and_excludes_resolved_requests() {
+        let mut coordinator = PairingCoordinator::new(MemoryTrustStore::default());
+        let first = match coordinator.request_pairing(identity("sha256:first")).unwrap() {
+            PairingDecision::ApprovalRequired(request) => request,
+            PairingDecision::AlreadyTrusted => panic!("first request must require approval"),
+        };
+        let mut second_identity = identity("sha256:second");
+        second_identity.device_id = "ios-device-02".into();
+        let second = match coordinator.request_pairing(second_identity).unwrap() {
+            PairingDecision::ApprovalRequired(request) => request,
+            PairingDecision::AlreadyTrusted => panic!("second request must require approval"),
+        };
+
+        let snapshot = coordinator.pending_requests();
+        assert_eq!(snapshot.len(), 2);
+        assert_eq!(snapshot[0].request_id, first.request_id);
+        assert_eq!(snapshot[1].request_id, second.request_id);
+
+        coordinator.deny(first.request_id).unwrap();
+        let remaining = coordinator.pending_requests();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].request_id, second.request_id);
     }
 
     #[test]
