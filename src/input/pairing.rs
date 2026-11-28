@@ -331,6 +331,34 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_pending_peer_reuses_request_and_fingerprint_change_is_rejected() {
+        let mut coordinator = PairingCoordinator::new(MemoryTrustStore::default());
+        let first = match coordinator
+            .request_pairing(identity("sha256:original"))
+            .expect("first request")
+        {
+            PairingDecision::ApprovalRequired(request) => request,
+            PairingDecision::AlreadyTrusted => panic!("unknown peer must require approval"),
+        };
+
+        let duplicate = match coordinator
+            .request_pairing(identity("sha256:original"))
+            .expect("duplicate request")
+        {
+            PairingDecision::ApprovalRequired(request) => request,
+            PairingDecision::AlreadyTrusted => panic!("pending peer is not trusted yet"),
+        };
+        assert_eq!(duplicate.request_id, first.request_id);
+        assert_eq!(coordinator.pending_requests().len(), 1);
+
+        assert_eq!(
+            coordinator.request_pairing(identity("sha256:changed")),
+            Err(PairingError::IdentityChanged)
+        );
+        assert_eq!(coordinator.pending_requests(), vec![first]);
+    }
+
+    #[test]
     fn bounds_pending_requests_and_allows_new_request_after_resolution() {
         let mut coordinator = PairingCoordinator::new(MemoryTrustStore::default());
         let mut requests = Vec::new();
