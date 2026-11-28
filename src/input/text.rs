@@ -26,8 +26,12 @@ pub enum UnicodeTextError {
 impl fmt::Display for UnicodeTextError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unsupported => formatter.write_str("Unicode text input is not supported by this backend"),
-            Self::Transport(message) => write!(formatter, "Unicode text transport failed: {message}"),
+            Self::Unsupported => {
+                formatter.write_str("Unicode text input is not supported by this backend")
+            }
+            Self::Transport(message) => {
+                write!(formatter, "Unicode text transport failed: {message}")
+            }
         }
     }
 }
@@ -69,10 +73,7 @@ mod tests {
     fn unsupported_transport_reports_capability_and_rejects_unicode() {
         let transport = UnsupportedUnicodeTextTransport;
 
-        assert_eq!(
-            transport.capability(),
-            UnicodeTextCapability::Unsupported
-        );
+        assert_eq!(transport.capability(), UnicodeTextCapability::Unsupported);
         assert_eq!(
             transport.send_text("你好，iPhone"),
             Err(UnicodeTextError::Unsupported)
