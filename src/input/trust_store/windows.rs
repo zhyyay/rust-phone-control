@@ -17,7 +17,7 @@ use windows_062::{
 use super::ProtectedSecretStore;
 
 const TARGET_PREFIX: &str = "rust-phone-control/companion-trust/v1/";
-const MAX_CREDENTIAL_BLOB_BYTES: usize = 5 * 1024;
+const MAX_CREDENTIAL_BLOB_BYTES: usize = 2_560;
 
 #[derive(Debug)]
 pub struct WindowsCredentialStoreError(String);
@@ -116,7 +116,7 @@ impl ProtectedSecretStore for WindowsCredentialStore {
     fn write(&mut self, key: &str, value: &[u8]) -> Result<(), Self::Error> {
         if value.len() > MAX_CREDENTIAL_BLOB_BYTES {
             return Err(WindowsCredentialStoreError(
-                "credential value exceeds the Windows 5 KiB limit".into(),
+                "credential value exceeds the Windows 2,560-byte limit".into(),
             ));
         }
 
