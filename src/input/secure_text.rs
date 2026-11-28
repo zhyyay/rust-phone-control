@@ -298,7 +298,7 @@ mod tests {
         let stream = TestStream {
             cursor: Cursor::new(bytes),
             authenticated: true,
-            identity: "companion-key",
+            identity: "ed25519:ab12",
         };
         let mut channel = SecureTextChannel::new(stream, approved_authorization())
             .expect("authenticated and locally approved stream");
@@ -316,7 +316,7 @@ mod tests {
         let stream = TestStream {
             cursor: Cursor::new(bytes),
             authenticated: true,
-            identity: "companion-key",
+            identity: "ed25519:ab12",
         };
         let mut channel = SecureTextChannel::new(stream, approved_authorization())
             .expect("authenticated and locally approved stream");
@@ -331,7 +331,7 @@ mod tests {
         let stream = TestStream {
             cursor: Cursor::new(Vec::new()),
             authenticated: true,
-            identity: "companion-key",
+            identity: "ed25519:ab12",
         };
         let mut channel = SecureTextChannel::new(stream, approved_authorization())
             .expect("authenticated and locally approved stream");
