@@ -379,7 +379,9 @@ mod tests {
         else {
             panic!("new test peer must require approval");
         };
-        coordinator.approve(request.request_id).expect("approve test peer");
+        coordinator
+            .approve(request.request_id)
+            .expect("approve test peer");
         let authorization = coordinator
             .authorize_peer(&identity)
             .expect("authorized peer");
@@ -388,10 +390,14 @@ mod tests {
             authenticated: true,
             identity: "ed25519:ab12",
         };
-        let mut channel = SecureTextChannel::new(stream, authorization)
-            .expect("approved authenticated stream");
+        let mut channel =
+            SecureTextChannel::new(stream, authorization).expect("approved authenticated stream");
 
-        assert!(coordinator.revoke(&identity.device_id).expect("revoke peer"));
+        assert!(
+            coordinator
+                .revoke(&identity.device_id)
+                .expect("revoke peer")
+        );
         assert!(matches!(
             channel.send_text(&TextRequest::new(9, "must not send")),
             Err(SecureTextChannelError::PairingRevoked)
@@ -401,5 +407,4 @@ mod tests {
             Err(SecureTextChannelError::PairingRevoked)
         ));
     }
-
 }
