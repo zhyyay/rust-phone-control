@@ -5,7 +5,7 @@
 
 use std::io::{Read, Write};
 
-use super::text_protocol::{TextProtocolMessage, MAX_TEXT_PAYLOAD_BYTES};
+use super::text_protocol::{MAX_TEXT_PAYLOAD_BYTES, TextProtocolMessage};
 
 /// Allow protocol metadata in addition to the maximum text payload.
 pub const MAX_TEXT_FRAME_BYTES: usize = MAX_TEXT_PAYLOAD_BYTES + 1024;
@@ -22,9 +22,14 @@ impl std::fmt::Display for TextFrameError {
         match self {
             Self::Io(error) => write!(formatter, "text frame I/O failed: {error}"),
             Self::FrameTooLarge { actual, maximum } => {
-                write!(formatter, "text frame is {actual} bytes; maximum is {maximum}")
+                write!(
+                    formatter,
+                    "text frame is {actual} bytes; maximum is {maximum}"
+                )
             }
-            Self::InvalidMessage(error) => write!(formatter, "invalid text protocol message: {error}"),
+            Self::InvalidMessage(error) => {
+                write!(formatter, "invalid text protocol message: {error}")
+            }
         }
     }
 }
@@ -61,9 +66,7 @@ pub fn write_text_frame<W: Write>(
 }
 
 /// Read exactly one bounded frame. The caller owns connection lifecycle.
-pub fn read_text_frame<R: Read>(
-    reader: &mut R,
-) -> Result<TextProtocolMessage, TextFrameError> {
+pub fn read_text_frame<R: Read>(reader: &mut R) -> Result<TextProtocolMessage, TextFrameError> {
     let mut header = [0_u8; 4];
     reader.read_exact(&mut header)?;
     let length = u32::from_be_bytes(header) as usize;
