@@ -8,6 +8,7 @@ pub mod text;
 pub mod text_frame;
 pub mod text_protocol;
 pub mod text_session;
+pub mod trust_store;
 
 pub use event::{InputEvent, KeyModifiers, MouseButtons};
 pub use text::{
