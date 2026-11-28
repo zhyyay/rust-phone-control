@@ -719,7 +719,11 @@ mod tests {
             ('?', 0x38, true),
         ];
         for (character, usage, shifted) in cases {
-            assert_eq!(ascii_key(character), Some((usage, shifted)), "{character:?}");
+            assert_eq!(
+                ascii_key(character),
+                Some((usage, shifted)),
+                "{character:?}"
+            );
         }
     }
 
