@@ -661,8 +661,6 @@ mod tests {
         assert!(!second.is_valid());
     }
 
-
-
     #[test]
     fn failed_revoke_keeps_live_authorization_valid_until_retry_succeeds() {
         let store = TemporarilyFailingTrustStore {
