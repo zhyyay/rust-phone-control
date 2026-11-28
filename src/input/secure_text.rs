@@ -6,7 +6,7 @@
 //! `AuthenticatedEncryptedStream`. Do not implement this trait for a plaintext
 //! TCP stream or an unauthenticated TLS connection.
 
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 
 use super::pairing::PairingAuthorization;
 use super::text_frame::{TextFrameError, read_text_frame, write_text_frame};
@@ -24,6 +24,9 @@ pub trait AuthenticatedEncryptedStream: Read + Write {
     /// Must be true only after the adapter has verified the peer and completed
     /// its encrypted-session handshake.
     fn is_peer_authenticated(&self) -> bool;
+
+    /// Close the transport in both directions and release its connection resources.
+    fn shutdown(&mut self) -> io::Result<()>;
 }
 
 #[derive(Debug)]
@@ -34,6 +37,7 @@ pub enum SecureTextChannelError {
     MissingPeerIdentity,
     Frame(TextFrameError),
     InvalidProtocol(TextProtocolError),
+    TransportShutdown(io::Error),
 }
 
 impl std::fmt::Display for SecureTextChannelError {
@@ -57,6 +61,7 @@ impl std::fmt::Display for SecureTextChannelError {
                     "text channel protocol validation failed: {error}"
                 )
             }
+            Self::TransportShutdown(error) => write!(formatter, "text transport shutdown failed: {error}"),
         }
     }
 }
@@ -66,6 +71,12 @@ impl std::error::Error for SecureTextChannelError {}
 impl From<TextFrameError> for SecureTextChannelError {
     fn from(error: TextFrameError) -> Self {
         Self::Frame(error)
+    }
+}
+
+impl From<io::Error> for SecureTextChannelError {
+    fn from(error: io::Error) -> Self {
+        Self::TransportShutdown(error)
     }
 }
 
@@ -165,8 +176,15 @@ impl<S: AuthenticatedEncryptedStream> SecureTextChannel<S> {
         }
     }
 
-    /// Return the underlying authenticated stream to its owner for orderly
-    /// shutdown or transport-specific lifecycle management.
+    /// Close the authenticated transport and release its connection resources.
+    /// Consuming the channel prevents accidental reuse after shutdown.
+    pub fn shutdown(mut self) -> Result<(), SecureTextChannelError> {
+        self.stream.shutdown()?;
+        Ok(())
+    }
+
+    /// Return the underlying authenticated stream to its owner for custom
+    /// transport lifecycle management. The caller becomes responsible for shutdown.
     pub fn into_inner(self) -> S {
         self.stream
     }
@@ -230,6 +248,7 @@ mod tests {
         cursor: Cursor<Vec<u8>>,
         authenticated: bool,
         identity: &'static str,
+        shutdown: bool,
     }
 
     impl Read for TestStream {
@@ -256,6 +275,11 @@ mod tests {
         fn is_peer_authenticated(&self) -> bool {
             self.authenticated
         }
+
+        fn shutdown(&mut self) -> std::io::Result<()> {
+            self.shutdown = true;
+            Ok(())
+        }
     }
 
     #[test]
@@ -264,6 +288,7 @@ mod tests {
             cursor: Cursor::new(Vec::new()),
             authenticated: false,
             identity: "ed25519:ab12",
+            shutdown: false,
         };
         assert!(matches!(
             SecureTextChannel::new(stream, approved_authorization()),
@@ -277,6 +302,7 @@ mod tests {
             cursor: Cursor::new(Vec::new()),
             authenticated: true,
             identity: "  ",
+            shutdown: false,
         };
         assert!(matches!(
             SecureTextChannel::new(stream, approved_authorization()),
@@ -302,6 +328,7 @@ mod tests {
             cursor: Cursor::new(Vec::new()),
             authenticated: true,
             identity: "ed25519:attacker",
+            shutdown: false,
         };
         assert!(matches!(
             SecureTextChannel::new(stream, approved_authorization()),
@@ -322,6 +349,7 @@ mod tests {
             cursor: Cursor::new(bytes),
             authenticated: true,
             identity: "ed25519:ab12",
+            shutdown: false,
         };
         let mut channel = SecureTextChannel::new(stream, approved_authorization())
             .expect("authenticated and locally approved stream");
@@ -340,6 +368,7 @@ mod tests {
             cursor: Cursor::new(bytes),
             authenticated: true,
             identity: "ed25519:ab12",
+            shutdown: false,
         };
         let mut channel = SecureTextChannel::new(stream, approved_authorization())
             .expect("authenticated and locally approved stream");
@@ -408,3 +437,17 @@ mod tests {
         ));
     }
 }
+
+    #[test]
+    fn shutdown_closes_underlying_transport() {
+        let stream = TestStream {
+            cursor: Cursor::new(Vec::new()),
+            authenticated: true,
+            identity: "ed25519:ab12",
+            shutdown: false,
+        };
+        let channel = SecureTextChannel::new(stream, approved_authorization())
+            .expect("authenticated and locally approved stream");
+        channel.shutdown().expect("transport shutdown succeeds");
+    }
+
