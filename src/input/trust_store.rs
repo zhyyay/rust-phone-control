@@ -201,7 +201,9 @@ mod tests {
     #[test]
     fn rejects_corrupt_persisted_data() {
         let mut vault = MemoryVault::default();
-        vault.0.insert(TRUST_STORE_KEY.to_owned(), b"{not-json".to_vec());
+        vault
+            .0
+            .insert(TRUST_STORE_KEY.to_owned(), b"{not-json".to_vec());
         let store = ProtectedCompanionTrustStore::new(vault);
         assert!(store.trusted_fingerprint("ios-01").is_err());
     }
@@ -209,7 +211,9 @@ mod tests {
     #[test]
     fn rejects_oversized_persisted_data_before_deserialization() {
         let mut vault = MemoryVault::default();
-        vault.0.insert(TRUST_STORE_KEY.to_owned(), vec![b'x'; 2_561]);
+        vault
+            .0
+            .insert(TRUST_STORE_KEY.to_owned(), vec![b'x'; 2_561]);
         let store = ProtectedCompanionTrustStore::new(vault);
         assert!(matches!(
             store.trusted_fingerprint("ios-01"),
