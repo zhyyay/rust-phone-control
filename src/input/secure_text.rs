@@ -8,6 +8,7 @@
 
 use std::io::{Read, Write};
 
+use super::pairing::PairingAuthorization;
 use super::text_frame::{TextFrameError, read_text_frame, write_text_frame};
 use super::text_protocol::{
     TEXT_PROTOCOL_VERSION, TextProtocolError, TextProtocolMessage, TextRequest,
@@ -28,6 +29,8 @@ pub trait AuthenticatedEncryptedStream: Read + Write {
 #[derive(Debug)]
 pub enum SecureTextChannelError {
     AuthenticationRequired,
+    PairingRequired,
+    PeerIdentityMismatch,
     MissingPeerIdentity,
     Frame(TextFrameError),
     InvalidProtocol(TextProtocolError),
@@ -38,6 +41,12 @@ impl std::fmt::Display for SecureTextChannelError {
         match self {
             Self::AuthenticationRequired => {
                 formatter.write_str("text channel requires an authenticated encrypted peer session")
+            }
+            Self::PairingRequired => {
+                formatter.write_str("text channel requires local companion pairing approval")
+            }
+            Self::PeerIdentityMismatch => {
+                formatter.write_str("authenticated peer identity does not match the approved companion")
             }
             Self::MissingPeerIdentity => {
                 formatter.write_str("authenticated peer identity must not be empty")
@@ -78,7 +87,10 @@ pub struct SecureTextChannel<S> {
 }
 
 impl<S: AuthenticatedEncryptedStream> SecureTextChannel<S> {
-    pub fn new(stream: S) -> Result<Self, SecureTextChannelError> {
+    pub fn new(
+        stream: S,
+        authorization: PairingAuthorization,
+    ) -> Result<Self, SecureTextChannelError> {
         if !stream.is_peer_authenticated() {
             return Err(SecureTextChannelError::AuthenticationRequired);
         }
@@ -86,6 +98,9 @@ impl<S: AuthenticatedEncryptedStream> SecureTextChannel<S> {
         let peer_identity = stream.authenticated_peer_identity().trim().to_owned();
         if peer_identity.is_empty() {
             return Err(SecureTextChannelError::MissingPeerIdentity);
+        }
+        if authorization.fingerprint() != peer_identity {
+            return Err(SecureTextChannelError::PeerIdentityMismatch);
         }
 
         Ok(Self {
@@ -148,8 +163,49 @@ mod tests {
     use std::io::{Cursor, Read, Write};
 
     use super::{AuthenticatedEncryptedStream, SecureTextChannel, SecureTextChannelError};
+    use crate::input::pairing::{
+        CompanionIdentity, CompanionTrustStore, PairingCoordinator, PairingDecision,
+    };
     use crate::input::text_frame::write_text_frame;
+    use std::collections::HashMap;
     use crate::input::text_protocol::{TextProtocolMessage, TextRequest, TextResponse};
+
+    #[derive(Default)]
+    struct TestTrustStore(HashMap<String, String>);
+
+    impl CompanionTrustStore for TestTrustStore {
+        type Error = &'static str;
+
+        fn trusted_fingerprint(&self, device_id: &str) -> Result<Option<String>, Self::Error> {
+            Ok(self.0.get(device_id).cloned())
+        }
+
+        fn trust(&mut self, identity: &CompanionIdentity) -> Result<(), Self::Error> {
+            self.0.insert(identity.device_id.clone(), identity.fingerprint.clone());
+            Ok(())
+        }
+
+        fn revoke(&mut self, device_id: &str) -> Result<bool, Self::Error> {
+            Ok(self.0.remove(device_id).is_some())
+        }
+    }
+
+    fn approved_authorization() -> super::PairingAuthorization {
+        let identity = CompanionIdentity {
+            device_id: "ios-test-device".into(),
+            display_name: "Test iPhone".into(),
+            fingerprint: "ed25519:ab12".into(),
+        };
+        let mut coordinator = PairingCoordinator::new(TestTrustStore::default());
+        let PairingDecision::ApprovalRequired(request) = coordinator
+            .request_pairing(identity.clone())
+            .expect("first pairing request")
+        else {
+            panic!("new test peer must require approval");
+        };
+        coordinator.approve(request.request_id).expect("approve test peer");
+        coordinator.authorize_peer(&identity).expect("authorized peer")
+    }
 
     struct TestStream {
         cursor: Cursor<Vec<u8>>,
@@ -191,7 +247,7 @@ mod tests {
             identity: "companion-key",
         };
         assert!(matches!(
-            SecureTextChannel::new(stream),
+            SecureTextChannel::new(stream, approved_authorization()),
             Err(SecureTextChannelError::AuthenticationRequired)
         ));
     }
@@ -204,7 +260,7 @@ mod tests {
             identity: "  ",
         };
         assert!(matches!(
-            SecureTextChannel::new(stream),
+            SecureTextChannel::new(stream, approved_authorization()),
             Err(SecureTextChannelError::MissingPeerIdentity)
         ));
     }
@@ -216,8 +272,22 @@ mod tests {
             authenticated: true,
             identity: "ed25519:ab12",
         };
-        let channel = SecureTextChannel::new(stream).expect("authenticated stream");
+        let channel = SecureTextChannel::new(stream, approved_authorization())
+            .expect("authenticated and locally approved stream");
         assert_eq!(channel.peer_identity(), "ed25519:ab12");
+    }
+
+    #[test]
+    fn rejects_authenticated_peer_with_different_approved_fingerprint() {
+        let stream = TestStream {
+            cursor: Cursor::new(Vec::new()),
+            authenticated: true,
+            identity: "ed25519:attacker",
+        };
+        assert!(matches!(
+            SecureTextChannel::new(stream, approved_authorization()),
+            Err(SecureTextChannelError::PeerIdentityMismatch)
+        ));
     }
 
     #[test]
@@ -234,7 +304,8 @@ mod tests {
             authenticated: true,
             identity: "companion-key",
         };
-        let mut channel = SecureTextChannel::new(stream).expect("authenticated stream");
+        let mut channel = SecureTextChannel::new(stream, approved_authorization())
+            .expect("authenticated and locally approved stream");
         assert_eq!(
             channel.receive().expect("valid inbound request"),
             TextProtocolMessage::SendText(TextRequest::new(3, "你好"))
