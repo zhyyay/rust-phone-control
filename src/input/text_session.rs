@@ -33,7 +33,10 @@ impl std::fmt::Display for TextSessionError {
                 "text session timeout and in-flight request limit must be greater than zero",
             ),
             Self::TooManyPending { maximum } => {
-                write!(formatter, "too many pending text requests (maximum {maximum})")
+                write!(
+                    formatter,
+                    "too many pending text requests (maximum {maximum})"
+                )
             }
             Self::Protocol(error) => write!(formatter, "invalid text request: {error}"),
             Self::UnsupportedVersion(version) => {
@@ -187,7 +190,9 @@ mod tests {
         let mut session = TextSessionManager::new(Duration::from_secs(5), 2)
             .expect("valid session configuration");
         let first = session.begin_request("first", now).expect("first request");
-        let second = session.begin_request("第二条", now).expect("second request");
+        let second = session
+            .begin_request("第二条", now)
+            .expect("second request");
 
         let completed = session
             .complete(TextResponse::accepted(second.request_id))
@@ -224,11 +229,14 @@ mod tests {
     fn expires_requests_at_deadline_and_rejects_late_response() {
         let now = Instant::now();
         let timeout = Duration::from_secs(3);
-        let mut session =
-            TextSessionManager::new(timeout, 2).expect("valid session configuration");
+        let mut session = TextSessionManager::new(timeout, 2).expect("valid session configuration");
         let request = session.begin_request("hello", now).expect("request");
 
-        assert!(session.expire(now + timeout - Duration::from_nanos(1)).is_empty());
+        assert!(
+            session
+                .expire(now + timeout - Duration::from_nanos(1))
+                .is_empty()
+        );
         assert_eq!(session.expire(now + timeout), vec![request.request_id]);
         assert_eq!(
             session.complete(TextResponse::accepted(request.request_id)),
