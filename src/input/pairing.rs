@@ -271,7 +271,9 @@ mod tests {
         else {
             panic!("first connection must require approval");
         };
-        coordinator.approve(request.request_id).expect("approve device");
+        coordinator
+            .approve(request.request_id)
+            .expect("approve device");
 
         assert_eq!(
             coordinator.request_pairing(identity("sha256:new")),
