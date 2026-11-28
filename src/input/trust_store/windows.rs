@@ -156,3 +156,32 @@ pub fn windows_pairing_coordinator() -> super::super::pairing::PairingCoordinato
         WindowsCredentialStore,
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{ProtectedSecretStore, WindowsCredentialStore, MAX_CREDENTIAL_BLOB_BYTES};
+
+    #[test]
+    fn credential_manager_round_trip_and_idempotent_delete() {
+        let mut store = WindowsCredentialStore;
+        let key = format!("integration-test-{}", std::process::id());
+        let payload = b"rust-phone-control credential integration test";
+
+        assert_eq!(store.read(&key).expect("initial read"), None);
+        store.write(&key, payload).expect("write credential");
+        assert_eq!(store.read(&key).expect("read credential"), Some(payload.to_vec()));
+        assert!(store.delete(&key).expect("delete credential"));
+        assert_eq!(store.read(&key).expect("read after delete"), None);
+        assert!(!store.delete(&key).expect("repeat delete"));
+    }
+
+    #[test]
+    fn rejects_invalid_keys_and_oversized_values() {
+        let mut store = WindowsCredentialStore;
+        assert!(store.write("", b"x").is_err());
+        assert!(store.write("bad\0key", b"x").is_err());
+        assert!(store
+            .write("oversized", &vec![0; MAX_CREDENTIAL_BLOB_BYTES + 1])
+            .is_err());
+    }
+}
