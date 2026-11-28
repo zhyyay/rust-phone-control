@@ -762,7 +762,12 @@ mod tests {
         let too_long = "a".repeat(MAX_TEXT_CHARACTERS + 1);
         let error = validate_text(&too_long).unwrap_err();
         assert!(error.to_string().contains("512 characters"));
-        assert_eq!(validate_text(&"a".repeat(MAX_TEXT_CHARACTERS)).unwrap().len(), 512);
+        assert_eq!(
+            validate_text(&"a".repeat(MAX_TEXT_CHARACTERS))
+                .unwrap()
+                .len(),
+            512
+        );
     }
 
     #[test]
@@ -778,10 +783,7 @@ mod tests {
         assert_eq!(keys[5], (0x28, false));
         assert_eq!(keys[12], (0x28, false));
         assert_eq!(keys[18], (0x28, false));
-        assert_eq!(
-            keys.iter().filter(|(usage, _)| *usage == 0x28).count(),
-            3
-        );
+        assert_eq!(keys.iter().filter(|(usage, _)| *usage == 0x28).count(), 3);
     }
 
     #[test]
