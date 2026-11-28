@@ -6,6 +6,8 @@
 //! the platform credential store and must not persist private keys here.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 
 /// Stable identity presented by a cryptographically authenticated peer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +73,7 @@ pub enum PairingDecision {
 pub struct PairingAuthorization {
     device_id: String,
     fingerprint: String,
+    active: Arc<AtomicBool>,
 }
 
 impl PairingAuthorization {
@@ -80,6 +83,10 @@ impl PairingAuthorization {
 
     pub fn fingerprint(&self) -> &str {
         &self.fingerprint
+    }
+
+    pub(crate) fn is_valid(&self) -> bool {
+        self.active.load(Ordering::Acquire)
     }
 }
 
@@ -122,6 +129,7 @@ pub struct PairingCoordinator<S> {
     store: S,
     next_request_id: u64,
     pending: HashMap<u64, CompanionIdentity>,
+    active_authorizations: HashMap<String, Vec<Weak<AtomicBool>>>,
 }
 
 impl<S: CompanionTrustStore> PairingCoordinator<S> {
@@ -130,6 +138,7 @@ impl<S: CompanionTrustStore> PairingCoordinator<S> {
             store,
             next_request_id: 1,
             pending: HashMap::new(),
+            active_authorizations: HashMap::new(),
         }
     }
 
@@ -186,7 +195,7 @@ impl<S: CompanionTrustStore> PairingCoordinator<S> {
     /// Issue a one-use authorization token only for a peer already present in
     /// the protected trust store with the exact authenticated fingerprint.
     pub fn authorize_peer(
-        &self,
+        &mut self,
         identity: &CompanionIdentity,
     ) -> Result<PairingAuthorization, PairingError> {
         identity.validate()?;
@@ -200,9 +209,17 @@ impl<S: CompanionTrustStore> PairingCoordinator<S> {
         if trusted != identity.fingerprint {
             return Err(PairingError::IdentityChanged);
         }
+        let active = Arc::new(AtomicBool::new(true));
+        let authorizations = self
+            .active_authorizations
+            .entry(identity.device_id.clone())
+            .or_default();
+        authorizations.retain(|authorization| authorization.strong_count() > 0);
+        authorizations.push(Arc::downgrade(&active));
         Ok(PairingAuthorization {
             device_id: identity.device_id.clone(),
             fingerprint: identity.fingerprint.clone(),
+            active,
         })
     }
 
@@ -261,6 +278,13 @@ impl<S: CompanionTrustStore> PairingCoordinator<S> {
             .store
             .revoke(device_id)
             .map_err(|error| PairingError::Store(error.to_string()))?;
+        if let Some(authorizations) = self.active_authorizations.remove(device_id) {
+            for authorization in authorizations {
+                if let Some(active) = authorization.upgrade() {
+                    active.store(false, Ordering::Release);
+                }
+            }
+        }
         self.pending
             .retain(|_, identity| identity.device_id != device_id);
         Ok(revoked)
