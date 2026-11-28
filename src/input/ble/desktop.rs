@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use super::BleInputController;
+use super::{BleInputController, controller::MAX_TEXT_CHARACTERS};
 use crate::input::{InputEvent, MouseButtons};
 use anyhow::{Context, Result};
 
@@ -605,8 +605,8 @@ pub fn scroll_horizontal(amount: i32) -> Result<()> {
 //// Keep the queue bounded so an accidental huge paste cannot monopolize the worker.
 pub fn type_text(text: impl Into<String>) -> Result<()> {
     let text = text.into();
-    if text.chars().count() > 512 {
-        anyhow::bail!("BLE text input is limited to 512 characters per command");
+    if text.chars().count() > MAX_TEXT_CHARACTERS {
+        anyhow::bail!("BLE text input is limited to {MAX_TEXT_CHARACTERS} characters per command");
     }
     let mut queue = pointer_moves()
         .lock()
