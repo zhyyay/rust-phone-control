@@ -217,7 +217,7 @@ mod tests {
         let store = ProtectedCompanionTrustStore::new(vault);
         assert!(matches!(
             store.trusted_fingerprint("ios-01"),
-            Err(super::super::ProtectedTrustStoreError::TooLarge)
+            Err(super::ProtectedTrustStoreError::TooLarge)
         ));
     }
 
