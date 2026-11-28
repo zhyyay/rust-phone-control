@@ -205,11 +205,21 @@ impl<S: CompanionTrustStore> PairingCoordinator<S> {
         if device_id.trim().is_empty() {
             return Err(PairingError::InvalidIdentity("device ID is empty"));
         }
+        if device_id.len() > 256 || device_id.chars().any(char::is_control) {
+            return Err(PairingError::InvalidIdentity(
+                "device ID is too long or contains control characters",
+            ));
+        }
+
+        // Do not discard pending state until the protected store confirms the
+        // revocation operation. A transient vault error must remain retryable.
+        let revoked = self
+            .store
+            .revoke(device_id)
+            .map_err(|error| PairingError::Store(error.to_string()))?;
         self.pending
             .retain(|_, identity| identity.device_id != device_id);
-        self.store
-            .revoke(device_id)
-            .map_err(|error| PairingError::Store(error.to_string()))
+        Ok(revoked)
     }
 
     /// Return a stable snapshot of requests awaiting explicit local approval.
