@@ -4,6 +4,7 @@ pub mod ble;
 pub mod event;
 pub mod text;
 pub mod text_protocol;
+pub mod text_frame;
 pub mod text_session;
 
 pub use event::{InputEvent, KeyModifiers, MouseButtons};
