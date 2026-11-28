@@ -105,7 +105,10 @@ impl std::fmt::Display for TextProtocolError {
             Self::InvalidRequestId => formatter.write_str("text request ID must be non-zero"),
             Self::EmptyText => formatter.write_str("text request must not be empty"),
             Self::PayloadTooLarge { actual, maximum } => {
-                write!(formatter, "text payload is {actual} bytes; maximum is {maximum}")
+                write!(
+                    formatter,
+                    "text payload is {actual} bytes; maximum is {maximum}"
+                )
             }
         }
     }
