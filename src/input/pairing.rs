@@ -299,7 +299,7 @@ mod tests {
     #[derive(Default)]
     struct TemporarilyFailingTrustStore {
         trusted: HashMap<String, String>,
-        fail_writes: bool,
+        fail_next_write: bool,
     }
 
     impl CompanionTrustStore for TemporarilyFailingTrustStore {
@@ -310,7 +310,8 @@ mod tests {
         }
 
         fn trust(&mut self, identity: &CompanionIdentity) -> Result<(), Self::Error> {
-            if self.fail_writes {
+            if self.fail_next_write {
+                self.fail_next_write = false;
                 return Err("credential vault temporarily unavailable");
             }
             self.trusted
@@ -325,8 +326,8 @@ mod tests {
 
     #[test]
     fn failed_trust_write_keeps_request_pending_for_retry() {
-        let mut store = TemporarilyFailingTrustStore {
-            fail_writes: true,
+        let store = TemporarilyFailingTrustStore {
+            fail_next_write: true,
             ..Default::default()
         };
         let mut coordinator = PairingCoordinator::new(store);
@@ -343,20 +344,17 @@ mod tests {
         ));
         assert_eq!(coordinator.pending_requests().len(), 1);
 
-        // Simulate the OS credential vault recovering before the user retries.
-        store = coordinator.into_store();
-        store.fail_writes = false;
-        let mut coordinator = PairingCoordinator::new(store);
-        let retried = coordinator
-            .request_pairing(identity("sha256:retry"))
-            .expect("re-request after transient failure");
-        let PairingDecision::ApprovalRequired(retry_request) = retried else {
-            panic!("failed write must not have trusted the device");
-        };
+        // The same approval can be retried after the transient vault error.
         coordinator
-            .approve(retry_request.request_id)
+            .approve(request.request_id)
             .expect("retry approval");
         assert!(coordinator.pending_requests().is_empty());
+        assert_eq!(
+            coordinator
+                .request_pairing(identity("sha256:retry"))
+                .expect("trusted device after retry"),
+            PairingDecision::AlreadyTrusted
+        );
     }
 
     #[test]
