@@ -2,6 +2,7 @@
 
 pub mod ble;
 pub mod event;
+pub mod secure_text;
 pub mod text;
 pub mod text_frame;
 pub mod text_protocol;
