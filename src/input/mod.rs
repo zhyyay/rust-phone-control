@@ -2,5 +2,10 @@
 
 pub mod ble;
 pub mod event;
+pub mod text;
 
 pub use event::{InputEvent, KeyModifiers, MouseButtons};
+pub use text::{
+    UnicodeTextCapability, UnicodeTextError, UnicodeTextTransport,
+    UnsupportedUnicodeTextTransport,
+};
