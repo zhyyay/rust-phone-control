@@ -44,7 +44,9 @@ impl std::fmt::Display for SecureTextChannelError {
             }
             Self::PeerIdentityMismatch => formatter
                 .write_str("authenticated peer identity does not match the approved companion"),
-            Self::PairingRevoked => formatter.write_str("companion pairing authorization has been revoked"),
+            Self::PairingRevoked => {
+                formatter.write_str("companion pairing authorization has been revoked")
+            }
             Self::MissingPeerIdentity => {
                 formatter.write_str("authenticated peer identity must not be empty")
             }
