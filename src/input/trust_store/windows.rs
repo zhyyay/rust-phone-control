@@ -7,11 +7,11 @@
 use std::ffi::c_void;
 
 use windows_062::{
-    core::PCWSTR,
     Win32::Security::Credentials::{
-        CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CredDeleteW, CredFree,
+        CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree,
         CredReadW, CredWriteW,
     },
+    core::PCWSTR,
 };
 
 use super::ProtectedSecretStore;
@@ -140,13 +140,7 @@ impl ProtectedSecretStore for WindowsCredentialStore {
 
     fn delete(&mut self, key: &str) -> Result<bool, Self::Error> {
         let target = Self::target_name(key)?;
-        match unsafe {
-            CredDeleteW(
-                PCWSTR::from_raw(target.as_ptr()),
-                CRED_TYPE_GENERIC,
-                None,
-            )
-        } {
+        match unsafe { CredDeleteW(PCWSTR::from_raw(target.as_ptr()), CRED_TYPE_GENERIC, None) } {
             Ok(()) => Ok(true),
             Err(error) if Self::is_not_found(&error) => Ok(false),
             Err(error) => Err(WindowsCredentialStoreError(error.to_string())),
