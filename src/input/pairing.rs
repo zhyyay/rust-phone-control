@@ -453,9 +453,11 @@ mod tests {
         ));
         assert_eq!(coordinator.pending_requests(), vec![request.clone()]);
 
-        assert!(!coordinator
-            .revoke("ios-device-01")
-            .expect("retry revocation"));
+        assert!(
+            !coordinator
+                .revoke("ios-device-01")
+                .expect("retry revocation")
+        );
         assert!(coordinator.pending_requests().is_empty());
     }
 
