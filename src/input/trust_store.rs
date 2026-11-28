@@ -199,6 +199,34 @@ mod tests {
     }
 
     #[test]
+    fn rejects_corrupt_persisted_data() {
+        let mut vault = MemoryVault::default();
+        vault.0.insert(TRUST_STORE_KEY.to_owned(), b"{not-json".to_vec());
+        let store = ProtectedCompanionTrustStore::new(vault);
+        assert!(store.trusted_fingerprint("ios-01").is_err());
+    }
+
+    #[test]
+    fn rejects_oversized_persisted_data_before_deserialization() {
+        let mut vault = MemoryVault::default();
+        vault.0.insert(TRUST_STORE_KEY.to_owned(), vec![b'x'; 2_561]);
+        let store = ProtectedCompanionTrustStore::new(vault);
+        assert!(matches!(
+            store.trusted_fingerprint("ios-01"),
+            Err(super::super::ProtectedTrustStoreError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn invalid_identity_is_not_persisted() {
+        let mut store = ProtectedCompanionTrustStore::new(MemoryVault::default());
+        let mut invalid = identity();
+        invalid.device_id = "  ".into();
+        assert!(store.trust(&invalid).is_err());
+        assert_eq!(store.trusted_fingerprint("ios-01").unwrap(), None);
+    }
+
+    #[test]
     fn uses_a_versioned_credential_key() {
         let mut store = ProtectedCompanionTrustStore::new(MemoryVault::default());
         store.trust(&identity()).expect("persist trust");
