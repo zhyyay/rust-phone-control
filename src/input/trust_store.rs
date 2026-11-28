@@ -46,9 +46,13 @@ impl std::fmt::Display for ProtectedTrustStoreError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Backend(error) => write!(formatter, "protected credential store failed: {error}"),
-            Self::InvalidData(error) => write!(formatter, "stored companion trust data is invalid: {error}"),
+            Self::InvalidData(error) => {
+                write!(formatter, "stored companion trust data is invalid: {error}")
+            }
             Self::TooLarge => formatter.write_str("companion trust store exceeds its size limit"),
-            Self::InvalidIdentity(reason) => write!(formatter, "invalid companion identity: {reason}"),
+            Self::InvalidIdentity(reason) => {
+                write!(formatter, "invalid companion identity: {reason}")
+            }
         }
     }
 }
@@ -112,9 +116,9 @@ impl<P: ProtectedSecretStore> CompanionTrustStore for ProtectedCompanionTrustSto
     }
 
     fn trust(&mut self, identity: &CompanionIdentity) -> Result<(), Self::Error> {
-        identity
-            .validate()
-            .map_err(|_| ProtectedTrustStoreError::InvalidIdentity("identity fields must be non-empty"))?;
+        identity.validate().map_err(|_| {
+            ProtectedTrustStoreError::InvalidIdentity("identity fields must be non-empty")
+        })?;
 
         let mut identities = self.load()?;
         identities.insert(
@@ -141,9 +145,7 @@ impl<P: ProtectedSecretStore> CompanionTrustStore for ProtectedCompanionTrustSto
 mod tests {
     use std::collections::HashMap;
 
-    use super::{
-        ProtectedCompanionTrustStore, ProtectedSecretStore, TRUST_STORE_KEY,
-    };
+    use super::{ProtectedCompanionTrustStore, ProtectedSecretStore, TRUST_STORE_KEY};
     use crate::input::pairing::{CompanionIdentity, CompanionTrustStore};
 
     #[derive(Default)]
@@ -189,7 +191,10 @@ mod tests {
         let mut store = ProtectedCompanionTrustStore::new(MemoryVault::default());
         store.trust(&identity()).expect("persist trust");
         assert!(store.revoke("ios-01").expect("revoke trust"));
-        assert_eq!(store.trusted_fingerprint("ios-01").expect("read trust"), None);
+        assert_eq!(
+            store.trusted_fingerprint("ios-01").expect("read trust"),
+            None
+        );
     }
 
     #[test]
