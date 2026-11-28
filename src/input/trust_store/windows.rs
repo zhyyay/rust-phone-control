@@ -159,7 +159,7 @@ pub fn windows_pairing_coordinator() -> super::super::pairing::PairingCoordinato
 
 #[cfg(test)]
 mod tests {
-    use super::{ProtectedSecretStore, WindowsCredentialStore, MAX_CREDENTIAL_BLOB_BYTES};
+    use super::{MAX_CREDENTIAL_BLOB_BYTES, ProtectedSecretStore, WindowsCredentialStore};
 
     #[test]
     fn credential_manager_round_trip_and_idempotent_delete() {
@@ -169,7 +169,10 @@ mod tests {
 
         assert_eq!(store.read(&key).expect("initial read"), None);
         store.write(&key, payload).expect("write credential");
-        assert_eq!(store.read(&key).expect("read credential"), Some(payload.to_vec()));
+        assert_eq!(
+            store.read(&key).expect("read credential"),
+            Some(payload.to_vec())
+        );
         assert!(store.delete(&key).expect("delete credential"));
         assert_eq!(store.read(&key).expect("read after delete"), None);
         assert!(!store.delete(&key).expect("repeat delete"));
@@ -180,8 +183,10 @@ mod tests {
         let mut store = WindowsCredentialStore;
         assert!(store.write("", b"x").is_err());
         assert!(store.write("bad\0key", b"x").is_err());
-        assert!(store
-            .write("oversized", &vec![0; MAX_CREDENTIAL_BLOB_BYTES + 1])
-            .is_err());
+        assert!(
+            store
+                .write("oversized", &vec![0; MAX_CREDENTIAL_BLOB_BYTES + 1])
+                .is_err()
+        );
     }
 }
