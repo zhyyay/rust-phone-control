@@ -691,4 +691,3 @@ mod tests {
         assert!(!authorization.is_valid());
     }
 }
-
