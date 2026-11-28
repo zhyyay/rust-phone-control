@@ -30,6 +30,7 @@ pub trait AuthenticatedEncryptedStream: Read + Write {
 pub enum SecureTextChannelError {
     AuthenticationRequired,
     PeerIdentityMismatch,
+    PairingRevoked,
     MissingPeerIdentity,
     Frame(TextFrameError),
     InvalidProtocol(TextProtocolError),
@@ -41,9 +42,9 @@ impl std::fmt::Display for SecureTextChannelError {
             Self::AuthenticationRequired => {
                 formatter.write_str("text channel requires an authenticated encrypted peer session")
             }
-            Self::PeerIdentityMismatch => {
-                formatter.write_str("authenticated peer identity does not match the approved companion")
-            }
+            Self::PeerIdentityMismatch => formatter
+                .write_str("authenticated peer identity does not match the approved companion"),
+            Self::PairingRevoked => formatter.write_str("companion pairing authorization has been revoked"),
             Self::MissingPeerIdentity => {
                 formatter.write_str("authenticated peer identity must not be empty")
             }
@@ -80,6 +81,7 @@ impl From<TextProtocolError> for SecureTextChannelError {
 pub struct SecureTextChannel<S> {
     stream: S,
     peer_identity: String,
+    authorization: PairingAuthorization,
 }
 
 impl<S: AuthenticatedEncryptedStream> SecureTextChannel<S> {
@@ -98,10 +100,14 @@ impl<S: AuthenticatedEncryptedStream> SecureTextChannel<S> {
         if authorization.fingerprint() != peer_identity {
             return Err(SecureTextChannelError::PeerIdentityMismatch);
         }
+        if !authorization.is_valid() {
+            return Err(SecureTextChannelError::PairingRevoked);
+        }
 
         Ok(Self {
             stream,
             peer_identity,
+            authorization,
         })
     }
 
@@ -111,6 +117,7 @@ impl<S: AuthenticatedEncryptedStream> SecureTextChannel<S> {
 
     /// Send a validated request to the authenticated companion.
     pub fn send_text(&mut self, request: &TextRequest) -> Result<(), SecureTextChannelError> {
+        self.ensure_authorized()?;
         request.validate()?;
         write_text_frame(
             &mut self.stream,
@@ -121,6 +128,7 @@ impl<S: AuthenticatedEncryptedStream> SecureTextChannel<S> {
 
     /// Receive one frame and validate its protocol version and request identity.
     pub fn receive(&mut self) -> Result<TextProtocolMessage, SecureTextChannelError> {
+        self.ensure_authorized()?;
         let message = read_text_frame(&mut self.stream)?;
         match &message {
             TextProtocolMessage::SendText(request) => request.validate()?,
@@ -145,6 +153,14 @@ impl<S: AuthenticatedEncryptedStream> SecureTextChannel<S> {
             }
         }
         Ok(message)
+    }
+
+    fn ensure_authorized(&self) -> Result<(), SecureTextChannelError> {
+        if self.authorization.is_valid() {
+            Ok(())
+        } else {
+            Err(SecureTextChannelError::PairingRevoked)
+        }
     }
 
     /// Return the underlying authenticated stream to its owner for orderly
@@ -341,4 +357,42 @@ mod tests {
         let stream = channel.into_inner();
         assert!(!stream.cursor.into_inner().is_empty());
     }
+
+    #[test]
+    fn revoking_companion_disables_an_existing_text_channel() {
+        let identity = CompanionIdentity {
+            device_id: "ios-test-device".into(),
+            display_name: "Test iPhone".into(),
+            fingerprint: "ed25519:ab12".into(),
+        };
+        let mut coordinator = PairingCoordinator::new(TestTrustStore::default());
+        let PairingDecision::ApprovalRequired(request) = coordinator
+            .request_pairing(identity.clone())
+            .expect("first pairing request")
+        else {
+            panic!("new test peer must require approval");
+        };
+        coordinator.approve(request.request_id).expect("approve test peer");
+        let authorization = coordinator
+            .authorize_peer(&identity)
+            .expect("authorized peer");
+        let stream = TestStream {
+            cursor: Cursor::new(Vec::new()),
+            authenticated: true,
+            identity: "ed25519:ab12",
+        };
+        let mut channel = SecureTextChannel::new(stream, authorization)
+            .expect("approved authenticated stream");
+
+        assert!(coordinator.revoke(&identity.device_id).expect("revoke peer"));
+        assert!(matches!(
+            channel.send_text(&TextRequest::new(9, "must not send")),
+            Err(SecureTextChannelError::PairingRevoked)
+        ));
+        assert!(matches!(
+            channel.receive(),
+            Err(SecureTextChannelError::PairingRevoked)
+        ));
+    }
+
 }
