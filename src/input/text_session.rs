@@ -165,7 +165,11 @@ impl TextSessionManager {
     /// Returns the cancelled request IDs in ascending order. Closing is idempotent.
     pub fn disconnect(&mut self) -> Vec<u64> {
         self.closed = true;
-        let mut cancelled: Vec<_> = self.pending.drain().map(|(request_id, _)| request_id).collect();
+        let mut cancelled: Vec<_> = self
+            .pending
+            .drain()
+            .map(|(request_id, _)| request_id)
+            .collect();
         cancelled.sort_unstable();
         cancelled
     }
@@ -296,7 +300,9 @@ mod tests {
         let mut session = TextSessionManager::new(Duration::from_secs(5), 4)
             .expect("valid session configuration");
         let first = session.begin_request("first", now).expect("first request");
-        let second = session.begin_request("second", now).expect("second request");
+        let second = session
+            .begin_request("second", now)
+            .expect("second request");
 
         let mut cancelled = vec![first.request_id, second.request_id];
         cancelled.sort_unstable();
@@ -315,3 +321,4 @@ mod tests {
     }
 
 }
+
