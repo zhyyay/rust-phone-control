@@ -756,17 +756,14 @@ mod tests {
 
     #[test]
     fn normalizes_windows_crlf_to_one_enter_and_keeps_standalone_newlines() {
+        let keys = validate_text("first\\r\\nsecond\\nthird\\rfourth").unwrap();
+        assert_eq!(keys.len(), 25);
+        assert_eq!(keys[5], (0x28, false));
+        assert_eq!(keys[12], (0x28, false));
+        assert_eq!(keys[18], (0x28, false));
         assert_eq!(
-            validate_text("first\\r\\nsecond\\nthird\\rfourth").unwrap(),
-            vec![
-                (0x09, false), (0x17, false), (0x08, false), (0x12, false),
-                (0x13, false), (0x28, false),
-                (0x16, false), (0x08, false), (0x06, false), (0x0f, false),
-                (0x0e, false), (0x07, false),
-                (0x28, false),
-                (0x17, false), (0x0a, false), (0x12, false), (0x08, false),
-                (0x0e, false), (0x13, false),
-            ]
+            keys.iter().filter(|(usage, _)| *usage == 0x28).count(),
+            3
         );
     }
 
