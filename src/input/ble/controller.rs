@@ -493,7 +493,16 @@ fn refresh_input_state(
 }
 
 /// Validates and maps an entire message before any HID reports are sent.
+const MAX_TEXT_CHARACTERS: usize = 512;
+
 fn validate_text(text: &str) -> Result<Vec<(u8, bool)>> {
+    let character_count = text.chars().count();
+    if character_count > MAX_TEXT_CHARACTERS {
+        anyhow::bail!(
+            "BLE text input is limited to {MAX_TEXT_CHARACTERS} characters per command (received {character_count})"
+        );
+    }
+
     let mut characters = text.chars().peekable();
     let mut keys = Vec::with_capacity(text.len());
 
@@ -746,6 +755,14 @@ mod tests {
         }
         assert_eq!(ascii_key('\n'), Some((0x28, false)));
         assert_eq!(ascii_key('\t'), Some((0x2b, false)));
+    }
+
+    #[test]
+    fn rejects_text_over_the_command_limit_before_mapping() {
+        let too_long = "a".repeat(MAX_TEXT_CHARACTERS + 1);
+        let error = validate_text(&too_long).unwrap_err();
+        assert!(error.to_string().contains("512 characters"));
+        assert_eq!(validate_text(&"a".repeat(MAX_TEXT_CHARACTERS)).unwrap().len(), 512);
     }
 
     #[test]
