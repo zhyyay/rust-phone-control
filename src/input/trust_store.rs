@@ -26,7 +26,8 @@ pub trait ProtectedSecretStore {
 }
 
 const TRUST_STORE_KEY: &str = "rust-phone-control/companion-trust/v1";
-const MAX_TRUST_STORE_BYTES: usize = 64 * 1024;
+// Windows Credential Manager generic credential blobs are limited to 5 KiB.
+const MAX_TRUST_STORE_BYTES: usize = 4 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct StoredIdentity {
@@ -205,3 +206,6 @@ mod tests {
         assert!(vault.0.contains_key(TRUST_STORE_KEY));
     }
 }
+
+#[cfg(windows)]
+pub mod windows;
