@@ -29,7 +29,6 @@ pub trait AuthenticatedEncryptedStream: Read + Write {
 #[derive(Debug)]
 pub enum SecureTextChannelError {
     AuthenticationRequired,
-    PairingRequired,
     PeerIdentityMismatch,
     MissingPeerIdentity,
     Frame(TextFrameError),
@@ -41,9 +40,6 @@ impl std::fmt::Display for SecureTextChannelError {
         match self {
             Self::AuthenticationRequired => {
                 formatter.write_str("text channel requires an authenticated encrypted peer session")
-            }
-            Self::PairingRequired => {
-                formatter.write_str("text channel requires local companion pairing approval")
             }
             Self::PeerIdentityMismatch => {
                 formatter.write_str("authenticated peer identity does not match the approved companion")
@@ -160,6 +156,7 @@ impl<S: AuthenticatedEncryptedStream> SecureTextChannel<S> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::io::{Cursor, Read, Write};
 
     use super::{AuthenticatedEncryptedStream, SecureTextChannel, SecureTextChannelError};
@@ -167,7 +164,6 @@ mod tests {
         CompanionIdentity, CompanionTrustStore, PairingCoordinator, PairingDecision,
     };
     use crate::input::text_frame::write_text_frame;
-    use std::collections::HashMap;
     use crate::input::text_protocol::{TextProtocolMessage, TextRequest, TextResponse};
 
     #[derive(Default)]
@@ -244,7 +240,7 @@ mod tests {
         let stream = TestStream {
             cursor: Cursor::new(Vec::new()),
             authenticated: false,
-            identity: "companion-key",
+            identity: "ed25519:ab12",
         };
         assert!(matches!(
             SecureTextChannel::new(stream, approved_authorization()),
@@ -322,7 +318,8 @@ mod tests {
             authenticated: true,
             identity: "companion-key",
         };
-        let mut channel = SecureTextChannel::new(stream).expect("authenticated stream");
+        let mut channel = SecureTextChannel::new(stream, approved_authorization())
+            .expect("authenticated and locally approved stream");
         assert!(matches!(
             channel.receive(),
             Err(SecureTextChannelError::InvalidProtocol(_))
@@ -336,7 +333,8 @@ mod tests {
             authenticated: true,
             identity: "companion-key",
         };
-        let mut channel = SecureTextChannel::new(stream).expect("authenticated stream");
+        let mut channel = SecureTextChannel::new(stream, approved_authorization())
+            .expect("authenticated and locally approved stream");
         channel
             .send_text(&TextRequest::new(8, "繁體中文"))
             .expect("send text");
