@@ -61,7 +61,9 @@ impl std::fmt::Display for SecureTextChannelError {
                     "text channel protocol validation failed: {error}"
                 )
             }
-            Self::TransportShutdown(error) => write!(formatter, "text transport shutdown failed: {error}"),
+            Self::TransportShutdown(error) => {
+                write!(formatter, "text transport shutdown failed: {error}")
+            }
         }
     }
 }
@@ -439,7 +441,6 @@ mod tests {
             Err(SecureTextChannelError::PairingRevoked)
         ));
     }
-}
 
     #[test]
     fn shutdown_closes_underlying_transport() {
@@ -454,3 +455,5 @@ mod tests {
         channel.shutdown().expect("transport shutdown succeeds");
     }
 
+
+}
