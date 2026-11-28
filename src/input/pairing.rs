@@ -676,7 +676,9 @@ mod tests {
         else {
             panic!("new peer must require approval");
         };
-        coordinator.approve(request.request_id).expect("approve peer");
+        coordinator
+            .approve(request.request_id)
+            .expect("approve peer");
         let authorization = coordinator
             .authorize_peer(&identity("sha256:retry-revoke"))
             .expect("authorized peer");
@@ -687,9 +689,7 @@ mod tests {
         ));
         assert!(authorization.is_valid());
 
-        assert!(coordinator
-            .revoke("ios-device-01")
-            .expect("retry revoke"));
+        assert!(coordinator.revoke("ios-device-01").expect("retry revoke"));
         assert!(!authorization.is_valid());
     }
 
