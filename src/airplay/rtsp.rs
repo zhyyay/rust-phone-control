@@ -2704,7 +2704,10 @@ mod tests {
                 challenge: &FairPlayChallenge,
                 key_message: &FairPlayMessage,
             ) -> Result<FairPlayKeys, FairPlayProviderError> {
-                assert_eq!(initial.phase, crate::airplay::fairplay::MessagePhase::Initial);
+                assert_eq!(
+                    initial.phase,
+                    crate::airplay::fairplay::MessagePhase::Initial
+                );
                 assert_eq!(challenge.challenge.as_ref(), &[0x31; 128]);
                 assert_eq!(
                     key_message.phase,
