@@ -243,7 +243,11 @@ fn increment_aes_ctr_counter(counter: &mut [u8; 16]) {
 }
 
 /// Apply AES-128-CTR. CTR encryption and decryption are the same operation.
-fn legacy_aes_ctr(key: &[u8; 16], iv: &[u8; 16], input: &[u8]) -> Result<Vec<u8>, String> {
+fn legacy_aes_ctr(
+    key: &[u8; 16],
+    iv: &[u8; 16],
+    input: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, String> {
     let cipher = Aes128::new_from_slice(key).map_err(|_| "invalid legacy Pair-Verify AES key")?;
     let mut counter = Zeroizing::new(*iv);
     let mut output = Vec::with_capacity(input.len());
