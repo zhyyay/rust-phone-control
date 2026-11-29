@@ -1297,12 +1297,15 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                 cx.notify();
                             }),
                         ))
-                        .child(Button::new("external-airplay-refresh").label("刷新状态").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.external_receiver_status = refresh_external_receiver_status();
-                                cx.notify();
-                            }),
-                        )),
+                        .child(
+                            Button::new("external-airplay-refresh")
+                                .label("刷新状态")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.external_receiver_status =
+                                        refresh_external_receiver_status();
+                                    cx.notify();
+                                })),
+                        ),
                 ),
         )
         .child(Label::new("电脑键盘输入到手机"))
