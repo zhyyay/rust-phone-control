@@ -317,22 +317,19 @@ impl Drop for H264RtpIpcReceiver {
 
 fn should_forward_access_unit(awaiting_keyframe: &mut bool, bytes: &[u8]) -> bool {
     let is_idr = super::video::access_unit_contains_h264_idr(bytes);
-    let mut has_sps = false;
-    let mut has_pps = false;
+    let mut has_parameter_set = false;
     for unit in super::video::split_annex_b(bytes) {
         if unit.bytes.is_empty() {
             continue;
         }
-        match unit.bytes[0] & 0x1f {
-            7 => has_sps = true,
-            8 => has_pps = true,
-            _ => {}
+        if matches!(unit.bytes[0] & 0x1f, 7 | 8) {
+            has_parameter_set = true;
         }
     }
-    // Parameter sets may be sent in a separate access unit before the IDR.
-    // Forward them so the decoder can be initialized, but do not forward
-    // dependent pictures until an IDR establishes a valid reference chain.
-    if *awaiting_keyframe && !is_idr && !(has_sps && has_pps) {
+    // SPS and PPS are commonly delivered in separate access units. Forward
+    // either one while waiting for the IDR so the decoder can cache both.
+    // Dependent pictures remain gated until an IDR establishes a reference chain.
+    if *awaiting_keyframe && !is_idr && !has_parameter_set {
         return false;
     }
     if is_idr {
@@ -425,6 +422,23 @@ mod tests {
         let delta = [0, 0, 0, 1, 0x41, 0xaa];
         let idr = [0, 0, 0, 1, 0x65, 0xbb];
         assert!(should_forward_access_unit(&mut awaiting, &parameter_sets));
+        assert!(awaiting);
+        assert!(!should_forward_access_unit(&mut awaiting, &delta));
+        assert!(should_forward_access_unit(&mut awaiting, &idr));
+        assert!(!awaiting);
+    }
+
+    #[test]
+    fn forwards_sps_and_pps_when_they_arrive_in_separate_access_units() {
+        let mut awaiting = true;
+        let sps = [0, 0, 0, 1, 0x67, 0x42, 0, 0x1e];
+        let pps = [0, 0, 0, 1, 0x68, 0xce];
+        let delta = [0, 0, 0, 1, 0x41, 0xaa];
+        let idr = [0, 0, 0, 1, 0x65, 0xbb];
+
+        assert!(should_forward_access_unit(&mut awaiting, &sps));
+        assert!(awaiting);
+        assert!(should_forward_access_unit(&mut awaiting, &pps));
         assert!(awaiting);
         assert!(!should_forward_access_unit(&mut awaiting, &delta));
         assert!(should_forward_access_unit(&mut awaiting, &idr));
