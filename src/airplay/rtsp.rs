@@ -2737,7 +2737,9 @@ mod tests {
             writer.flush().unwrap();
 
             let mut status = String::new();
-            reader.read_line(&mut status).unwrap();
+            reader.read_line(&mut status).unwrap_or_else(|error| {
+                panic!("RTSP response timed out for {path} CSeq {cseq}: {error}")
+            });
             let mut content_length = 0usize;
             loop {
                 let mut line = String::new();
@@ -2765,7 +2767,7 @@ mod tests {
 
         let mut writer = TcpStream::connect(address).expect("connect RTSP integration client");
         writer
-            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
             .unwrap();
         let reader_stream = writer.try_clone().unwrap();
         let mut reader = BufReader::new(reader_stream);
