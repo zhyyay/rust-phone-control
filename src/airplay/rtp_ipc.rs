@@ -535,10 +535,7 @@ mod tests {
             .expect("receive assembled H.264 access unit");
         assert_eq!(unit.timestamp, 0x1020_3040);
         assert_eq!(unit.stream_generation, 0);
-        assert_eq!(
-            unit.bytes,
-            [0, 0, 0, 1, 0x65, 0x88, 0x84, 0x21]
-        );
+        assert_eq!(unit.bytes, [0, 0, 0, 1, 0x65, 0x88, 0x84, 0x21]);
 
         let deadline = Instant::now() + Duration::from_secs(1);
         let stats = loop {
