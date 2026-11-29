@@ -140,11 +140,8 @@ pub struct PhoneControlApp {
     d3d11_metrics_label: String,
     /// Persistent GPUI text field used to send ASCII keyboard input over BLE HID.
     keyboard_input: Option<Entity<InputState>>,
-    #[cfg(windows)]
     external_receiver_executable: Option<Entity<InputState>>,
-    #[cfg(windows)]
     external_receiver_args: Option<Entity<InputState>>,
-    #[cfg(windows)]
     external_receiver_status: String,
     /// Latest measured preview rectangle, shared with the future native-surface host.
     #[cfg(windows)]
