@@ -110,9 +110,7 @@ enum MediaWorkerMessage {
 }
 
 struct MirrorStreamContext {
-    connection_id: Option<u64>,
-    pair_verify_shared_secret: Option<Zeroizing<[u8; 32]>>,
-    fairplay_video_key: Option<Zeroizing<[u8; 16]>>,
+    stream_key_material: Option<super::mirror_crypto::MirrorStreamKeyMaterial>,
     media_foundation: Option<Arc<super::decoder::MediaFoundationRuntime>>,
     frames: Arc<super::video::LatestFrameMailbox>,
 }
@@ -138,9 +136,7 @@ impl MediaSession {
         Self::start_with_context(
             peer_ip,
             MirrorStreamContext {
-                connection_id: None,
-                pair_verify_shared_secret: None,
-                fairplay_video_key: None,
+                stream_key_material: None,
                 media_foundation: None,
                 frames: Arc::new(super::video::LatestFrameMailbox::new()),
             },
@@ -593,11 +589,9 @@ fn process_media_packets(
     stream_context: MirrorStreamContext,
     running: Arc<std::sync::atomic::AtomicBool>,
 ) {
-    let stream_connection_id = stream_context.connection_id;
     tracing::info!(
-        stream_connection_id = ?stream_connection_id,
-        pair_verify_complete = stream_context.pair_verify_shared_secret.is_some(),
-        "AirPlay media worker initialized with negotiated stream context"
+        stream_keys_available = stream_context.stream_key_material.is_some(),
+        "AirPlay media worker initialized with provider-resolved stream context"
     );
     let processing_started_at = Instant::now();
     let mut received = 0u64;
@@ -615,45 +609,16 @@ fn process_media_packets(
     let mut decrypted_access_units_discarded = 0u64;
     let mut decoded_frames_published = 0u64;
     let mut heartbeat_packets = 0u64;
-    let pair_verify_shared_secret = stream_context.pair_verify_shared_secret;
-    let fairplay_video_key = stream_context.fairplay_video_key;
+    let stream_key_material = stream_context.stream_key_material;
     let media_foundation = stream_context.media_foundation;
     let frames = stream_context.frames;
-    let mut mirror_cipher = match (fairplay_video_key.as_ref(), stream_connection_id) {
-        (Some(video_key), Some(connection_id)) => {
-            let pair_secret = pair_verify_shared_secret
-                .as_ref()
-                .map(|secret| secret.as_ref());
-            match super::mirror_crypto::derive_mirror_stream_keys(
-                video_key.as_ref(),
-                pair_secret,
-                connection_id,
-            ) {
-                Ok(material) => {
-                    tracing::info!(
-                        stream_connection_id = connection_id,
-                        pair_verify_complete = pair_secret.is_some(),
-                        "FairPlay video key installed for mirror stream"
-                    );
-                    Some(super::mirror_crypto::MirrorStreamCipher::new(&material))
-                }
-                Err(error) => {
-                    tracing::error!(%error, "Could not derive AirPlay mirror stream cipher");
-                    None
-                }
-            }
-        }
-        (Some(_), None) => {
-            tracing::warn!("FairPlay video key received without a stream connection ID");
-            None
-        }
-        (None, _) => {
-            tracing::debug!(
-                "FairPlay video key unavailable; encrypted mirror packets will be held"
-            );
-            None
-        }
-    };
+    let mut mirror_cipher = stream_key_material.as_ref().map(|material| {
+        tracing::info!("Authorized provider-supplied mirror stream keys installed");
+        super::mirror_crypto::MirrorStreamCipher::new(material)
+    });
+    if mirror_cipher.is_none() {
+        tracing::debug!("Provider-supplied stream keys unavailable; encrypted mirror packets will be held");
+    }
     let mut frame_pipeline: Option<super::decoder::H264FramePipeline<'_>> = None;
     // A rebuilt MFT has no reference pictures; decrypt every packet to keep
     // CTR synchronized, but do not submit delta pictures until an IDR arrives.
@@ -1673,6 +1638,7 @@ pub fn serve_with_fairplay_provider(
                     &mut fairplay_eiv,
                     fairplay_video_key.as_ref(),
                     pair_verify_shared_secret.as_deref(),
+                    fairplay_provider.as_deref(),
                 ) {
                     Ok(body) => {
                         // Session-level SETUP only negotiates event/timing
@@ -1999,6 +1965,7 @@ fn handle_setup_request(
     fairplay_eiv: &mut Option<Zeroizing<[u8; 16]>>,
     fairplay_video_key: Option<&Zeroizing<[u8; 16]>>,
     pair_verify_shared_secret: Option<&[u8; 32]>,
+    fairplay_provider: Option<&dyn super::fairplay::FairPlaySapProvider>,
 ) -> Result<Vec<u8>, (u16, String)> {
     let setup = setup::parse_setup_request(body).map_err(|reason| (400, reason))?;
     match setup {
@@ -2094,6 +2061,28 @@ fn handle_setup_request(
                 ));
             };
 
+            let Some(provider) = fairplay_provider else {
+                return Err((501, "authorized FairPlay stream-key provider is unavailable".to_owned()));
+            };
+            let Some(connection_id) = stream.connection_id else {
+                return Err((400, "screen mirroring stream SETUP is missing its connection ID".to_owned()));
+            };
+            let stream_keys = provider
+                .resolve_stream_keys(
+                    video_key.as_ref(),
+                    fairplay_ekey.as_deref().map(|value| value.as_ref()),
+                    fairplay_eiv.as_deref().map(|value| value.as_ref()),
+                    connection_id,
+                )
+                .map_err(|error| {
+                    let status = fairplay_provider_error_status(&error);
+                    (status, format!("authorized FairPlay stream-key resolution failed: {error}"))
+                })?;
+            let stream_key_material = super::mirror_crypto::MirrorStreamKeyMaterial::from_provider_output(
+                stream_keys.key,
+                stream_keys.iv,
+            );
+
             // Stream-level SETUP may be repeated within one RTSP session.
             // Join the previous media workers before creating another decoder
             // pipeline against the shared frame mailbox; otherwise the old
@@ -2108,10 +2097,7 @@ fn handle_setup_request(
             let receiver = MediaSession::start_with_context(
                 peer_ip,
                 MirrorStreamContext {
-                    connection_id: stream.connection_id,
-                    pair_verify_shared_secret: pair_verify_shared_secret
-                        .map(|secret| Zeroizing::new(*secret)),
-                    fairplay_video_key: Some(Zeroizing::new(**video_key)),
+                    stream_key_material: Some(stream_key_material),
                     media_foundation,
                     frames,
                 },
@@ -2138,7 +2124,7 @@ fn handle_setup_request(
                 data_port,
                 stream_connection_id = ?stream.connection_id,
                 pair_verify_complete = pair_verify_shared_secret.is_some(),
-                "AirPlay screen-mirroring TCP media port negotiated"
+                "AirPlay screen-mirroring TCP media port negotiated with provider-resolved keys"
             );
             plist::encode_binary(&Value::Dictionary(response)).map_err(|error| {
                 (
@@ -2743,9 +2729,7 @@ mod tests {
             super::MediaSession::start_with_context(
                 peer_ip,
                 super::MirrorStreamContext {
-                    connection_id: None,
-                    pair_verify_shared_secret: None,
-                    fairplay_video_key: None,
+                    stream_key_material: None,
                     media_foundation: None,
                     frames: Arc::clone(&frames),
                 },
