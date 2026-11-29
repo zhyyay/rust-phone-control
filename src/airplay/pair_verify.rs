@@ -173,9 +173,7 @@ impl LegacyPairVerifySession {
     }
 }
 
-fn legacy_aes_material(
-    shared_secret: &[u8; 32],
-) -> (Zeroizing<[u8; 16]>, Zeroizing<[u8; 16]>) {
+fn legacy_aes_material(shared_secret: &[u8; 32]) -> (Zeroizing<[u8; 16]>, Zeroizing<[u8; 16]>) {
     let mut key_hash = Sha512::new();
     key_hash.update(b"Pair-Verify-AES-Key");
     key_hash.update(shared_secret);
