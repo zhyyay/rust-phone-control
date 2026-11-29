@@ -1882,8 +1882,22 @@ fn refresh_external_receiver_status() -> String {
         first_frame,
         last_frame_age,
     );
+    // Decoding and presentation are separate stages: these counters show
+    // whether decoded frames are actually reaching the UI consumer.
+    let preview_label = match crate::airplay::video_frame_mailbox_stats() {
+        Ok(Some(stats)) => format!(
+            "预览帧邮箱 · 发布 {} · UI 取走 {} · 未消费帧被覆盖 {} · 清理 {} · 待取走 {}",
+            stats.published,
+            stats.consumed,
+            stats.replaced_before_consumption,
+            stats.cleared,
+            if stats.pending { "是" } else { "否" },
+        ),
+        Ok(None) => "预览帧邮箱不可用".to_owned(),
+        Err(error) => format!("预览帧邮箱统计不可用：{error:#}"),
+    };
     format!(
-        "{process_label} · PID {pid_label} · {restart_label} · {}\n{rtp_label}\n{decode_label}",
+        "{process_label} · PID {pid_label} · {restart_label} · {}\n{rtp_label}\n{decode_label}\n{preview_label}",
         process.executable
     )
 }
