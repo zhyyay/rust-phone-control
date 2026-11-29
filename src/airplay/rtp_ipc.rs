@@ -61,6 +61,7 @@ pub struct H264RtpAssembler {
     discard_until_marker: bool,
     recovery_required: bool,
     ssrc: Option<u32>,
+    stream_generation: u64,
 }
 
 impl H264RtpAssembler {
@@ -74,6 +75,7 @@ impl H264RtpAssembler {
             // A new synchronization source is a new RTP stream. Discard any
             // partial access unit and require a fresh decoder reference chain.
             self.recovery_required = true;
+            self.stream_generation = self.stream_generation.wrapping_add(1);
             self.reset_access_unit();
             self.discard_until_marker = false;
             self.timestamp = None;
@@ -257,11 +259,16 @@ impl H264RtpAssembler {
     pub fn take_recovery_required(&mut self) -> bool {
         std::mem::take(&mut self.recovery_required)
     }
+
+    pub fn stream_generation(&self) -> u64 {
+        self.stream_generation
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct H264RtpAccessUnit {
     pub timestamp: u32,
+    pub stream_generation: u64,
     pub bytes: Vec<u8>,
 }
 
@@ -269,6 +276,7 @@ pub struct H264RtpAccessUnit {
 pub struct H264RtpIpcStats {
     pub packets_received: u64,
     pub last_packet_unix_ms: u64,
+    pub stream_generation: u64,
     pub bytes_received: u64,
     pub malformed_rtp_packets: u64,
     pub malformed_h264_packets: u64,
@@ -281,6 +289,7 @@ pub struct H264RtpIpcStats {
 struct AtomicRtpStats {
     packets_received: std::sync::atomic::AtomicU64,
     last_packet_unix_ms: std::sync::atomic::AtomicU64,
+    stream_generation: std::sync::atomic::AtomicU64,
     bytes_received: std::sync::atomic::AtomicU64,
     malformed_rtp_packets: std::sync::atomic::AtomicU64,
     malformed_h264_packets: std::sync::atomic::AtomicU64,
@@ -295,6 +304,7 @@ impl AtomicRtpStats {
         H264RtpIpcStats {
             packets_received: self.packets_received.load(Relaxed),
             last_packet_unix_ms: self.last_packet_unix_ms.load(Relaxed),
+            stream_generation: self.stream_generation.load(Relaxed),
             bytes_received: self.bytes_received.load(Relaxed),
             malformed_rtp_packets: self.malformed_rtp_packets.load(Relaxed),
             malformed_h264_packets: self.malformed_h264_packets.load(Relaxed),
@@ -437,6 +447,9 @@ fn receive_loop(
                     .last_packet_unix_ms
                     .store(packet_unix_ms, Ordering::Relaxed);
                 let assembled = assembler.push(&packet);
+                stats
+                    .stream_generation
+                    .store(assembler.stream_generation(), Ordering::Release);
                 if assembler.take_recovery_required() {
                     stats.recovery_events.fetch_add(1, Ordering::Relaxed);
                     awaiting_keyframe = true;
@@ -448,6 +461,7 @@ fn receive_loop(
                         }
                         let unit = H264RtpAccessUnit {
                             timestamp: packet.timestamp,
+                            stream_generation: assembler.stream_generation(),
                             bytes,
                         };
                         match sender.try_send(unit) {
