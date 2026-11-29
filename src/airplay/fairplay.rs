@@ -217,7 +217,7 @@ pub trait FairPlaySapProvider: Send + Sync {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum FairPlayProviderError {
     Unavailable,
     UnsupportedMode(u8),
@@ -238,7 +238,22 @@ impl std::fmt::Display for FairPlayProviderError {
             }
             Self::InvalidMessage => write!(formatter, "FairPlay SAP message is invalid"),
             Self::AuthenticationFailed => write!(formatter, "FairPlay SAP authentication failed"),
-            Self::Internal(reason) => write!(formatter, "FairPlay SAP provider error: {reason}"),
+            Self::Internal(_) => write!(formatter, "FairPlay SAP provider internal error"),
+        }
+    }
+}
+
+impl std::fmt::Debug for FairPlayProviderError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unavailable => formatter.write_str("Unavailable"),
+            Self::UnsupportedMode(mode) => formatter
+                .debug_tuple("UnsupportedMode")
+                .field(mode)
+                .finish(),
+            Self::InvalidMessage => formatter.write_str("InvalidMessage"),
+            Self::AuthenticationFailed => formatter.write_str("AuthenticationFailed"),
+            Self::Internal(_) => formatter.write_str("Internal([REDACTED])"),
         }
     }
 }
@@ -1018,6 +1033,22 @@ mod tests {
         assert!(debug.contains("[REDACTED]"));
         assert!(!debug.contains("215"));
         assert!(!debug.contains("d7"));
+    }
+
+    #[test]
+    fn provider_internal_error_debug_and_display_redact_details() {
+        let error = FairPlayProviderError::Internal(
+            "sensitive provider response d7e8".to_owned(),
+        );
+        let debug = format!("{error:?}");
+        let display = error.to_string();
+
+        assert!(debug.contains("[REDACTED]"));
+        assert!(!debug.contains("sensitive"));
+        assert!(!debug.contains("d7e8"));
+        assert!(display.contains("internal error"));
+        assert!(!display.contains("sensitive"));
+        assert!(!display.contains("d7e8"));
     }
 
     #[test]
