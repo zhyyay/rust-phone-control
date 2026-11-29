@@ -127,7 +127,7 @@ pub fn pipeline_status_label() -> &'static str {
         9 => "媒体 TCP：iPhone 已连接",
         10 => "媒体数据：首个媒体包已接收",
         11 => "视频已解码：等待桌面预览呈现",
-        12 => "镜像画面已呈现",
+        12 => "预览帧已提交到桌面渲染层",
         _ => "AirPlay：状态未知",
     }
 }
@@ -170,10 +170,12 @@ pub(super) fn mark_video_decoded(sequence: u64) {
     advance_pipeline_stage(11);
 }
 
-/// Mark a frame as presented only if it is still the newest decoded frame.
-/// This prevents a delayed UI callback from an old stream advancing a new session.
+/// Mark a frame as submitted to the desktop preview path only if it is still
+/// the newest decoded frame. This does not claim that the OS compositor has
+/// physically displayed the frame; it records successful D3D11 Present or
+/// publication of a GPUI fallback image.
 #[cfg(windows)]
-pub fn mark_video_rendered(sequence: u64) {
+pub fn mark_video_preview_submitted(sequence: u64) {
     if PIPELINE_FRAME_SEQUENCE.load(Ordering::Acquire) != sequence {
         return;
     }
