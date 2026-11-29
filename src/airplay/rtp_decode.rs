@@ -88,8 +88,8 @@ fn stream_idle_reset_due(
     now: std::time::Instant,
     now_unix_ms: u64,
 ) -> bool {
-    let access_unit_idle = last_access_unit_at
-        .is_some_and(|last| now.duration_since(last) >= STREAM_IDLE_RESET_AFTER);
+    let access_unit_idle =
+        last_access_unit_at.is_some_and(|last| now.duration_since(last) >= STREAM_IDLE_RESET_AFTER);
     let packet_idle = last_packet_unix_ms > 0
         && now_unix_ms.saturating_sub(last_packet_unix_ms)
             >= STREAM_IDLE_RESET_AFTER.as_millis() as u64;
@@ -177,12 +177,8 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
                 let last_packet_unix_ms = super::external_rtp_stats()
                     .map(|stats| stats.last_packet_unix_ms)
                     .unwrap_or_default();
-                if stream_idle_reset_due(
-                    last_access_unit_at,
-                    last_packet_unix_ms,
-                    now,
-                    now_unix_ms,
-                ) {
+                if stream_idle_reset_due(last_access_unit_at, last_packet_unix_ms, now, now_unix_ms)
+                {
                     tracing::info!(
                         idle_ms = STREAM_IDLE_RESET_AFTER.as_millis(),
                         "External H.264 stream went idle; clearing decoder session"
