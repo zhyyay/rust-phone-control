@@ -1,0 +1,359 @@
+//! Loopback RTP/H.264 ingest for an external AirPlay receiver pipeline.
+//!
+//! Accepts RFC 6184 single-NAL, STAP-A and FU-A packets, reassembles complete
+//! access units in sender order, and forwards Annex-B units through a bounded
+//! queue. Only localhost clients are accepted. This is transport/depacketization
+//! only: it does not decrypt AirPlay/FairPlay payloads.
+
+use std::io;
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+
+use super::media::{RtpPacket, parse_rtp_packet};
+
+pub const MAX_H264_ACCESS_UNIT_SIZE: usize = 8 * 1024 * 1024;
+pub const DEFAULT_RTP_QUEUE_CAPACITY: usize = 4;
+const POLL_INTERVAL: Duration = Duration::from_millis(100);
+const ANNEX_B_START_CODE: &[u8] = &[0, 0, 0, 1];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum H264RtpError {
+    EmptyPayload,
+    UnsupportedPacketization(u8),
+    InvalidStapA,
+    InvalidFuA,
+    FragmentSequence,
+    AccessUnitTooLarge,
+}
+
+impl std::fmt::Display for H264RtpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EmptyPayload => f.write_str("empty H.264 RTP payload"),
+            Self::UnsupportedPacketization(kind) => write!(f, "unsupported H.264 RTP packetization type {kind}"),
+            Self::InvalidStapA => f.write_str("malformed H.264 STAP-A packet"),
+            Self::InvalidFuA => f.write_str("malformed H.264 FU-A packet"),
+            Self::FragmentSequence => f.write_str("H.264 FU-A fragment sequence is discontinuous"),
+            Self::AccessUnitTooLarge => f.write_str("H.264 RTP access unit exceeds the configured limit"),
+        }
+    }
+}
+
+impl std::error::Error for H264RtpError {}
+
+/// Reassembles one RTP stream into complete Annex-B H.264 access units.
+#[derive(Default)]
+pub struct H264RtpAssembler {
+    timestamp: Option<u32>,
+    last_sequence: Option<u16>,
+    access_unit: Vec<u8>,
+    fu_active: bool,
+}
+
+impl H264RtpAssembler {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Push one parsed RTP packet. Incomplete access units are never emitted.
+    pub fn push(&mut self, packet: &RtpPacket<'_>) -> Result<Option<Vec<u8>>, H264RtpError> {
+        if packet.payload.is_empty() {
+            self.reset_access_unit();
+            self.last_sequence = Some(packet.sequence_number);
+            self.timestamp = Some(packet.timestamp);
+            return Err(H264RtpError::EmptyPayload);
+        }
+
+        let mut discontinuity = false;
+        if let Some(previous) = self.last_sequence {
+            if packet.sequence_number != previous.wrapping_add(1) {
+                discontinuity = true;
+            }
+        }
+        if self.timestamp.is_some_and(|timestamp| timestamp != packet.timestamp) {
+            discontinuity = true;
+        }
+        if discontinuity {
+            self.reset_access_unit();
+        }
+        self.timestamp = Some(packet.timestamp);
+        self.last_sequence = Some(packet.sequence_number);
+
+        self.push_payload(packet.payload)?;
+        if !packet.marker {
+            return Ok(None);
+        }
+        if self.fu_active || self.access_unit.is_empty() {
+            self.reset_access_unit();
+            return Ok(None);
+        }
+
+        let completed = std::mem::take(&mut self.access_unit);
+        self.timestamp = None;
+        self.fu_active = false;
+        Ok(Some(completed))
+    }
+
+    fn push_payload(&mut self, payload: &[u8]) -> Result<(), H264RtpError> {
+        let nal_type = payload[0] & 0x1f;
+        match nal_type {
+            1..=23 => self.append_nal(payload),
+            24 => self.append_stap_a(payload),
+            28 => self.append_fu_a(payload),
+            other => Err(H264RtpError::UnsupportedPacketization(other)),
+        }
+    }
+
+    fn append_stap_a(&mut self, payload: &[u8]) -> Result<(), H264RtpError> {
+        let mut offset = 1usize;
+        while offset < payload.len() {
+            if payload.len() - offset < 2 {
+                return Err(H264RtpError::InvalidStapA);
+            }
+            let length = usize::from(u16::from_be_bytes([payload[offset], payload[offset + 1]]));
+            offset += 2;
+            if length == 0 || length > payload.len() - offset {
+                return Err(H264RtpError::InvalidStapA);
+            }
+            let nal = &payload[offset..offset + length];
+            if nal[0] & 0x80 != 0 || !(1..=23).contains(&(nal[0] & 0x1f)) {
+                return Err(H264RtpError::InvalidStapA);
+            }
+            self.append_nal(nal)?;
+            offset += length;
+        }
+        if offset != payload.len() {
+            return Err(H264RtpError::InvalidStapA);
+        }
+        Ok(())
+    }
+
+    fn append_fu_a(&mut self, payload: &[u8]) -> Result<(), H264RtpError> {
+        if payload.len() < 3 {
+            return Err(H264RtpError::InvalidFuA);
+        }
+        let indicator = payload[0];
+        let header = payload[1];
+        let start = header & 0x80 != 0;
+        let end = header & 0x40 != 0;
+        let reserved = header & 0x20 != 0;
+        let nal_type = header & 0x1f;
+        if reserved || nal_type == 0 || nal_type >= 24 || (start && end) {
+            return Err(H264RtpError::InvalidFuA);
+        }
+
+        if start {
+            if self.fu_active {
+                return Err(H264RtpError::FragmentSequence);
+            }
+            let reconstructed_header = (indicator & 0xe0) | nal_type;
+            self.append_bytes(ANNEX_B_START_CODE)?;
+            self.append_bytes(&[reconstructed_header])?;
+            self.append_bytes(&payload[2..])?;
+            self.fu_active = true;
+        } else {
+            if !self.fu_active {
+                return Err(H264RtpError::FragmentSequence);
+            }
+            self.append_bytes(&payload[2..])?;
+        }
+        if end {
+            self.fu_active = false;
+        }
+        Ok(())
+    }
+
+    fn append_nal(&mut self, nal: &[u8]) -> Result<(), H264RtpError> {
+        if nal.is_empty() || nal[0] & 0x80 != 0 || nal[0] & 0x1f == 0 {
+            return Err(H264RtpError::InvalidStapA);
+        }
+        self.append_bytes(ANNEX_B_START_CODE)?;
+        self.append_bytes(nal)
+    }
+
+    fn append_bytes(&mut self, bytes: &[u8]) -> Result<(), H264RtpError> {
+        let next = self.access_unit.len()
+            .checked_add(bytes.len())
+            .ok_or(H264RtpError::AccessUnitTooLarge)?;
+        if next > MAX_H264_ACCESS_UNIT_SIZE {
+            self.reset_access_unit();
+            return Err(H264RtpError::AccessUnitTooLarge);
+        }
+        self.access_unit.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    fn reset_access_unit(&mut self) {
+        self.access_unit.clear();
+        self.fu_active = false;
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct H264RtpAccessUnit {
+    pub timestamp: u32,
+    pub bytes: Vec<u8>,
+}
+
+pub struct H264RtpIpcReceiver {
+    local_addr: SocketAddr,
+    receiver: Receiver<H264RtpAccessUnit>,
+    stop: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl H264RtpIpcReceiver {
+    pub fn bind() -> Result<Self> {
+        Self::bind_with_capacity(DEFAULT_RTP_QUEUE_CAPACITY)
+    }
+
+    pub fn bind_with_capacity(capacity: usize) -> Result<Self> {
+        if capacity == 0 {
+            bail!("RTP IPC queue capacity must be greater than zero");
+        }
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+            .context("bind H.264 RTP IPC to localhost")?;
+        socket.set_read_timeout(Some(POLL_INTERVAL))
+            .context("set H.264 RTP IPC read timeout")?;
+        let local_addr = socket.local_addr().context("read H.264 RTP IPC address")?;
+        let (sender, receiver) = mpsc::sync_channel(capacity);
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker_stop = Arc::clone(&stop);
+        let worker = thread::Builder::new()
+            .name("h264-rtp-ipc".to_owned())
+            .spawn(move || receive_loop(socket, sender, worker_stop))
+            .context("spawn H.264 RTP IPC worker")?;
+        tracing::info!(%local_addr, capacity, "Local H.264 RTP IPC receiver started");
+        Ok(Self { local_addr, receiver, stop, worker: Some(worker) })
+    }
+
+    pub fn local_addr(&self) -> SocketAddr {
+        self.local_addr
+    }
+
+    pub fn try_recv(&self) -> std::result::Result<H264RtpAccessUnit, TryRecvError> {
+        self.receiver.try_recv()
+    }
+
+    pub fn stop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(worker) = self.worker.take() {
+            if worker.join().is_err() {
+                tracing::warn!("H.264 RTP IPC worker panicked during shutdown");
+            }
+        }
+    }
+}
+
+impl Drop for H264RtpIpcReceiver {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn receive_loop(socket: UdpSocket, sender: SyncSender<H264RtpAccessUnit>, stop: Arc<AtomicBool>) {
+    let mut buffer = [0u8; 65_535];
+    let mut assembler = H264RtpAssembler::new();
+    while !stop.load(Ordering::Acquire) {
+        match socket.recv_from(&mut buffer) {
+            Ok((length, peer)) => {
+                if !peer.ip().is_loopback() {
+                    tracing::warn!(%peer, "Rejected non-loopback RTP IPC datagram");
+                    continue;
+                }
+                let packet = match parse_rtp_packet(&buffer[..length]) {
+                    Ok(packet) => packet,
+                    Err(error) => {
+                        tracing::debug!(%peer, %error, "Discarding invalid RTP IPC packet");
+                        continue;
+                    }
+                };
+                match assembler.push(&packet) {
+                    Ok(Some(bytes)) => {
+                        let unit = H264RtpAccessUnit { timestamp: packet.timestamp, bytes };
+                        match sender.try_send(unit) {
+                            Ok(()) => {}
+                            Err(TrySendError::Full(_)) => {
+                                tracing::warn!(%peer, "H.264 RTP IPC queue full; dropping completed access unit");
+                            }
+                            Err(TrySendError::Disconnected(_)) => break,
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::debug!(%peer, %error, "Discarding malformed H.264 RTP payload");
+                        assembler.reset_access_unit();
+                    }
+                }
+            }
+            Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
+            Err(error) => {
+                tracing::error!(%error, "H.264 RTP IPC socket failed");
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::airplay::media::parse_rtp_packet;
+
+    fn packet(sequence: u16, timestamp: u32, marker: bool, payload: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![0x80, if marker { 0x80 | 96 } else { 96 }];
+        bytes.extend_from_slice(&sequence.to_be_bytes());
+        bytes.extend_from_slice(&timestamp.to_be_bytes());
+        bytes.extend_from_slice(&[0, 0, 0, 1]);
+        bytes.extend_from_slice(payload);
+        bytes
+    }
+
+    #[test]
+    fn reassembles_single_nal_and_stap_a_into_annex_b() {
+        let mut assembler = H264RtpAssembler::new();
+        let first = packet(10, 100, false, &[0x67, 0x42, 0, 0x1e]);
+        assert!(assembler.push(&parse_rtp_packet(&first).unwrap()).unwrap().is_none());
+        let second = packet(11, 100, true, &[0x68, 0xee]);
+        assert_eq!(
+            assembler.push(&parse_rtp_packet(&second).unwrap()).unwrap().unwrap(),
+            [0, 0, 0, 1, 0x67, 0x42, 0, 0x1e, 0, 0, 0, 1, 0x68, 0xee]
+        );
+
+        let stap = packet(12, 200, true, &[0x78, 0, 2, 0x67, 0x42, 0, 2, 0x68, 0xee]);
+        assert_eq!(
+            assembler.push(&parse_rtp_packet(&stap).unwrap()).unwrap().unwrap(),
+            [0, 0, 0, 1, 0x67, 0x42, 0, 0, 0, 1, 0x68, 0xee]
+        );
+    }
+
+    #[test]
+    fn reassembles_fu_a_fragments() {
+        let mut assembler = H264RtpAssembler::new();
+        let start = packet(1, 55, false, &[0x7c, 0x85, 0xaa, 0xbb]);
+        let end = packet(2, 55, true, &[0x7c, 0x45, 0xcc, 0xdd]);
+        assert!(assembler.push(&parse_rtp_packet(&start).unwrap()).unwrap().is_none());
+        assert_eq!(
+            assembler.push(&parse_rtp_packet(&end).unwrap()).unwrap().unwrap(),
+            [0, 0, 0, 1, 0x65, 0xaa, 0xbb, 0xcc, 0xdd]
+        );
+    }
+
+    #[test]
+    fn discards_discontinuous_fu_a_and_oversized_packets() {
+        let mut assembler = H264RtpAssembler::new();
+        let start = packet(1, 55, false, &[0x7c, 0x85, 0xaa]);
+        let gap = packet(3, 55, true, &[0x7c, 0x45, 0xbb]);
+        assert!(assembler.push(&parse_rtp_packet(&start).unwrap()).unwrap().is_none());
+        assert!(assembler.push(&parse_rtp_packet(&gap).unwrap()).unwrap().is_none());
+
+        let too_large = vec![0x61; MAX_H264_ACCESS_UNIT_SIZE + 1];
+        assert_eq!(assembler.append_nal(&too_large), Err(H264RtpError::AccessUnitTooLarge));
+    }
+}
