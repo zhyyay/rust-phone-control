@@ -286,7 +286,22 @@ impl Drop for H264RtpIpcReceiver {
 
 fn should_forward_access_unit(awaiting_keyframe: &mut bool, bytes: &[u8]) -> bool {
     let is_idr = super::video::access_unit_contains_h264_idr(bytes);
-    if *awaiting_keyframe && !is_idr {
+    let mut has_sps = false;
+    let mut has_pps = false;
+    for unit in super::video::split_annex_b(bytes) {
+        if unit.bytes.is_empty() {
+            continue;
+        }
+        match unit.bytes[0] & 0x1f {
+            7 => has_sps = true,
+            8 => has_pps = true,
+            _ => {}
+        }
+    }
+    // Parameter sets may be sent in a separate access unit before the IDR.
+    // Forward them so the decoder can be initialized, but do not forward
+    // dependent pictures until an IDR establishes a valid reference chain.
+    if *awaiting_keyframe && !is_idr && !(has_sps && has_pps) {
         return false;
     }
     if is_idr {
@@ -359,6 +374,19 @@ mod tests {
         bytes.extend_from_slice(&[0, 0, 0, 1]);
         bytes.extend_from_slice(payload);
         bytes
+    }
+
+    #[test]
+    fn forwards_parameter_sets_before_the_first_idr() {
+        let mut awaiting = true;
+        let parameter_sets = [0, 0, 0, 1, 0x67, 0x42, 0, 0x1e, 0, 0, 0, 1, 0x68, 0xce];
+        let delta = [0, 0, 0, 1, 0x41, 0xaa];
+        let idr = [0, 0, 0, 1, 0x65, 0xbb];
+        assert!(should_forward_access_unit(&mut awaiting, &parameter_sets));
+        assert!(awaiting);
+        assert!(!should_forward_access_unit(&mut awaiting, &delta));
+        assert!(should_forward_access_unit(&mut awaiting, &idr));
+        assert!(!awaiting);
     }
 
     #[test]
