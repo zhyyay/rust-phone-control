@@ -19,7 +19,7 @@ fn build_avcc(sps: &[u8], pps: &[u8]) -> anyhow::Result<Vec<u8>> {
     if sps.len() < 4 || sps.len() > u16::MAX as usize || pps.is_empty() || pps.len() > u16::MAX as usize {
         anyhow::bail!("invalid H.264 SPS/PPS length for AVC configuration");
     }
-    let total = 7usize
+    let total = 8usize
         .checked_add(sps.len())
         .and_then(|size| size.checked_add(3))
         .and_then(|size| size.checked_add(pps.len()))
