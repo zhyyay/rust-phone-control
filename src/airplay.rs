@@ -541,7 +541,11 @@ fn restart_external_receiver_if_needed() -> anyhow::Result<()> {
                 runtime.external_receiver_next_restart = None;
             }
             Some(status) => {
-                tracing::warn!(attempt, ?status, "External AirPlay receiver exited immediately after restart");
+                tracing::warn!(
+                    attempt,
+                    ?status,
+                    "External AirPlay receiver exited immediately after restart"
+                );
                 runtime.external_receiver = Some(process);
                 runtime.external_receiver_next_restart =
                     Some(std::time::Instant::now() + std::time::Duration::from_secs(delay_seconds));
