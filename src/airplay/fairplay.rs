@@ -1,10 +1,8 @@
 //! FairPlay SAP wire framing and session-state validation.
 //!
-//! This module does not implement the SAP cryptographic transform or ekey
-//! unwrapping. Framing helpers are for protocol tests only; the RTSP server
-//! must fail closed rather than send placeholder challenges or acknowledgements.
-//! Keep this module Apache-2.0 clean: do not vendor LGPL implementations,
-//! Apple-derived white-box tables, captured response blobs, or replay prefixes.
+//! This module owns FPLY framing and per-RTSP-session ordering checks.
+//! The legacy receiver-side PlayFair implementation and its third-party
+//! license notices live in the sibling playfair module and vendor/ directory.
 
 use zeroize::Zeroizing;
 
@@ -136,11 +134,9 @@ impl std::fmt::Display for FairPlayParseError {
 
 impl std::error::Error for FairPlayParseError {}
 
-/// Output from an authenticated SAP provider after processing an M1 record.
-///
-/// The provider must generate this challenge from the negotiated SAP exchange;
-/// callers must never fill it with random bytes, captured responses, or a
-/// placeholder value.
+/// Receiver challenge selected by the configured FairPlay provider after M1.
+/// The legacy PlayFair provider selects a mode-specific M2 record from its
+/// vendored compatibility table; this is not a claim of SAP authentication.
 pub struct FairPlayChallenge {
     pub mode: u8,
     pub challenge: Zeroizing<[u8; 128]>,
@@ -237,7 +233,7 @@ impl std::fmt::Display for FairPlayProviderError {
         match self {
             Self::Unavailable => write!(
                 formatter,
-                "no authorized FairPlay SAP provider is configured"
+                "no FairPlay SAP provider is configured"
             ),
             Self::UnsupportedMode(mode) => {
                 write!(formatter, "FairPlay SAP mode {mode} is unsupported")
@@ -405,8 +401,8 @@ pub fn parse_message(body: &[u8]) -> Result<FairPlayMessage, FairPlayParseError>
 
 /// Build the receiver's 142-byte phase-2 challenge record.
 ///
-/// This only frames caller-provided protocol material. It does not generate a
-/// valid FairPlay challenge or perform the proprietary SAP authentication.
+/// This frames challenge bytes selected by the configured provider. The
+/// legacy PlayFair provider supplies mode-specific compatibility data.
 pub fn build_m2(mode: u8, challenge: &[u8; 128]) -> [u8; 142] {
     let mut record = [0u8; 142];
     record[..4].copy_from_slice(b"FPLY");
@@ -497,8 +493,7 @@ impl FairPlaySession {
         self.initial_parameters.map(|parameters| parameters[2])
     }
 
-    /// Record that a real, negotiated phase-2 challenge has been sent.
-    /// Callers must not use this for placeholder or replayed challenge bytes.
+    /// Record the phase-2 challenge selected by the configured provider.
     pub fn mark_challenge_sent(&mut self, mode: u8, challenge: [u8; 128]) -> Result<(), String> {
         if self.initial_parameters.is_none() {
             return Err("FairPlay challenge cannot be sent before initial message".to_owned());
@@ -981,8 +976,8 @@ mod tests {
                 .contains("already received"),
             "a second M3 must not replace the first message"
         );
-        // The state type intentionally has no authenticated/ready variant:
-        // only an authorized SAP provider may produce media keys.
+        // The state type intentionally remains unverified: legacy PlayFair
+        // compatibility handling does not independently authenticate M3.
         assert_eq!(
             session
                 .accept(parse_message(&build_m4(&[0x44; 20])).unwrap())
