@@ -17,6 +17,8 @@ mod discovery;
 mod event;
 #[cfg(windows)]
 pub mod external_receiver;
+#[cfg(windows)]
+pub mod h264_ipc;
 #[allow(dead_code)]
 mod fairplay;
 pub use fairplay::{
