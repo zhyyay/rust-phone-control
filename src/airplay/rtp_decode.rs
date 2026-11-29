@@ -162,15 +162,23 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
     let mut failed_configuration: Option<(Vec<u8>, Vec<u8>)> = None;
     let mut decoder_recovery_failures = 0u8;
     let mut decoder_init_retry_at: Option<std::time::Instant> = None;
-    let mut decoder_stream_generation = super::external_rtp_stats()
+    let initial_rtp_stats = super::external_rtp_stats().ok();
+    let mut decoder_stream_generation = initial_rtp_stats
         .map(|stats| stats.stream_generation)
+        .unwrap_or_default();
+    let mut decoder_recovery_events = initial_rtp_stats
+        .map(|stats| stats.recovery_events)
         .unwrap_or_default();
 
     tracing::info!("External RTP H.264 decode worker started");
     while running.load(Ordering::Acquire) {
-        let latest_generation = super::external_rtp_stats()
+        let latest_rtp_stats = super::external_rtp_stats().ok();
+        let latest_generation = latest_rtp_stats
             .map(|stats| stats.stream_generation)
             .unwrap_or(decoder_stream_generation);
+        let latest_recovery_events = latest_rtp_stats
+            .map(|stats| stats.recovery_events)
+            .unwrap_or(decoder_recovery_events);
         if latest_generation != decoder_stream_generation {
             tracing::info!(
                 previous_generation = decoder_stream_generation,
@@ -194,6 +202,32 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
             OUTPUT_HEIGHT.store(0, Ordering::Relaxed);
             LAST_FRAME_UNIX_MS.store(0, Ordering::Relaxed);
             decoder_stream_generation = latest_generation;
+            decoder_recovery_events = latest_recovery_events;
+        } else if latest_recovery_events != decoder_recovery_events {
+            tracing::warn!(
+                previous_recovery_events = decoder_recovery_events,
+                recovery_events = latest_recovery_events,
+                "RTP packet loss or queue overflow; resetting decoder and waiting for an IDR"
+            );
+            // Keep SPS/PPS: packet loss invalidates the reference chain, not
+            // necessarily the codec configuration. A new IDR can resume with
+            // the already cached parameter sets.
+            pipeline = None;
+            active_configuration = None;
+            failed_configuration = None;
+            decoder_recovery_failures = 0;
+            decoder_init_retry_at = None;
+            decoder_waiting_for_idr = true;
+            last_access_unit_at = None;
+            first_access_unit_at = None;
+            if let Err(error) = frames.clear() {
+                tracing::warn!(%error, "Could not clear stale frame after RTP recovery event");
+            }
+            FIRST_FRAME_MS.store(0, Ordering::Relaxed);
+            OUTPUT_WIDTH.store(0, Ordering::Relaxed);
+            OUTPUT_HEIGHT.store(0, Ordering::Relaxed);
+            LAST_FRAME_UNIX_MS.store(0, Ordering::Relaxed);
+            decoder_recovery_events = latest_recovery_events;
         }
         let access_unit = match super::try_take_external_rtp_access_unit() {
             Ok(Some(access_unit)) => access_unit,
@@ -242,12 +276,50 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
         };
 
         if access_unit.stream_generation != decoder_stream_generation {
-            tracing::debug!(
-                access_unit_generation = access_unit.stream_generation,
-                decoder_generation = decoder_stream_generation,
-                "Discarding stale H.264 access unit from previous RTP stream"
-            );
-            continue;
+            // The RTP worker may publish a new-generation IDR between the
+            // loop's stats snapshot and dequeue. Adopt it immediately rather
+            // than dropping the only keyframe of the new stream.
+            let current_rtp_stats = super::external_rtp_stats().ok();
+            let current_generation = current_rtp_stats
+                .map(|stats| stats.stream_generation)
+                .unwrap_or(decoder_stream_generation);
+            if access_unit.stream_generation == current_generation
+                && current_generation > decoder_stream_generation
+            {
+                tracing::info!(
+                    previous_generation = decoder_stream_generation,
+                    stream_generation = current_generation,
+                    "Adopting newly dequeued RTP stream generation"
+                );
+                pipeline = None;
+                active_configuration = None;
+                parameter_sets = CodecParameterSets::default();
+                failed_configuration = None;
+                decoder_recovery_failures = 0;
+                decoder_init_retry_at = None;
+                decoder_waiting_for_idr = true;
+                last_access_unit_at = None;
+                first_access_unit_at = None;
+                if let Err(error) = frames.clear() {
+                    tracing::warn!(%error, "Could not clear stale frame after dequeued RTP stream change");
+                }
+                FIRST_FRAME_MS.store(0, Ordering::Relaxed);
+                OUTPUT_WIDTH.store(0, Ordering::Relaxed);
+                OUTPUT_HEIGHT.store(0, Ordering::Relaxed);
+                LAST_FRAME_UNIX_MS.store(0, Ordering::Relaxed);
+                decoder_stream_generation = current_generation;
+                decoder_recovery_events = current_rtp_stats
+                    .map(|stats| stats.recovery_events)
+                    .unwrap_or(decoder_recovery_events);
+            } else {
+                tracing::debug!(
+                    access_unit_generation = access_unit.stream_generation,
+                    decoder_generation = decoder_stream_generation,
+                    current_generation,
+                    "Discarding stale H.264 access unit from previous RTP stream"
+                );
+                continue;
+            }
         }
 
         first_access_unit_at.get_or_insert_with(std::time::Instant::now);
