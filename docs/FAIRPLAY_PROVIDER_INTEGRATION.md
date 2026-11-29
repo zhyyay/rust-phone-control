@@ -46,6 +46,28 @@ Use authorized vendor test vectors or a vendor test harness; do not commit captu
 - Logs contain safe metadata only.
 - Real-device testing records device model, iOS version, negotiated mode, media packet counts, decoder initialization, decoded-frame count, and preview presentation.
 
+## Provider sourcing assessment
+
+The following public leads were checked. They are research leads, not approved dependencies:
+
+| Candidate | Publicly documented scope | Decision for this project |
+|---|---|---|
+| [NXP AirPlay SDK](https://www.nxp.com/products/processors-and-microcontrollers/arm-processors/i-mx-applications-processors/i-mx-8-applications-processors/airplay-software-development-kit-sdk:AIRPLAY-SDK) | NXP describes an AirPlay SDK for audio applications on selected i.MX Linux platforms; purchase is restricted to verified MFi licensees. | Not a drop-in Windows screen-mirroring SAP provider. Ask NXP whether a separately licensed receiver-side SAP component exists for Windows and whether it covers video mirroring before considering it further. |
+| [air-display/apsdk-public](https://github.com/air-display/apsdk-public) | Public receiver project; its README says the FairPlay submodule is private and unavailable in the public checkout. A public mirror identifies the project as GPL. | Excluded: no accessible, auditable FairPlay provider and incompatible with this repository's Apache-2.0-only integration constraint. Do not vendor or copy its code. |
+| [openairplay/airplay2-receiver](https://github.com/openairplay/airplay2-receiver) | Public receiver project states that MFi authentication requires an MFi hardware module and is not implemented. | Useful corroboration of the hardware authorization boundary, not a FairPlay SAP provider and not a source of credentials. |
+
+### Vendor inquiry checklist
+
+If contacting Apple MFi or a vendor, request written answers to all of the following before writing an adapter:
+
+1. Can the provider legally authenticate a third-party Windows AirPlay **screen-mirroring receiver**, not merely an audio accessory or sender?
+2. Does it provide the MFi-SAP/FairPlay receiver-side operations required by this repository's `FairPlaySapProvider` contract, including stream-key resolution?
+3. Which Apple-issued authentication IC, certificate, provisioning, or other credentials are required, and how are they provisioned to the customer?
+4. Are Windows x64 and the target iOS device generations supported? Is a hardware token or a particular bus/driver required?
+5. What are the SDK/API, redistribution, runtime, and per-device licensing terms? Can the adapter remain a separately licensed binary without contaminating this Apache-2.0 repository?
+6. Can the vendor provide authorized test vectors and a supported interoperability test process?
+
+No candidate above is currently approved or known to satisfy these requirements. Keep the production path disabled until a vendor provides affirmative, documented answers and the adapter passes the acceptance gate.
 ## Work that can proceed without the provider
 
 Discovery, pairing, RTSP state transitions, stream descriptor validation, bounded media sockets, packet parsing, H.264 decoder behavior, preview mailbox, reconnect handling, and teardown can be tested independently. The current repository includes regression tests for fragmented/coalesced packets, slow/partial packet timeouts, disconnect/reconnect boundaries, decoder recovery, and media-session teardown.
