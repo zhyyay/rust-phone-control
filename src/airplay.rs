@@ -21,6 +21,8 @@ pub mod external_receiver;
 pub mod h264_ipc;
 #[cfg(windows)]
 pub mod rtp_ipc;
+#[cfg(windows)]
+mod rtp_decode;
 #[allow(dead_code)]
 mod fairplay;
 pub use fairplay::{
@@ -73,6 +75,8 @@ struct ReceiverRuntime {
     video_frames: Arc<video::LatestFrameMailbox>,
     external_video_ipc: h264_ipc::H264IpcReceiver,
     external_rtp_ipc: rtp_ipc::H264RtpIpcReceiver,
+    external_decode_running: Arc<std::sync::atomic::AtomicBool>,
+    external_decode_worker: Option<std::thread::JoinHandle<()>>,
 }
 
 #[cfg(windows)]
@@ -369,6 +373,7 @@ fn start_inner(fairplay_provider: Option<Arc<dyn FairPlaySapProvider>>) -> anyho
         }
     }
     let video_frames = Arc::new(video::LatestFrameMailbox::new());
+    let external_decode_running = Arc::new(AtomicBool::new(true));
     // Bind a loopback-only H.264 ingest endpoint for a separately installed
     // receiver backend. The selected backend can be configured with this
     // ephemeral address without exposing a media ingest port to the LAN.
@@ -391,7 +396,22 @@ fn start_inner(fairplay_provider: Option<Arc<dyn FairPlaySapProvider>>) -> anyho
         video_frames,
         external_video_ipc,
         external_rtp_ipc,
+        external_decode_running: Arc::clone(&external_decode_running),
+        external_decode_worker: None,
     });
+    let external_decode_worker = media_foundation.clone().map(|media_foundation| {
+        let worker_running = Arc::clone(&external_decode_running);
+        std::thread::Builder::new()
+            .name("airplay-external-h264-decode".to_owned())
+            .spawn(move || rtp_decode::run(media_foundation, worker_running))
+    }).transpose()?;
+    if let Some(worker) = external_decode_worker {
+        if let Ok(mut slot) = receiver_slot().lock() {
+            if let Some(runtime) = slot.as_mut() {
+                runtime.external_decode_worker = Some(worker);
+            }
+        }
+    }
     tracing::info!(
         "Built-in AirPlay discovery/control endpoint started; video mirroring requires an authorized FairPlay SAP provider"
     );
