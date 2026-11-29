@@ -402,7 +402,9 @@ fn receive_loop(
                     continue;
                 }
                 stats.packets_received.fetch_add(1, Ordering::Relaxed);
-                stats.bytes_received.fetch_add(length as u64, Ordering::Relaxed);
+                stats
+                    .bytes_received
+                    .fetch_add(length as u64, Ordering::Relaxed);
                 let packet = match parse_rtp_packet(&buffer[..length]) {
                     Ok(packet) => packet,
                     Err(error) => {
