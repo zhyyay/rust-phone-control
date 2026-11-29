@@ -2594,6 +2594,17 @@ mod tests {
         }
         assert!(!mailbox.has_pending_frame().unwrap());
         assert!(mailbox.take_latest().unwrap().is_none());
+
+        // Diagnostics must distinguish published, replaced, and consumed frames.
+        // The mailbox keeps only the latest frame, so one replacement and one
+        // successful take are expected after two publications.
+        let stats = mailbox.stats().unwrap();
+        assert_eq!(stats.published, 2);
+        assert_eq!(stats.replaced_before_consumption, 1);
+        assert_eq!(stats.consumed, 1);
+        assert_eq!(stats.cleared, 0);
+        assert_eq!(stats.clear_events, 0);
+        assert!(!stats.pending);
     }
 
     #[test]
