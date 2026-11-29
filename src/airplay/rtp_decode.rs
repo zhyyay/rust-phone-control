@@ -84,9 +84,16 @@ fn decoder_init_retry_delay(failures: u8) -> Duration {
 
 fn stream_idle_reset_due(
     last_access_unit_at: Option<std::time::Instant>,
+    last_packet_unix_ms: u64,
     now: std::time::Instant,
+    now_unix_ms: u64,
 ) -> bool {
-    last_access_unit_at.is_some_and(|last| now.duration_since(last) >= STREAM_IDLE_RESET_AFTER)
+    let access_unit_idle = last_access_unit_at
+        .is_some_and(|last| now.duration_since(last) >= STREAM_IDLE_RESET_AFTER);
+    let packet_idle = last_packet_unix_ms > 0
+        && now_unix_ms.saturating_sub(last_packet_unix_ms)
+            >= STREAM_IDLE_RESET_AFTER.as_millis() as u64;
+    access_unit_idle && packet_idle
 }
 
 fn decoder_retry_is_deferred(
@@ -161,7 +168,21 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
         let access_unit = match super::try_take_external_rtp_access_unit() {
             Ok(Some(access_unit)) => access_unit,
             Ok(None) => {
-                if stream_idle_reset_due(last_access_unit_at, std::time::Instant::now()) {
+                let now = std::time::Instant::now();
+                let now_unix_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis()
+                    .min(u64::MAX as u128) as u64;
+                let last_packet_unix_ms = super::external_rtp_stats()
+                    .map(|stats| stats.last_packet_unix_ms)
+                    .unwrap_or_default();
+                if stream_idle_reset_due(
+                    last_access_unit_at,
+                    last_packet_unix_ms,
+                    now,
+                    now_unix_ms,
+                ) {
                     tracing::info!(
                         idle_ms = STREAM_IDLE_RESET_AFTER.as_millis(),
                         "External H.264 stream went idle; clearing decoder session"
@@ -379,15 +400,26 @@ mod tests {
     #[test]
     fn stream_idle_reset_requires_a_previous_access_unit_and_timeout() {
         let now = std::time::Instant::now();
-        assert!(!stream_idle_reset_due(None, now));
-        assert!(!stream_idle_reset_due(Some(now), now));
+        let unix_now = 1_000_000;
+        assert!(!stream_idle_reset_due(None, unix_now, now, unix_now));
+        assert!(!stream_idle_reset_due(Some(now), unix_now, now, unix_now));
         assert!(!stream_idle_reset_due(
             Some(now),
-            now + STREAM_IDLE_RESET_AFTER - Duration::from_millis(1)
+            unix_now,
+            now + STREAM_IDLE_RESET_AFTER,
+            unix_now + STREAM_IDLE_RESET_AFTER.as_millis() as u64
+        ));
+        assert!(!stream_idle_reset_due(
+            Some(now),
+            unix_now,
+            now + STREAM_IDLE_RESET_AFTER,
+            unix_now + STREAM_IDLE_RESET_AFTER.as_millis() as u64 - 1
         ));
         assert!(stream_idle_reset_due(
             Some(now),
-            now + STREAM_IDLE_RESET_AFTER
+            unix_now,
+            now + STREAM_IDLE_RESET_AFTER,
+            unix_now + STREAM_IDLE_RESET_AFTER.as_millis() as u64
         ));
     }
 
