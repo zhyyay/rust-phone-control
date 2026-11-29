@@ -72,6 +72,11 @@ fn reset_stats() {
     LAST_FRAME_UNIX_MS.store(0, Relaxed);
 }
 
+fn decoder_init_retry_delay(failures: u8) -> Duration {
+    let exponent = u32::from(failures.saturating_sub(1)).min(5);
+    Duration::from_millis(250u64.saturating_mul(1u64 << exponent)).min(Duration::from_secs(5))
+}
+
 fn should_submit_access_unit(waiting_for_idr: &mut bool, bytes: &[u8]) -> bool {
     let is_idr = access_unit_contains_h264_idr(bytes);
     if *waiting_for_idr && !is_idr {
@@ -126,6 +131,9 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
     let mut active_configuration: Option<(Vec<u8>, Vec<u8>)> = None;
     let mut pipeline: Option<H264FramePipeline<'_>> = None;
     let mut decoder_waiting_for_idr = true;
+    let mut failed_configuration: Option<(Vec<u8>, Vec<u8>)> = None;
+    let mut decoder_init_failures = 0u8;
+    let mut decoder_init_retry_at: Option<std::time::Instant> = None;
 
     tracing::info!("External RTP H.264 decode worker started");
     while running.load(Ordering::Acquire) {
@@ -164,6 +172,13 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
             });
 
         if configuration_changed {
+            if failed_configuration
+                .as_ref()
+                .is_some_and(|(failed_sps, failed_pps)| failed_sps == sps && failed_pps == pps)
+                && decoder_init_retry_at.is_some_and(|retry_at| std::time::Instant::now() < retry_at)
+            {
+                continue;
+            }
             decoder_waiting_for_idr = true;
             let is_reinitialization = active_configuration.is_some();
             let avcc = match build_avcc(sps, pps)
@@ -175,6 +190,11 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
                     tracing::warn!(%error, "Invalid external H.264 parameter sets");
                     active_configuration = None;
                     pipeline = None;
+                    failed_configuration = Some((sps.clone(), pps.clone()));
+                    decoder_init_failures = decoder_init_failures.saturating_add(1);
+                    decoder_init_retry_at = Some(
+                        std::time::Instant::now() + decoder_init_retry_delay(decoder_init_failures),
+                    );
                     continue;
                 }
             };
@@ -200,6 +220,9 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
                     );
                     pipeline = Some(new_pipeline);
                     active_configuration = Some((sps.clone(), pps.clone()));
+                    failed_configuration = None;
+                    decoder_init_failures = 0;
+                    decoder_init_retry_at = None;
                     DECODER_INITS.fetch_add(1, Ordering::Relaxed);
                     if is_reinitialization {
                         DECODER_REINITS.fetch_add(1, Ordering::Relaxed);
@@ -214,7 +237,11 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
                     tracing::warn!(%error, "Could not initialize Media Foundation for external H.264 stream");
                     pipeline = None;
                     active_configuration = None;
-                    thread::sleep(Duration::from_millis(250));
+                    failed_configuration = Some((sps.clone(), pps.clone()));
+                    decoder_init_failures = decoder_init_failures.saturating_add(1);
+                    decoder_init_retry_at = Some(
+                        std::time::Instant::now() + decoder_init_retry_delay(decoder_init_failures),
+                    );
                     continue;
                 }
             }
@@ -272,6 +299,18 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decoder_initialization_retry_uses_bounded_exponential_backoff() {
+        assert_eq!(decoder_init_retry_delay(0), Duration::from_millis(250));
+        assert_eq!(decoder_init_retry_delay(1), Duration::from_millis(250));
+        assert_eq!(decoder_init_retry_delay(2), Duration::from_millis(500));
+        assert_eq!(decoder_init_retry_delay(3), Duration::from_secs(1));
+        assert_eq!(decoder_init_retry_delay(4), Duration::from_secs(2));
+        assert_eq!(decoder_init_retry_delay(5), Duration::from_secs(4));
+        assert_eq!(decoder_init_retry_delay(6), Duration::from_secs(5));
+        assert_eq!(decoder_init_retry_delay(u8::MAX), Duration::from_secs(5));
+    }
 
     #[test]
     fn decoder_waits_for_idr_after_startup_and_releases_reference_frames() {
