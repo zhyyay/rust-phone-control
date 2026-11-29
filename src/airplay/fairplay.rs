@@ -123,19 +123,35 @@ pub struct FairPlayChallenge {
 ///
 /// These values are deliberately zeroized on drop and must remain scoped to
 /// the RTSP connection that completed the exchange.
-#[derive(Debug)]
 pub struct FairPlayKeys {
     /// The 16-byte video key produced by the authorized SAP implementation.
     pub video_key: Zeroizing<[u8; 16]>,
     pub acknowledgement: Zeroizing<[u8; 20]>,
 }
 
+impl std::fmt::Debug for FairPlayKeys {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("FairPlayKeys")
+            .field("video_key", &"[REDACTED]")
+            .field("acknowledgement", &"[REDACTED]")
+            .finish()
+    }
+}
+
 /// Fully negotiated AES-128-CTR material for one mirror media stream.
 /// The provider owns all protocol-specific unwrapping and key derivation.
-#[derive(Debug)]
 pub struct FairPlayStreamKeys {
     pub key: Zeroizing<[u8; 16]>,
     pub iv: Zeroizing<[u8; 16]>,
+}
+
+impl std::fmt::Debug for FairPlayStreamKeys {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("FairPlayStreamKeys")
+            .field("key", &"[REDACTED]")
+            .field("iv", &"[REDACTED]")
+            .finish()
+    }
 }
 
 /// Integration boundary for a legitimately licensed/authorized FairPlay SAP
