@@ -1214,7 +1214,7 @@ pub fn serve_with_fairplay_provider(
     let mut pair_verify_shared_secret: Option<Zeroizing<[u8; 32]>> = None;
     let mut fairplay_ekey: Option<Zeroizing<[u8; 72]>> = None;
     let mut fairplay_eiv: Option<Zeroizing<[u8; 16]>> = None;
-    let mut fairplay_video_key: Option<Zeroizing<[u8; 16]>> = None;
+    let mut fairplay_key_message: Option<Zeroizing<[u8; 164]>> = None;
     let mut fairplay_session: Option<super::fairplay::FairPlaySession> = None;
     let mut fairplay_initial: Option<super::fairplay::FairPlayMessage> = None;
     let mut fairplay_challenge: Option<super::fairplay::FairPlayChallenge> = None;
@@ -1367,7 +1367,7 @@ pub fn serve_with_fairplay_provider(
                         media_receiver = None;
                         fairplay_ekey = None;
                         fairplay_eiv = None;
-                        fairplay_video_key = None;
+                        fairplay_key_message = None;
                         fairplay_initial = None;
                         fairplay_challenge = None;
                         fairplay_session = None;
@@ -1442,7 +1442,7 @@ pub fn serve_with_fairplay_provider(
                             media_receiver = None;
                             fairplay_ekey = None;
                             fairplay_eiv = None;
-                            fairplay_video_key = None;
+                            fairplay_key_message = None;
                             fairplay_initial = None;
                             fairplay_challenge = None;
                             fairplay_session = None;
@@ -1461,7 +1461,7 @@ pub fn serve_with_fairplay_provider(
                             media_receiver = None;
                             fairplay_ekey = None;
                             fairplay_eiv = None;
-                            fairplay_video_key = None;
+                            fairplay_key_message = None;
                             fairplay_initial = None;
                             fairplay_challenge = None;
                             fairplay_session = None;
@@ -1475,14 +1475,14 @@ pub fn serve_with_fairplay_provider(
                             Ok(keys) => {
                                 let response_body =
                                     super::fairplay::build_m4(&keys.acknowledgement);
-                                fairplay_video_key = Some(keys.video_key);
+                                fairplay_key_message = Some(keys.key_message);
                                 #[cfg(windows)]
                                 super::set_pipeline_stage(6);
                                 write_binary_response(&mut stream, &request.cseq, &response_body)?;
                                 tracing::info!(
                                     has_fairplay_ekey = fairplay_ekey.is_some(),
                                     has_fairplay_eiv = fairplay_eiv.is_some(),
-                                    "FairPlay SAP provider authenticated M3 and installed session keys"
+                                    "Legacy PlayFair compatibility path accepted M3 framing and retained it for SETUP ekey unwrap; M3 is not independently authenticated"
                                 );
                             }
                             Err(error) => {
@@ -1491,7 +1491,7 @@ pub fn serve_with_fairplay_provider(
                                 media_receiver = None;
                                 fairplay_ekey = None;
                                 fairplay_eiv = None;
-                                fairplay_video_key = None;
+                                fairplay_key_message = None;
                                 fairplay_initial = None;
                                 fairplay_challenge = None;
                                 fairplay_session = None;
@@ -1521,7 +1521,7 @@ pub fn serve_with_fairplay_provider(
                         media_receiver = None;
                         fairplay_ekey = None;
                         fairplay_eiv = None;
-                        fairplay_video_key = None;
+                        fairplay_key_message = None;
                         fairplay_initial = None;
                         fairplay_challenge = None;
                         fairplay_session = None;
@@ -1537,7 +1537,7 @@ pub fn serve_with_fairplay_provider(
                         media_receiver = None;
                         fairplay_ekey = None;
                         fairplay_eiv = None;
-                        fairplay_video_key = None;
+                        fairplay_key_message = None;
                         fairplay_initial = None;
                         fairplay_challenge = None;
                         fairplay_session = None;
@@ -1559,7 +1559,7 @@ pub fn serve_with_fairplay_provider(
                     pair_verify_shared_secret = None;
                     fairplay_ekey = None;
                     fairplay_eiv = None;
-                    fairplay_video_key = None;
+                    fairplay_key_message = None;
                     fairplay_initial = None;
                     fairplay_challenge = None;
                     fairplay_session = None;
@@ -1590,7 +1590,7 @@ pub fn serve_with_fairplay_provider(
                             pair_verify_shared_secret = None;
                             fairplay_ekey = None;
                             fairplay_eiv = None;
-                            fairplay_video_key = None;
+                            fairplay_key_message = None;
                             fairplay_initial = None;
                             fairplay_challenge = None;
                             fairplay_session = None;
@@ -1637,7 +1637,7 @@ pub fn serve_with_fairplay_provider(
                     &mut media_receiver,
                     &mut fairplay_ekey,
                     &mut fairplay_eiv,
-                    fairplay_video_key.as_ref(),
+                    fairplay_key_message.as_ref(),
                     pair_verify_shared_secret.as_deref(),
                     fairplay_provider.as_deref(),
                 ) {
@@ -1654,7 +1654,7 @@ pub fn serve_with_fairplay_provider(
                             // older session must not leak into this one.
                             record_received = false;
                             #[cfg(windows)]
-                            super::set_pipeline_stage(if fairplay_video_key.is_some() {
+                            super::set_pipeline_stage(if fairplay_key_message.is_some() {
                                 6
                             } else {
                                 3
@@ -1964,7 +1964,7 @@ fn handle_setup_request(
     media_receiver: &mut Option<MediaSession>,
     fairplay_ekey: &mut Option<Zeroizing<[u8; 72]>>,
     fairplay_eiv: &mut Option<Zeroizing<[u8; 16]>>,
-    fairplay_video_key: Option<&Zeroizing<[u8; 16]>>,
+    fairplay_key_message: Option<&Zeroizing<[u8; 164]>>,
     pair_verify_shared_secret: Option<&[u8; 32]>,
     fairplay_provider: Option<&dyn super::fairplay::FairPlaySapProvider>,
 ) -> Result<Vec<u8>, (u16, String)> {
@@ -2054,7 +2054,7 @@ fn handle_setup_request(
                 ));
             }
 
-            let Some(video_key) = fairplay_video_key else {
+            let Some(key_message) = fairplay_key_message else {
                 return Err((
                     455,
                     "screen mirroring stream SETUP requires completed FairPlay authentication"
@@ -2076,7 +2076,7 @@ fn handle_setup_request(
             };
             let stream_keys = provider
                 .resolve_stream_keys(
-                    &**video_key,
+                    &**key_message,
                     fairplay_ekey.as_ref().map(|value| &**value),
                     fairplay_eiv.as_ref().map(|value| &**value),
                     connection_id,
@@ -2715,7 +2715,7 @@ mod tests {
                 );
                 self.calls.lock().unwrap().push("finish");
                 Ok(FairPlayKeys {
-                    video_key: Zeroizing::new([0x42; 16]),
+                    key_message: Zeroizing::new([0x42; 164]),
                     acknowledgement: Zeroizing::new([0x53; 20]),
                 })
             }
@@ -4716,7 +4716,7 @@ mod tests {
 
             fn resolve_stream_keys(
                 &self,
-                _authenticated_video_key: &[u8; 16],
+                _key_message: &[u8; 164],
                 _ekey: Option<&[u8; 72]>,
                 _eiv: Option<&[u8; 16]>,
                 _stream_connection_id: u64,
@@ -4747,7 +4747,7 @@ mod tests {
             let mut media_receiver = None;
             let mut ekey = None;
             let mut eiv = None;
-            let video_key = Zeroizing::new([0x42; 16]);
+            let key_message = Zeroizing::new([0x42; 164]);
             let result = super::handle_setup_request(
                 &stream_setup_body(),
                 peer_ip,
@@ -4756,7 +4756,7 @@ mod tests {
                 &mut media_receiver,
                 &mut ekey,
                 &mut eiv,
-                Some(&video_key),
+                Some(&key_message),
                 None,
                 provider,
             );
@@ -4779,7 +4779,7 @@ mod tests {
         );
 
         struct AcceptingProvider {
-            received: std::sync::Mutex<Option<([u8; 16], bool, u64)>>,
+            received: std::sync::Mutex<Option<(u8, bool, u64)>>,
         }
 
         impl FairPlaySapProvider for AcceptingProvider {
@@ -4801,13 +4801,13 @@ mod tests {
 
             fn resolve_stream_keys(
                 &self,
-                authenticated_video_key: &[u8; 16],
+                key_message: &[u8; 164],
                 ekey: Option<&[u8; 72]>,
                 _eiv: Option<&[u8; 16]>,
                 stream_connection_id: u64,
             ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
                 *self.received.lock().expect("provider mutex") = Some((
-                    *authenticated_video_key,
+                    key_message[0],
                     ekey.is_some(),
                     stream_connection_id,
                 ));
@@ -4832,8 +4832,8 @@ mod tests {
         );
         assert_eq!(
             *accepting.received.lock().expect("provider mutex"),
-            Some(([0x42; 16], false, 7)),
-            "provider must receive the authenticated FairPlay video key and stream connection ID"
+            Some((0x42, false, 7)),
+            "provider must receive the M3 record and stream connection ID"
         );
         drop(accepted_media);
     }
