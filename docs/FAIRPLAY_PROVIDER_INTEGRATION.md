@@ -51,3 +51,18 @@ Use authorized vendor test vectors or a vendor test harness; do not commit captu
 Discovery, pairing, RTSP state transitions, stream descriptor validation, bounded media sockets, packet parsing, H.264 decoder behavior, preview mailbox, reconnect handling, and teardown can be tested independently. The current repository includes regression tests for fragmented/coalesced packets, slow/partial packet timeouts, disconnect/reconnect boundaries, decoder recovery, and media-session teardown.
 
 A control connection or bound media port must never be presented as successful mirroring. Success requires at least one real decoded frame to reach the preview mailbox and be presented by the desktop UI.
+
+## Authorization and provider provenance
+
+Apple's public security documentation describes AirPlay receiver authentication as relying on an authentication IC, and describes MFi-SAP as using AES-128-CTR, ephemeral Curve25519 ECDH keys, and signatures from the authentication IC's 1024-bit RSA key. This is an authorization dependency, not merely a missing general-purpose cipher implementation:
+
+- [Apple Support: Verifying accessories for Apple devices and services](https://support.apple.com/en-ae/guide/security/sec70a4f377d/web)
+- [Apple Platform Security guide](https://help.apple.com/pdf/security/en_US/apple-platform-security-guide.pdf)
+
+An ordinary Apple Developer Program membership or an app provisioning profile must not be treated as an MFi authorization credential, authentication IC, SAP certificate, or provider implementation. The Apple Developer Program agreement describes app development and testing permissions; it does not grant this receiver the MFi-SAP identity material described above:
+
+- [Apple Developer Program License Agreement](https://developer.apple.com/support/terms/apple-developer-program-license-agreement/)
+
+Before integrating any external provider, record its legal licensor, permitted use (including standalone Windows receiver use), credential and hardware requirements, redistribution terms, supported SAP modes, security update process, and evidence that the provider is authorized for the intended AirPlay receiver role. A vendor's claim of “AirPlay support” alone is not sufficient evidence that it supplies this receiver-side SAP capability.
+
+Until those checks are satisfied, keep the default receiver fail-closed and do not add guessed cryptography, extracted credentials, replay data, or a third-party implementation with unclear licensing/provenance.
