@@ -77,10 +77,21 @@ pub struct ExternalReceiverStatus {
 }
 
 #[cfg(windows)]
+#[derive(Clone)]
+struct ExternalReceiverLaunch {
+    executable: std::path::PathBuf,
+    args: Vec<String>,
+}
+
+#[cfg(windows)]
 struct ReceiverRuntime {
     server: Option<server::ControlServer>,
     advertisement: Option<discovery::Advertisement>,
     external_receiver: Option<external_receiver::ExternalReceiver>,
+    external_receiver_launch: Option<ExternalReceiverLaunch>,
+    external_receiver_restart_attempts: u8,
+    external_receiver_next_restart: Option<std::time::Instant>,
+    external_receiver_monitor: Option<Arc<AtomicBool>>,
     _media_foundation: Option<Arc<decoder::MediaFoundationRuntime>>,
     video_frames: Arc<video::LatestFrameMailbox>,
     external_video_ipc: h264_ipc::H264IpcReceiver,
@@ -385,30 +396,11 @@ pub fn start_external_receiver(
     }
 
     let address = runtime.external_rtp_ipc.local_addr();
-    let host = address.ip().to_string();
-    let port = address.port().to_string();
-    let url = format!("udp://{host}:{port}");
-    let expanded_args: Vec<String> = args
-        .iter()
-        .map(|argument| {
-            argument
-                .replace("{rtp_host}", &host)
-                .replace("{rtp_port}", &port)
-                .replace("{rtp_url}", &url)
-        })
-        .collect();
-    let environment = [
-        ("RUST_PHONE_CONTROL_RTP_HOST", host.as_str()),
-        ("RUST_PHONE_CONTROL_RTP_PORT", port.as_str()),
-        ("RUST_PHONE_CONTROL_RTP_URL", url.as_str()),
-        ("RUST_PHONE_CONTROL_RTP_PAYLOAD", "H264"),
-        ("RUST_PHONE_CONTROL_RTP_BIND", "127.0.0.1"),
-    ];
-    let mut process = match external_receiver::ExternalReceiver::start_with_env(
-        executable,
-        expanded_args,
-        environment,
-    ) {
+    let launch = ExternalReceiverLaunch {
+        executable: executable.as_ref().to_path_buf(),
+        args: args.to_vec(),
+    };
+    let mut process = match spawn_external_receiver(&launch, address) {
         Ok(process) => process,
         Err(error) => {
             drop(runtime);
@@ -443,12 +435,130 @@ pub fn start_external_receiver(
         "External AirPlay receiver connected to the H.264 RTP ingest endpoint"
     );
     runtime.external_receiver = Some(process);
+    runtime.external_receiver_launch = Some(launch);
+    runtime.external_receiver_restart_attempts = 0;
+    runtime.external_receiver_next_restart = None;
+    let monitor_running = Arc::new(AtomicBool::new(true));
+    runtime.external_receiver_monitor = Some(Arc::clone(&monitor_running));
+    drop(slot);
+    drop(_lifecycle);
+    std::thread::Builder::new()
+        .name("airplay-external-receiver-monitor".to_owned())
+        .spawn(move || {
+            while monitor_running.load(Ordering::Acquire) {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                if !monitor_running.load(Ordering::Acquire) {
+                    break;
+                }
+                if let Err(error) = restart_external_receiver_if_needed() {
+                    tracing::warn!(%error, "External AirPlay receiver restart monitor failed");
+                }
+            }
+        })
+        .map_err(|error| anyhow::anyhow!("start external receiver monitor: {error}"))?;
     Ok(address)
+}
+
+#[cfg(windows)]
+fn spawn_external_receiver(
+    launch: &ExternalReceiverLaunch,
+    address: std::net::SocketAddr,
+) -> anyhow::Result<external_receiver::ExternalReceiver> {
+    let host = address.ip().to_string();
+    let port = address.port().to_string();
+    let url = format!("udp://{host}:{port}");
+    let expanded_args: Vec<String> = launch
+        .args
+        .iter()
+        .map(|argument| {
+            argument
+                .replace("{rtp_host}", &host)
+                .replace("{rtp_port}", &port)
+                .replace("{rtp_url}", &url)
+        })
+        .collect();
+    let environment = [
+        ("RUST_PHONE_CONTROL_RTP_HOST", host.as_str()),
+        ("RUST_PHONE_CONTROL_RTP_PORT", port.as_str()),
+        ("RUST_PHONE_CONTROL_RTP_URL", url.as_str()),
+        ("RUST_PHONE_CONTROL_RTP_PAYLOAD", "H264"),
+        ("RUST_PHONE_CONTROL_RTP_BIND", "127.0.0.1"),
+    ];
+    external_receiver::ExternalReceiver::start_with_env(
+        &launch.executable,
+        expanded_args,
+        environment,
+    )
+}
+
+#[cfg(windows)]
+fn restart_external_receiver_if_needed() -> anyhow::Result<()> {
+    let mut slot = receiver_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("AirPlay runtime lock is poisoned"))?;
+    let Some(runtime) = slot.as_mut() else {
+        return Ok(());
+    };
+    let Some(process) = runtime.external_receiver.as_mut() else {
+        return Ok(());
+    };
+    if process.try_wait()?.is_none() {
+        return Ok(());
+    }
+    if runtime.external_receiver_next_restart.is_none() {
+        runtime.external_receiver_next_restart =
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(1));
+        tracing::warn!("External AirPlay receiver exited; automatic restart scheduled");
+        return Ok(());
+    }
+    if std::time::Instant::now() < runtime.external_receiver_next_restart.unwrap() {
+        return Ok(());
+    }
+    if runtime.external_receiver_restart_attempts >= 5 {
+        tracing::error!("External AirPlay receiver reached the automatic restart limit");
+        return Ok(());
+    }
+
+    let launch = runtime
+        .external_receiver_launch
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("external receiver restart configuration is missing"))?;
+    let address = runtime.external_rtp_ipc.local_addr();
+    runtime.external_receiver.take();
+    runtime.external_receiver_restart_attempts += 1;
+    let attempt = runtime.external_receiver_restart_attempts;
+    let delay_seconds = 1u64 << (attempt - 1);
+    match spawn_external_receiver(&launch, address) {
+        Ok(mut process) => match process.try_wait()? {
+            None => {
+                tracing::info!(
+                    attempt,
+                    pid = process.process_id(),
+                    "External AirPlay receiver automatically restarted"
+                );
+                runtime.external_receiver = Some(process);
+                runtime.external_receiver_next_restart = None;
+            }
+            Some(status) => {
+                tracing::warn!(attempt, ?status, "External AirPlay receiver exited immediately after restart");
+                runtime.external_receiver = Some(process);
+                runtime.external_receiver_next_restart =
+                    Some(std::time::Instant::now() + std::time::Duration::from_secs(delay_seconds));
+            }
+        },
+        Err(error) => {
+            tracing::warn!(attempt, %error, "Could not restart external AirPlay receiver");
+            runtime.external_receiver_next_restart =
+                Some(std::time::Instant::now() + std::time::Duration::from_secs(delay_seconds));
+        }
+    }
+    Ok(())
 }
 
 /// Return the current external receiver process state without blocking.
 #[cfg(windows)]
 pub fn external_receiver_status() -> anyhow::Result<Option<ExternalReceiverStatus>> {
+    restart_external_receiver_if_needed()?;
     let mut slot = receiver_slot()
         .lock()
         .map_err(|_| anyhow::anyhow!("AirPlay runtime lock is poisoned"))?;
@@ -553,6 +663,10 @@ fn start_inner(
         server,
         advertisement,
         external_receiver: None,
+        external_receiver_launch: None,
+        external_receiver_restart_attempts: 0,
+        external_receiver_next_restart: None,
+        external_receiver_monitor: None,
         _media_foundation: media_foundation.clone(),
         video_frames,
         external_video_ipc,
@@ -791,6 +905,10 @@ pub fn stop() -> anyhow::Result<()> {
         server,
         advertisement,
         external_receiver,
+        external_receiver_launch: _,
+        external_receiver_restart_attempts: _,
+        external_receiver_next_restart: _,
+        external_receiver_monitor,
         _media_foundation,
         video_frames: _,
         external_video_ipc: _,
@@ -799,6 +917,9 @@ pub fn stop() -> anyhow::Result<()> {
         external_decode_worker,
     } = runtime;
 
+    if let Some(monitor) = external_receiver_monitor {
+        monitor.store(false, Ordering::Release);
+    }
     if let Some(mut external_receiver) = external_receiver {
         if let Err(error) = external_receiver.stop() {
             tracing::warn!(%error, "Could not stop external AirPlay receiver cleanly");
