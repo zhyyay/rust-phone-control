@@ -967,6 +967,32 @@ mod tests {
     }
 
     #[test]
+    fn parsed_fairplay_m3_debug_output_redacts_sap_material() {
+        let mut body = key_message();
+        body[16..144].fill(0xD7);
+        body[144..164].fill(0xE8);
+        let message = parse_message(&body).expect("valid FairPlay M3");
+        let debug = format!("{message:?}");
+        assert!(debug.contains("[REDACTED]"));
+        assert!(!debug.contains("215"));
+        assert!(!debug.contains("232"));
+        assert!(!debug.contains("d7"));
+        assert!(!debug.contains("e8"));
+    }
+
+    #[test]
+    fn fairplay_challenge_debug_output_redacts_challenge_bytes() {
+        let challenge = FairPlayChallenge {
+            mode: 3,
+            challenge: Zeroizing::new([0xD7; 128]),
+        };
+        let debug = format!("{challenge:?}");
+        assert!(debug.contains("[REDACTED]"));
+        assert!(!debug.contains("215"));
+        assert!(!debug.contains("d7"));
+    }
+
+    #[test]
     fn secret_debug_output_redacts_fairplay_and_stream_keys() {
         let fairplay_keys = FairPlayKeys {
             video_key: Zeroizing::new([0xA5; 16]),
