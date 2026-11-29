@@ -499,10 +499,11 @@ fn restart_external_receiver_if_needed() -> anyhow::Result<()> {
     let Some(runtime) = slot.as_mut() else {
         return Ok(());
     };
-    let Some(process) = runtime.external_receiver.as_mut() else {
-        return Ok(());
+    let process_running = match runtime.external_receiver.as_mut() {
+        Some(process) => process.try_wait()?.is_none(),
+        None => false,
     };
-    if process.try_wait()?.is_none() {
+    if process_running {
         return Ok(());
     }
     if runtime.external_receiver_next_restart.is_none() {
