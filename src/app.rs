@@ -140,6 +140,12 @@ pub struct PhoneControlApp {
     d3d11_metrics_label: String,
     /// Persistent GPUI text field used to send ASCII keyboard input over BLE HID.
     keyboard_input: Option<Entity<InputState>>,
+    #[cfg(windows)]
+    external_receiver_executable: Option<Entity<InputState>>,
+    #[cfg(windows)]
+    external_receiver_args: Option<Entity<InputState>>,
+    #[cfg(windows)]
+    external_receiver_status: String,
     /// Latest measured preview rectangle, shared with the future native-surface host.
     #[cfg(windows)]
     preview_surface_bounds: Arc<Mutex<Option<PreviewSurfaceBounds>>>,
@@ -163,6 +169,16 @@ impl PhoneControlApp {
         app.keyboard_input = Some(cx.new(|cx| {
             InputState::new(window, cx).placeholder("输入 ASCII 文本，按发送传到 iPhone")
         }));
+        #[cfg(windows)]
+        {
+            app.external_receiver_executable = Some(cx.new(|cx| {
+                InputState::new(window, cx).placeholder("外部接收器 exe 完整路径")
+            }));
+            app.external_receiver_args = Some(cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder("参数 JSON 数组，例如 [\"--output\", \"{rtp_url}\"]")
+            }));
+        }
         app
     }
 }
@@ -1224,6 +1240,64 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         .on_click(|_, _, _| scroll_ble(3)),
                 ),
         )
+        .child(Label::new("外部 AirPlay 接收器（可选）"))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_2()
+                .rounded_lg()
+                .bg(gpui_kit::rgb(0xF6F7FB))
+                .border_1()
+                .border_color(gpui_kit::rgb(0xE5E8F0))
+                .child(if let Some(input) = app.external_receiver_executable.as_ref() {
+                    div().child(Input::new(input).w_full())
+                } else {
+                    div().child(Label::new("可执行文件路径未初始化"))
+                })
+                .child(if let Some(input) = app.external_receiver_args.as_ref() {
+                    div().child(Input::new(input).w_full())
+                } else {
+                    div().child(Label::new("启动参数未初始化"))
+                })
+                .child(Label::new(if app.external_receiver_status.is_empty() {
+                    "未启动"
+                } else {
+                    app.external_receiver_status.as_str()
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .gap_1()
+                        .child(
+                            Button::new("external-airplay-start")
+                                .primary()
+                                .label("启动外部接收器")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let executable = this.external_receiver_executable.as_ref()
+                                        .map(|input| input.read(cx).value().to_string())
+                                        .unwrap_or_default();
+                                    let args = this.external_receiver_args.as_ref()
+                                        .map(|input| input.read(cx).value().to_string())
+                                        .unwrap_or_default();
+                                    this.external_receiver_status =
+                                        start_external_receiver_status(executable, args);
+                                    this.airplay_status = this.external_receiver_status.clone();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("external-airplay-stop")
+                                .label("停止")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.external_receiver_status = stop_airplay_status();
+                                    this.airplay_status = this.external_receiver_status.clone();
+                                    cx.notify();
+                                })),
+                        ),
+                ),
+        )
         .child(Label::new("电脑键盘输入到手机"))
         .child(
             div()
@@ -1678,6 +1752,38 @@ fn airplay_pairing_code_label() -> String {
 #[cfg(not(windows))]
 fn airplay_pairing_code_label() -> String {
     "iPhone pairing code: Windows only".to_owned()
+}
+
+#[cfg(windows)]
+fn start_external_receiver_status(executable: String, args_json: String) -> String {
+    let executable = executable.trim();
+    if executable.is_empty() {
+        return "启动失败：请先填写外部接收器 exe 完整路径".to_owned();
+    }
+    let args: Vec<String> = if args_json.trim().is_empty() {
+        Vec::new()
+    } else {
+        match serde_json::from_str(args_json.trim()) {
+            Ok(args) => args,
+            Err(error) => return format!("启动失败：参数必须是 JSON 字符串数组：{error}"),
+        }
+    };
+    match crate::airplay::start_external_receiver(std::path::Path::new(executable), &args) {
+        Ok(address) => {
+            tracing::info!(%address, "External AirPlay receiver start button completed");
+            format!("外部接收器运行中 · RTP {address}")
+        }
+        Err(error) => {
+            let message = format!("{error:#}");
+            tracing::error!(error = %message, "Could not start external AirPlay receiver");
+            format!("外部接收器启动失败：{message}")
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn start_external_receiver_status(_: String, _: String) -> String {
+    "Unavailable · Windows only".to_owned()
 }
 
 #[cfg(windows)]
