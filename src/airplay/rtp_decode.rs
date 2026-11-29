@@ -621,11 +621,14 @@ mod tests {
     #[test]
     fn counts_h264_parameter_sets_and_idr_nals() {
         let access_unit = [
-            0, 0, 0, 1, 0x67, 0x42, 0, 0x1e, 0, 0, 0, 1, 0x68, 0xce, 0x3c, 0, 0, 0, 1, 0x65, 0xaa,
+            0, 0, 0, 1, 0x67, 0x42, 0, 0x1e,
+            0, 0, 0, 1, 0x68, 0xce, 0x3c,
+            0, 0, 0, 1, 0x65, 0xaa,
         ];
         assert_eq!(
             h264_parameter_and_keyframe_counts(&access_unit),
             (1, 1, true)
+        );
         );
         assert_eq!(
             h264_parameter_and_keyframe_counts(&[0, 0, 0, 1, 0x41, 0xbb]),
