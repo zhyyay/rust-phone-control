@@ -549,6 +549,7 @@ pub fn stop() -> anyhow::Result<()> {
         advertisement,
         _media_foundation,
         video_frames: _,
+        external_video_ipc: _,
     } = runtime;
 
     tracing::info!("AirPlay shutdown: stopping control server and client workers");
