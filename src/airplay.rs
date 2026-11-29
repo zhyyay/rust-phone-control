@@ -611,6 +611,18 @@ pub fn external_rtp_ipc_addr() -> anyhow::Result<std::net::SocketAddr> {
     Ok(runtime.external_rtp_ipc.local_addr())
 }
 
+/// Snapshot loopback RTP ingest counters for diagnostics and UI status.
+#[cfg(windows)]
+pub fn external_rtp_stats() -> anyhow::Result<rtp_ipc::H264RtpIpcStats> {
+    let runtime = receiver_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("AirPlay runtime lock is poisoned"))?;
+    let runtime = runtime
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("AirPlay receiver is not running"))?;
+    Ok(runtime.external_rtp_ipc.stats())
+}
+
 /// Take the next fully reassembled Annex-B H.264 access unit from RTP IPC.
 #[cfg(windows)]
 pub fn try_take_external_rtp_access_unit() -> anyhow::Result<Option<rtp_ipc::H264RtpAccessUnit>> {
