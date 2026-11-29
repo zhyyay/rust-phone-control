@@ -1,9 +1,38 @@
 # External AirPlay receiver video IPC
 
-The application exposes a loopback-only UDP endpoint while its built-in AirPlay
-runtime is running. It is intended for an optional, separately installed
-receiver/GStreamer pipeline. No external receiver executable or GPL/LGPL
-runtime is bundled by this repository.
+The application exposes a loopback-only UDP endpoint while an AirPlay runtime
+is running. The external-receiver mode deliberately does not start the built-in
+RTSP server or mDNS advertisement: the external receiver owns AirPlay discovery
+and protocol handling, avoiding two competing receivers on the same host.
+
+No external receiver executable or GPL/LGPL runtime is bundled by this
+repository.
+
+## Launching an external receiver
+
+On Windows, call `airplay::start_external_receiver(executable, args)`. This
+starts the isolated external mode, allocates the UDP endpoint, and launches the
+user-selected executable without invoking a shell. The returned address is the
+active loopback RTP destination.
+
+The executable receives these environment variables:
+- `RUST_PHONE_CONTROL_RTP_HOST` — `127.0.0.1`;
+- `RUST_PHONE_CONTROL_RTP_PORT` — allocated UDP port;
+- `RUST_PHONE_CONTROL_RTP_URL` — `udp://127.0.0.1:<port>`;
+- `RUST_PHONE_CONTROL_RTP_PAYLOAD` — `H264`;
+- `RUST_PHONE_CONTROL_RTP_BIND` — `127.0.0.1`.
+
+Individual command arguments may also contain `{rtp_host}`, `{rtp_port}`,
+or `{rtp_url}` placeholders. The desktop UI accepts an executable path and
+a JSON string array of arguments, for example
+`["--output", "{rtp_url}"]`. That example only demonstrates placeholder
+substitution; it is not a claim that a particular receiver supports those
+options. The selected receiver or custom GStreamer pipeline must emit standard
+RTP v2 packets carrying clear H.264 payloads to the supplied endpoint.
+
+The external child is owned by the AirPlay runtime, polled for exit, and
+terminated before the RTP and decode workers are shut down. Use
+`airplay::stop()` to stop the external process and release its resources.
 
 ## RTP/H.264 endpoint
 
