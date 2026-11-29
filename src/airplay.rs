@@ -57,7 +57,7 @@ pub use video::AvcColorMatrix;
 
 #[cfg(windows)]
 use sha2::Digest;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 #[cfg(windows)]
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -392,7 +392,7 @@ fn start_inner(fairplay_provider: Option<Arc<dyn FairPlaySapProvider>>) -> anyho
     *runtime = Some(ReceiverRuntime {
         server,
         advertisement,
-        _media_foundation: media_foundation,
+        _media_foundation: media_foundation.clone(),
         video_frames,
         external_video_ipc,
         external_rtp_ipc,
@@ -607,7 +607,16 @@ pub fn stop() -> anyhow::Result<()> {
         video_frames: _,
         external_video_ipc: _,
         external_rtp_ipc: _,
+        external_decode_running,
+        external_decode_worker,
     } = runtime;
+
+    external_decode_running.store(false, Ordering::Release);
+    if let Some(worker) = external_decode_worker {
+        if worker.join().is_err() {
+            tracing::warn!("External H.264 decode worker panicked during shutdown");
+        }
+    }
 
     tracing::info!("AirPlay shutdown: stopping control server and client workers");
     drop(server);
