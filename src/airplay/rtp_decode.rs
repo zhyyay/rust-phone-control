@@ -72,6 +72,17 @@ fn reset_stats() {
     LAST_FRAME_UNIX_MS.store(0, Relaxed);
 }
 
+fn should_submit_access_unit(waiting_for_idr: &mut bool, bytes: &[u8]) -> bool {
+    let is_idr = access_unit_contains_h264_idr(bytes);
+    if *waiting_for_idr && !is_idr {
+        return false;
+    }
+    if is_idr {
+        *waiting_for_idr = false;
+    }
+    true
+}
+
 fn build_avcc(sps: &[u8], pps: &[u8]) -> anyhow::Result<Vec<u8>> {
     if sps.len() < 4
         || sps.len() > u16::MAX as usize
@@ -209,12 +220,8 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
             }
         }
 
-        let is_idr = access_unit_contains_h264_idr(&access_unit.bytes);
-        if decoder_waiting_for_idr && !is_idr {
+        if !should_submit_access_unit(&mut decoder_waiting_for_idr, &access_unit.bytes) {
             continue;
-        }
-        if is_idr {
-            decoder_waiting_for_idr = false;
         }
 
         let decode_result = match pipeline.as_mut() {
@@ -265,6 +272,32 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decoder_waits_for_idr_after_startup_and_releases_reference_frames() {
+        let non_idr = [0, 0, 0, 1, 0x41, 0xbb];
+        let idr = [0, 0, 0, 1, 0x65, 0xbb];
+        let mut waiting_for_idr = true;
+
+        assert!(!should_submit_access_unit(&mut waiting_for_idr, &non_idr));
+        assert!(waiting_for_idr);
+        assert!(should_submit_access_unit(&mut waiting_for_idr, &idr));
+        assert!(!waiting_for_idr);
+        assert!(should_submit_access_unit(&mut waiting_for_idr, &non_idr));
+    }
+
+    #[test]
+    fn decoder_reenters_idr_gate_after_stream_reconfiguration() {
+        let non_idr = [0, 0, 0, 1, 0x41, 0xbb];
+        let idr = [0, 0, 0, 1, 0x65, 0xbb];
+        let mut waiting_for_idr = false;
+
+        assert!(should_submit_access_unit(&mut waiting_for_idr, &non_idr));
+        waiting_for_idr = true;
+        assert!(!should_submit_access_unit(&mut waiting_for_idr, &non_idr));
+        assert!(should_submit_access_unit(&mut waiting_for_idr, &idr));
+        assert!(!waiting_for_idr);
+    }
 
     #[test]
     fn builds_avcc_from_annex_b_parameter_sets() {
