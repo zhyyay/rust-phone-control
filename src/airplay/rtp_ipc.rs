@@ -315,7 +315,8 @@ fn receive_loop(socket: UdpSocket, sender: SyncSender<H264RtpAccessUnit>, stop: 
                     Ok(None) => {}
                     Err(error) => {
                         tracing::debug!(%peer, %error, "Discarding malformed H.264 RTP payload");
-                        assembler.discard_until_marker();
+                        // push() has already invalidated this access unit and
+                        // retained the correct marker-boundary recovery state.
                     }
                 }
             }
