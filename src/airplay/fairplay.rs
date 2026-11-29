@@ -37,15 +37,24 @@ impl std::fmt::Debug for FairPlayMessage {
         formatter
             .debug_struct("FairPlayMessage")
             .field("phase", &self.phase)
-            .field("initial_parameters_present", &self.initial_parameters.is_some())
+            .field(
+                "initial_parameters_present",
+                &self.initial_parameters.is_some(),
+            )
             .field("initial_capabilities", &self.initial_capabilities)
             .field("challenge_mode", &self.challenge_mode)
             .field("challenge", &self.challenge.as_ref().map(|_| "[REDACTED]"))
             .field("key_mode", &self.key_mode)
             .field("key_label_present", &self.key_label.is_some())
             .field("local_sap", &self.local_sap.as_ref().map(|_| "[REDACTED]"))
-            .field("key_response", &self.key_response.as_ref().map(|_| "[REDACTED]"))
-            .field("acknowledgement", &self.acknowledgement.as_ref().map(|_| "[REDACTED]"))
+            .field(
+                "key_response",
+                &self.key_response.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field(
+                "acknowledgement",
+                &self.acknowledgement.as_ref().map(|_| "[REDACTED]"),
+            )
             .field("body", &"[REDACTED]")
             .finish()
     }
@@ -1037,9 +1046,8 @@ mod tests {
 
     #[test]
     fn provider_internal_error_debug_and_display_redact_details() {
-        let error = FairPlayProviderError::Internal(
-            "sensitive provider response d7e8".to_owned(),
-        );
+        let error =
+            FairPlayProviderError::Internal("sensitive provider response d7e8".to_owned());
         let debug = format!("{error:?}");
         let display = error.to_string();
 
