@@ -1798,18 +1798,33 @@ fn start_external_receiver_status(_: String, _: String) -> String {
 
 #[cfg(windows)]
 fn refresh_external_receiver_status() -> String {
-    match crate::airplay::external_receiver_status() {
-        Ok(Some(status)) if status.running => format!(
-            "外部接收器运行中 · PID {} · {}",
-            status.process_id, status.executable
+    let process = match crate::airplay::external_receiver_status() {
+        Ok(Some(status)) => status,
+        Ok(None) => return "外部接收器未启动".to_owned(),
+        Err(error) => return format!("状态读取失败：{error:#}"),
+    };
+    let process_label = if process.running {
+        "外部接收器运行中"
+    } else {
+        "外部接收器进程已退出"
+    };
+    let rtp_label = match crate::airplay::external_rtp_stats() {
+        Ok(stats) => format!(
+            "RTP {} 包 / {} 字节 · {} AU 入队 · {} 丢包恢复 · {} 队列丢弃 · {} RTP 错误 · {} H.264 错误",
+            stats.packets_received,
+            stats.bytes_received,
+            stats.access_units_forwarded,
+            stats.recovery_events,
+            stats.queue_drops,
+            stats.malformed_rtp_packets,
+            stats.malformed_h264_packets,
         ),
-        Ok(Some(status)) => format!(
-            "外部接收器进程已退出 · PID {} · {}",
-            status.process_id, status.executable
-        ),
-        Ok(None) => "外部接收器未启动".to_owned(),
-        Err(error) => format!("状态读取失败：{error:#}"),
-    }
+        Err(error) => format!("RTP 统计不可用：{error:#}"),
+    };
+    format!(
+        "{process_label} · PID {} · {}\n{rtp_label}",
+        process.process_id, process.executable
+    )
 }
 
 #[cfg(not(windows))]
