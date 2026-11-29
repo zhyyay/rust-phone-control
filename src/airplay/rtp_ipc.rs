@@ -256,6 +256,7 @@ pub struct H264RtpAccessUnit {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct H264RtpIpcStats {
     pub packets_received: u64,
+    pub last_packet_unix_ms: u64,
     pub bytes_received: u64,
     pub malformed_rtp_packets: u64,
     pub malformed_h264_packets: u64,
@@ -267,6 +268,7 @@ pub struct H264RtpIpcStats {
 #[derive(Default)]
 struct AtomicRtpStats {
     packets_received: std::sync::atomic::AtomicU64,
+    last_packet_unix_ms: std::sync::atomic::AtomicU64,
     bytes_received: std::sync::atomic::AtomicU64,
     malformed_rtp_packets: std::sync::atomic::AtomicU64,
     malformed_h264_packets: std::sync::atomic::AtomicU64,
@@ -280,6 +282,7 @@ impl AtomicRtpStats {
         use std::sync::atomic::Ordering::Relaxed;
         H264RtpIpcStats {
             packets_received: self.packets_received.load(Relaxed),
+            last_packet_unix_ms: self.last_packet_unix_ms.load(Relaxed),
             bytes_received: self.bytes_received.load(Relaxed),
             malformed_rtp_packets: self.malformed_rtp_packets.load(Relaxed),
             malformed_h264_packets: self.malformed_h264_packets.load(Relaxed),
@@ -413,6 +416,14 @@ fn receive_loop(
                         continue;
                     }
                 };
+                let packet_unix_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis()
+                    .min(u64::MAX as u128) as u64;
+                stats
+                    .last_packet_unix_ms
+                    .store(packet_unix_ms, Ordering::Relaxed);
                 let assembled = assembler.push(&packet);
                 if assembler.take_recovery_required() {
                     stats.recovery_events.fetch_add(1, Ordering::Relaxed);
