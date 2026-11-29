@@ -4537,6 +4537,97 @@ mod tests {
     }
 
     #[test]
+    fn stream_setup_fails_closed_without_provider_or_after_provider_rejection() {
+        use crate::airplay::fairplay::{
+            FairPlayChallenge, FairPlayKeys, FairPlayMessage, FairPlayProviderError,
+            FairPlaySapProvider, FairPlayStreamKeys,
+        };
+        use std::net::IpAddr;
+        use zeroize::Zeroizing;
+
+        struct RejectingProvider;
+
+        impl FairPlaySapProvider for RejectingProvider {
+            fn begin(
+                &self,
+                _initial: &FairPlayMessage,
+            ) -> Result<FairPlayChallenge, FairPlayProviderError> {
+                Err(FairPlayProviderError::Unavailable)
+            }
+
+            fn finish(
+                &self,
+                _initial: &FairPlayMessage,
+                _challenge: &FairPlayChallenge,
+                _key_message: &FairPlayMessage,
+            ) -> Result<FairPlayKeys, FairPlayProviderError> {
+                Err(FairPlayProviderError::Unavailable)
+            }
+
+            fn resolve_stream_keys(
+                &self,
+                _authenticated_video_key: &[u8; 16],
+                _ekey: Option<&[u8; 72]>,
+                _eiv: Option<&[u8; 16]>,
+                _stream_connection_id: u64,
+            ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
+                Err(FairPlayProviderError::AuthenticationFailed)
+            }
+        }
+
+        fn stream_setup_body() -> Vec<u8> {
+            let mut stream = Dictionary::new();
+            stream.insert("type".into(), Value::Integer(110.into()));
+            stream.insert("streamConnectionID".into(), Value::Integer(7.into()));
+            let mut root = Dictionary::new();
+            root.insert(
+                "streams".into(),
+                Value::Array(vec![Value::Dictionary(stream)]),
+            );
+            plist::encode_binary(&Value::Dictionary(root)).expect("encode stream SETUP")
+        }
+
+        fn invoke(
+            provider: Option<&dyn FairPlaySapProvider>,
+        ) -> (Result<Vec<u8>, (u16, String)>, Option<super::MediaSession>) {
+            let peer_ip: IpAddr = "127.0.0.1".parse().expect("loopback IP");
+            let mut event_channel = Some(
+                super::super::event::EventChannel::bind(peer_ip).expect("event channel"),
+            );
+            let mut timing_client = None;
+            let mut media_receiver = None;
+            let mut ekey = None;
+            let mut eiv = None;
+            let video_key = Zeroizing::new([0x42; 16]);
+            let result = super::handle_setup_request(
+                &stream_setup_body(),
+                peer_ip,
+                &mut event_channel,
+                &mut timing_client,
+                &mut media_receiver,
+                &mut ekey,
+                &mut eiv,
+                Some(&video_key),
+                None,
+                provider,
+            );
+            (result, media_receiver)
+        }
+
+        let (missing_result, missing_media) = invoke(None);
+        assert_eq!(missing_result.unwrap_err().0, 503);
+        assert!(missing_media.is_none(), "missing provider must not bind media listener");
+
+        let provider = RejectingProvider;
+        let (rejected_result, rejected_media) = invoke(Some(&provider));
+        assert_eq!(rejected_result.unwrap_err().0, 403);
+        assert!(
+            rejected_media.is_none(),
+            "provider rejection must not bind media listener"
+        );
+    }
+
+    #[test]
     fn fairplay_provider_errors_map_to_appropriate_rtsp_statuses() {
         use crate::airplay::fairplay::FairPlayProviderError;
 
