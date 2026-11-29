@@ -284,9 +284,23 @@ impl Drop for H264RtpIpcReceiver {
     }
 }
 
+fn should_forward_access_unit(awaiting_keyframe: &mut bool, bytes: &[u8]) -> bool {
+    let is_idr = super::video::access_unit_contains_h264_idr(bytes);
+    if *awaiting_keyframe && !is_idr {
+        return false;
+    }
+    if is_idr {
+        *awaiting_keyframe = false;
+    }
+    true
+}
+
 fn receive_loop(socket: UdpSocket, sender: SyncSender<H264RtpAccessUnit>, stop: Arc<AtomicBool>) {
     let mut buffer = [0u8; 65_535];
     let mut assembler = H264RtpAssembler::new();
+    // Never feed a decoder arbitrary P-frames after startup or packet loss.
+    // Resume only at an IDR so Media Foundation receives a valid reference chain.
+    let mut awaiting_keyframe = true;
     while !stop.load(Ordering::Acquire) {
         match socket.recv_from(&mut buffer) {
             Ok((length, peer)) => {
@@ -303,11 +317,15 @@ fn receive_loop(socket: UdpSocket, sender: SyncSender<H264RtpAccessUnit>, stop: 
                 };
                 match assembler.push(&packet) {
                     Ok(Some(bytes)) => {
+                        if !should_forward_access_unit(&mut awaiting_keyframe, &bytes) {
+                            continue;
+                        }
                         let unit = H264RtpAccessUnit { timestamp: packet.timestamp, bytes };
                         match sender.try_send(unit) {
                             Ok(()) => {}
                             Err(TrySendError::Full(_)) => {
-                                tracing::warn!(%peer, "H.264 RTP IPC queue full; dropping completed access unit");
+                                awaiting_keyframe = true;
+                                tracing::warn!(%peer, "H.264 RTP IPC queue full; waiting for the next IDR access unit");
                             }
                             Err(TrySendError::Disconnected(_)) => break,
                         }
@@ -341,6 +359,19 @@ mod tests {
         bytes.extend_from_slice(&[0, 0, 0, 1]);
         bytes.extend_from_slice(payload);
         bytes
+    }
+
+    #[test]
+    fn queue_recovery_waits_for_an_idr_after_startup_or_overflow() {
+        let mut awaiting = true;
+        assert!(!should_forward_access_unit(&mut awaiting, &[0, 0, 0, 1, 0x41, 0xaa]));
+        assert!(should_forward_access_unit(&mut awaiting, &[0, 0, 0, 1, 0x65, 0xaa]));
+        assert!(!awaiting);
+
+        // Simulate queue overflow: only an IDR may restart the decode chain.
+        awaiting = true;
+        assert!(!should_forward_access_unit(&mut awaiting, &[0, 0, 0, 1, 0x41, 0xbb]));
+        assert!(should_forward_access_unit(&mut awaiting, &[0, 0, 0, 1, 0x65, 0xbb]));
     }
 
     #[test]
