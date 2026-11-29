@@ -130,6 +130,14 @@ pub struct FairPlayKeys {
     pub acknowledgement: Zeroizing<[u8; 20]>,
 }
 
+/// Fully negotiated AES-128-CTR material for one mirror media stream.
+/// The provider owns all protocol-specific unwrapping and key derivation.
+#[derive(Debug)]
+pub struct FairPlayStreamKeys {
+    pub key: Zeroizing<[u8; 16]>,
+    pub iv: Zeroizing<[u8; 16]>,
+}
+
 /// Integration boundary for a legitimately licensed/authorized FairPlay SAP
 /// implementation. This crate intentionally does not implement Apple's
 /// proprietary SAP transform or derive media keys from unauthenticated input.
@@ -147,6 +155,20 @@ pub trait FairPlaySapProvider: Send + Sync {
         challenge: &FairPlayChallenge,
         key_message: &FairPlayMessage,
     ) -> Result<FairPlayKeys, FairPlayProviderError>;
+
+    /// Resolve stream-specific AES key/IV from an authenticated SAP result and
+    /// opaque SETUP material. `ekey`/`eiv` are passed unchanged; this crate does
+    /// not assume their encoding or implement their proprietary unwrapping.
+    /// Providers must return only protocol-authenticated material.
+    fn resolve_stream_keys(
+        &self,
+        _authenticated_video_key: &[u8; 16],
+        _ekey: Option<&[u8; 72]>,
+        _eiv: Option<&[u8; 16]>,
+        _stream_connection_id: u64,
+    ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
+        Err(FairPlayProviderError::Unavailable)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -449,6 +471,29 @@ pub enum FairPlayState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct NoStreamKeyProvider;
+
+    impl FairPlaySapProvider for NoStreamKeyProvider {
+        fn begin(&self, _: &FairPlayMessage) -> Result<FairPlayChallenge, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+
+        fn finish(
+            &self,
+            _: &FairPlayMessage,
+            _: &FairPlayChallenge,
+            _: &FairPlayMessage,
+        ) -> Result<FairPlayKeys, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+    }
+
+    #[test]
+    fn stream_key_resolution_fails_closed_by_default() {
+        let result = NoStreamKeyProvider.resolve_stream_keys(&[0; 16], None, None, 1);
+        assert!(matches!(result, Err(FairPlayProviderError::Unavailable)));
+    }
 
     fn initial_message(capabilities: u8) -> Vec<u8> {
         let mut body = vec![0u8; 16];
