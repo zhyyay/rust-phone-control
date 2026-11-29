@@ -537,6 +537,11 @@ impl<'runtime> H264Decoder<'runtime> {
             .map_err(|error| MediaFoundationError::SampleFailed(error.code().0))?;
         unsafe { self.transform.ProcessInput(self.input_stream, &sample, 0) }
             .map_err(|error| MediaFoundationError::ProcessInputFailed(error.code().0))?;
+        tracing::trace!(
+            input_stream = self.input_stream,
+            access_unit_bytes = access_unit.len(),
+            "Media Foundation accepted H.264 input sample"
+        );
         Ok(())
     }
 
@@ -790,9 +795,21 @@ impl<'runtime> H264Decoder<'runtime> {
 
             if let Err(error) = result {
                 if error.code().0 == MF_E_TRANSFORM_NEED_MORE_INPUT_HR {
+                    tracing::trace!(
+                        output_stream = self.output_stream,
+                        output_status = status,
+                        output_buffer_status = output.dwStatus,
+                        "Media Foundation decoder needs more input"
+                    );
                     return Ok(None);
                 }
                 if error.code().0 == MF_E_TRANSFORM_STREAM_CHANGE_HR {
+                    tracing::info!(
+                        output_stream = self.output_stream,
+                        output_status = status,
+                        output_buffer_status = output.dwStatus,
+                        "Media Foundation decoder output stream changed"
+                    );
                     drop(sample);
                     stream_change_retries += 1;
                     if stream_change_retries > MAX_STREAM_CHANGE_RETRIES {
@@ -804,8 +821,20 @@ impl<'runtime> H264Decoder<'runtime> {
                 return Err(MediaFoundationError::ProcessOutputFailed(error.code().0));
             }
             let Some(sample) = sample else {
+                tracing::debug!(
+                    output_stream = self.output_stream,
+                    output_status = status,
+                    output_buffer_status = output.dwStatus,
+                    "Media Foundation ProcessOutput succeeded without a sample"
+                );
                 return Ok(None);
             };
+            tracing::trace!(
+                output_stream = self.output_stream,
+                output_status = status,
+                output_buffer_status = output.dwStatus,
+                "Media Foundation produced an output sample"
+            );
 
             // Query the negotiated output layout before copying the sample. The
             // current length must cover every pitched row in both NV12 planes.
