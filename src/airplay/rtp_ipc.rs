@@ -253,10 +253,48 @@ pub struct H264RtpAccessUnit {
     pub bytes: Vec<u8>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct H264RtpIpcStats {
+    pub packets_received: u64,
+    pub bytes_received: u64,
+    pub malformed_rtp_packets: u64,
+    pub malformed_h264_packets: u64,
+    pub recovery_events: u64,
+    pub access_units_forwarded: u64,
+    pub queue_drops: u64,
+}
+
+#[derive(Default)]
+struct AtomicRtpStats {
+    packets_received: std::sync::atomic::AtomicU64,
+    bytes_received: std::sync::atomic::AtomicU64,
+    malformed_rtp_packets: std::sync::atomic::AtomicU64,
+    malformed_h264_packets: std::sync::atomic::AtomicU64,
+    recovery_events: std::sync::atomic::AtomicU64,
+    access_units_forwarded: std::sync::atomic::AtomicU64,
+    queue_drops: std::sync::atomic::AtomicU64,
+}
+
+impl AtomicRtpStats {
+    fn snapshot(&self) -> H264RtpIpcStats {
+        use std::sync::atomic::Ordering::Relaxed;
+        H264RtpIpcStats {
+            packets_received: self.packets_received.load(Relaxed),
+            bytes_received: self.bytes_received.load(Relaxed),
+            malformed_rtp_packets: self.malformed_rtp_packets.load(Relaxed),
+            malformed_h264_packets: self.malformed_h264_packets.load(Relaxed),
+            recovery_events: self.recovery_events.load(Relaxed),
+            access_units_forwarded: self.access_units_forwarded.load(Relaxed),
+            queue_drops: self.queue_drops.load(Relaxed),
+        }
+    }
+}
+
 pub struct H264RtpIpcReceiver {
     local_addr: SocketAddr,
     receiver: Receiver<H264RtpAccessUnit>,
     stop: Arc<AtomicBool>,
+    stats: Arc<AtomicRtpStats>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -278,15 +316,18 @@ impl H264RtpIpcReceiver {
         let (sender, receiver) = mpsc::sync_channel(capacity);
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop);
+        let stats = Arc::new(AtomicRtpStats::default());
+        let worker_stats = Arc::clone(&stats);
         let worker = thread::Builder::new()
             .name("h264-rtp-ipc".to_owned())
-            .spawn(move || receive_loop(socket, sender, worker_stop))
+            .spawn(move || receive_loop(socket, sender, worker_stop, worker_stats))
             .context("spawn H.264 RTP IPC worker")?;
         tracing::info!(%local_addr, capacity, "Local H.264 RTP IPC receiver started");
         Ok(Self {
             local_addr,
             receiver,
             stop,
+            stats,
             worker: Some(worker),
         })
     }
@@ -297,6 +338,10 @@ impl H264RtpIpcReceiver {
 
     pub fn try_recv(&self) -> std::result::Result<H264RtpAccessUnit, TryRecvError> {
         self.receiver.try_recv()
+    }
+
+    pub fn stats(&self) -> H264RtpIpcStats {
+        self.stats.snapshot()
     }
 
     pub fn stop(&mut self) {
@@ -338,7 +383,12 @@ fn should_forward_access_unit(awaiting_keyframe: &mut bool, bytes: &[u8]) -> boo
     true
 }
 
-fn receive_loop(socket: UdpSocket, sender: SyncSender<H264RtpAccessUnit>, stop: Arc<AtomicBool>) {
+fn receive_loop(
+    socket: UdpSocket,
+    sender: SyncSender<H264RtpAccessUnit>,
+    stop: Arc<AtomicBool>,
+    stats: Arc<AtomicRtpStats>,
+) {
     let mut buffer = [0u8; 65_535];
     let mut assembler = H264RtpAssembler::new();
     // Never feed a decoder arbitrary P-frames after startup or packet loss.
@@ -351,15 +401,19 @@ fn receive_loop(socket: UdpSocket, sender: SyncSender<H264RtpAccessUnit>, stop: 
                     tracing::warn!(%peer, "Rejected non-loopback RTP IPC datagram");
                     continue;
                 }
+                stats.packets_received.fetch_add(1, Ordering::Relaxed);
+                stats.bytes_received.fetch_add(length as u64, Ordering::Relaxed);
                 let packet = match parse_rtp_packet(&buffer[..length]) {
                     Ok(packet) => packet,
                     Err(error) => {
+                        stats.malformed_rtp_packets.fetch_add(1, Ordering::Relaxed);
                         tracing::debug!(%peer, %error, "Discarding invalid RTP IPC packet");
                         continue;
                     }
                 };
                 let assembled = assembler.push(&packet);
                 if assembler.take_recovery_required() {
+                    stats.recovery_events.fetch_add(1, Ordering::Relaxed);
                     awaiting_keyframe = true;
                 }
                 match assembled {
@@ -372,8 +426,12 @@ fn receive_loop(socket: UdpSocket, sender: SyncSender<H264RtpAccessUnit>, stop: 
                             bytes,
                         };
                         match sender.try_send(unit) {
-                            Ok(()) => {}
+                            Ok(()) => {
+                                stats.access_units_forwarded.fetch_add(1, Ordering::Relaxed);
+                            }
                             Err(TrySendError::Full(_)) => {
+                                stats.queue_drops.fetch_add(1, Ordering::Relaxed);
+                                stats.recovery_events.fetch_add(1, Ordering::Relaxed);
                                 awaiting_keyframe = true;
                                 tracing::warn!(%peer, "H.264 RTP IPC queue full; waiting for the next IDR access unit");
                             }
@@ -382,6 +440,7 @@ fn receive_loop(socket: UdpSocket, sender: SyncSender<H264RtpAccessUnit>, stop: 
                     }
                     Ok(None) => {}
                     Err(error) => {
+                        stats.malformed_h264_packets.fetch_add(1, Ordering::Relaxed);
                         tracing::debug!(%peer, %error, "Discarding malformed H.264 RTP payload");
                         // push() has already invalidated this access unit and
                         // retained the correct marker-boundary recovery state.
