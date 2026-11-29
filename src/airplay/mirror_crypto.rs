@@ -162,6 +162,8 @@ pub fn derive_mirror_stream_keys(
 /// keystream is continuous across packets, but unused bytes at the end of a
 /// payload are discarded so the next payload begins at the next block
 /// boundary.
+/// The AES-128 implementation is built with its `zeroize` feature enabled,
+/// so its expanded backend key schedule is cleared when this field is dropped.
 pub struct MirrorStreamCipher {
     cipher: Aes128,
     counter: [u8; AES_BLOCK_BYTES],
@@ -248,6 +250,12 @@ mod tests {
                 .expect("valid hexadecimal test vector");
         }
         output
+    }
+
+    #[test]
+    fn aes_backend_expanded_key_schedule_is_zeroized_on_drop() {
+        fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+        assert_zeroize_on_drop::<Aes128>();
     }
 
     #[test]
