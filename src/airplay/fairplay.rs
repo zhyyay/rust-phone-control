@@ -131,7 +131,8 @@ pub struct FairPlayKeys {
 
 impl std::fmt::Debug for FairPlayKeys {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("FairPlayKeys")
+        formatter
+            .debug_struct("FairPlayKeys")
             .field("video_key", &"[REDACTED]")
             .field("acknowledgement", &"[REDACTED]")
             .finish()
@@ -147,7 +148,8 @@ pub struct FairPlayStreamKeys {
 
 impl std::fmt::Debug for FairPlayStreamKeys {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("FairPlayStreamKeys")
+        formatter
+            .debug_struct("FairPlayStreamKeys")
             .field("key", &"[REDACTED]")
             .field("iv", &"[REDACTED]")
             .finish()
