@@ -1614,8 +1614,9 @@ pub fn serve_with_fairplay_provider(
             ("GET", "/info", "RTSP/1.0") | ("POST", "/info", "RTSP/1.0") => {
                 match build_info_response(&request.body) {
                     Ok(body) => {
+                        let session_header = optional_session_header(rtsp_session_id.as_deref());
                         let header = format!(
-                            "RTSP/1.0 200 OK\r\nCSeq: {}\r\nServer: RustPhoneControl/0.1\r\nContent-Type: application/x-apple-binary-plist\r\nContent-Length: {}\r\n\r\n",
+                            "RTSP/1.0 200 OK\r\nCSeq: {}\r\nServer: RustPhoneControl/0.1\r\n{session_header}Content-Type: application/x-apple-binary-plist\r\nContent-Length: {}\r\n\r\n",
                             request.cseq,
                             body.len()
                         );
@@ -1685,8 +1686,9 @@ pub fn serve_with_fairplay_provider(
                 }
             }
             ("RECORD", _, "RTSP/1.0") => {
+                let session_header = optional_session_header(rtsp_session_id.as_deref());
                 let response = format!(
-                    "RTSP/1.0 200 OK\r\nCSeq: {}\r\nServer: RustPhoneControl/0.1\r\nContent-Length: 0\r\n\r\n",
+                    "RTSP/1.0 200 OK\r\nCSeq: {}\r\nServer: RustPhoneControl/0.1\r\n{session_header}Audio-Latency: 0\r\nContent-Length: 0\r\n\r\n",
                     request.cseq
                 );
                 record_received = true;
@@ -1718,9 +1720,10 @@ pub fn serve_with_fairplay_provider(
                 write_response(&mut stream, &response, 200)?;
             }
             ("TEARDOWN", _, "RTSP/1.0") => {
+                let session_header = optional_session_header(rtsp_session_id.as_deref());
                 stop_session_channels(&mut event_channel, &mut timing_client, &mut media_receiver);
                 let response = format!(
-                    "RTSP/1.0 200 OK\r\nCSeq: {}\r\nServer: RustPhoneControl/0.1\r\nContent-Length: 0\r\n\r\n",
+                    "RTSP/1.0 200 OK\r\nCSeq: {}\r\nServer: RustPhoneControl/0.1\r\n{session_header}Content-Length: 0\r\n\r\n",
                     request.cseq
                 );
                 write_response(&mut stream, &response, 200)?;
@@ -1757,6 +1760,14 @@ fn new_rtsp_session_id() -> String {
     let mut bytes = [0u8; 16];
     rand::rngs::OsRng.fill_bytes(&mut bytes);
     bytes.iter().map(|byte| format!("{byte:02X}")).collect()
+}
+
+/// Echo the negotiated RTSP session identifier on responses belonging to it.
+/// AirPlay senders may omit Session on requests while still expecting it back.
+fn optional_session_header(session_id: Option<&str>) -> String {
+    session_id
+        .map(|id| format!("Session: {id}\\r\\n"))
+        .unwrap_or_default()
 }
 
 /// Read one complete request and retain bytes belonging to a subsequent request.
@@ -2552,6 +2563,15 @@ fn txt_airplay_dictionary() -> Dictionary {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn session_header_is_echoed_only_after_session_setup() {
+        assert_eq!(super::optional_session_header(None), "");
+        assert_eq!(
+            super::optional_session_header(Some("ABCDEF0123456789")),
+            "Session: ABCDEF0123456789\\r\\n"
+        );
+    }
+
     #[test]
     fn mirror_disconnect_invalidates_frames_and_rearms_idr_wait_state() {
         use std::time::{Duration, Instant};
