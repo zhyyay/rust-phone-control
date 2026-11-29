@@ -71,9 +71,13 @@ pub use video::{
 
 #[cfg(windows)]
 pub struct ExternalReceiverStatus {
-    pub process_id: u32,
+    pub process_id: Option<u32>,
     pub executable: String,
     pub running: bool,
+    pub restart_attempts: u8,
+    pub restart_limit: u8,
+    pub restart_pending: bool,
+    pub restart_exhausted: bool,
 }
 
 #[cfg(windows)]
@@ -442,7 +446,7 @@ pub fn start_external_receiver(
     runtime.external_receiver_monitor = Some(Arc::clone(&monitor_running));
     drop(slot);
     drop(_lifecycle);
-    std::thread::Builder::new()
+    if let Err(error) = std::thread::Builder::new()
         .name("airplay-external-receiver-monitor".to_owned())
         .spawn(move || {
             while monitor_running.load(Ordering::Acquire) {
@@ -455,7 +459,12 @@ pub fn start_external_receiver(
                 }
             }
         })
-        .map_err(|error| anyhow::anyhow!("start external receiver monitor: {error}"))?;
+    {
+        // Status polling also drives the restart state machine, so a failed
+        // monitor thread must not leave a successfully launched receiver in
+        // a half-started state.
+        tracing::warn!(%error, "Could not start external receiver monitor; restart checks will run during status refresh");
+    }
     Ok(address)
 }
 
@@ -570,16 +579,26 @@ pub fn external_receiver_status() -> anyhow::Result<Option<ExternalReceiverStatu
     let Some(runtime) = slot.as_mut() else {
         return Ok(None);
     };
-    let Some(process) = runtime.external_receiver.as_mut() else {
+    let Some(launch) = runtime.external_receiver_launch.as_ref() else {
         return Ok(None);
     };
-    let process_id = process.process_id();
-    let executable = process.executable().display().to_string();
-    let running = process.try_wait()?.is_none();
+    let (process_id, executable, running) = match runtime.external_receiver.as_mut() {
+        Some(process) => {
+            let process_id = Some(process.process_id());
+            let executable = process.executable().display().to_string();
+            let running = process.try_wait()?.is_none();
+            (process_id, executable, running)
+        }
+        None => (None, launch.executable.display().to_string(), false),
+    };
     Ok(Some(ExternalReceiverStatus {
         process_id,
         executable,
         running,
+        restart_attempts: runtime.external_receiver_restart_attempts,
+        restart_limit: 5,
+        restart_pending: runtime.external_receiver_next_restart.is_some(),
+        restart_exhausted: !running && runtime.external_receiver_restart_attempts >= 5,
     }))
 }
 
