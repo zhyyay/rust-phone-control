@@ -20,8 +20,9 @@ The Rust side validates RTP framing, sequence continuity and access-unit
 boundaries, reconstructs Annex-B start codes, and places complete access units
 in a bounded queue. Access units larger than 8 MiB are rejected. Packet loss
 discards the damaged access unit through its marker boundary; the next RTP
-timestamp can begin a fresh unit. The queue capacity defaults to four units and
-drops the newest completed unit when full.
+timestamp can begin a fresh unit. The queue capacity defaults to four units. Startup and queue-overflow recovery
+gate decoder input until an IDR access unit arrives, preventing arbitrary P-frame
+loss from corrupting the decode reference chain.
 
 Call `airplay::try_take_external_rtp_access_unit()` from a dedicated media
 worker, not from the GPUI render callback. The result is compressed Annex-B
