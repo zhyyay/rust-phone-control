@@ -568,8 +568,9 @@ impl Render for PhoneControlApp {
                         {
                             match result {
                                 Ok(bytes)
-                                    if crate::airplay::is_video_frame_generation_current(generation)
-                                        .unwrap_or(false) =>
+                                    if sequence >= latest_observed_frame_sequence
+                                        && crate::airplay::is_video_frame_generation_current(generation)
+                                            .unwrap_or(false) =>
                                 {
                                     this.preview_image = Some(Arc::new(Image::from_bytes(
                                         ImageFormat::Bmp,
@@ -590,7 +591,12 @@ impl Render for PhoneControlApp {
                                     changed = true;
                                 }
                                 Ok(_) => {
-                                    tracing::debug!(sequence, generation, "Discarding fallback frame from an inactive stream generation");
+                                    tracing::debug!(
+                                        sequence,
+                                        latest_observed_frame_sequence,
+                                        generation,
+                                        "Discarding stale fallback frame or frame from an inactive stream generation"
+                                    );
                                 }
                                 Err(error) if crate::airplay::is_video_frame_generation_current(generation)
                                     .unwrap_or(false) => {
