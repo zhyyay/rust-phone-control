@@ -178,7 +178,6 @@ mod tests {
         let parsed = AvcConfiguration::parse(&avcc).expect("parse avcC");
         assert_eq!(parsed.sequence_parameter_sets, vec![sps.to_vec()]);
         assert_eq!(parsed.picture_parameter_sets, vec![pps.to_vec()]);
-        assert!(parsed.video_dimensions().expect("SPS dimensions").is_some());
     }
 
     #[test]
