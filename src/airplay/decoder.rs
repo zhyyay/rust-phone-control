@@ -317,6 +317,7 @@ pub struct H264Decoder<'runtime> {
     output_stream: u32,
     width: u32,
     height: u32,
+    first_input_logged: bool,
     first_need_more_input_logged: bool,
     first_output_sample_logged: bool,
     _com_apartment: ComApartment,
@@ -443,6 +444,7 @@ impl<'runtime> H264Decoder<'runtime> {
             output_stream,
             width,
             height,
+            first_input_logged: false,
             first_need_more_input_logged: false,
             first_output_sample_logged: false,
             _com_apartment: com_apartment,
@@ -541,11 +543,14 @@ impl<'runtime> H264Decoder<'runtime> {
             .map_err(|error| MediaFoundationError::SampleFailed(error.code().0))?;
         unsafe { self.transform.ProcessInput(self.input_stream, &sample, 0) }
             .map_err(|error| MediaFoundationError::ProcessInputFailed(error.code().0))?;
-        tracing::trace!(
-            input_stream = self.input_stream,
-            access_unit_bytes = access_unit.len(),
-            "Media Foundation accepted H.264 input sample"
-        );
+        if !self.first_input_logged {
+            tracing::info!(
+                input_stream = self.input_stream,
+                access_unit_bytes = access_unit.len(),
+                "Media Foundation accepted its first H.264 input sample"
+            );
+            self.first_input_logged = true;
+        }
         Ok(())
     }
 
