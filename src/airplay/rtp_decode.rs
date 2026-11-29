@@ -44,6 +44,13 @@ pub(super) fn run(
     media_foundation: Arc<MediaFoundationRuntime>,
     running: Arc<AtomicBool>,
 ) {
+    let frames = match super::media_pipeline_context() {
+        Ok((_, frames)) => frames,
+        Err(error) => {
+            tracing::warn!(%error, "Could not acquire AirPlay preview mailbox for external decoder");
+            return;
+        }
+    };
     let mut parameter_sets = CodecParameterSets::default();
     let mut active_configuration: Option<(Vec<u8>, Vec<u8>)> = None;
     let mut pipeline: Option<H264FramePipeline<'_>> = None;
@@ -78,7 +85,7 @@ pub(super) fn run(
         let pps = parameter_sets.pps.as_ref().expect("ready PPS");
         let configuration_changed = active_configuration
             .as_ref()
-            .is_none_or(|(active_sps, active_pps)| active_sps != sps || active_pps != pps);
+            .map_or(true, |(active_sps, active_pps)| active_sps != sps || active_pps != pps);
 
         if configuration_changed {
             let avcc = match build_avcc(sps, pps)
@@ -96,7 +103,7 @@ pub(super) fn run(
             match H264FramePipeline::from_avc_configuration(
                 &media_foundation,
                 &avcc,
-                super::video_frame_mailbox(),
+                Arc::clone(&frames),
                 Arc::clone(&running),
             ) {
                 Ok(new_pipeline) => {
