@@ -4629,7 +4629,7 @@ mod tests {
         );
 
         struct AcceptingProvider {
-            received: std::sync::Mutex<Option<( [u8; 16], Option<u64> )>>,
+            received: std::sync::Mutex<Option<([u8; 16], bool, u64)>>,
         }
 
         impl FairPlaySapProvider for AcceptingProvider {
@@ -4657,7 +4657,7 @@ mod tests {
                 stream_connection_id: u64,
             ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
                 *self.received.lock().expect("provider mutex") =
-                    Some((*authenticated_video_key, ekey.map(|_| stream_connection_id)));
+                    Some((*authenticated_video_key, ekey.is_some(), stream_connection_id));
                 Ok(FairPlayStreamKeys {
                     key: Zeroizing::new([0xA5; 16]),
                     iv: Zeroizing::new([0x5A; 16]),
@@ -4679,7 +4679,7 @@ mod tests {
         );
         assert_eq!(
             *accepting.received.lock().expect("provider mutex"),
-            Some(([0x42; 16], None)),
+            Some(([0x42; 16], false, 7)),
             "provider must receive the authenticated FairPlay video key and stream connection ID"
         );
         drop(accepted_media);
