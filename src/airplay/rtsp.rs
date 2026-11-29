@@ -2666,6 +2666,138 @@ mod tests {
     }
 
     #[test]
+    fn fairplay_tcp_exchange_runs_m1_m2_m3_m4_through_test_provider() {
+        use crate::airplay::fairplay::{
+            FairPlayChallenge, FairPlayKeys, FairPlayMessage, FairPlayProviderError,
+            FairPlaySapProvider,
+        };
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{Arc, Mutex};
+        use std::thread;
+        use zeroize::Zeroizing;
+
+        #[derive(Default)]
+        struct TestProvider {
+            calls: Mutex<Vec<&'static str>>,
+        }
+
+        impl FairPlaySapProvider for TestProvider {
+            fn begin(
+                &self,
+                initial: &FairPlayMessage,
+            ) -> Result<FairPlayChallenge, FairPlayProviderError> {
+                assert_eq!(initial.phase, crate::airplay::fairplay::MessagePhase::Initial);
+                self.calls.lock().unwrap().push("begin");
+                Ok(FairPlayChallenge {
+                    mode: 0,
+                    challenge: Zeroizing::new([0x31; 128]),
+                })
+            }
+
+            fn finish(
+                &self,
+                initial: &FairPlayMessage,
+                challenge: &FairPlayChallenge,
+                key_message: &FairPlayMessage,
+            ) -> Result<FairPlayKeys, FairPlayProviderError> {
+                assert_eq!(initial.phase, crate::airplay::fairplay::MessagePhase::Initial);
+                assert_eq!(challenge.challenge.as_ref(), &[0x31; 128]);
+                assert_eq!(key_message.phase, crate::airplay::fairplay::MessagePhase::KeyMessage);
+                self.calls.lock().unwrap().push("finish");
+                Ok(FairPlayKeys {
+                    video_key: Zeroizing::new([0x42; 16]),
+                    acknowledgement: Zeroizing::new([0x53; 20]),
+                })
+            }
+        }
+
+        fn exchange(
+            reader: &mut BufReader<TcpStream>,
+            writer: &mut TcpStream,
+            path: &str,
+            cseq: u32,
+            body: &[u8],
+        ) -> (String, Vec<u8>) {
+            let request = format!(
+                "POST {path} RTSP/1.0\r\nCSeq: {cseq}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            );
+            writer.write_all(request.as_bytes()).unwrap();
+            writer.write_all(body).unwrap();
+            writer.flush().unwrap();
+
+            let mut status = String::new();
+            reader.read_line(&mut status).unwrap();
+            let mut content_length = 0usize;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                if let Some(value) = line.strip_prefix("Content-Length: ") {
+                    content_length = value.trim().parse().unwrap();
+                }
+            }
+            let mut response_body = vec![0; content_length];
+            reader.read_exact(&mut response_body).unwrap();
+            (status, response_body)
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind RTSP integration listener");
+        let address = listener.local_addr().unwrap();
+        let provider = Arc::new(TestProvider::default());
+        let server_provider: Arc<dyn FairPlaySapProvider> = provider.clone();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            super::serve_with_fairplay_provider(stream, Some(server_provider)).unwrap();
+        });
+
+        let mut writer = TcpStream::connect(address).expect("connect RTSP integration client");
+        writer.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
+        let reader_stream = writer.try_clone().unwrap();
+        let mut reader = BufReader::new(reader_stream);
+
+        let mut m1 = vec![0u8; 16];
+        m1[..4].copy_from_slice(b"FPLY");
+        m1[4..8].copy_from_slice(&[3, 1, 1, 0]);
+        m1[8..12].copy_from_slice(&4u32.to_be_bytes());
+        m1[12..16].copy_from_slice(&[0x02, 0x00, 0x02, 0xbb]);
+        let (m2_status, m2) = exchange(&mut reader, &mut writer, "/fp-setup", 1, &m1);
+        assert!(m2_status.starts_with("RTSP/1.0 200"), "{m2_status}");
+        assert_eq!(m2.len(), 142);
+        assert_eq!(&m2[..4], b"FPLY");
+        assert_eq!(m2[6], 2);
+        assert_eq!(&m2[14..], &[0x31; 128]);
+
+        let mut m3 = vec![0u8; 164];
+        m3[..4].copy_from_slice(b"FPLY");
+        m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+        m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        m3[12] = 0;
+        m3[13..16].copy_from_slice(b"KEY");
+        m3[16..144].fill(0x64);
+        m3[144..164].fill(0x75);
+        let (m4_status, m4) = exchange(&mut reader, &mut writer, "/fp-setup", 2, &m3);
+        assert!(m4_status.starts_with("RTSP/1.0 200"), "{m4_status}");
+        assert_eq!(m4.len(), 32);
+        assert_eq!(&m4[..4], b"FPLY");
+        assert_eq!(m4[6], 4);
+        assert_eq!(&m4[12..], &[0x53; 20]);
+        assert_eq!(*provider.calls.lock().unwrap(), vec!["begin", "finish"]);
+
+        let teardown = b"TEARDOWN / RTSP/1.0\r\nCSeq: 3\r\nContent-Length: 0\r\n\r\n";
+        writer.write_all(teardown).unwrap();
+        writer.flush().unwrap();
+        let mut response = String::new();
+        reader.read_line(&mut response).unwrap();
+        assert!(response.starts_with("RTSP/1.0 200"), "{response}");
+        drop(writer);
+        server.join().expect("RTSP integration server exits");
+    }
+
+    #[test]
     fn fairplay_m1_fails_closed_without_sap_provider() {
         use std::io::{Read, Write};
         use std::net::TcpListener;
