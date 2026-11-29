@@ -366,8 +366,15 @@ pub fn start_external_receiver(
             "built-in AirPlay mode is active; stop it before starting an external receiver"
         );
     }
-    if runtime.external_receiver.is_some() {
+    let previous_process_exited = match runtime.external_receiver.as_mut() {
+        Some(process) => process.try_wait()?.is_some(),
+        None => true,
+    };
+    if !previous_process_exited {
         anyhow::bail!("an external AirPlay receiver process is already running");
+    }
+    if previous_process_exited {
+        runtime.external_receiver.take();
     }
     if runtime._media_foundation.is_none() {
         anyhow::bail!(
