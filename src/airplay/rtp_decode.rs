@@ -160,6 +160,7 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
             {
                 Ok(configuration) => configuration,
                 Err(error) => {
+                    DECODE_ERRORS.fetch_add(1, Ordering::Relaxed);
                     tracing::warn!(%error, "Invalid external H.264 parameter sets");
                     active_configuration = None;
                     pipeline = None;
@@ -198,6 +199,7 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
                     }
                 }
                 Err(error) => {
+                    DECODE_ERRORS.fetch_add(1, Ordering::Relaxed);
                     tracing::warn!(%error, "Could not initialize Media Foundation for external H.264 stream");
                     pipeline = None;
                     active_configuration = None;
