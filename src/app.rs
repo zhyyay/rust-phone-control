@@ -571,7 +571,7 @@ impl Render for PhoneControlApp {
                                         bytes,
                                     )));
                                     fallback_displayed_dimensions = Some((width, height));
-                                    crate::airplay::mark_video_rendered(sequence);
+                                    crate::airplay::mark_video_preview_submitted(sequence);
                                     this.preview_status = format!(
                                         "GPUI 图像回退（D3D11 不可用） · {width} × {height} · sequence {sequence}"
                                     );
@@ -658,7 +658,7 @@ impl Render for PhoneControlApp {
                                 match native_present {
                                     Ok(()) if crate::airplay::is_video_frame_generation_current(generation)
                                         .unwrap_or(false) => {
-                                        crate::airplay::mark_video_rendered(sequence);
+                                        crate::airplay::mark_video_preview_submitted(sequence);
                                         // The native child surface owns the visible image.
                                         // Cancel stale CPU conversion work and discard any
                                         // completed bitmap that raced with native recovery.
