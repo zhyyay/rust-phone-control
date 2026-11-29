@@ -2740,7 +2740,12 @@ mod tests {
             super::MediaSession::start_with_context(
                 peer_ip,
                 super::MirrorStreamContext {
-                    stream_key_material: None,
+                    stream_key_material: Some(
+                        super::super::mirror_crypto::MirrorStreamKeyMaterial::from_provider_output(
+                            Zeroizing::new([0xA5; 16]),
+                            Zeroizing::new([0x5A; 16]),
+                        ),
+                    ),
                     media_foundation: None,
                     frames: Arc::clone(&frames),
                 },
