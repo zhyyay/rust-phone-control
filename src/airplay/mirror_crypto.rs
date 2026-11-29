@@ -301,8 +301,12 @@ mod tests {
         let mut second = MirrorStreamCipher::new(&second_material);
         let mut first_payload = [0x3C; AES_BLOCK_BYTES];
         let mut second_payload = [0x3C; AES_BLOCK_BYTES];
-        first.decrypt_packet(&mut first_payload).expect("first session");
-        second.decrypt_packet(&mut second_payload).expect("second session");
+        first
+            .decrypt_packet(&mut first_payload)
+            .expect("first session");
+        second
+            .decrypt_packet(&mut second_payload)
+            .expect("second session");
         assert_ne!(
             first_payload, second_payload,
             "different provider key material must produce independent stream output"
