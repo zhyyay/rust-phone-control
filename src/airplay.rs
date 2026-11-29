@@ -69,8 +69,9 @@ pub use video::{
 
 #[cfg(windows)]
 struct ReceiverRuntime {
-    server: server::ControlServer,
-    advertisement: discovery::Advertisement,
+    server: Option<server::ControlServer>,
+    advertisement: Option<discovery::Advertisement>,
+    external_receiver: Option<external_receiver::ExternalReceiver>,
     _media_foundation: Option<Arc<decoder::MediaFoundationRuntime>>,
     video_frames: Arc<video::LatestFrameMailbox>,
     external_video_ipc: h264_ipc::H264IpcReceiver,
@@ -247,7 +248,9 @@ pub fn approve_pending_controller() -> Result<bool, String> {
         .lock()
         .map_err(|_| "AirPlay runtime lock is poisoned")?;
     if let Some(runtime) = runtime.as_mut() {
-        if let Err(error) = runtime.advertisement.refresh() {
+        if let Some(advertisement) = runtime.advertisement.as_mut()
+            && let Err(error) = advertisement.refresh()
+        {
             tracing::error!(
                 error = %format!("{error:#}"),
                 "Controller was approved, but AirPlay DNS-SD refresh failed"
@@ -321,7 +324,7 @@ pub fn setup_code() -> String {
 
 #[cfg(windows)]
 pub fn start() -> anyhow::Result<()> {
-    start_inner(None)
+    start_inner(None, true)
 }
 
 /// Start the built-in receiver with an authorized FairPlay SAP provider.
@@ -329,11 +332,14 @@ pub fn start() -> anyhow::Result<()> {
 /// configured.
 #[cfg(windows)]
 pub fn start_with_fairplay_provider(provider: Arc<dyn FairPlaySapProvider>) -> anyhow::Result<()> {
-    start_inner(Some(provider))
+    start_inner(Some(provider), true)
 }
 
 #[cfg(windows)]
-fn start_inner(fairplay_provider: Option<Arc<dyn FairPlaySapProvider>>) -> anyhow::Result<()> {
+fn start_inner(
+    fairplay_provider: Option<Arc<dyn FairPlaySapProvider>>,
+    start_builtin_receiver: bool,
+) -> anyhow::Result<()> {
     let _lifecycle = receiver_lifecycle()
         .lock()
         .map_err(|_| anyhow::anyhow!("AirPlay lifecycle lock is poisoned"))?;
@@ -379,11 +385,22 @@ fn start_inner(fairplay_provider: Option<Arc<dyn FairPlaySapProvider>>) -> anyho
     // ephemeral address without exposing a media ingest port to the LAN.
     let external_video_ipc = h264_ipc::H264IpcReceiver::bind()?;
     let external_rtp_ipc = rtp_ipc::H264RtpIpcReceiver::bind()?;
-    let server = match fairplay_provider {
-        Some(provider) => server::ControlServer::start_with_fairplay_provider(provider)?,
-        None => server::ControlServer::start()?,
+    if !start_builtin_receiver && fairplay_provider.is_some() {
+        anyhow::bail!("FairPlay provider mode cannot be combined with the external receiver");
+    }
+    let server = if start_builtin_receiver {
+        Some(match fairplay_provider {
+            Some(provider) => server::ControlServer::start_with_fairplay_provider(provider)?,
+            None => server::ControlServer::start()?,
+        })
+    } else {
+        None
     };
-    let advertisement = discovery::Advertisement::start()?;
+    let advertisement = if start_builtin_receiver {
+        Some(discovery::Advertisement::start()?)
+    } else {
+        None
+    };
 
     let mut runtime = receiver_slot()
         .lock()
@@ -392,6 +409,7 @@ fn start_inner(fairplay_provider: Option<Arc<dyn FairPlaySapProvider>>) -> anyho
     *runtime = Some(ReceiverRuntime {
         server,
         advertisement,
+        external_receiver: None,
         _media_foundation: media_foundation.clone(),
         video_frames,
         external_video_ipc,
@@ -416,9 +434,15 @@ fn start_inner(fairplay_provider: Option<Arc<dyn FairPlaySapProvider>>) -> anyho
             }
         }
     }
-    tracing::info!(
-        "Built-in AirPlay discovery/control endpoint started; video mirroring requires an authorized FairPlay SAP provider"
-    );
+    if start_builtin_receiver {
+        tracing::info!(
+            "Built-in AirPlay discovery/control endpoint started; video mirroring requires an authorized FairPlay SAP provider"
+        );
+    } else {
+        tracing::info!(
+            "External AirPlay receiver mode started; built-in DNS-SD and RTSP listeners remain disabled"
+        );
+    }
     Ok(())
 }
 
@@ -605,6 +629,7 @@ pub fn stop() -> anyhow::Result<()> {
     let ReceiverRuntime {
         server,
         advertisement,
+        external_receiver,
         _media_foundation,
         video_frames: _,
         external_video_ipc: _,
@@ -620,6 +645,12 @@ pub fn stop() -> anyhow::Result<()> {
         }
     }
 
+    if let Some(mut external_receiver) = external_receiver {
+        if let Err(error) = external_receiver.stop() {
+            tracing::warn!(%error, "Could not stop external AirPlay receiver cleanly");
+        }
+    }
+
     tracing::info!("AirPlay shutdown: stopping control server and client workers");
     drop(server);
     // Client-session guards may restore the waiting label while workers exit.
@@ -628,7 +659,7 @@ pub fn stop() -> anyhow::Result<()> {
     tracing::info!("AirPlay shutdown: control server stopped");
 
     drop(advertisement);
-    tracing::info!("AirPlay shutdown: DNS-SD advertisement stopped");
+    tracing::info!("AirPlay shutdown: built-in DNS-SD advertisement stopped");
 
     drop(_media_foundation);
     tracing::info!("AirPlay shutdown: Media Foundation runtime released");
