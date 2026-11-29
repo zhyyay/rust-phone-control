@@ -211,7 +211,7 @@ fn legacy_aes_ctr_at_offset(
         return Err("legacy Pair-Verify AES-CTR offset must be block-aligned".into());
     }
     let cipher = Aes128::new_from_slice(key).map_err(|_| "invalid legacy Pair-Verify AES key")?;
-    let mut counter = *iv;
+    let mut counter = Zeroizing::new(*iv);
     for _ in 0..(offset / 16) {
         increment_aes_ctr_counter(&mut counter);
     }
@@ -226,6 +226,7 @@ fn legacy_aes_ctr_at_offset(
                 .zip(block.iter())
                 .map(|(byte, mask)| byte ^ mask),
         );
+        block.as_mut_slice().zeroize();
         increment_aes_ctr_counter(&mut counter);
     }
     Ok(output)
@@ -244,7 +245,7 @@ fn increment_aes_ctr_counter(counter: &mut [u8; 16]) {
 /// Apply AES-128-CTR. CTR encryption and decryption are the same operation.
 fn legacy_aes_ctr(key: &[u8; 16], iv: &[u8; 16], input: &[u8]) -> Result<Vec<u8>, String> {
     let cipher = Aes128::new_from_slice(key).map_err(|_| "invalid legacy Pair-Verify AES key")?;
-    let mut counter = *iv;
+    let mut counter = Zeroizing::new(*iv);
     let mut output = Vec::with_capacity(input.len());
 
     for chunk in input.chunks(16) {
@@ -256,6 +257,7 @@ fn legacy_aes_ctr(key: &[u8; 16], iv: &[u8; 16], input: &[u8]) -> Result<Vec<u8>
                 .zip(block.iter())
                 .map(|(byte, mask)| byte ^ mask),
         );
+        block.as_mut_slice().zeroize();
 
         increment_aes_ctr_counter(&mut counter);
     }
