@@ -55,6 +55,7 @@ pub struct H264RtpAssembler {
     access_unit: Vec<u8>,
     fu_active: bool,
     discard_until_marker: bool,
+    recovery_required: bool,
 }
 
 impl H264RtpAssembler {
@@ -77,11 +78,15 @@ impl H264RtpAssembler {
         });
         let new_timestamp = self.timestamp.is_some_and(|timestamp| timestamp != packet.timestamp);
         if new_timestamp {
-            // A new RTP timestamp starts a new video access unit. An unfinished
-            // previous unit is discarded, but the new unit can be assembled.
+            // A new RTP timestamp starts a new video access unit. If the
+            // previous unit never reached its marker, treat it as packet loss.
+            if !self.access_unit.is_empty() || self.fu_active {
+                self.recovery_required = true;
+            }
             self.reset_access_unit();
             self.discard_until_marker = false;
         } else if sequence_gap {
+            self.recovery_required = true;
             // A missing packet invalidates the entire current access unit,
             // including later fragments that happen to arrive before marker.
             self.reset_access_unit();
@@ -99,6 +104,7 @@ impl H264RtpAssembler {
         }
 
         if let Err(error) = self.push_payload(packet.payload) {
+            self.recovery_required = true;
             self.reset_access_unit();
             self.discard_until_marker = !packet.marker;
             if packet.marker {
@@ -217,8 +223,14 @@ impl H264RtpAssembler {
     }
 
     pub fn discard_until_marker(&mut self) {
+        self.recovery_required = true;
         self.reset_access_unit();
         self.discard_until_marker = true;
+    }
+
+    /// Report whether packet loss or malformed data invalidated a reference chain.
+    pub fn take_recovery_required(&mut self) -> bool {
+        std::mem::take(&mut self.recovery_required)
     }
 }
 
@@ -330,7 +342,11 @@ fn receive_loop(socket: UdpSocket, sender: SyncSender<H264RtpAccessUnit>, stop: 
                         continue;
                     }
                 };
-                match assembler.push(&packet) {
+                let assembled = assembler.push(&packet);
+                if assembler.take_recovery_required() {
+                    awaiting_keyframe = true;
+                }
+                match assembled {
                     Ok(Some(bytes)) => {
                         if !should_forward_access_unit(&mut awaiting_keyframe, &bytes) {
                             continue;
