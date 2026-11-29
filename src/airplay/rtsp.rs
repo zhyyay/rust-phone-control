@@ -2687,7 +2687,10 @@ mod tests {
                 &self,
                 initial: &FairPlayMessage,
             ) -> Result<FairPlayChallenge, FairPlayProviderError> {
-                assert_eq!(initial.phase, crate::airplay::fairplay::MessagePhase::Initial);
+                assert_eq!(
+                    initial.phase,
+                    crate::airplay::fairplay::MessagePhase::Initial
+                );
                 self.calls.lock().unwrap().push("begin");
                 Ok(FairPlayChallenge {
                     mode: 0,
@@ -2703,7 +2706,10 @@ mod tests {
             ) -> Result<FairPlayKeys, FairPlayProviderError> {
                 assert_eq!(initial.phase, crate::airplay::fairplay::MessagePhase::Initial);
                 assert_eq!(challenge.challenge.as_ref(), &[0x31; 128]);
-                assert_eq!(key_message.phase, crate::airplay::fairplay::MessagePhase::KeyMessage);
+                assert_eq!(
+                    key_message.phase,
+                    crate::airplay::fairplay::MessagePhase::KeyMessage
+                );
                 self.calls.lock().unwrap().push("finish");
                 Ok(FairPlayKeys {
                     video_key: Zeroizing::new([0x42; 16]),
@@ -2755,7 +2761,9 @@ mod tests {
         });
 
         let mut writer = TcpStream::connect(address).expect("connect RTSP integration client");
-        writer.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
+        writer
+            .set_read_timeout(Some(std::time::Duration::from_secs(2)))
+            .unwrap();
         let reader_stream = writer.try_clone().unwrap();
         let mut reader = BufReader::new(reader_stream);
 
