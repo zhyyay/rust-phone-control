@@ -660,4 +660,15 @@ mod tests {
         let message = m3(3); let keys = provider.finish(&initial, &challenge, &message).expect("M4");
         assert_eq!(keys.acknowledgement.as_ref(), &[0x5a; 20]); assert_eq!(keys.key_message.as_ref(), message.body.as_slice());
     }
-}
+
+    #[test]
+    fn calls_vendored_playfair_for_setup_ekey_unwrap() {
+        let provider = PlayFairProvider::new();
+        let message3 = [0u8; 164];
+        let wrapped_key = [0u8; 72];
+        let eiv = [0x6du8; 16];
+        let keys = provider
+            .resolve_stream_keys(&message3, Some(&wrapped_key), Some(&eiv), 42)
+            .expect("vendored PlayFair transform");
+        assert_eq!(keys.iv.as_ref(), &eiv);
+    }
