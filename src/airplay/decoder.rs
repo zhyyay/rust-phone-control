@@ -317,6 +317,8 @@ pub struct H264Decoder<'runtime> {
     output_stream: u32,
     width: u32,
     height: u32,
+    first_need_more_input_logged: bool,
+    first_output_sample_logged: bool,
     _com_apartment: ComApartment,
 }
 
@@ -441,6 +443,8 @@ impl<'runtime> H264Decoder<'runtime> {
             output_stream,
             width,
             height,
+            first_need_more_input_logged: false,
+            first_output_sample_logged: false,
             _com_apartment: com_apartment,
         })
     }
@@ -795,12 +799,15 @@ impl<'runtime> H264Decoder<'runtime> {
 
             if let Err(error) = result {
                 if error.code().0 == MF_E_TRANSFORM_NEED_MORE_INPUT_HR {
-                    tracing::trace!(
-                        output_stream = self.output_stream,
-                        output_status = status,
-                        output_buffer_status = output.dwStatus,
-                        "Media Foundation decoder needs more input"
-                    );
+                    if !self.first_need_more_input_logged {
+                        tracing::info!(
+                            output_stream = self.output_stream,
+                            output_status = status,
+                            output_buffer_status = output.dwStatus,
+                            "Media Foundation decoder requested more input before its first output sample"
+                        );
+                        self.first_need_more_input_logged = true;
+                    }
                     return Ok(None);
                 }
                 if error.code().0 == MF_E_TRANSFORM_STREAM_CHANGE_HR {
@@ -905,6 +912,18 @@ impl<'runtime> H264Decoder<'runtime> {
             // SAFETY: current_length is the valid data length reported by MF.
             let mut data = unsafe { std::slice::from_raw_parts(source, current_length) }.to_vec();
             buffer_lock.unlock()?;
+            if !self.first_output_sample_logged {
+                tracing::info!(
+                    width,
+                    height,
+                    stride,
+                    current_length,
+                    required_length,
+                    signed_stride,
+                    "Media Foundation produced its first validated NV12 frame"
+                );
+                self.first_output_sample_logged = true;
+            }
             if signed_stride < 0 {
                 crate::airplay::video::normalize_nv12_bottom_up(&mut data, width, height, stride)
                     .map_err(MediaFoundationError::FrameConversion)?;
