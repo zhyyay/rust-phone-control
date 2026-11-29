@@ -25,7 +25,7 @@ The Windows app can launch a separately installed AirPlay receiver and ingest it
 
 ## AirPlay status and limitations
 
-The built-in receiver now has mDNS discovery, RTSP request framing, Pair-Setup / Pair-Verify handling, controller approval, FairPlay message framing and an authorized-provider integration boundary, stream SETUP validation, bounded screen-mirroring TCP reception, H.264 access-unit parsing, a Windows Media Foundation decoder path, and a D3D11/GPUI frame presentation path.
+The built-in receiver now has mDNS discovery, RTSP request framing, Pair-Setup / Pair-Verify handling, controller approval, FairPlay message framing and a legacy PlayFair-compatible FairPlay provider, stream SETUP validation, bounded screen-mirroring TCP reception, H.264 access-unit parsing, a Windows Media Foundation decoder path, and a D3D11/GPUI frame presentation path.
 
 **End-to-end wireless mirroring is not yet verified.** The project now contains a legacy PlayFair-compatible receiver implementation copied from UxPlay: it selects mode-specific M2 records, echoes M3's final 20 bytes as M4, and uses the M3 record to unwrap SETUP's 72-byte ekey. This compatibility path does not independently authenticate M3, and its presence does not prove that iPhone 12 or iPhone 17 will accept the exchange. The integrated code has not yet been built and tested on the target Windows machine. A bound media port, RTSP RECORD response, or initialized decoder is not evidence of a visible mirror; acceptance requires real decoded frames reaching the preview.
 
