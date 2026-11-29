@@ -2,7 +2,7 @@
 //!
 //! The handler supports persistent RTSP connections, bounded request bodies,
 //! OPTIONS, /info, Pair-Setup, Pair-Verify, FairPlay message framing, session
-//! and stream SETUP, RECORD, feedback, and TEARDOWN. With an authorized SAP
+//! and stream SETUP, RECORD, feedback, and TEARDOWN. With a configured FairPlay
 //! provider, the media worker decrypts ordered access units and feeds H.264 to
 //! Media Foundation; decoded frames are then published to the desktop preview.
 
@@ -1376,7 +1376,7 @@ pub fn serve_with_fairplay_provider(
                             #[cfg(windows)]
                             super::set_pipeline_stage(4);
                             tracing::warn!(
-                                "FairPlay SAP unavailable: no authorized provider configured"
+                                "FairPlay SAP unavailable: no provider configured"
                             );
                             let response =
                                 fairplay_error_response(503, "Service Unavailable", &request.cseq);
@@ -1433,7 +1433,7 @@ pub fn serve_with_fairplay_provider(
                             fairplay_session.as_mut(),
                         ) else {
                             tracing::warn!(
-                                "FairPlay M3 received without an active authenticated SAP negotiation"
+                                "FairPlay M3 received without an active M1/M2 negotiation"
                             );
                             #[cfg(windows)]
                             super::set_pipeline_stage(3);
@@ -4104,7 +4104,7 @@ mod tests {
             },
         ]);
         let error = handle_pair_verify(&invalid_m3, &mut session)
-            .expect_err("unauthenticated M3 must be rejected");
+            .expect_err("M3 without an active M1/M2 negotiation must be rejected");
         assert!(error.contains("authentication tag verification failed"));
         assert!(
             session.is_none(),
