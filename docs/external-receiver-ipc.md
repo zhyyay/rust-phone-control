@@ -24,11 +24,21 @@ timestamp can begin a fresh unit. The queue capacity defaults to four units. Sta
 gate decoder input until an IDR access unit arrives, preventing arbitrary P-frame
 loss from corrupting the decode reference chain.
 
-Call `airplay::try_take_external_rtp_access_unit()` from a dedicated media
-worker, not from the GPUI render callback. The result is compressed Annex-B
-H.264. It is not decoded, and this transport does not decrypt FairPlay-encrypted
-video. The existing Media Foundation pipeline can accept clear Annex-B access
-units once a valid stream configuration (SPS/PPS and dimensions) is available.
+The AirPlay runtime starts a dedicated Media Foundation decode worker when the
+Windows decoder runtime is available. It collects SPS/PPS (including when they
+arrive in a separate access unit), derives dimensions from SPS, initializes the
+decoder, and waits for an IDR before submitting dependent pictures. Decoded NV12
+frames are published into the existing latest-frame mailbox consumed by GPUI.
+The worker is stopped and joined as part of receiver shutdown.
+
+The public `airplay::try_take_external_rtp_access_unit()` API remains available
+for diagnostics or a custom consumer, but it must not be consumed concurrently
+with the built-in decoder worker because both read from the same queue.
+
+This path expects the external receiver to output clear H.264. It does not
+decrypt FairPlay-encrypted video or implement SAP key negotiation. The built-in
+AirPlay path still requires an authorized FairPlay SAP provider for protected
+iPhone mirroring.
 
 ## Length-prefixed TCP alternative
 
