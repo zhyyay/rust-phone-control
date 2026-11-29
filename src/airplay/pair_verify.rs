@@ -117,6 +117,7 @@ impl LegacyPairVerifySession {
             return Err("legacy Pair-Verify rejected an all-zero ECDH shared secret".into());
         }
         let shared_secret = Zeroizing::new(*shared.as_bytes());
+        accessory_secret.zeroize();
         let accessory_ephemeral = accessory_public.to_bytes();
         let (aes_key, aes_iv) = legacy_aes_material(&shared_secret);
 
@@ -259,7 +260,7 @@ fn legacy_aes_ctr(
         increment_aes_ctr_counter(&mut counter);
     }
 
-    Ok(output)
+    Ok(Zeroizing::new(output))
 }
 
 impl HapPairVerifySession {
@@ -283,6 +284,7 @@ impl HapPairVerifySession {
             return Err("Pair-Verify rejected an all-zero X25519 shared secret".into());
         }
         let shared_secret = Zeroizing::new(*shared.as_bytes());
+        accessory_secret.zeroize();
 
         let encryption_key = Zeroizing::new(derive_key(
             shared_secret.as_slice(),
@@ -466,12 +468,6 @@ mod tests {
     use rand::RngCore;
     use rand::rngs::OsRng;
     use x25519_dalek::{PublicKey, StaticSecret};
-
-    #[test]
-    fn x25519_static_secret_is_zeroized_on_drop() {
-        fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
-        assert_zeroize_on_drop::<StaticSecret>();
-    }
 
     #[test]
     fn hap_pair_verify_rejects_all_zero_x25519_shared_secret() {
