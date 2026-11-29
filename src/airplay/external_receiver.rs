@@ -202,8 +202,8 @@ mod tests {
     #[test]
     fn stop_reaps_a_running_child() {
         let mut receiver = ExternalReceiver::start(
-            "cmd.exe",
-            ["/C", "ping", "127.0.0.1", "-n", "30"],
+            "powershell.exe",
+            ["-NoProfile", "-Command", "Start-Sleep -Seconds 30"],
         )
         .expect("start long-running child");
 
