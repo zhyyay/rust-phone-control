@@ -463,6 +463,9 @@ fn start_inner(
             None
         }
     };
+    if !start_builtin_receiver && media_foundation.is_none() {
+        anyhow::bail!("Windows Media Foundation is unavailable; external H.264 preview cannot start");
+    }
     if let Some(runtime) = media_foundation.as_ref() {
         let inventory_runtime = Arc::clone(runtime);
         match std::thread::spawn(move || inventory_runtime.decoder_inventory()).join() {
