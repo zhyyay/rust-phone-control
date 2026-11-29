@@ -1922,10 +1922,10 @@ fn refresh_external_receiver_status() -> String {
 
 #[cfg(windows)]
 fn start_airplay_status() -> String {
-    match crate::airplay::start() {
+    match crate::airplay::start_with_fairplay_provider(Arc::new(crate::airplay::PlayFairProvider::new())) {
         Ok(()) => {
             tracing::info!("AirPlay start button completed successfully");
-            "Running · TCP 7000 · AirPlay discovery active · FairPlay provider unavailable"
+            "Running · TCP 7000 · PlayFair compatibility provider active"
                 .to_owned()
         }
         Err(error) => {
