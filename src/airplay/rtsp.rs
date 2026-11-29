@@ -617,7 +617,9 @@ fn process_media_packets(
         super::mirror_crypto::MirrorStreamCipher::new(material)
     });
     if mirror_cipher.is_none() {
-        tracing::debug!("Provider-supplied stream keys unavailable; encrypted mirror packets will be held");
+        tracing::debug!(
+            "Provider-supplied stream keys unavailable; encrypted mirror packets will be held"
+        );
     }
     let mut frame_pipeline: Option<super::decoder::H264FramePipeline<'_>> = None;
     // A rebuilt MFT has no reference pictures; decrypt every packet to keep
@@ -2062,10 +2064,16 @@ fn handle_setup_request(
             };
 
             let Some(provider) = fairplay_provider else {
-                return Err((501, "authorized FairPlay stream-key provider is unavailable".to_owned()));
+                return Err((
+                    501,
+                    "authorized FairPlay stream-key provider is unavailable".to_owned(),
+                ));
             };
             let Some(connection_id) = stream.connection_id else {
-                return Err((400, "screen mirroring stream SETUP is missing its connection ID".to_owned()));
+                return Err((
+                    400,
+                    "screen mirroring stream SETUP is missing its connection ID".to_owned(),
+                ));
             };
             let stream_keys = provider
                 .resolve_stream_keys(
@@ -2076,12 +2084,16 @@ fn handle_setup_request(
                 )
                 .map_err(|error| {
                     let status = fairplay_provider_error_status(&error);
-                    (status, format!("authorized FairPlay stream-key resolution failed: {error}"))
+                    (
+                        status,
+                        format!("authorized FairPlay stream-key resolution failed: {error}"),
+                    )
                 })?;
-            let stream_key_material = super::mirror_crypto::MirrorStreamKeyMaterial::from_provider_output(
-                stream_keys.key,
-                stream_keys.iv,
-            );
+            let stream_key_material =
+                super::mirror_crypto::MirrorStreamKeyMaterial::from_provider_output(
+                    stream_keys.key,
+                    stream_keys.iv,
+                );
 
             // Stream-level SETUP may be repeated within one RTSP session.
             // Join the previous media workers before creating another decoder
