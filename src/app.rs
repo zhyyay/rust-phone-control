@@ -492,7 +492,7 @@ impl Render for PhoneControlApp {
                         last_presented_frames = presented;
                         last_metrics_at = Instant::now();
                         Some(format!(
-                            "预览 · D3D11 {:.1} FPS · 解码 {:.1}/s · 消费 {:.1}/s · 覆盖 {:.1}/s · 清空 {:.1}/s · 等帧 {:.1}/{:.1}ms · 过期丢弃 {:.1}/s · Present {} · 上传 {} · GPUI 回退成功 {} · 回退失败 {} · 重建 {}/{} · 渲染错误 {}",
+                            "预览 · D3D11 {:.1} FPS · 解码 {:.1}/s · 消费 {:.1}/s · 覆盖 {:.1}/s · 清空 {:.1}/s · 等帧 {:.1}/{:.1}ms · 过期丢弃 {:.1}/s · Present {} · 上传 {} · GPUI 回退累计成功 {} · 累计失败 {} · 重建 {}/{} · 渲染错误 {}",
                             fps, decoded_fps, consumed_fps, replaced_fps, cleared_fps, mailbox_age_avg_ms, mailbox_age_peak_ms, stale_drops_per_sec, presented, uploaded, GPUI_FALLBACK_PUBLISHED.load(Ordering::Relaxed), GPUI_FALLBACK_FAILURES.load(Ordering::Relaxed), recoveries, recovery_failures, render_errors
                         ))
                     } else {
