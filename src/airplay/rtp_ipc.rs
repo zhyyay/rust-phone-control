@@ -60,6 +60,7 @@ pub struct H264RtpAssembler {
     fu_active: bool,
     discard_until_marker: bool,
     recovery_required: bool,
+    ssrc: Option<u32>,
 }
 
 impl H264RtpAssembler {
@@ -69,6 +70,17 @@ impl H264RtpAssembler {
 
     /// Push one parsed RTP packet. Incomplete access units are never emitted.
     pub fn push(&mut self, packet: &RtpPacket<'_>) -> Result<Option<Vec<u8>>, H264RtpError> {
+        if self.ssrc.is_some_and(|ssrc| ssrc != packet.ssrc) {
+            // A new synchronization source is a new RTP stream. Discard any
+            // partial access unit and require a fresh decoder reference chain.
+            self.recovery_required = true;
+            self.reset_access_unit();
+            self.discard_until_marker = false;
+            self.timestamp = None;
+            self.last_sequence = None;
+        }
+        self.ssrc = Some(packet.ssrc);
+
         if packet.payload.is_empty() {
             self.recovery_required = true;
             self.reset_access_unit();
@@ -646,6 +658,29 @@ mod tests {
                 .unwrap(),
             [0, 0, 0, 1, 0x65, 0xdd]
         );
+    }
+
+    #[test]
+    fn resets_partial_access_unit_and_requests_keyframe_on_ssrc_change() {
+        let mut assembler = H264RtpAssembler::new();
+        let first = packet(10, 100, false, &[0x61, 0xaa]);
+        assert!(assembler
+            .push(&parse_rtp_packet(&first).unwrap())
+            .unwrap()
+            .is_none());
+        assert!(!assembler.take_recovery_required());
+
+        let mut next_stream = packet(1, 200, true, &[0x65, 0xbb]);
+        next_stream[8..12].copy_from_slice(&2u32.to_be_bytes());
+        assert_eq!(
+            assembler
+                .push(&parse_rtp_packet(&next_stream).unwrap())
+                .unwrap()
+                .unwrap(),
+            [0, 0, 0, 1, 0x65, 0xbb]
+        );
+        assert!(assembler.take_recovery_required());
+        assert!(!assembler.take_recovery_required());
     }
 
     #[test]
