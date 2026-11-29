@@ -34,6 +34,19 @@ impl std::fmt::Debug for MirrorStreamKeyMaterial {
 }
 
 impl MirrorStreamKeyMaterial {
+    /// Build stream key material supplied by an authorized protocol provider.
+    ///
+    /// This is the preferred boundary for integrations that already completed
+    /// the protocol-specific key negotiation. The inputs are consumed and
+    /// zeroized on drop; this function does not derive, unwrap, or validate
+    /// protocol credentials.
+    pub fn from_provider_output(
+        key: zeroize::Zeroizing<[u8; AES_BLOCK_BYTES]>,
+        iv: zeroize::Zeroizing<[u8; AES_BLOCK_BYTES]>,
+    ) -> Self {
+        Self { key: *key, iv: *iv }
+    }
+
     pub fn key(&self) -> &[u8; AES_BLOCK_BYTES] {
         &self.key
     }
@@ -232,6 +245,15 @@ mod tests {
                 .expect("valid hexadecimal test vector");
         }
         output
+    }
+
+    #[test]
+    fn accepts_explicit_provider_output_without_deriving_material() {
+        let key = Zeroizing::new([0xA5; AES_BLOCK_BYTES]);
+        let iv = Zeroizing::new([0x5A; AES_BLOCK_BYTES]);
+        let material = MirrorStreamKeyMaterial::from_provider_output(key, iv);
+        assert_eq!(material.key(), &[0xA5; AES_BLOCK_BYTES]);
+        assert_eq!(material.iv(), &[0x5A; AES_BLOCK_BYTES]);
     }
 
     #[test]
