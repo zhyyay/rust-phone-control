@@ -1136,7 +1136,12 @@ impl<'runtime> H264FramePipeline<'runtime> {
                         },
                         &running,
                     )
-                    .map(|_| ())
+                    .map(|sequence| {
+                        // Keep the shared pipeline milestone in sync with the
+                        // actual mailbox publication. The desktop presenter
+                        // uses this sequence to reject stale render callbacks.
+                        crate::airplay::mark_video_decoded(sequence);
+                    })
                     .map_err(MediaFoundationError::FrameMailbox)
             })?;
         if published > 0 {
