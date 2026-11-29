@@ -24,6 +24,8 @@ pub mod h264_ipc;
 #[cfg(windows)]
 mod rtp_decode;
 #[cfg(windows)]
+pub use rtp_decode::ExternalDecodeStats;
+#[cfg(windows)]
 pub mod rtp_ipc;
 pub use fairplay::{
     FairPlayChallenge, FairPlayKeys, FairPlayMessage, FairPlayParseError, FairPlayProviderError,
@@ -615,7 +617,7 @@ pub fn external_rtp_ipc_addr() -> anyhow::Result<std::net::SocketAddr> {
 #[cfg(windows)]
 /// Snapshot counters from the dedicated external H.264 decode worker.
 #[cfg(windows)]
-pub fn external_decode_stats() -> rtp_decode::ExternalDecodeStats {
+pub fn external_decode_stats() -> ExternalDecodeStats {
     rtp_decode::stats()
 }
 
