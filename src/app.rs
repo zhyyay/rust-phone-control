@@ -1839,8 +1839,18 @@ fn refresh_external_receiver_status() -> String {
     } else {
         decode.first_frame_ms.to_string()
     };
+    let last_frame_age = if decode.last_frame_unix_ms == 0 {
+        "无".to_owned()
+    } else {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis()
+            .min(u64::MAX as u128) as u64;
+        format!("{} ms 前", now_ms.saturating_sub(decode.last_frame_unix_ms))
+    };
     let decode_label = format!(
-        "解码 {} AU / {} 字节 · 初始化 {} 次（重建 {} 次） · 输出 {} 帧 · {} 错误 · {} × {} · 首帧 {} ms",
+        "解码 {} AU / {} 字节 · 初始化 {} 次（重建 {} 次） · 输出 {} 帧 · {} 错误 · {} × {} · 首帧 {} ms · 最后一帧 {}",
         decode.access_units_received,
         decode.bytes_received,
         decode.decoder_initializations,
@@ -1850,6 +1860,7 @@ fn refresh_external_receiver_status() -> String {
         decode.output_width,
         decode.output_height,
         first_frame,
+        last_frame_age,
     );
     format!(
         "{process_label} · PID {pid_label} · {restart_label} · {}\n{rtp_label}\n{decode_label}",
