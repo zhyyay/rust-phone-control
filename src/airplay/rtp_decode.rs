@@ -22,6 +22,11 @@ const STREAM_IDLE_RESET_AFTER: Duration = Duration::from_secs(2);
 pub struct ExternalDecodeStats {
     pub access_units_received: u64,
     pub bytes_received: u64,
+    pub sps_nals_seen: u64,
+    pub pps_nals_seen: u64,
+    pub idr_access_units_seen: u64,
+    pub access_units_waiting_for_idr: u64,
+    pub decoder_input_access_units: u64,
     pub decoder_initializations: u64,
     pub decoder_reinitializations: u64,
     pub decoder_initialization_failures: u64,
@@ -35,6 +40,11 @@ pub struct ExternalDecodeStats {
 
 static DECODE_AUS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DECODE_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static SPS_NALS_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PPS_NALS_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static IDR_AUS_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static AUS_WAITING_FOR_IDR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DECODER_INPUT_AUS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DECODER_INITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DECODER_REINITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DECODER_INIT_FAILURES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -50,6 +60,11 @@ pub fn stats() -> ExternalDecodeStats {
     ExternalDecodeStats {
         access_units_received: DECODE_AUS.load(Relaxed),
         bytes_received: DECODE_BYTES.load(Relaxed),
+        sps_nals_seen: SPS_NALS_SEEN.load(Relaxed),
+        pps_nals_seen: PPS_NALS_SEEN.load(Relaxed),
+        idr_access_units_seen: IDR_AUS_SEEN.load(Relaxed),
+        access_units_waiting_for_idr: AUS_WAITING_FOR_IDR.load(Relaxed),
+        decoder_input_access_units: DECODER_INPUT_AUS.load(Relaxed),
         decoder_initializations: DECODER_INITS.load(Relaxed),
         decoder_reinitializations: DECODER_REINITS.load(Relaxed),
         decoder_initialization_failures: DECODER_INIT_FAILURES.load(Relaxed),
@@ -66,6 +81,11 @@ fn reset_stats() {
     use std::sync::atomic::Ordering::Relaxed;
     DECODE_AUS.store(0, Relaxed);
     DECODE_BYTES.store(0, Relaxed);
+    SPS_NALS_SEEN.store(0, Relaxed);
+    PPS_NALS_SEEN.store(0, Relaxed);
+    IDR_AUS_SEEN.store(0, Relaxed);
+    AUS_WAITING_FOR_IDR.store(0, Relaxed);
+    DECODER_INPUT_AUS.store(0, Relaxed);
     DECODER_INITS.store(0, Relaxed);
     DECODER_REINITS.store(0, Relaxed);
     DECODER_INIT_FAILURES.store(0, Relaxed);
@@ -102,6 +122,23 @@ fn decoder_retry_is_deferred(
     now: std::time::Instant,
 ) -> bool {
     failed_configuration_matches && retry_at.is_some_and(|deadline| now < deadline)
+}
+
+fn h264_parameter_and_keyframe_counts(bytes: &[u8]) -> (u64, u64, bool) {
+    let mut sps = 0;
+    let mut pps = 0;
+    let mut idr = false;
+    for unit in super::video::split_annex_b(bytes) {
+        if let Some(header) = unit.bytes.first() {
+            match header & 0x1f {
+                5 => idr = true,
+                7 => sps += 1,
+                8 => pps += 1,
+                _ => {}
+            }
+        }
+    }
+    (sps, pps, idr)
 }
 
 fn should_submit_access_unit(waiting_for_idr: &mut bool, bytes: &[u8]) -> bool {
@@ -326,6 +363,13 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
         last_access_unit_at = Some(std::time::Instant::now());
         DECODE_AUS.fetch_add(1, Ordering::Relaxed);
         DECODE_BYTES.fetch_add(access_unit.bytes.len() as u64, Ordering::Relaxed);
+        let (sps_count, pps_count, contains_idr) =
+            h264_parameter_and_keyframe_counts(&access_unit.bytes);
+        SPS_NALS_SEEN.fetch_add(sps_count, Ordering::Relaxed);
+        PPS_NALS_SEEN.fetch_add(pps_count, Ordering::Relaxed);
+        if contains_idr {
+            IDR_AUS_SEEN.fetch_add(1, Ordering::Relaxed);
+        }
         parameter_sets.update_from_annex_b(VideoCodec::H264, &access_unit.bytes);
         if !parameter_sets.is_ready(VideoCodec::H264) {
             tracing::debug!(
@@ -427,9 +471,11 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
         }
 
         if !should_submit_access_unit(&mut decoder_waiting_for_idr, &access_unit.bytes) {
+            AUS_WAITING_FOR_IDR.fetch_add(1, Ordering::Relaxed);
             continue;
         }
 
+        DECODER_INPUT_AUS.fetch_add(1, Ordering::Relaxed);
         let decode_result = match pipeline.as_mut() {
             Some(active_pipeline) => active_pipeline.submit_access_unit(&access_unit.bytes),
             None => continue,
@@ -570,6 +616,20 @@ mod tests {
         assert!(!should_submit_access_unit(&mut waiting_for_idr, &non_idr));
         assert!(should_submit_access_unit(&mut waiting_for_idr, &idr));
         assert!(!waiting_for_idr);
+    }
+
+    #[test]
+    fn counts_h264_parameter_sets_and_idr_nals() {
+        let access_unit = [
+            0, 0, 0, 1, 0x67, 0x42, 0, 0x1e,
+            0, 0, 0, 1, 0x68, 0xce, 0x3c,
+            0, 0, 0, 1, 0x65, 0xaa,
+        ];
+        assert_eq!(h264_parameter_and_keyframe_counts(&access_unit), (1, 1, true));
+        assert_eq!(
+            h264_parameter_and_keyframe_counts(&[0, 0, 0, 1, 0x41, 0xbb]),
+            (0, 0, false)
+        );
     }
 
     #[test]
