@@ -672,3 +672,4 @@ mod tests {
             .expect("vendored PlayFair transform");
         assert_eq!(keys.iv.as_ref(), &eiv);
     }
+}
