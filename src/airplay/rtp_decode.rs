@@ -217,7 +217,12 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
             Ok(published) if published > 0 => {
                 DECODED_FRAMES.fetch_add(published as u64, Ordering::Relaxed);
                 let elapsed_ms = worker_started.elapsed().as_millis().min(u64::MAX as u128) as u64;
-                let _ = FIRST_FRAME_MS.compare_exchange(0, elapsed_ms.max(1), Ordering::Relaxed, Ordering::Relaxed);
+                let _ = FIRST_FRAME_MS.compare_exchange(
+                    0,
+                    elapsed_ms.max(1),
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                );
                 let unix_ms = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap_or_default()
