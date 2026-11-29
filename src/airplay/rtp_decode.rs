@@ -342,7 +342,11 @@ mod tests {
         assert!(!decoder_retry_is_deferred(false, Some(deadline), now));
         assert!(!decoder_retry_is_deferred(true, None, now));
         assert!(!decoder_retry_is_deferred(true, Some(deadline), deadline));
-        assert!(!decoder_retry_is_deferred(true, Some(deadline), deadline + Duration::from_nanos(1)));
+        assert!(!decoder_retry_is_deferred(
+            true,
+            Some(deadline),
+            deadline + Duration::from_nanos(1)
+        ));
     }
 
     #[test]
