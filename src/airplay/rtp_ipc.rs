@@ -664,10 +664,12 @@ mod tests {
     fn resets_partial_access_unit_and_requests_keyframe_on_ssrc_change() {
         let mut assembler = H264RtpAssembler::new();
         let first = packet(10, 100, false, &[0x61, 0xaa]);
-        assert!(assembler
-            .push(&parse_rtp_packet(&first).unwrap())
-            .unwrap()
-            .is_none());
+        assert!(
+            assembler
+                .push(&parse_rtp_packet(&first).unwrap())
+                .unwrap()
+                .is_none()
+        );
         assert!(!assembler.take_recovery_required());
 
         let mut next_stream = packet(1, 200, true, &[0x65, 0xbb]);
