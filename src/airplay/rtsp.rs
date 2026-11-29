@@ -4627,6 +4627,62 @@ mod tests {
             rejected_media.is_none(),
             "provider rejection must not bind media listener"
         );
+
+        struct AcceptingProvider {
+            received: std::sync::Mutex<Option<( [u8; 16], Option<u64> )>>,
+        }
+
+        impl FairPlaySapProvider for AcceptingProvider {
+            fn begin(
+                &self,
+                _initial: &FairPlayMessage,
+            ) -> Result<FairPlayChallenge, FairPlayProviderError> {
+                Err(FairPlayProviderError::Unavailable)
+            }
+
+            fn finish(
+                &self,
+                _initial: &FairPlayMessage,
+                _challenge: &FairPlayChallenge,
+                _key_message: &FairPlayMessage,
+            ) -> Result<FairPlayKeys, FairPlayProviderError> {
+                Err(FairPlayProviderError::Unavailable)
+            }
+
+            fn resolve_stream_keys(
+                &self,
+                authenticated_video_key: &[u8; 16],
+                ekey: Option<&[u8; 72]>,
+                _eiv: Option<&[u8; 16]>,
+                stream_connection_id: u64,
+            ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
+                *self.received.lock().expect("provider mutex") =
+                    Some((*authenticated_video_key, ekey.map(|_| stream_connection_id)));
+                Ok(FairPlayStreamKeys {
+                    key: Zeroizing::new([0xA5; 16]),
+                    iv: Zeroizing::new([0x5A; 16]),
+                })
+            }
+        }
+
+        let accepting = AcceptingProvider {
+            received: std::sync::Mutex::new(None),
+        };
+        let (accepted_result, accepted_media) = invoke(Some(&accepting));
+        assert!(
+            accepted_result.is_ok(),
+            "provider-supplied stream keys should allow media SETUP"
+        );
+        assert!(
+            accepted_media.is_some(),
+            "successful provider resolution should start a media listener"
+        );
+        assert_eq!(
+            *accepting.received.lock().expect("provider mutex"),
+            Some(([0x42; 16], None)),
+            "provider must receive the authenticated FairPlay video key and stream connection ID"
+        );
+        drop(accepted_media);
     }
 
     #[test]
