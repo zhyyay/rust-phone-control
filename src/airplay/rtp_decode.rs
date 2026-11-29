@@ -241,7 +241,8 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
                     failed_configuration = Some((sps.clone(), pps.clone()));
                     decoder_recovery_failures = decoder_recovery_failures.saturating_add(1);
                     decoder_init_retry_at = Some(
-                        std::time::Instant::now() + decoder_init_retry_delay(decoder_recovery_failures),
+                        std::time::Instant::now()
+                            + decoder_init_retry_delay(decoder_recovery_failures),
                     );
                     continue;
                 }
@@ -383,7 +384,10 @@ mod tests {
             Some(now),
             now + STREAM_IDLE_RESET_AFTER - Duration::from_millis(1)
         ));
-        assert!(stream_idle_reset_due(Some(now), now + STREAM_IDLE_RESET_AFTER));
+        assert!(stream_idle_reset_due(
+            Some(now),
+            now + STREAM_IDLE_RESET_AFTER
+        ));
     }
 
     #[test]
