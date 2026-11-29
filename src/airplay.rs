@@ -362,13 +362,17 @@ pub fn start_external_receiver(
         .as_mut()
         .ok_or_else(|| anyhow::anyhow!("external receiver runtime stopped during startup"))?;
     if runtime.server.is_some() || runtime.advertisement.is_some() {
-        anyhow::bail!("built-in AirPlay mode is active; stop it before starting an external receiver");
+        anyhow::bail!(
+            "built-in AirPlay mode is active; stop it before starting an external receiver"
+        );
     }
     if runtime.external_receiver.is_some() {
         anyhow::bail!("an external AirPlay receiver process is already running");
     }
     if runtime._media_foundation.is_none() {
-        anyhow::bail!("Windows Media Foundation is unavailable; external H.264 preview cannot start");
+        anyhow::bail!(
+            "Windows Media Foundation is unavailable; external H.264 preview cannot start"
+        );
     }
 
     let address = runtime.external_rtp_ipc.local_addr();
@@ -445,7 +449,9 @@ fn start_inner(
             .map_err(|_| anyhow::anyhow!("AirPlay runtime lock is poisoned"))?;
         if let Some(runtime) = runtime.as_ref() {
             if runtime.server.is_some() != start_builtin_receiver {
-                anyhow::bail!("another AirPlay receiver mode is already running; stop it before switching modes");
+                anyhow::bail!(
+                    "another AirPlay receiver mode is already running; stop it before switching modes"
+                );
             }
             tracing::info!("Requested AirPlay receiver mode is already running");
             return Ok(());
@@ -464,7 +470,9 @@ fn start_inner(
         }
     };
     if !start_builtin_receiver && media_foundation.is_none() {
-        anyhow::bail!("Windows Media Foundation is unavailable; external H.264 preview cannot start");
+        anyhow::bail!(
+            "Windows Media Foundation is unavailable; external H.264 preview cannot start"
+        );
     }
     if let Some(runtime) = media_foundation.as_ref() {
         let inventory_runtime = Arc::clone(runtime);

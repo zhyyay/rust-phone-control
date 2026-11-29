@@ -31,7 +31,11 @@ impl ExternalReceiver {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        Self::start_with_env(executable, args, std::iter::empty::<(&'static str, &'static str)>())
+        Self::start_with_env(
+            executable,
+            args,
+            std::iter::empty::<(&'static str, &'static str)>(),
+        )
     }
 
     /// Start the receiver with explicit environment variables for the media
@@ -230,7 +234,10 @@ mod tests {
             if let Some(status) = receiver.try_wait().expect("poll child") {
                 break status;
             }
-            assert!(Instant::now() < deadline, "environment test child did not exit");
+            assert!(
+                Instant::now() < deadline,
+                "environment test child did not exit"
+            );
             std::thread::sleep(Duration::from_millis(10));
         };
         assert_eq!(status.code(), Some(0));

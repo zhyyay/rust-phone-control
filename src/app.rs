@@ -171,9 +171,9 @@ impl PhoneControlApp {
         }));
         #[cfg(windows)]
         {
-            app.external_receiver_executable = Some(cx.new(|cx| {
-                InputState::new(window, cx).placeholder("外部接收器 exe 完整路径")
-            }));
+            app.external_receiver_executable = Some(
+                cx.new(|cx| InputState::new(window, cx).placeholder("外部接收器 exe 完整路径")),
+            );
             app.external_receiver_args = Some(cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder("参数 JSON 数组，例如 [\"--output\", \"{rtp_url}\"]")
@@ -1251,11 +1251,13 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .bg(gpui_kit::rgb(0xF6F7FB))
                 .border_1()
                 .border_color(gpui_kit::rgb(0xE5E8F0))
-                .child(if let Some(input) = app.external_receiver_executable.as_ref() {
-                    div().child(Input::new(input).w_full())
-                } else {
-                    div().child(Label::new("可执行文件路径未初始化"))
-                })
+                .child(
+                    if let Some(input) = app.external_receiver_executable.as_ref() {
+                        div().child(Input::new(input).w_full())
+                    } else {
+                        div().child(Label::new("可执行文件路径未初始化"))
+                    },
+                )
                 .child(if let Some(input) = app.external_receiver_args.as_ref() {
                     div().child(Input::new(input).w_full())
                 } else {
@@ -1275,10 +1277,14 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                 .primary()
                                 .label("启动外部接收器")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    let executable = this.external_receiver_executable.as_ref()
+                                    let executable = this
+                                        .external_receiver_executable
+                                        .as_ref()
                                         .map(|input| input.read(cx).value().to_string())
                                         .unwrap_or_default();
-                                    let args = this.external_receiver_args.as_ref()
+                                    let args = this
+                                        .external_receiver_args
+                                        .as_ref()
                                         .map(|input| input.read(cx).value().to_string())
                                         .unwrap_or_default();
                                     this.external_receiver_status =
@@ -1287,15 +1293,13 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                     cx.notify();
                                 })),
                         )
-                        .child(
-                            Button::new("external-airplay-stop")
-                                .label("停止")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.external_receiver_status = stop_airplay_status();
-                                    this.airplay_status = this.external_receiver_status.clone();
-                                    cx.notify();
-                                })),
-                        ),
+                        .child(Button::new("external-airplay-stop").label("停止").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.external_receiver_status = stop_airplay_status();
+                                this.airplay_status = this.external_receiver_status.clone();
+                                cx.notify();
+                            }),
+                        )),
                 ),
         )
         .child(Label::new("电脑键盘输入到手机"))
