@@ -236,6 +236,7 @@ fn increment_counter(counter: &mut [u8; AES_BLOCK_BYTES]) -> Result<(), MirrorCr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zeroize::Zeroizing;
 
     fn hex<const N: usize>(value: &str) -> [u8; N] {
         assert_eq!(value.len(), N * 2);
