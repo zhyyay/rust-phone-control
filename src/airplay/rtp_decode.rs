@@ -23,6 +23,7 @@ pub struct ExternalDecodeStats {
     pub bytes_received: u64,
     pub decoder_initializations: u64,
     pub decoder_reinitializations: u64,
+    pub decoder_initialization_failures: u64,
     pub decoded_frames: u64,
     pub decode_errors: u64,
     pub output_width: u32,
@@ -35,6 +36,7 @@ static DECODE_AUS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 static DECODE_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DECODER_INITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DECODER_REINITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DECODER_INIT_FAILURES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DECODED_FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DECODE_ERRORS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static OUTPUT_WIDTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -49,6 +51,7 @@ pub fn stats() -> ExternalDecodeStats {
         bytes_received: DECODE_BYTES.load(Relaxed),
         decoder_initializations: DECODER_INITS.load(Relaxed),
         decoder_reinitializations: DECODER_REINITS.load(Relaxed),
+        decoder_initialization_failures: DECODER_INIT_FAILURES.load(Relaxed),
         decoded_frames: DECODED_FRAMES.load(Relaxed),
         decode_errors: DECODE_ERRORS.load(Relaxed),
         output_width: OUTPUT_WIDTH.load(Relaxed),
@@ -64,6 +67,7 @@ fn reset_stats() {
     DECODE_BYTES.store(0, Relaxed);
     DECODER_INITS.store(0, Relaxed);
     DECODER_REINITS.store(0, Relaxed);
+    DECODER_INIT_FAILURES.store(0, Relaxed);
     DECODED_FRAMES.store(0, Relaxed);
     DECODE_ERRORS.store(0, Relaxed);
     OUTPUT_WIDTH.store(0, Relaxed);
@@ -188,6 +192,7 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
                 Ok(configuration) => configuration,
                 Err(error) => {
                     DECODE_ERRORS.fetch_add(1, Ordering::Relaxed);
+                    DECODER_INIT_FAILURES.fetch_add(1, Ordering::Relaxed);
                     tracing::warn!(%error, "Invalid external H.264 parameter sets");
                     active_configuration = None;
                     pipeline = None;
@@ -235,6 +240,7 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
                 }
                 Err(error) => {
                     DECODE_ERRORS.fetch_add(1, Ordering::Relaxed);
+                    DECODER_INIT_FAILURES.fetch_add(1, Ordering::Relaxed);
                     tracing::warn!(%error, "Could not initialize Media Foundation for external H.264 stream");
                     pipeline = None;
                     active_configuration = None;
