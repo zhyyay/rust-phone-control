@@ -13,6 +13,10 @@ A Windows-first Rust desktop application for iPhone control experiments, BLE HID
 
 BLE HID input and AirPlay video are independent connections. AssistiveTouch pointer control is not native touchscreen injection, and relative mouse movement is not precise absolute-coordinate control.
 
+## Optional external receiver bridge
+
+The Windows app can launch a separately installed AirPlay receiver and ingest its H.264 RTP output through a loopback-only endpoint for decoding and preview. The external program must independently provide legal AirPlay screen-mirroring receiver support and its own pairing/FairPlay authorization; this app does not bypass or replace those requirements. No external backend is currently bundled or certified. See [External Receiver Integration](docs/EXTERNAL_RECEIVER_INTEGRATION.md) for the process, RTP, configuration, and qualification contract.
+
 ## Media recovery behavior
 
 - Decoder/MFT failures trigger a bounded Media Foundation rebuild using the accepted SPS/PPS.
