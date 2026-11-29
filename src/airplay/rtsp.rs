@@ -2693,7 +2693,7 @@ mod tests {
                 );
                 self.calls.lock().unwrap().push("begin");
                 Ok(FairPlayChallenge {
-                    mode: 0,
+                    mode: 3,
                     challenge: Zeroizing::new([0x31; 128]),
                 })
             }
@@ -2786,7 +2786,7 @@ mod tests {
         m3[..4].copy_from_slice(b"FPLY");
         m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
         m3[8..12].copy_from_slice(&152u32.to_be_bytes());
-        m3[12] = 0;
+        m3[12] = 3;
         m3[13..16].copy_from_slice(b"KEY");
         m3[16..144].fill(0x64);
         m3[144..164].fill(0x75);
