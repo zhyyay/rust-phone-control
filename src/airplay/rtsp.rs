@@ -4591,9 +4591,8 @@ mod tests {
             provider: Option<&dyn FairPlaySapProvider>,
         ) -> (Result<Vec<u8>, (u16, String)>, Option<super::MediaSession>) {
             let peer_ip: IpAddr = "127.0.0.1".parse().expect("loopback IP");
-            let mut event_channel = Some(
-                super::super::event::EventChannel::bind(peer_ip).expect("event channel"),
-            );
+            let mut event_channel =
+                Some(super::super::event::EventChannel::bind(peer_ip).expect("event channel"));
             let mut timing_client = None;
             let mut media_receiver = None;
             let mut ekey = None;
@@ -4616,7 +4615,10 @@ mod tests {
 
         let (missing_result, missing_media) = invoke(None);
         assert_eq!(missing_result.unwrap_err().0, 503);
-        assert!(missing_media.is_none(), "missing provider must not bind media listener");
+        assert!(
+            missing_media.is_none(),
+            "missing provider must not bind media listener"
+        );
 
         let provider = RejectingProvider;
         let (rejected_result, rejected_media) = invoke(Some(&provider));
