@@ -162,9 +162,39 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
     let mut failed_configuration: Option<(Vec<u8>, Vec<u8>)> = None;
     let mut decoder_recovery_failures = 0u8;
     let mut decoder_init_retry_at: Option<std::time::Instant> = None;
+    let mut decoder_stream_generation = super::external_rtp_stats()
+        .map(|stats| stats.stream_generation)
+        .unwrap_or_default();
 
     tracing::info!("External RTP H.264 decode worker started");
     while running.load(Ordering::Acquire) {
+        let latest_generation = super::external_rtp_stats()
+            .map(|stats| stats.stream_generation)
+            .unwrap_or(decoder_stream_generation);
+        if latest_generation != decoder_stream_generation {
+            tracing::info!(
+                previous_generation = decoder_stream_generation,
+                stream_generation = latest_generation,
+                "External RTP stream identity changed; rebuilding decoder session"
+            );
+            if let Err(error) = frames.clear() {
+                tracing::warn!(%error, "Could not clear stale frame after RTP stream change");
+            }
+            pipeline = None;
+            active_configuration = None;
+            parameter_sets = CodecParameterSets::default();
+            failed_configuration = None;
+            decoder_recovery_failures = 0;
+            decoder_init_retry_at = None;
+            decoder_waiting_for_idr = true;
+            last_access_unit_at = None;
+            first_access_unit_at = None;
+            FIRST_FRAME_MS.store(0, Ordering::Relaxed);
+            OUTPUT_WIDTH.store(0, Ordering::Relaxed);
+            OUTPUT_HEIGHT.store(0, Ordering::Relaxed);
+            LAST_FRAME_UNIX_MS.store(0, Ordering::Relaxed);
+            decoder_stream_generation = latest_generation;
+        }
         let access_unit = match super::try_take_external_rtp_access_unit() {
             Ok(Some(access_unit)) => access_unit,
             Ok(None) => {
@@ -210,6 +240,15 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
                 break;
             }
         };
+
+        if access_unit.stream_generation != decoder_stream_generation {
+            tracing::debug!(
+                access_unit_generation = access_unit.stream_generation,
+                decoder_generation = decoder_stream_generation,
+                "Discarding stale H.264 access unit from previous RTP stream"
+            );
+            continue;
+        }
 
         first_access_unit_at.get_or_insert_with(std::time::Instant::now);
         last_access_unit_at = Some(std::time::Instant::now());
