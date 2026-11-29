@@ -4257,8 +4257,14 @@ mod tests {
         let displays = dict.get("displays").and_then(Value::as_array).expect("displays");
         assert_eq!(displays.len(), 1);
         let display = displays[0].as_dictionary().expect("display dictionary");
-        assert_eq!(display.get("width").and_then(Value::as_unsigned), Some(1920));
-        assert_eq!(display.get("height").and_then(Value::as_unsigned), Some(1080));
+        assert!(matches!(
+            display.get("width"),
+            Some(Value::Integer(value)) if value.to_string() == "1920"
+        ));
+        assert!(matches!(
+            display.get("height"),
+            Some(Value::Integer(value)) if value.to_string() == "1080"
+        ));
     }
 
     #[test]
