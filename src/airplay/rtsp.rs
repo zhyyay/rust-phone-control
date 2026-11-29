@@ -2149,7 +2149,7 @@ fn handle_setup_request(
 
 fn write_binary_response(stream: &mut TcpStream, cseq: &str, body: &[u8]) -> std::io::Result<()> {
     let header = format!(
-        "RTSP/1.0 200 OK\\r\\nCSeq: {}\\r\\nServer: RustPhoneControl/0.1\\r\\nContent-Type: application/octet-stream\\r\\nContent-Length: {}\\r\\n\\r\\n",
+        "RTSP/1.0 200 OK\r\nCSeq: {}\r\nServer: RustPhoneControl/0.1\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
         cseq,
         body.len()
     );
