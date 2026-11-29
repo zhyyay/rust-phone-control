@@ -176,8 +176,8 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
                 Ok(new_pipeline) => {
                     let dimensions = avcc.video_dimensions().ok().flatten();
                     tracing::info!(
-                        width = dimensions.map(|value| value.width).unwrap_or_default(),
-                        height = dimensions.map(|value| value.height).unwrap_or_default(),
+                        width = dimensions.as_ref().map(|value| value.width).unwrap_or_default(),
+                        height = dimensions.as_ref().map(|value| value.height).unwrap_or_default(),
                         "External H.264 Media Foundation decoder initialized"
                     );
                     pipeline = Some(new_pipeline);
