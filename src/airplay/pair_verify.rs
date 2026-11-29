@@ -249,7 +249,7 @@ fn legacy_aes_ctr(key: &[u8; 16], iv: &[u8; 16], input: &[u8]) -> Result<Vec<u8>
     let mut output = Vec::with_capacity(input.len());
 
     for chunk in input.chunks(16) {
-        let mut block = GenericArray::clone_from_slice(&counter);
+        let mut block = GenericArray::clone_from_slice(&counter[..]);
         cipher.encrypt_block(&mut block);
         output.extend(
             chunk
