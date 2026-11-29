@@ -965,4 +965,24 @@ mod tests {
                 | Err(FairPlayParseError::InvalidAcknowledgementLength(_))
         ));
     }
+
+    #[test]
+    fn secret_debug_output_redacts_fairplay_and_stream_keys() {
+        let fairplay_keys = FairPlayKeys {
+            video_key: Zeroizing::new([0xA5; 16]),
+            acknowledgement: Zeroizing::new([0x5A; 20]),
+        };
+        let fairplay_debug = format!("{fairplay_keys:?}");
+        assert!(fairplay_debug.contains("[REDACTED]"));
+        assert!(!fairplay_debug.contains("165"));
+
+        let stream_keys = FairPlayStreamKeys {
+            key: Zeroizing::new([0xC3; 16]),
+            iv: Zeroizing::new([0x3C; 16]),
+        };
+        let stream_debug = format!("{stream_keys:?}");
+        assert!(stream_debug.contains("[REDACTED]"));
+        assert!(!stream_debug.contains("195"));
+        assert!(!stream_debug.contains("60"));
+    }
 }
