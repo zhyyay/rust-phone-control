@@ -175,7 +175,8 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
             if failed_configuration
                 .as_ref()
                 .is_some_and(|(failed_sps, failed_pps)| failed_sps == sps && failed_pps == pps)
-                && decoder_init_retry_at.is_some_and(|retry_at| std::time::Instant::now() < retry_at)
+                && decoder_init_retry_at
+                    .is_some_and(|retry_at| std::time::Instant::now() < retry_at)
             {
                 continue;
             }
