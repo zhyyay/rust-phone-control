@@ -410,7 +410,10 @@ fn accumulate_pointer_move(batch: &mut PointerMoveBatch, dx: i16, dy: i16) {
 }
 
 fn queue_pointer_move(dx: i16, dy: i16) -> Result<()> {
-    if !input_ready() {\n        return Ok(());\n    }\n    let generation = SUBSCRIPTION_GENERATION.load(Ordering::Acquire);
+    if !input_ready() {
+        return Ok(());
+    }
+    let generation = SUBSCRIPTION_GENERATION.load(Ordering::Acquire);
     let mut queue = pointer_moves()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -541,7 +544,9 @@ pub fn move_mouse(dx: i32, dy: i32) -> Result<()> {
 
 /// Queue one platform-independent HID input event for the active BLE controller.
 pub fn dispatch_event(event: InputEvent) -> Result<()> {
-    // ReleaseAll remains allowed during teardown; ordinary input is ignored until\n    // the iPhone has completed the HID report subscription handshake.\n    let event = match event {
+    // ReleaseAll remains allowed during teardown; ordinary input is ignored until
+    // the iPhone has completed the HID report subscription handshake.
+    let event = match event {
         InputEvent::PointerMove { dx, dy } => return queue_pointer_move(dx, dy),
         other => other,
     };
@@ -551,7 +556,11 @@ pub fn dispatch_event(event: InputEvent) -> Result<()> {
         let generation = SUBSCRIPTION_GENERATION.load(Ordering::Acquire);
         return send(Command::ReleaseAll(generation));
     }
-\n    if !input_ready() {\n        return Ok(());\n    }\n
+
+    if !input_ready() {
+        return Ok(());
+    }
+
     let mut queue = pointer_moves()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -577,7 +586,10 @@ pub fn release_all_inputs() -> Result<()> {
 
 /// Send a left mouse click.
 pub fn left_click() -> Result<()> {
-    if !input_ready() {\n        return Ok(());\n    }\n    let mut queue = pointer_moves()
+    if !input_ready() {
+        return Ok(());
+    }
+    let mut queue = pointer_moves()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     queue.open_batch = None;
@@ -618,7 +630,10 @@ pub fn scroll_horizontal(amount: i32) -> Result<()> {
 //// The complete payload is validated by the controller before the first key is sent.
 //// Keep the queue bounded so an accidental huge paste cannot monopolize the worker.
 pub fn type_text(text: impl Into<String>) -> Result<()> {
-    if !input_ready() {\n        return Ok(());\n    }\n    let text = text.into();
+    if !input_ready() {
+        return Ok(());
+    }
+    let text = text.into();
     if text.chars().count() > MAX_TEXT_CHARACTERS {
         anyhow::bail!("BLE text input is limited to {MAX_TEXT_CHARACTERS} characters per command");
     }
