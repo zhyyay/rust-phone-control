@@ -1127,7 +1127,6 @@ fn process_media_packets(
 
     let mailbox_stats = frames.stats().ok();
     tracing::info!(
-        stream_connection_id = ?stream_connection_id,
         received,
         received_payload_bytes,
         codec_configuration_bytes,
@@ -2077,9 +2076,9 @@ fn handle_setup_request(
             };
             let stream_keys = provider
                 .resolve_stream_keys(
-                    video_key.as_ref(),
-                    fairplay_ekey.as_deref().map(|value| value.as_ref()),
-                    fairplay_eiv.as_deref().map(|value| value.as_ref()),
+                    &**video_key,
+                    fairplay_ekey.as_ref().map(|value| &**value),
+                    fairplay_eiv.as_ref().map(|value| &**value),
                     connection_id,
                 )
                 .map_err(|error| {
@@ -3322,6 +3321,7 @@ mod tests {
             &mut None,
             None,
             None,
+            None,
         )
         .expect("session SETUP");
 
@@ -3344,6 +3344,7 @@ mod tests {
             &mut media,
             &mut None,
             &mut None,
+            None,
             None,
             None,
         )
@@ -3371,6 +3372,7 @@ mod tests {
             &mut media,
             &mut None,
             &mut None,
+            None,
             None,
             None,
         )
@@ -3415,6 +3417,7 @@ mod tests {
             &mut None,
             None,
             None,
+            None,
         )
         .expect("screen stream SETUP");
         let value = plist::decode(&response).expect("decode stream response");
@@ -3452,6 +3455,7 @@ mod tests {
             &mut media,
             &mut None,
             &mut None,
+            None,
             None,
             None,
         )
@@ -3510,6 +3514,7 @@ mod tests {
             &mut None,
             None,
             None,
+            None,
         )
         .expect("first session SETUP");
         let first = plist::decode(&first).expect("decode first session response");
@@ -3537,6 +3542,7 @@ mod tests {
             &mut media,
             &mut None,
             &mut None,
+            None,
             None,
             None,
         )
@@ -3725,6 +3731,7 @@ mod tests {
             &mut None,
             None,
             None,
+            None,
         )
         .expect("NTP session SETUP");
         let value = plist::decode(&response).expect("decode NTP response");
@@ -3785,6 +3792,7 @@ mod tests {
             &mut None,
             None,
             None,
+            None,
         )
         .expect("initial NTP session");
 
@@ -3798,6 +3806,7 @@ mod tests {
             &mut media,
             &mut None,
             &mut None,
+            None,
             None,
             None,
         )
@@ -3841,6 +3850,7 @@ mod tests {
                 &mut None,
                 None,
                 None,
+            None,
             )
             .unwrap_err()
             .0,
@@ -3858,6 +3868,7 @@ mod tests {
             &mut media,
             &mut None,
             &mut None,
+            None,
             None,
             None,
         )
@@ -3883,6 +3894,7 @@ mod tests {
                 &mut None,
                 None,
                 None,
+            None,
             )
             .unwrap_err()
             .0,
