@@ -4656,8 +4656,11 @@ mod tests {
                 _eiv: Option<&[u8; 16]>,
                 stream_connection_id: u64,
             ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
-                *self.received.lock().expect("provider mutex") =
-                    Some((*authenticated_video_key, ekey.is_some(), stream_connection_id));
+                *self.received.lock().expect("provider mutex") = Some((
+                    *authenticated_video_key,
+                    ekey.is_some(),
+                    stream_connection_id,
+                ));
                 Ok(FairPlayStreamKeys {
                     key: Zeroizing::new([0xA5; 16]),
                     iv: Zeroizing::new([0x5A; 16]),
