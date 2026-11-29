@@ -177,6 +177,8 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
                     decoder_init_retry_at = None;
                     decoder_waiting_for_idr = true;
                     last_access_unit_at = None;
+                    first_access_unit_at = None;
+                    FIRST_FRAME_MS.store(0, Ordering::Relaxed);
                     OUTPUT_WIDTH.store(0, Ordering::Relaxed);
                     OUTPUT_HEIGHT.store(0, Ordering::Relaxed);
                     LAST_FRAME_UNIX_MS.store(0, Ordering::Relaxed);
