@@ -61,6 +61,8 @@ static UPLOADED_FRAMES: AtomicU64 = AtomicU64::new(0);
 static DEVICE_RECOVERIES: AtomicU64 = AtomicU64::new(0);
 static DEVICE_RECOVERY_FAILURES: AtomicU64 = AtomicU64::new(0);
 static RENDER_ERRORS: AtomicU64 = AtomicU64::new(0);
+static FIRST_NV12_PRESENT_LOGGED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// Return whether a device recreation deadline is still in the future.
 /// Convert a signed Windows wheel delta into HID wheel steps while retaining
@@ -966,6 +968,17 @@ pub(crate) fn upload_nv12_frame(
         }
     };
     PRESENTED_FRAMES.fetch_add(1, Ordering::Relaxed);
+    if !FIRST_NV12_PRESENT_LOGGED.swap(true, Ordering::AcqRel) {
+        tracing::info!(
+            width,
+            height,
+            y_stride,
+            uv_stride,
+            upload_ms = upload_time.as_secs_f64() * 1000.0,
+            present_ms = present_time.as_secs_f64() * 1000.0,
+            "First decoded NV12 frame successfully presented by D3D11"
+        );
+    }
     let stats_result: anyhow::Result<()> = THREAD_RENDERER.with(|renderer| {
         let mut renderer = renderer.borrow_mut();
         let device = renderer
