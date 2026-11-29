@@ -1821,16 +1821,30 @@ fn refresh_external_receiver_status() -> String {
         process.restart_attempts, process.restart_limit
     );
     let rtp_label = match crate::airplay::external_rtp_stats() {
-        Ok(stats) => format!(
-            "RTP {} 包 / {} 字节 · {} AU 入队 · {} 丢包恢复 · {} 队列丢弃 · {} RTP 错误 · {} H.264 错误",
-            stats.packets_received,
-            stats.bytes_received,
-            stats.access_units_forwarded,
-            stats.recovery_events,
-            stats.queue_drops,
-            stats.malformed_rtp_packets,
-            stats.malformed_h264_packets,
-        ),
+        Ok(stats) => {
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis()
+                .min(u64::MAX as u128) as u64;
+            let last_packet_age = if stats.last_packet_unix_ms == 0 {
+                "无".to_owned()
+            } else {
+                format!("{} ms 前", now_ms.saturating_sub(stats.last_packet_unix_ms))
+            };
+            format!(
+                "RTP 流#{} · {} 包 / {} 字节 · 最近包 {} · {} AU 入队 · {} 丢包恢复 · {} 队列丢弃 · {} RTP 错误 · {} H.264 错误",
+                stats.stream_generation,
+                stats.packets_received,
+                stats.bytes_received,
+                last_packet_age,
+                stats.access_units_forwarded,
+                stats.recovery_events,
+                stats.queue_drops,
+                stats.malformed_rtp_packets,
+                stats.malformed_h264_packets,
+            )
+        }
         Err(error) => format!("RTP 统计不可用：{error:#}"),
     };
     let decode = crate::airplay::external_decode_stats();
@@ -1850,9 +1864,14 @@ fn refresh_external_receiver_status() -> String {
         format!("{} ms 前", now_ms.saturating_sub(decode.last_frame_unix_ms))
     };
     let decode_label = format!(
-        "解码 {} AU / {} 字节 · 初始化 {} 次（重建 {} 次，失败 {} 次） · 输出 {} 帧 · {} 错误 · {} × {} · 首帧 {} ms · 最后一帧 {}",
+        "解码 AU {} / {} 字节 · SPS/PPS/IDR {}/{}/{} · 等待 IDR 丢弃 {} AU · 提交解码器 {} AU · 初始化 {} 次（重建 {} 次，失败 {} 次） · 输出 {} 帧 · {} 错误 · {} × {} · 首帧 {} ms · 最后一帧 {}",
         decode.access_units_received,
         decode.bytes_received,
+        decode.sps_nals_seen,
+        decode.pps_nals_seen,
+        decode.idr_access_units_seen,
+        decode.access_units_waiting_for_idr,
+        decode.decoder_input_access_units,
         decode.decoder_initializations,
         decode.decoder_reinitializations,
         decode.decoder_initialization_failures,
