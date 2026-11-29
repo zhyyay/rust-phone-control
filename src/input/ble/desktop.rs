@@ -70,6 +70,20 @@ const WORKER_ADVERTISING: u8 = 2;
 const WORKER_STOPPING: u8 = 3;
 const WORKER_ERROR: u8 = 4;
 
+/// HID input is accepted only after the worker is advertising and the phone has
+/// subscribed to every required report. UI pointer events can occur while the
+/// preview is visible even when BLE is stopped; those events must be harmless.
+fn input_is_ready(worker_state: u8, connection_state: u8) -> bool {
+    worker_state == WORKER_ADVERTISING && connection_state == 3
+}
+
+fn input_ready() -> bool {
+    input_is_ready(
+        WORKER_STATE.load(Ordering::Acquire),
+        CONNECTION_STATE.load(Ordering::Acquire),
+    )
+}
+
 /// Returns the latest BLE worker lifecycle state for the desktop status panel.
 pub fn lifecycle_status() -> &'static str {
     match WORKER_STATE.load(Ordering::Acquire) {
@@ -396,7 +410,7 @@ fn accumulate_pointer_move(batch: &mut PointerMoveBatch, dx: i16, dy: i16) {
 }
 
 fn queue_pointer_move(dx: i16, dy: i16) -> Result<()> {
-    let generation = SUBSCRIPTION_GENERATION.load(Ordering::Acquire);
+    if !input_ready() {\n        return Ok(());\n    }\n    let generation = SUBSCRIPTION_GENERATION.load(Ordering::Acquire);
     let mut queue = pointer_moves()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -527,7 +541,7 @@ pub fn move_mouse(dx: i32, dy: i32) -> Result<()> {
 
 /// Queue one platform-independent HID input event for the active BLE controller.
 pub fn dispatch_event(event: InputEvent) -> Result<()> {
-    let event = match event {
+    // ReleaseAll remains allowed during teardown; ordinary input is ignored until\n    // the iPhone has completed the HID report subscription handshake.\n    let event = match event {
         InputEvent::PointerMove { dx, dy } => return queue_pointer_move(dx, dy),
         other => other,
     };
@@ -537,7 +551,7 @@ pub fn dispatch_event(event: InputEvent) -> Result<()> {
         let generation = SUBSCRIPTION_GENERATION.load(Ordering::Acquire);
         return send(Command::ReleaseAll(generation));
     }
-
+\n    if !input_ready() {\n        return Ok(());\n    }\n
     let mut queue = pointer_moves()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -563,7 +577,7 @@ pub fn release_all_inputs() -> Result<()> {
 
 /// Send a left mouse click.
 pub fn left_click() -> Result<()> {
-    let mut queue = pointer_moves()
+    if !input_ready() {\n        return Ok(());\n    }\n    let mut queue = pointer_moves()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     queue.open_batch = None;
@@ -604,7 +618,7 @@ pub fn scroll_horizontal(amount: i32) -> Result<()> {
 //// The complete payload is validated by the controller before the first key is sent.
 //// Keep the queue bounded so an accidental huge paste cannot monopolize the worker.
 pub fn type_text(text: impl Into<String>) -> Result<()> {
-    let text = text.into();
+    if !input_ready() {\n        return Ok(());\n    }\n    let text = text.into();
     if text.chars().count() > MAX_TEXT_CHARACTERS {
         anyhow::bail!("BLE text input is limited to {MAX_TEXT_CHARACTERS} characters per command");
     }
@@ -624,6 +638,16 @@ pub fn type_sample() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{Command, PointerMoveBatch, PointerMoveQueue};
+
+    #[test]
+    fn input_is_ignored_until_worker_and_phone_hid_are_ready() {
+        assert!(!super::input_is_ready(super::WORKER_STOPPED, 0));
+        assert!(!super::input_is_ready(super::WORKER_ADVERTISING, 0));
+        assert!(!super::input_is_ready(super::WORKER_ADVERTISING, 1));
+        assert!(!super::input_is_ready(super::WORKER_ADVERTISING, 2));
+        assert!(super::input_is_ready(super::WORKER_ADVERTISING, 3));
+        assert!(!super::input_is_ready(super::WORKER_ERROR, 3));
+    }
 
     #[test]
     fn stopping_discards_commands_waiting_in_the_normal_queue() {
