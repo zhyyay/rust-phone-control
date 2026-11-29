@@ -1379,8 +1379,8 @@ pub fn serve_with_fairplay_provider(
                                 "FairPlay SAP unavailable: no authorized provider configured"
                             );
                             let response =
-                                fairplay_error_response(501, "Not Implemented", &request.cseq);
-                            write_response(&mut stream, &response, 501)?;
+                                fairplay_error_response(503, "Service Unavailable", &request.cseq);
+                            write_response(&mut stream, &response, 503)?;
                             continue;
                         };
 
@@ -2708,7 +2708,7 @@ mod tests {
         }
         let response = String::from_utf8_lossy(&response);
         assert!(
-            response.starts_with("RTSP/1.0 501 Not Implemented"),
+            response.starts_with("RTSP/1.0 503 Service Unavailable"),
             "unexpected FairPlay response: {response}"
         );
 
