@@ -288,9 +288,9 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
                     pipeline = None;
                     active_configuration = None;
                     failed_configuration = Some((sps.clone(), pps.clone()));
-                    decoder_init_failures = decoder_init_failures.saturating_add(1);
+                    decoder_recovery_failures = decoder_recovery_failures.saturating_add(1);
                     decoder_init_retry_at = Some(
-                        std::time::Instant::now() + decoder_init_retry_delay(decoder_init_failures),
+                        std::time::Instant::now() + decoder_init_retry_delay(decoder_recovery_failures),
                     );
                     continue;
                 }
@@ -334,9 +334,9 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
                 DECODE_ERRORS.fetch_add(1, Ordering::Relaxed);
                 tracing::warn!(%error, "External H.264 decode failed; scheduling decoder recovery with backoff");
                 failed_configuration = active_configuration.clone();
-                decoder_init_failures = decoder_init_failures.saturating_add(1);
+                decoder_recovery_failures = decoder_recovery_failures.saturating_add(1);
                 decoder_init_retry_at = Some(
-                    std::time::Instant::now() + decoder_init_retry_delay(decoder_init_failures),
+                    std::time::Instant::now() + decoder_init_retry_delay(decoder_recovery_failures),
                 );
                 pipeline = None;
                 active_configuration = None;
