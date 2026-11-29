@@ -1805,9 +1805,21 @@ fn refresh_external_receiver_status() -> String {
     };
     let process_label = if process.running {
         "外部接收器运行中"
+    } else if process.restart_exhausted {
+        "外部接收器重启次数已耗尽"
+    } else if process.restart_pending {
+        "外部接收器已退出，等待自动重启"
     } else {
         "外部接收器进程已退出"
     };
+    let pid_label = process
+        .process_id
+        .map(|process_id| process_id.to_string())
+        .unwrap_or_else(|| "—".to_owned());
+    let restart_label = format!(
+        "自动重启 {}/{} 次",
+        process.restart_attempts, process.restart_limit
+    );
     let rtp_label = match crate::airplay::external_rtp_stats() {
         Ok(stats) => format!(
             "RTP {} 包 / {} 字节 · {} AU 入队 · {} 丢包恢复 · {} 队列丢弃 · {} RTP 错误 · {} H.264 错误",
@@ -1840,8 +1852,8 @@ fn refresh_external_receiver_status() -> String {
         first_frame,
     );
     format!(
-        "{process_label} · PID {} · {}\n{rtp_label}\n{decode_label}",
-        process.process_id, process.executable
+        "{process_label} · PID {pid_label} · {restart_label} · {}\n{rtp_label}\n{decode_label}",
+        process.executable
     )
 }
 
