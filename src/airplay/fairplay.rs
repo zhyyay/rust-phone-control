@@ -156,13 +156,14 @@ impl std::fmt::Debug for FairPlayChallenge {
     }
 }
 
-/// Session media keys returned only after the provider authenticates M3.
+/// M3 material retained for the later SETUP ekey unwrap, plus the M4 payload.
 ///
-/// These values are deliberately zeroized on drop and must remain scoped to
-/// the RTSP connection that completed the exchange.
+/// The legacy PlayFair compatibility path does not independently authenticate
+/// M3; both values are zeroized when the RTSP session releases them.
 pub struct FairPlayKeys {
-    /// The 16-byte video key produced by the authorized SAP implementation.
-    pub video_key: Zeroizing<[u8; 16]>,
+    /// The complete 164-byte M3 record, retained only for this RTSP session.
+    pub key_message: Zeroizing<[u8; 164]>,
+    /// Legacy M4 body: the final 20 bytes copied from M3.
     pub acknowledgement: Zeroizing<[u8; 20]>,
 }
 
@@ -170,7 +171,7 @@ impl std::fmt::Debug for FairPlayKeys {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("FairPlayKeys")
-            .field("video_key", &"[REDACTED]")
+            .field("key_message", &"[REDACTED]")
             .field("acknowledgement", &"[REDACTED]")
             .finish()
     }
@@ -193,17 +194,15 @@ impl std::fmt::Debug for FairPlayStreamKeys {
     }
 }
 
-/// Integration boundary for a legitimately licensed/authorized FairPlay SAP
-/// implementation. This crate intentionally does not implement Apple's
-/// proprietary SAP transform or derive media keys from unauthenticated input.
+/// Integration boundary for a FairPlay SAP receiver implementation.
+/// Implementations must document whether M3 is cryptographically authenticated
+/// or handled through legacy compatibility behavior.
 pub trait FairPlaySapProvider: Send + Sync {
-    /// Process the sender's initial FPLY record and return an authenticated
-    /// receiver challenge. Implementations must reject unsupported modes.
+    /// Process the sender's initial FPLY record and return the receiver challenge.
     fn begin(&self, initial: &FairPlayMessage) -> Result<FairPlayChallenge, FairPlayProviderError>;
 
-    /// Authenticate the sender's key message against the exact M1/M2 exchange.
-    /// Returning keys is an authorization boundary: implementations must not
-    /// return media keys unless SAP authentication succeeded.
+    /// Process M3 and return the M4 payload plus the M3 bytes needed for later
+    /// SETUP ekey unwrapping. This alone does not imply cryptographic authentication.
     fn finish(
         &self,
         initial: &FairPlayMessage,
@@ -211,13 +210,11 @@ pub trait FairPlaySapProvider: Send + Sync {
         key_message: &FairPlayMessage,
     ) -> Result<FairPlayKeys, FairPlayProviderError>;
 
-    /// Resolve stream-specific AES key/IV from an authenticated SAP result and
-    /// opaque SETUP material. `ekey`/`eiv` are passed unchanged; this crate does
-    /// not assume their encoding or implement their proprietary unwrapping.
-    /// Providers must return only protocol-authenticated material.
+    /// Resolve stream-specific AES key/IV from retained M3 and SETUP material.
+    /// Legacy PlayFair unwraps the 72-byte ekey using M3 and uses eiv as the IV.
     fn resolve_stream_keys(
         &self,
-        _authenticated_video_key: &[u8; 16],
+        _key_message: &[u8; 164],
         _ekey: Option<&[u8; 72]>,
         _eiv: Option<&[u8; 16]>,
         _stream_connection_id: u64,
@@ -509,7 +506,7 @@ impl FairPlaySession {
         if self.challenge_sent {
             return Err("FairPlay challenge was already sent".to_owned());
         }
-        if mode != 3 {
+        if mode > 3 {
             return Err(format!("unsupported FairPlay challenge mode {mode}"));
         }
         self.challenge_mode = Some(mode);
@@ -561,7 +558,7 @@ mod tests {
 
     #[test]
     fn stream_key_resolution_fails_closed_by_default() {
-        let result = NoStreamKeyProvider.resolve_stream_keys(&[0; 16], None, None, 1);
+        let result = NoStreamKeyProvider.resolve_stream_keys(&[0; 164], None, None, 1);
         assert!(matches!(result, Err(FairPlayProviderError::Unavailable)));
     }
 
@@ -1061,7 +1058,7 @@ mod tests {
     #[test]
     fn secret_debug_output_redacts_fairplay_and_stream_keys() {
         let fairplay_keys = FairPlayKeys {
-            video_key: Zeroizing::new([0xA5; 16]),
+            key_message: Zeroizing::new([0xA5; 164]),
             acknowledgement: Zeroizing::new([0x5A; 20]),
         };
         let fairplay_debug = format!("{fairplay_keys:?}");
