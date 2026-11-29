@@ -629,7 +629,6 @@ mod tests {
             h264_parameter_and_keyframe_counts(&access_unit),
             (1, 1, true)
         );
-        );
         assert_eq!(
             h264_parameter_and_keyframe_counts(&[0, 0, 0, 1, 0x41, 0xbb]),
             (0, 0, false)
