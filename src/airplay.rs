@@ -399,6 +399,7 @@ fn start_inner(fairplay_provider: Option<Arc<dyn FairPlaySapProvider>>) -> anyho
         external_decode_running: Arc::clone(&external_decode_running),
         external_decode_worker: None,
     });
+    drop(runtime);
     let external_decode_worker = media_foundation.clone().map(|media_foundation| {
         let worker_running = Arc::clone(&external_decode_running);
         std::thread::Builder::new()
