@@ -68,6 +68,13 @@ pub use video::{
 };
 
 #[cfg(windows)]
+pub struct ExternalReceiverStatus {
+    pub process_id: u32,
+    pub executable: String,
+    pub running: bool,
+}
+
+#[cfg(windows)]
 struct ReceiverRuntime {
     server: Option<server::ControlServer>,
     advertisement: Option<discovery::Advertisement>,
@@ -335,6 +342,95 @@ pub fn start_with_fairplay_provider(provider: Arc<dyn FairPlaySapProvider>) -> a
     start_inner(Some(provider), true)
 }
 
+/// Start a separately installed AirPlay receiver and pass it a loopback
+/// RTP/H.264 output endpoint. Arguments may use {rtp_host}, {rtp_port}, and
+/// {rtp_url}; equivalent RUST_PHONE_CONTROL_RTP_* variables are also supplied.
+#[cfg(windows)]
+pub fn start_external_receiver(
+    executable: impl AsRef<std::path::Path>,
+    args: &[String],
+) -> anyhow::Result<std::net::SocketAddr> {
+    start_inner(None, false)?;
+
+    let _lifecycle = receiver_lifecycle()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("AirPlay lifecycle lock is poisoned"))?;
+    let mut slot = receiver_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("AirPlay runtime lock is poisoned"))?;
+    let runtime = slot
+        .as_mut()
+        .ok_or_else(|| anyhow::anyhow!("external receiver runtime stopped during startup"))?;
+    if runtime.server.is_some() || runtime.advertisement.is_some() {
+        anyhow::bail!("built-in AirPlay mode is active; stop it before starting an external receiver");
+    }
+    if runtime.external_receiver.is_some() {
+        anyhow::bail!("an external AirPlay receiver process is already running");
+    }
+    if runtime._media_foundation.is_none() {
+        anyhow::bail!("Windows Media Foundation is unavailable; external H.264 preview cannot start");
+    }
+
+    let address = runtime.external_rtp_ipc.local_addr();
+    let host = address.ip().to_string();
+    let port = address.port().to_string();
+    let url = format!("udp://{host}:{port}");
+    let expanded_args: Vec<String> = args
+        .iter()
+        .map(|argument| {
+            argument
+                .replace("{rtp_host}", &host)
+                .replace("{rtp_port}", &port)
+                .replace("{rtp_url}", &url)
+        })
+        .collect();
+    let environment = [
+        ("RUST_PHONE_CONTROL_RTP_HOST", host.as_str()),
+        ("RUST_PHONE_CONTROL_RTP_PORT", port.as_str()),
+        ("RUST_PHONE_CONTROL_RTP_URL", url.as_str()),
+        ("RUST_PHONE_CONTROL_RTP_PAYLOAD", "H264"),
+        ("RUST_PHONE_CONTROL_RTP_BIND", "127.0.0.1"),
+    ];
+    let mut process = external_receiver::ExternalReceiver::start_with_env(
+        executable,
+        expanded_args,
+        environment,
+    )?;
+    if let Some(status) = process.try_wait()? {
+        let _ = process.stop();
+        anyhow::bail!("external receiver exited immediately after launch: {status}");
+    }
+    tracing::info!(
+        pid = process.process_id(),
+        %address,
+        "External AirPlay receiver connected to the H.264 RTP ingest endpoint"
+    );
+    runtime.external_receiver = Some(process);
+    Ok(address)
+}
+
+/// Return the current external receiver process state without blocking.
+#[cfg(windows)]
+pub fn external_receiver_status() -> anyhow::Result<Option<ExternalReceiverStatus>> {
+    let mut slot = receiver_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("AirPlay runtime lock is poisoned"))?;
+    let Some(runtime) = slot.as_mut() else {
+        return Ok(None);
+    };
+    let Some(process) = runtime.external_receiver.as_mut() else {
+        return Ok(None);
+    };
+    let process_id = process.process_id();
+    let executable = process.executable().display().to_string();
+    let running = process.try_wait()?.is_none();
+    Ok(Some(ExternalReceiverStatus {
+        process_id,
+        executable,
+        running,
+    }))
+}
+
 #[cfg(windows)]
 fn start_inner(
     fairplay_provider: Option<Arc<dyn FairPlaySapProvider>>,
@@ -347,8 +443,11 @@ fn start_inner(
         let runtime = receiver_slot()
             .lock()
             .map_err(|_| anyhow::anyhow!("AirPlay runtime lock is poisoned"))?;
-        if runtime.is_some() {
-            tracing::info!("Built-in AirPlay control endpoint is already running");
+        if let Some(runtime) = runtime.as_ref() {
+            if runtime.server.is_some() != start_builtin_receiver {
+                anyhow::bail!("another AirPlay receiver mode is already running; stop it before switching modes");
+            }
+            tracing::info!("Requested AirPlay receiver mode is already running");
             return Ok(());
         }
     }
