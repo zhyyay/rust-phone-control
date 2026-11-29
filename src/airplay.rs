@@ -613,6 +613,12 @@ pub fn external_rtp_ipc_addr() -> anyhow::Result<std::net::SocketAddr> {
 
 /// Snapshot loopback RTP ingest counters for diagnostics and UI status.
 #[cfg(windows)]
+/// Snapshot counters from the dedicated external H.264 decode worker.
+#[cfg(windows)]
+pub fn external_decode_stats() -> rtp_decode::ExternalDecodeStats {
+    rtp_decode::stats()
+}
+
 pub fn external_rtp_stats() -> anyhow::Result<rtp_ipc::H264RtpIpcStats> {
     let runtime = receiver_slot()
         .lock()
