@@ -475,6 +475,12 @@ mod tests {
     use x25519_dalek::{PublicKey, StaticSecret};
 
     #[test]
+    fn x25519_static_secret_is_zeroized_on_drop() {
+        fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+        assert_zeroize_on_drop::<StaticSecret>();
+    }
+
+    #[test]
     fn hap_pair_verify_rejects_all_zero_x25519_shared_secret() {
         let m1 = tlv8::encode(&[
             Tlv {
