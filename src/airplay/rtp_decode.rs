@@ -1,0 +1,174 @@
+//! Dedicated Media Foundation worker for clear H.264 access units received
+//! from the optional loopback RTP/GStreamer adapter.
+//!
+//! This adapter expects the external receiver to output clear H.264. It does
+//! not implement FairPlay key negotiation or decrypt protected AirPlay media.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use super::decoder::{H264FramePipeline, MediaFoundationRuntime};
+use super::video::{AvcConfiguration, CodecParameterSets, VideoCodec, access_unit_contains_h264_idr};
+
+const IDLE_SLEEP: Duration = Duration::from_millis(3);
+const MAX_PARAMETER_SET_BYTES: usize = 64 * 1024;
+
+fn build_avcc(sps: &[u8], pps: &[u8]) -> anyhow::Result<Vec<u8>> {
+    if sps.len() < 4 || sps.len() > u16::MAX as usize || pps.is_empty() || pps.len() > u16::MAX as usize {
+        anyhow::bail!("invalid H.264 SPS/PPS length for AVC configuration");
+    }
+    let total = 7usize
+        .checked_add(sps.len())
+        .and_then(|size| size.checked_add(3))
+        .and_then(|size| size.checked_add(pps.len()))
+        .ok_or_else(|| anyhow::anyhow!("AVC configuration size overflow"))?;
+    if total > MAX_PARAMETER_SET_BYTES {
+        anyhow::bail!("H.264 parameter sets exceed the configuration size limit");
+    }
+
+    let mut avcc = Vec::with_capacity(total);
+    avcc.extend_from_slice(&[1, sps[1], sps[2], sps[3], 0xff, 0xe1]);
+    avcc.extend_from_slice(&(sps.len() as u16).to_be_bytes());
+    avcc.extend_from_slice(sps);
+    avcc.push(1);
+    avcc.extend_from_slice(&(pps.len() as u16).to_be_bytes());
+    avcc.extend_from_slice(pps);
+    Ok(avcc)
+}
+
+/// Run until the AirPlay receiver shuts down. Must be called on a dedicated
+/// thread because Media Foundation decoder COM objects are thread-affine.
+pub(super) fn run(
+    media_foundation: Arc<MediaFoundationRuntime>,
+    running: Arc<AtomicBool>,
+) {
+    let mut parameter_sets = CodecParameterSets::default();
+    let mut active_configuration: Option<(Vec<u8>, Vec<u8>)> = None;
+    let mut pipeline: Option<H264FramePipeline<'_>> = None;
+
+    tracing::info!("External RTP H.264 decode worker started");
+    while running.load(Ordering::Acquire) {
+        let access_unit = match super::try_take_external_rtp_access_unit() {
+            Ok(Some(access_unit)) => access_unit,
+            Ok(None) => {
+                thread::sleep(IDLE_SLEEP);
+                continue;
+            }
+            Err(error) => {
+                if running.load(Ordering::Acquire) {
+                    tracing::debug!(%error, "External RTP IPC stopped; ending decode worker");
+                }
+                break;
+            }
+        };
+
+        parameter_sets.update_from_annex_b(VideoCodec::H264, &access_unit.bytes);
+        if !parameter_sets.is_ready(VideoCodec::H264) {
+            tracing::debug!(
+                has_sps = parameter_sets.sps.is_some(),
+                has_pps = parameter_sets.pps.is_some(),
+                "Waiting for H.264 SPS/PPS before decoder initialization"
+            );
+            continue;
+        }
+
+        let sps = parameter_sets.sps.as_ref().expect("ready SPS");
+        let pps = parameter_sets.pps.as_ref().expect("ready PPS");
+        let configuration_changed = active_configuration
+            .as_ref()
+            .is_none_or(|(active_sps, active_pps)| active_sps != sps || active_pps != pps);
+
+        if configuration_changed {
+            let avcc = match build_avcc(sps, pps)
+                .and_then(|bytes| AvcConfiguration::parse(&bytes).map_err(anyhow::Error::from))
+            {
+                Ok(configuration) => configuration,
+                Err(error) => {
+                    tracing::warn!(%error, "Invalid external H.264 parameter sets");
+                    active_configuration = None;
+                    pipeline = None;
+                    continue;
+                }
+            };
+
+            match H264FramePipeline::from_avc_configuration(
+                &media_foundation,
+                &avcc,
+                super::video_frame_mailbox(),
+                Arc::clone(&running),
+            ) {
+                Ok(new_pipeline) => {
+                    let dimensions = avcc.video_dimensions().ok().flatten();
+                    tracing::info!(
+                        width = dimensions.map(|value| value.width).unwrap_or_default(),
+                        height = dimensions.map(|value| value.height).unwrap_or_default(),
+                        "External H.264 Media Foundation decoder initialized"
+                    );
+                    pipeline = Some(new_pipeline);
+                    active_configuration = Some((sps.clone(), pps.clone()));
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "Could not initialize Media Foundation for external H.264 stream");
+                    pipeline = None;
+                    active_configuration = None;
+                    thread::sleep(Duration::from_millis(250));
+                    continue;
+                }
+            }
+        }
+
+        if !access_unit_contains_h264_idr(&access_unit.bytes) && pipeline.is_none() {
+            continue;
+        }
+
+        let Some(active_pipeline) = pipeline.as_mut() else {
+            continue;
+        };
+        match active_pipeline.submit_access_unit(&access_unit.bytes) {
+            Ok(published) if published > 0 => {
+                tracing::debug!(
+                    timestamp = access_unit.timestamp,
+                    published,
+                    "External H.264 access unit decoded"
+                );
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(%error, "External H.264 decode failed; waiting for a fresh IDR and decoder configuration");
+                pipeline = None;
+                active_configuration = None;
+            }
+        }
+    }
+
+    if let Some(pipeline) = pipeline.as_ref() {
+        if let Err(error) = pipeline.clear_pending_frame() {
+            tracing::debug!(%error, "Could not clear external decode frame on worker shutdown");
+        }
+    }
+    tracing::info!("External RTP H.264 decode worker stopped");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_avcc_from_annex_b_parameter_sets() {
+        let sps = [0x67, 0x42, 0x00, 0x1e, 0x95, 0xa8, 0x14, 0x01, 0x6e, 0x40];
+        let pps = [0x68, 0xce, 0x3c, 0x80];
+        let avcc = build_avcc(&sps, &pps).expect("build avcC");
+        let parsed = AvcConfiguration::parse(&avcc).expect("parse avcC");
+        assert_eq!(parsed.sequence_parameter_sets, vec![sps.to_vec()]);
+        assert_eq!(parsed.picture_parameter_sets, vec![pps.to_vec()]);
+        assert!(parsed.video_dimensions().expect("SPS dimensions").is_some());
+    }
+
+    #[test]
+    fn rejects_invalid_parameter_set_lengths() {
+        assert!(build_avcc(&[0x67, 1, 2], &[0x68]).is_err());
+        assert!(build_avcc(&[0x67, 1, 2, 3], &[]).is_err());
+    }
+}
