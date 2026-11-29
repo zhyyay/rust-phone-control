@@ -131,7 +131,7 @@ fn build_avcc(sps: &[u8], pps: &[u8]) -> anyhow::Result<Vec<u8>> {
 /// thread because Media Foundation decoder COM objects are thread-affine.
 pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<AtomicBool>) {
     reset_stats();
-    let worker_started = std::time::Instant::now();
+    let mut first_access_unit_at: Option<std::time::Instant> = None;
     let frames = match super::media_pipeline_context() {
         Ok((_, frames)) => frames,
         Err(error) => {
@@ -163,6 +163,7 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
             }
         };
 
+        first_access_unit_at.get_or_insert_with(std::time::Instant::now);
         DECODE_AUS.fetch_add(1, Ordering::Relaxed);
         DECODE_BYTES.fetch_add(access_unit.bytes.len() as u64, Ordering::Relaxed);
         parameter_sets.update_from_annex_b(VideoCodec::H264, &access_unit.bytes);
@@ -274,7 +275,9 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
         match decode_result {
             Ok(published) if published > 0 => {
                 DECODED_FRAMES.fetch_add(published as u64, Ordering::Relaxed);
-                let elapsed_ms = worker_started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+                let elapsed_ms = first_access_unit_at
+                    .map(|started| started.elapsed().as_millis().min(u64::MAX as u128) as u64)
+                    .unwrap_or_default();
                 let _ = FIRST_FRAME_MS.compare_exchange(
                     0,
                     elapsed_ms.max(1),
