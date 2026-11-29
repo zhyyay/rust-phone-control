@@ -13,10 +13,15 @@ use rust_phone_control::input::{InputEvent, MouseButtons};
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
+
+#[cfg(windows)]
+static GPUI_FALLBACK_PUBLISHED: AtomicU64 = AtomicU64::new(0);
+#[cfg(windows)]
+static GPUI_FALLBACK_FAILURES: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(windows)]
 struct FallbackConversionInFlightGuard(Option<Arc<AtomicBool>>);
@@ -487,8 +492,8 @@ impl Render for PhoneControlApp {
                         last_presented_frames = presented;
                         last_metrics_at = Instant::now();
                         Some(format!(
-                            "D3D11 · {:.1} FPS · 解码 {:.1}/s · 消费 {:.1}/s · 覆盖 {:.1}/s · 清空 {:.1}/s · 等帧 {:.1}/{:.1}ms · 过期丢弃 {:.1}/s · Present {} · 上传 {} · 重建 {} · 重建失败 {} · 错误 {}",
-                            fps, decoded_fps, consumed_fps, replaced_fps, cleared_fps, mailbox_age_avg_ms, mailbox_age_peak_ms, stale_drops_per_sec, presented, uploaded, recoveries, recovery_failures, render_errors
+                            "预览 · D3D11 {:.1} FPS · 解码 {:.1}/s · 消费 {:.1}/s · 覆盖 {:.1}/s · 清空 {:.1}/s · 等帧 {:.1}/{:.1}ms · 过期丢弃 {:.1}/s · Present {} · 上传 {} · GPUI 回退成功 {} · 回退失败 {} · 重建 {}/{} · 渲染错误 {}",
+                            fps, decoded_fps, consumed_fps, replaced_fps, cleared_fps, mailbox_age_avg_ms, mailbox_age_peak_ms, stale_drops_per_sec, presented, uploaded, GPUI_FALLBACK_PUBLISHED.load(Ordering::Relaxed), GPUI_FALLBACK_FAILURES.load(Ordering::Relaxed), recoveries, recovery_failures, render_errors
                         ))
                     } else {
                         None
@@ -572,6 +577,7 @@ impl Render for PhoneControlApp {
                                     )));
                                     fallback_displayed_dimensions = Some((width, height));
                                     crate::airplay::mark_video_preview_submitted(sequence);
+                                    GPUI_FALLBACK_PUBLISHED.fetch_add(1, Ordering::Relaxed);
                                     this.preview_status = format!(
                                         "GPUI 图像回退（D3D11 不可用） · {width} × {height} · sequence {sequence}"
                                     );
@@ -588,6 +594,7 @@ impl Render for PhoneControlApp {
                                 }
                                 Err(error) if crate::airplay::is_video_frame_generation_current(generation)
                                     .unwrap_or(false) => {
+                                    GPUI_FALLBACK_FAILURES.fetch_add(1, Ordering::Relaxed);
                                     tracing::warn!(
                                         %error,
                                         sequence,
