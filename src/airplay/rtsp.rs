@@ -2512,10 +2512,11 @@ fn server_info_plist() -> String {
 
 fn build_info_response(request_body: &[u8]) -> Result<Vec<u8>, String> {
     let response = if request_body.is_empty() {
-        // Unqualified /info asks for baseline playback information.
-        let mut dictionary = Dictionary::new();
-        dictionary.insert("initialVolume".into(), Value::Integer((-120).into()));
-        dictionary
+        // Screen-mirroring senders use unqualified GET /info to inspect the
+        // receiver's capabilities, including its display and pairing identity.
+        // Returning only initialVolume is sufficient for some audio-only
+        // senders, but leaves an iOS mirroring client without a display target.
+        screen_mirroring_info_dictionary()?
     } else {
         let request = plist::decode(request_body).map_err(|error| error.to_string())?;
         let dictionary = request
@@ -2545,6 +2546,65 @@ fn build_info_response(request_body: &[u8]) -> Result<Vec<u8>, String> {
     };
 
     plist::encode_binary(&Value::Dictionary(response)).map_err(|error| error.to_string())
+}
+
+/// Build the capability plist used by iOS when it probes a screen-mirroring
+/// receiver with an unqualified GET /info request.
+fn screen_mirroring_info_dictionary() -> Result<Dictionary, String> {
+    let (public_key_hex, pairing_id) = super::pair_setup::discovery_identity()?;
+    if public_key_hex.len() != 64 || !public_key_hex.is_ascii() {
+        return Err("AirPlay discovery public key has an invalid length".to_owned());
+    }
+    let public_key = public_key_hex
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|pair| {
+            let pair = std::str::from_utf8(pair)
+                .map_err(|_| "AirPlay discovery public key is not ASCII".to_owned())?;
+            u8::from_str_radix(pair, 16)
+                .map_err(|_| "AirPlay discovery public key is not hexadecimal".to_owned())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let device_id = config::device_id();
+    let mut dictionary = Dictionary::new();
+    dictionary.insert("deviceID".into(), Value::String(device_id.clone()));
+    dictionary.insert(
+        "features".into(),
+        Value::Integer(server_info_features().into()),
+    );
+    dictionary.insert("keepAliveLowPower".into(), Value::Integer(1.into()));
+    dictionary.insert("keepAliveSendStatsAsBody".into(), Value::Integer(1.into()));
+    dictionary.insert("macAddress".into(), Value::String(device_id));
+    dictionary.insert("model".into(), Value::String(config::MODEL.into()));
+    dictionary.insert("name".into(), Value::String(config::SERVICE_NAME.into()));
+    dictionary.insert("sourceVersion".into(), Value::String(config::SOURCE_VERSION.into()));
+    dictionary.insert("statusFlags".into(), Value::Integer(4.into()));
+    dictionary.insert("pi".into(), Value::String(pairing_id.clone()));
+    dictionary.insert("pk".into(), Value::Data(public_key));
+    dictionary.insert("vv".into(), Value::Integer(2.into()));
+    dictionary.insert("initialVolume".into(), Value::Integer((-120).into()));
+
+    // The desktop preview is currently a 16:9 receiver surface. Report a
+    // conservative 1080p/60Hz display mode; media resolution is negotiated
+    // independently by the mirroring stream.
+    let mut display = Dictionary::new();
+    display.insert("features".into(), Value::Integer(14.into()));
+    display.insert("height".into(), Value::Integer(1080.into()));
+    display.insert("heightPixels".into(), Value::Integer(1080.into()));
+    display.insert("heightPhysical".into(), Value::Integer(0.into()));
+    display.insert("width".into(), Value::Integer(1920.into()));
+    display.insert("widthPixels".into(), Value::Integer(1920.into()));
+    display.insert("widthPhysical".into(), Value::Integer(0.into()));
+    display.insert("refreshRate".into(), Value::Real(60.0));
+    display.insert("overscanned".into(), Value::Boolean(true));
+    display.insert("rotation".into(), Value::Boolean(true));
+    display.insert("uuid".into(), Value::String(pairing_id));
+    dictionary.insert(
+        "displays".into(),
+        Value::Array(vec![Value::Dictionary(display)]),
+    );
+    Ok(dictionary)
 }
 
 /// Return the conservative properties also published in the mDNS TXT record.
@@ -4173,12 +4233,32 @@ mod tests {
     }
 
     #[test]
-    fn unqualified_info_returns_initial_volume() {
+    fn unqualified_info_returns_screen_mirroring_capabilities() {
         let bytes = build_info_response(&[]).expect("build /info response");
         assert!(bytes.starts_with(b"bplist00"));
         let value = plist::decode(&bytes).expect("decode response");
         let dict = value.as_dictionary().expect("response dictionary");
-        assert!(matches!(dict.get("initialVolume"), Some(Value::Integer(_))));
+        for key in [
+            "deviceID",
+            "features",
+            "model",
+            "name",
+            "sourceVersion",
+            "statusFlags",
+            "pi",
+            "pk",
+            "vv",
+            "displays",
+            "initialVolume",
+        ] {
+            assert!(dict.contains_key(key), "missing /info key {key}");
+        }
+        assert_eq!(dict.get("pk").and_then(Value::as_data).map(<[u8]>::len), Some(32));
+        let displays = dict.get("displays").and_then(Value::as_array).expect("displays");
+        assert_eq!(displays.len(), 1);
+        let display = displays[0].as_dictionary().expect("display dictionary");
+        assert_eq!(display.get("width").and_then(Value::as_unsigned), Some(1920));
+        assert_eq!(display.get("height").and_then(Value::as_unsigned), Some(1080));
     }
 
     #[test]
