@@ -15,6 +15,8 @@ mod decoder;
 mod discovery;
 #[allow(dead_code)]
 mod event;
+#[cfg(windows)]
+pub mod external_receiver;
 #[allow(dead_code)]
 mod fairplay;
 pub use fairplay::{
