@@ -17,14 +17,14 @@ mod discovery;
 mod event;
 #[cfg(windows)]
 pub mod external_receiver;
+#[allow(dead_code)]
+mod fairplay;
 #[cfg(windows)]
 pub mod h264_ipc;
 #[cfg(windows)]
-pub mod rtp_ipc;
-#[cfg(windows)]
 mod rtp_decode;
-#[allow(dead_code)]
-mod fairplay;
+#[cfg(windows)]
+pub mod rtp_ipc;
 pub use fairplay::{
     FairPlayChallenge, FairPlayKeys, FairPlayMessage, FairPlayParseError, FairPlayProviderError,
     FairPlaySapProvider, MessagePhase, parse_message as parse_fairplay_message,
@@ -400,12 +400,15 @@ fn start_inner(fairplay_provider: Option<Arc<dyn FairPlaySapProvider>>) -> anyho
         external_decode_worker: None,
     });
     drop(runtime);
-    let external_decode_worker = media_foundation.clone().map(|media_foundation| {
-        let worker_running = Arc::clone(&external_decode_running);
-        std::thread::Builder::new()
-            .name("airplay-external-h264-decode".to_owned())
-            .spawn(move || rtp_decode::run(media_foundation, worker_running))
-    }).transpose()?;
+    let external_decode_worker = media_foundation
+        .clone()
+        .map(|media_foundation| {
+            let worker_running = Arc::clone(&external_decode_running);
+            std::thread::Builder::new()
+                .name("airplay-external-h264-decode".to_owned())
+                .spawn(move || rtp_decode::run(media_foundation, worker_running))
+        })
+        .transpose()?;
     if let Some(worker) = external_decode_worker {
         if let Ok(mut slot) = receiver_slot().lock() {
             if let Some(runtime) = slot.as_mut() {
@@ -445,8 +448,7 @@ pub fn external_rtp_ipc_addr() -> anyhow::Result<std::net::SocketAddr> {
 
 /// Take the next fully reassembled Annex-B H.264 access unit from RTP IPC.
 #[cfg(windows)]
-pub fn try_take_external_rtp_access_unit(
-) -> anyhow::Result<Option<rtp_ipc::H264RtpAccessUnit>> {
+pub fn try_take_external_rtp_access_unit() -> anyhow::Result<Option<rtp_ipc::H264RtpAccessUnit>> {
     let runtime = receiver_slot()
         .lock()
         .map_err(|_| anyhow::anyhow!("AirPlay runtime lock is poisoned"))?;
@@ -456,16 +458,15 @@ pub fn try_take_external_rtp_access_unit(
     match runtime.external_rtp_ipc.try_recv() {
         Ok(access_unit) => Ok(Some(access_unit)),
         Err(std::sync::mpsc::TryRecvError::Empty) => Ok(None),
-        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-            Err(anyhow::anyhow!("external H.264 RTP IPC consumer disconnected"))
-        }
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(anyhow::anyhow!(
+            "external H.264 RTP IPC consumer disconnected"
+        )),
     }
 }
 
 /// Take the next compressed H.264 access unit from the external receiver IPC queue.
 #[cfg(windows)]
-pub fn try_take_external_h264_access_unit(
-) -> anyhow::Result<Option<h264_ipc::H264AccessUnit>> {
+pub fn try_take_external_h264_access_unit() -> anyhow::Result<Option<h264_ipc::H264AccessUnit>> {
     let runtime = receiver_slot()
         .lock()
         .map_err(|_| anyhow::anyhow!("AirPlay runtime lock is poisoned"))?;

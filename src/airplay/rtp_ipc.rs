@@ -7,9 +7,9 @@
 
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
-use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -36,11 +36,15 @@ impl std::fmt::Display for H264RtpError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::EmptyPayload => f.write_str("empty H.264 RTP payload"),
-            Self::UnsupportedPacketization(kind) => write!(f, "unsupported H.264 RTP packetization type {kind}"),
+            Self::UnsupportedPacketization(kind) => {
+                write!(f, "unsupported H.264 RTP packetization type {kind}")
+            }
             Self::InvalidStapA => f.write_str("malformed H.264 STAP-A packet"),
             Self::InvalidFuA => f.write_str("malformed H.264 FU-A packet"),
             Self::FragmentSequence => f.write_str("H.264 FU-A fragment sequence is discontinuous"),
-            Self::AccessUnitTooLarge => f.write_str("H.264 RTP access unit exceeds the configured limit"),
+            Self::AccessUnitTooLarge => {
+                f.write_str("H.264 RTP access unit exceeds the configured limit")
+            }
         }
     }
 }
@@ -70,14 +74,20 @@ impl H264RtpAssembler {
             self.reset_access_unit();
             self.discard_until_marker = !packet.marker;
             self.last_sequence = Some(packet.sequence_number);
-            self.timestamp = if packet.marker { None } else { Some(packet.timestamp) };
+            self.timestamp = if packet.marker {
+                None
+            } else {
+                Some(packet.timestamp)
+            };
             return Err(H264RtpError::EmptyPayload);
         }
 
-        let sequence_gap = self.last_sequence.is_some_and(|previous| {
-            packet.sequence_number != previous.wrapping_add(1)
-        });
-        let new_timestamp = self.timestamp.is_some_and(|timestamp| timestamp != packet.timestamp);
+        let sequence_gap = self
+            .last_sequence
+            .is_some_and(|previous| packet.sequence_number != previous.wrapping_add(1));
+        let new_timestamp = self
+            .timestamp
+            .is_some_and(|timestamp| timestamp != packet.timestamp);
         if new_timestamp {
             // A new RTP timestamp starts a new video access unit. If the
             // previous unit never reached its marker, treat it as packet loss.
@@ -207,7 +217,9 @@ impl H264RtpAssembler {
     }
 
     fn append_bytes(&mut self, bytes: &[u8]) -> Result<(), H264RtpError> {
-        let next = self.access_unit.len()
+        let next = self
+            .access_unit
+            .len()
             .checked_add(bytes.len())
             .ok_or(H264RtpError::AccessUnitTooLarge)?;
         if next > MAX_H264_ACCESS_UNIT_SIZE {
@@ -257,9 +269,10 @@ impl H264RtpIpcReceiver {
         if capacity == 0 {
             bail!("RTP IPC queue capacity must be greater than zero");
         }
-        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
-            .context("bind H.264 RTP IPC to localhost")?;
-        socket.set_read_timeout(Some(POLL_INTERVAL))
+        let socket =
+            UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).context("bind H.264 RTP IPC to localhost")?;
+        socket
+            .set_read_timeout(Some(POLL_INTERVAL))
             .context("set H.264 RTP IPC read timeout")?;
         let local_addr = socket.local_addr().context("read H.264 RTP IPC address")?;
         let (sender, receiver) = mpsc::sync_channel(capacity);
@@ -270,7 +283,12 @@ impl H264RtpIpcReceiver {
             .spawn(move || receive_loop(socket, sender, worker_stop))
             .context("spawn H.264 RTP IPC worker")?;
         tracing::info!(%local_addr, capacity, "Local H.264 RTP IPC receiver started");
-        Ok(Self { local_addr, receiver, stop, worker: Some(worker) })
+        Ok(Self {
+            local_addr,
+            receiver,
+            stop,
+            worker: Some(worker),
+        })
     }
 
     pub fn local_addr(&self) -> SocketAddr {
@@ -352,7 +370,10 @@ fn receive_loop(socket: UdpSocket, sender: SyncSender<H264RtpAccessUnit>, stop: 
                         if !should_forward_access_unit(&mut awaiting_keyframe, &bytes) {
                             continue;
                         }
-                        let unit = H264RtpAccessUnit { timestamp: packet.timestamp, bytes };
+                        let unit = H264RtpAccessUnit {
+                            timestamp: packet.timestamp,
+                            bytes,
+                        };
                         match sender.try_send(unit) {
                             Ok(()) => {}
                             Err(TrySendError::Full(_)) => {
@@ -370,7 +391,11 @@ fn receive_loop(socket: UdpSocket, sender: SyncSender<H264RtpAccessUnit>, stop: 
                     }
                 }
             }
-            Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) => {}
             Err(error) => {
                 tracing::error!(%error, "H.264 RTP IPC socket failed");
                 break;
@@ -409,30 +434,53 @@ mod tests {
     #[test]
     fn queue_recovery_waits_for_an_idr_after_startup_or_overflow() {
         let mut awaiting = true;
-        assert!(!should_forward_access_unit(&mut awaiting, &[0, 0, 0, 1, 0x41, 0xaa]));
-        assert!(should_forward_access_unit(&mut awaiting, &[0, 0, 0, 1, 0x65, 0xaa]));
+        assert!(!should_forward_access_unit(
+            &mut awaiting,
+            &[0, 0, 0, 1, 0x41, 0xaa]
+        ));
+        assert!(should_forward_access_unit(
+            &mut awaiting,
+            &[0, 0, 0, 1, 0x65, 0xaa]
+        ));
         assert!(!awaiting);
 
         // Simulate queue overflow: only an IDR may restart the decode chain.
         awaiting = true;
-        assert!(!should_forward_access_unit(&mut awaiting, &[0, 0, 0, 1, 0x41, 0xbb]));
-        assert!(should_forward_access_unit(&mut awaiting, &[0, 0, 0, 1, 0x65, 0xbb]));
+        assert!(!should_forward_access_unit(
+            &mut awaiting,
+            &[0, 0, 0, 1, 0x41, 0xbb]
+        ));
+        assert!(should_forward_access_unit(
+            &mut awaiting,
+            &[0, 0, 0, 1, 0x65, 0xbb]
+        ));
     }
 
     #[test]
     fn reassembles_single_nal_and_stap_a_into_annex_b() {
         let mut assembler = H264RtpAssembler::new();
         let first = packet(10, 100, false, &[0x67, 0x42, 0, 0x1e]);
-        assert!(assembler.push(&parse_rtp_packet(&first).unwrap()).unwrap().is_none());
+        assert!(
+            assembler
+                .push(&parse_rtp_packet(&first).unwrap())
+                .unwrap()
+                .is_none()
+        );
         let second = packet(11, 100, true, &[0x68, 0xee]);
         assert_eq!(
-            assembler.push(&parse_rtp_packet(&second).unwrap()).unwrap().unwrap(),
+            assembler
+                .push(&parse_rtp_packet(&second).unwrap())
+                .unwrap()
+                .unwrap(),
             [0, 0, 0, 1, 0x67, 0x42, 0, 0x1e, 0, 0, 0, 1, 0x68, 0xee]
         );
 
         let stap = packet(12, 200, true, &[0x78, 0, 2, 0x67, 0x42, 0, 2, 0x68, 0xee]);
         assert_eq!(
-            assembler.push(&parse_rtp_packet(&stap).unwrap()).unwrap().unwrap(),
+            assembler
+                .push(&parse_rtp_packet(&stap).unwrap())
+                .unwrap()
+                .unwrap(),
             [0, 0, 0, 1, 0x67, 0x42, 0, 0, 0, 1, 0x68, 0xee]
         );
     }
@@ -442,9 +490,17 @@ mod tests {
         let mut assembler = H264RtpAssembler::new();
         let start = packet(1, 55, false, &[0x7c, 0x85, 0xaa, 0xbb]);
         let end = packet(2, 55, true, &[0x7c, 0x45, 0xcc, 0xdd]);
-        assert!(assembler.push(&parse_rtp_packet(&start).unwrap()).unwrap().is_none());
+        assert!(
+            assembler
+                .push(&parse_rtp_packet(&start).unwrap())
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
-            assembler.push(&parse_rtp_packet(&end).unwrap()).unwrap().unwrap(),
+            assembler
+                .push(&parse_rtp_packet(&end).unwrap())
+                .unwrap()
+                .unwrap(),
             [0, 0, 0, 1, 0x65, 0xaa, 0xbb, 0xcc, 0xdd]
         );
     }
@@ -454,9 +510,19 @@ mod tests {
         let mut assembler = H264RtpAssembler::new();
         let first = packet(40, 1000, false, &[0x61, 0xaa]);
         let gap = packet(42, 1000, false, &[0x61, 0xbb]);
-        assert!(assembler.push(&parse_rtp_packet(&first).unwrap()).unwrap().is_none());
+        assert!(
+            assembler
+                .push(&parse_rtp_packet(&first).unwrap())
+                .unwrap()
+                .is_none()
+        );
         assert!(!assembler.take_recovery_required());
-        assert!(assembler.push(&parse_rtp_packet(&gap).unwrap()).unwrap().is_none());
+        assert!(
+            assembler
+                .push(&parse_rtp_packet(&gap).unwrap())
+                .unwrap()
+                .is_none()
+        );
         assert!(assembler.take_recovery_required());
         assert!(!assembler.take_recovery_required());
     }
@@ -469,11 +535,29 @@ mod tests {
         let marker = packet(23, 700, true, &[0x61, 0xcc]);
         let next_frame = packet(24, 701, true, &[0x65, 0xdd]);
 
-        assert!(assembler.push(&parse_rtp_packet(&first).unwrap()).unwrap().is_none());
-        assert!(assembler.push(&parse_rtp_packet(&lost_gap).unwrap()).unwrap().is_none());
-        assert!(assembler.push(&parse_rtp_packet(&marker).unwrap()).unwrap().is_none());
+        assert!(
+            assembler
+                .push(&parse_rtp_packet(&first).unwrap())
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            assembler
+                .push(&parse_rtp_packet(&lost_gap).unwrap())
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            assembler
+                .push(&parse_rtp_packet(&marker).unwrap())
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
-            assembler.push(&parse_rtp_packet(&next_frame).unwrap()).unwrap().unwrap(),
+            assembler
+                .push(&parse_rtp_packet(&next_frame).unwrap())
+                .unwrap()
+                .unwrap(),
             [0, 0, 0, 1, 0x65, 0xdd]
         );
     }
@@ -483,8 +567,18 @@ mod tests {
         let mut assembler = H264RtpAssembler::new();
         let first = packet(u16::MAX, 900, false, &[0x67, 0x42]);
         let last = packet(0, 900, true, &[0x68, 0xee]);
-        assert!(assembler.push(&parse_rtp_packet(&first).unwrap()).unwrap().is_none());
-        assert!(assembler.push(&parse_rtp_packet(&last).unwrap()).unwrap().is_some());
+        assert!(
+            assembler
+                .push(&parse_rtp_packet(&first).unwrap())
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            assembler
+                .push(&parse_rtp_packet(&last).unwrap())
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[test]
@@ -492,10 +586,23 @@ mod tests {
         let mut assembler = H264RtpAssembler::new();
         let start = packet(1, 55, false, &[0x7c, 0x85, 0xaa]);
         let gap = packet(3, 55, true, &[0x7c, 0x45, 0xbb]);
-        assert!(assembler.push(&parse_rtp_packet(&start).unwrap()).unwrap().is_none());
-        assert!(assembler.push(&parse_rtp_packet(&gap).unwrap()).unwrap().is_none());
+        assert!(
+            assembler
+                .push(&parse_rtp_packet(&start).unwrap())
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            assembler
+                .push(&parse_rtp_packet(&gap).unwrap())
+                .unwrap()
+                .is_none()
+        );
 
         let too_large = vec![0x61; MAX_H264_ACCESS_UNIT_SIZE + 1];
-        assert_eq!(assembler.append_nal(&too_large), Err(H264RtpError::AccessUnitTooLarge));
+        assert_eq!(
+            assembler.append_nal(&too_large),
+            Err(H264RtpError::AccessUnitTooLarge)
+        );
     }
 }

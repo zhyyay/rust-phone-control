@@ -319,5 +319,4 @@ mod tests {
             Err(TextSessionError::SessionClosed)
         );
     }
-
 }

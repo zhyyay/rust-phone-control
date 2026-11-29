@@ -43,10 +43,7 @@ impl ExternalReceiver {
             .stderr(Stdio::inherit())
             .spawn()
             .with_context(|| {
-                format!(
-                    "start external AirPlay receiver '{}'",
-                    executable.display()
-                )
+                format!("start external AirPlay receiver '{}'", executable.display())
             })?;
 
         tracing::info!(
@@ -177,11 +174,8 @@ mod tests {
 
     #[test]
     fn reports_child_exit_without_blocking() {
-        let mut receiver = ExternalReceiver::start(
-            "cmd.exe",
-            ["/C", "exit", "7"],
-        )
-        .expect("start short-lived child");
+        let mut receiver = ExternalReceiver::start("cmd.exe", ["/C", "exit", "7"])
+            .expect("start short-lived child");
 
         let deadline = Instant::now() + Duration::from_secs(5);
         let status = loop {
@@ -194,7 +188,10 @@ mod tests {
 
         assert_eq!(status.code(), Some(7));
         assert_eq!(
-            receiver.try_wait().expect("cached exit status").and_then(|s| s.code()),
+            receiver
+                .try_wait()
+                .expect("cached exit status")
+                .and_then(|s| s.code()),
             Some(7)
         );
     }

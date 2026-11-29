@@ -4,19 +4,25 @@
 //! This adapter expects the external receiver to output clear H.264. It does
 //! not implement FairPlay key negotiation or decrypt protected AirPlay media.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use super::decoder::{H264FramePipeline, MediaFoundationRuntime};
-use super::video::{AvcConfiguration, CodecParameterSets, VideoCodec, access_unit_contains_h264_idr};
+use super::video::{
+    AvcConfiguration, CodecParameterSets, VideoCodec, access_unit_contains_h264_idr,
+};
 
 const IDLE_SLEEP: Duration = Duration::from_millis(3);
 const MAX_PARAMETER_SET_BYTES: usize = 64 * 1024;
 
 fn build_avcc(sps: &[u8], pps: &[u8]) -> anyhow::Result<Vec<u8>> {
-    if sps.len() < 4 || sps.len() > u16::MAX as usize || pps.is_empty() || pps.len() > u16::MAX as usize {
+    if sps.len() < 4
+        || sps.len() > u16::MAX as usize
+        || pps.is_empty()
+        || pps.len() > u16::MAX as usize
+    {
         anyhow::bail!("invalid H.264 SPS/PPS length for AVC configuration");
     }
     let total = 8usize
@@ -40,10 +46,7 @@ fn build_avcc(sps: &[u8], pps: &[u8]) -> anyhow::Result<Vec<u8>> {
 
 /// Run until the AirPlay receiver shuts down. Must be called on a dedicated
 /// thread because Media Foundation decoder COM objects are thread-affine.
-pub(super) fn run(
-    media_foundation: Arc<MediaFoundationRuntime>,
-    running: Arc<AtomicBool>,
-) {
+pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<AtomicBool>) {
     let frames = match super::media_pipeline_context() {
         Ok((_, frames)) => frames,
         Err(error) => {
@@ -86,7 +89,9 @@ pub(super) fn run(
         let pps = parameter_sets.pps.as_ref().expect("ready PPS");
         let configuration_changed = active_configuration
             .as_ref()
-            .map_or(true, |(active_sps, active_pps)| active_sps != sps || active_pps != pps);
+            .map_or(true, |(active_sps, active_pps)| {
+                active_sps != sps || active_pps != pps
+            });
 
         if configuration_changed {
             decoder_waiting_for_idr = true;

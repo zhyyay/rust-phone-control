@@ -9,9 +9,9 @@
 
 use std::io::{self, Read};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
-use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -139,7 +139,10 @@ fn read_client(mut stream: TcpStream, sender: &SyncSender<H264AccessUnit>, stop:
                 if matches!(
                     error.kind(),
                     io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) => continue,
+                ) =>
+            {
+                continue;
+            }
             Err(error) => {
                 tracing::debug!(%error, "H.264 IPC client header read ended");
                 return;
@@ -188,7 +191,10 @@ fn read_exact_interruptible(
     let mut offset = 0;
     while offset < buffer.len() {
         if stop.load(Ordering::Acquire) {
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "IPC receiver stopping"));
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "IPC receiver stopping",
+            ));
         }
         match stream.read(&mut buffer[offset..]) {
             Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
@@ -218,7 +224,10 @@ mod tests {
             match receiver.try_recv() {
                 Ok(frame) => return frame,
                 Err(TryRecvError::Empty) => {
-                    assert!(Instant::now() < deadline, "timed out waiting for H.264 IPC frame");
+                    assert!(
+                        Instant::now() < deadline,
+                        "timed out waiting for H.264 IPC frame"
+                    );
                     thread::sleep(Duration::from_millis(5));
                 }
                 Err(TryRecvError::Disconnected) => panic!("H.264 IPC channel disconnected"),
@@ -243,7 +252,9 @@ mod tests {
     fn rejects_zero_length_and_oversized_access_units() {
         let receiver = H264IpcReceiver::bind().expect("bind H.264 IPC");
         let mut client = TcpStream::connect(receiver.local_addr()).expect("connect IPC client");
-        client.write_all(&0u32.to_be_bytes()).expect("write zero length");
+        client
+            .write_all(&0u32.to_be_bytes())
+            .expect("write zero length");
         client.flush().expect("flush");
         thread::sleep(Duration::from_millis(50));
         assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));

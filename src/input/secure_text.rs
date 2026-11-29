@@ -454,6 +454,4 @@ mod tests {
             .expect("authenticated and locally approved stream");
         channel.shutdown().expect("transport shutdown succeeds");
     }
-
-
 }
