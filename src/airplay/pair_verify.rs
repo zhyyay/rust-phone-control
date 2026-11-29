@@ -118,9 +118,7 @@ impl LegacyPairVerifySession {
         }
         let shared_secret = Zeroizing::new(*shared.as_bytes());
         let accessory_ephemeral = accessory_public.to_bytes();
-        let aes_material = legacy_aes_material(&shared_secret);
-        let aes_key = Zeroizing::new(aes_material.0);
-        let aes_iv = Zeroizing::new(aes_material.1);
+        let (aes_key, aes_iv) = legacy_aes_material(&shared_secret);
 
         let mut signed = Zeroizing::new(Vec::with_capacity(64));
         signed.extend_from_slice(&accessory_ephemeral);
@@ -175,7 +173,9 @@ impl LegacyPairVerifySession {
     }
 }
 
-fn legacy_aes_material(shared_secret: &[u8; 32]) -> ([u8; 16], [u8; 16]) {
+fn legacy_aes_material(
+    shared_secret: &[u8; 32],
+) -> (Zeroizing<[u8; 16]>, Zeroizing<[u8; 16]>) {
     let mut key_hash = Sha512::new();
     key_hash.update(b"Pair-Verify-AES-Key");
     key_hash.update(shared_secret);
@@ -186,8 +186,8 @@ fn legacy_aes_material(shared_secret: &[u8; 32]) -> ([u8; 16], [u8; 16]) {
     iv_hash.update(shared_secret);
     let mut iv_digest = iv_hash.finalize();
 
-    let mut key = [0u8; 16];
-    let mut iv = [0u8; 16];
+    let mut key = Zeroizing::new([0u8; 16]);
+    let mut iv = Zeroizing::new([0u8; 16]);
     key.copy_from_slice(&key_digest[..16]);
     iv.copy_from_slice(&iv_digest[..16]);
     key_digest.as_mut_slice().zeroize();
