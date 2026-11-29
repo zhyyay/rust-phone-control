@@ -1296,6 +1296,12 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                 this.airplay_status = this.external_receiver_status.clone();
                                 cx.notify();
                             }),
+                        ))
+                        .child(Button::new("external-airplay-refresh").label("刷新状态").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.external_receiver_status = refresh_external_receiver_status();
+                                cx.notify();
+                            }),
                         )),
                 ),
         )
@@ -1784,6 +1790,27 @@ fn start_external_receiver_status(executable: String, args_json: String) -> Stri
 
 #[cfg(not(windows))]
 fn start_external_receiver_status(_: String, _: String) -> String {
+    "Unavailable · Windows only".to_owned()
+}
+
+#[cfg(windows)]
+fn refresh_external_receiver_status() -> String {
+    match crate::airplay::external_receiver_status() {
+        Ok(Some(status)) if status.running => format!(
+            "外部接收器运行中 · PID {} · {}",
+            status.process_id, status.executable
+        ),
+        Ok(Some(status)) => format!(
+            "外部接收器进程已退出 · PID {} · {}",
+            status.process_id, status.executable
+        ),
+        Ok(None) => "外部接收器未启动".to_owned(),
+        Err(error) => format!("状态读取失败：{error:#}"),
+    }
+}
+
+#[cfg(not(windows))]
+fn refresh_external_receiver_status() -> String {
     "Unavailable · Windows only".to_owned()
 }
 
