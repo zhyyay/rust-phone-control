@@ -214,6 +214,29 @@ mod tests {
     }
 
     #[test]
+    fn passes_media_endpoint_environment_to_child() {
+        let mut receiver = ExternalReceiver::start_with_env(
+            "powershell.exe",
+            [
+                "-NoProfile",
+                "-Command",
+                "if ($env:RUST_PHONE_CONTROL_RTP_URL -eq 'udp://127.0.0.1:50123') { exit 0 } else { exit 9 }",
+            ],
+            [("RUST_PHONE_CONTROL_RTP_URL", "udp://127.0.0.1:50123")],
+        )
+        .expect("start child with media endpoint");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let status = loop {
+            if let Some(status) = receiver.try_wait().expect("poll child") {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "environment test child did not exit");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(status.code(), Some(0));
+    }
+
+    #[test]
     fn stop_reaps_a_running_child() {
         let mut receiver = ExternalReceiver::start(
             "powershell.exe",
