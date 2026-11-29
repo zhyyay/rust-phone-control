@@ -17,6 +17,61 @@ use super::video::{
 const IDLE_SLEEP: Duration = Duration::from_millis(3);
 const MAX_PARAMETER_SET_BYTES: usize = 64 * 1024;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ExternalDecodeStats {
+    pub access_units_received: u64,
+    pub bytes_received: u64,
+    pub decoder_initializations: u64,
+    pub decoder_reinitializations: u64,
+    pub decoded_frames: u64,
+    pub decode_errors: u64,
+    pub output_width: u32,
+    pub output_height: u32,
+    pub first_frame_ms: u64,
+    pub last_frame_unix_ms: u64,
+}
+
+static DECODE_AUS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DECODE_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DECODER_INITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DECODER_REINITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DECODED_FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DECODE_ERRORS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static OUTPUT_WIDTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static OUTPUT_HEIGHT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static FIRST_FRAME_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static LAST_FRAME_UNIX_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn stats() -> ExternalDecodeStats {
+    use std::sync::atomic::Ordering::Relaxed;
+    ExternalDecodeStats {
+        access_units_received: DECODE_AUS.load(Relaxed),
+        bytes_received: DECODE_BYTES.load(Relaxed),
+        decoder_initializations: DECODER_INITS.load(Relaxed),
+        decoder_reinitializations: DECODER_REINITS.load(Relaxed),
+        decoded_frames: DECODED_FRAMES.load(Relaxed),
+        decode_errors: DECODE_ERRORS.load(Relaxed),
+        output_width: OUTPUT_WIDTH.load(Relaxed),
+        output_height: OUTPUT_HEIGHT.load(Relaxed),
+        first_frame_ms: FIRST_FRAME_MS.load(Relaxed),
+        last_frame_unix_ms: LAST_FRAME_UNIX_MS.load(Relaxed),
+    }
+}
+
+fn reset_stats() {
+    use std::sync::atomic::Ordering::Relaxed;
+    DECODE_AUS.store(0, Relaxed);
+    DECODE_BYTES.store(0, Relaxed);
+    DECODER_INITS.store(0, Relaxed);
+    DECODER_REINITS.store(0, Relaxed);
+    DECODED_FRAMES.store(0, Relaxed);
+    DECODE_ERRORS.store(0, Relaxed);
+    OUTPUT_WIDTH.store(0, Relaxed);
+    OUTPUT_HEIGHT.store(0, Relaxed);
+    FIRST_FRAME_MS.store(0, Relaxed);
+    LAST_FRAME_UNIX_MS.store(0, Relaxed);
+}
+
 fn build_avcc(sps: &[u8], pps: &[u8]) -> anyhow::Result<Vec<u8>> {
     if sps.len() < 4
         || sps.len() > u16::MAX as usize
@@ -47,6 +102,8 @@ fn build_avcc(sps: &[u8], pps: &[u8]) -> anyhow::Result<Vec<u8>> {
 /// Run until the AirPlay receiver shuts down. Must be called on a dedicated
 /// thread because Media Foundation decoder COM objects are thread-affine.
 pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<AtomicBool>) {
+    reset_stats();
+    let worker_started = std::time::Instant::now();
     let frames = match super::media_pipeline_context() {
         Ok((_, frames)) => frames,
         Err(error) => {
@@ -75,6 +132,8 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
             }
         };
 
+        DECODE_AUS.fetch_add(1, Ordering::Relaxed);
+        DECODE_BYTES.fetch_add(access_unit.bytes.len() as u64, Ordering::Relaxed);
         parameter_sets.update_from_annex_b(VideoCodec::H264, &access_unit.bytes);
         if !parameter_sets.is_ready(VideoCodec::H264) {
             tracing::debug!(
@@ -95,6 +154,7 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
 
         if configuration_changed {
             decoder_waiting_for_idr = true;
+            let is_reinitialization = active_configuration.is_some();
             let avcc = match build_avcc(sps, pps)
                 .and_then(|bytes| AvcConfiguration::parse(&bytes).map_err(anyhow::Error::from))
             {
@@ -122,6 +182,14 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
                     );
                     pipeline = Some(new_pipeline);
                     active_configuration = Some((sps.clone(), pps.clone()));
+                    DECODER_INITS.fetch_add(1, Ordering::Relaxed);
+                    if is_reinitialization {
+                        DECODER_REINITS.fetch_add(1, Ordering::Relaxed);
+                    }
+                    if let Some(dimensions) = dimensions {
+                        OUTPUT_WIDTH.store(dimensions.width, Ordering::Relaxed);
+                        OUTPUT_HEIGHT.store(dimensions.height, Ordering::Relaxed);
+                    }
                 }
                 Err(error) => {
                     tracing::warn!(%error, "Could not initialize Media Foundation for external H.264 stream");
@@ -147,6 +215,15 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
         };
         match decode_result {
             Ok(published) if published > 0 => {
+                DECODED_FRAMES.fetch_add(published as u64, Ordering::Relaxed);
+                let elapsed_ms = worker_started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+                let _ = FIRST_FRAME_MS.compare_exchange(0, elapsed_ms.max(1), Ordering::Relaxed, Ordering::Relaxed);
+                let unix_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis()
+                    .min(u64::MAX as u128) as u64;
+                LAST_FRAME_UNIX_MS.store(unix_ms, Ordering::Relaxed);
                 tracing::debug!(
                     timestamp = access_unit.timestamp,
                     published,
@@ -155,6 +232,7 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
             }
             Ok(_) => {}
             Err(error) => {
+                DECODE_ERRORS.fetch_add(1, Ordering::Relaxed);
                 tracing::warn!(%error, "External H.264 decode failed; waiting for a fresh IDR and decoder configuration");
                 pipeline = None;
                 active_configuration = None;
