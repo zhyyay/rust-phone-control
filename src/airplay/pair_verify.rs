@@ -218,7 +218,7 @@ fn legacy_aes_ctr_at_offset(
 
     let mut output = Vec::with_capacity(input.len());
     for chunk in input.chunks(16) {
-        let mut block = GenericArray::clone_from_slice(&counter);
+        let mut block = GenericArray::clone_from_slice(&counter[..]);
         cipher.encrypt_block(&mut block);
         output.extend(
             chunk
