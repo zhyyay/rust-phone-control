@@ -1850,11 +1850,12 @@ fn refresh_external_receiver_status() -> String {
         format!("{} ms 前", now_ms.saturating_sub(decode.last_frame_unix_ms))
     };
     let decode_label = format!(
-        "解码 {} AU / {} 字节 · 初始化 {} 次（重建 {} 次） · 输出 {} 帧 · {} 错误 · {} × {} · 首帧 {} ms · 最后一帧 {}",
+        "解码 {} AU / {} 字节 · 初始化 {} 次（重建 {} 次，失败 {} 次） · 输出 {} 帧 · {} 错误 · {} × {} · 首帧 {} ms · 最后一帧 {}",
         decode.access_units_received,
         decode.bytes_received,
         decode.decoder_initializations,
         decode.decoder_reinitializations,
+        decode.decoder_initialization_failures,
         decode.decoded_frames,
         decode.decode_errors,
         decode.output_width,
