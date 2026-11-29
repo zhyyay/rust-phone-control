@@ -54,6 +54,7 @@ pub struct H264RtpAssembler {
     last_sequence: Option<u16>,
     access_unit: Vec<u8>,
     fu_active: bool,
+    discard_until_marker: bool,
 }
 
 impl H264RtpAssembler {
@@ -70,22 +71,40 @@ impl H264RtpAssembler {
             return Err(H264RtpError::EmptyPayload);
         }
 
-        let mut discontinuity = false;
-        if let Some(previous) = self.last_sequence {
-            if packet.sequence_number != previous.wrapping_add(1) {
-                discontinuity = true;
-            }
-        }
-        if self.timestamp.is_some_and(|timestamp| timestamp != packet.timestamp) {
-            discontinuity = true;
-        }
-        if discontinuity {
+        let sequence_gap = self.last_sequence.is_some_and(|previous| {
+            packet.sequence_number != previous.wrapping_add(1)
+        });
+        let new_timestamp = self.timestamp.is_some_and(|timestamp| timestamp != packet.timestamp);
+        if new_timestamp {
+            // A new RTP timestamp starts a new video access unit. An unfinished
+            // previous unit is discarded, but the new unit can be assembled.
             self.reset_access_unit();
+            self.discard_until_marker = false;
+        } else if sequence_gap {
+            // A missing packet invalidates the entire current access unit,
+            // including later fragments that happen to arrive before marker.
+            self.reset_access_unit();
+            self.discard_until_marker = true;
         }
         self.timestamp = Some(packet.timestamp);
         self.last_sequence = Some(packet.sequence_number);
 
-        self.push_payload(packet.payload)?;
+        if self.discard_until_marker {
+            if packet.marker {
+                self.discard_until_marker = false;
+                self.timestamp = None;
+            }
+            return Ok(None);
+        }
+
+        if let Err(error) = self.push_payload(packet.payload) {
+            self.reset_access_unit();
+            self.discard_until_marker = !packet.marker;
+            if packet.marker {
+                self.timestamp = None;
+            }
+            return Err(error);
+        }
         if !packet.marker {
             return Ok(None);
         }
@@ -193,6 +212,11 @@ impl H264RtpAssembler {
         self.access_unit.clear();
         self.fu_active = false;
     }
+
+    pub fn discard_until_marker(&mut self) {
+        self.reset_access_unit();
+        self.discard_until_marker = true;
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -288,7 +312,7 @@ fn receive_loop(socket: UdpSocket, sender: SyncSender<H264RtpAccessUnit>, stop: 
                     Ok(None) => {}
                     Err(error) => {
                         tracing::debug!(%peer, %error, "Discarding malformed H.264 RTP payload");
-                        assembler.reset_access_unit();
+                        assembler.discard_until_marker();
                     }
                 }
             }
