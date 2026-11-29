@@ -54,6 +54,7 @@ pub(super) fn run(
     let mut parameter_sets = CodecParameterSets::default();
     let mut active_configuration: Option<(Vec<u8>, Vec<u8>)> = None;
     let mut pipeline: Option<H264FramePipeline<'_>> = None;
+    let mut decoder_waiting_for_idr = true;
 
     tracing::info!("External RTP H.264 decode worker started");
     while running.load(Ordering::Acquire) {
@@ -88,6 +89,7 @@ pub(super) fn run(
             .map_or(true, |(active_sps, active_pps)| active_sps != sps || active_pps != pps);
 
         if configuration_changed {
+            decoder_waiting_for_idr = true;
             let avcc = match build_avcc(sps, pps)
                 .and_then(|bytes| AvcConfiguration::parse(&bytes).map_err(anyhow::Error::from))
             {
@@ -126,8 +128,12 @@ pub(super) fn run(
             }
         }
 
-        if !access_unit_contains_h264_idr(&access_unit.bytes) && pipeline.is_none() {
+        let is_idr = access_unit_contains_h264_idr(&access_unit.bytes);
+        if decoder_waiting_for_idr && !is_idr {
             continue;
+        }
+        if is_idr {
+            decoder_waiting_for_idr = false;
         }
 
         let decode_result = match pipeline.as_mut() {
@@ -147,6 +153,7 @@ pub(super) fn run(
                 tracing::warn!(%error, "External H.264 decode failed; waiting for a fresh IDR and decoder configuration");
                 pipeline = None;
                 active_configuration = None;
+                decoder_waiting_for_idr = true;
             }
         }
     }
