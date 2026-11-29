@@ -31,6 +31,22 @@ impl ExternalReceiver {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
+        Self::start_with_env(executable, args, std::iter::empty::<(&'static str, &'static str)>())
+    }
+
+    /// Start the receiver with explicit environment variables for the media
+    /// output contract. Environment values are passed directly to the child.
+    pub fn start_with_env<I, S, K, V>(
+        executable: impl AsRef<Path>,
+        args: I,
+        environment: impl IntoIterator<Item = (K, V)>,
+    ) -> Result<Self>
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<OsStr>,
+        K: AsRef<OsStr>,
+        V: AsRef<OsStr>,
+    {
         let executable = executable.as_ref().to_path_buf();
         if executable.as_os_str().is_empty() {
             bail!("external AirPlay receiver executable path is empty");
@@ -38,6 +54,7 @@ impl ExternalReceiver {
 
         let child = Command::new(&executable)
             .args(args)
+            .envs(environment)
             .stdin(Stdio::null())
             .stdout(Stdio::inherit())
             .stderr(Stdio::inherit())
