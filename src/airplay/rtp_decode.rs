@@ -130,10 +130,11 @@ pub(super) fn run(
             continue;
         }
 
-        let Some(active_pipeline) = pipeline.as_mut() else {
-            continue;
+        let decode_result = match pipeline.as_mut() {
+            Some(active_pipeline) => active_pipeline.submit_access_unit(&access_unit.bytes),
+            None => continue,
         };
-        match active_pipeline.submit_access_unit(&access_unit.bytes) {
+        match decode_result {
             Ok(published) if published > 0 => {
                 tracing::debug!(
                     timestamp = access_unit.timestamp,
