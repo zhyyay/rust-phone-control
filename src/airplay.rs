@@ -355,7 +355,7 @@ pub fn start() -> anyhow::Result<()> {
     start_inner(None, true)
 }
 
-/// Start the built-in receiver with an authorized FairPlay SAP provider.
+/// Start the built-in receiver with a configured FairPlay SAP provider.
 /// The ordinary start() entry point remains fail-closed when no provider is
 /// configured.
 #[cfg(windows)]
