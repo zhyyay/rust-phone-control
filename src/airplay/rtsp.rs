@@ -1766,7 +1766,7 @@ fn new_rtsp_session_id() -> String {
 /// AirPlay senders may omit Session on requests while still expecting it back.
 fn optional_session_header(session_id: Option<&str>) -> String {
     session_id
-        .map(|id| format!("Session: {id}\\r\\n"))
+        .map(|id| format!("Session: {id}\r\n"))
         .unwrap_or_default()
 }
 
@@ -2568,7 +2568,7 @@ mod tests {
         assert_eq!(super::optional_session_header(None), "");
         assert_eq!(
             super::optional_session_header(Some("ABCDEF0123456789")),
-            "Session: ABCDEF0123456789\\r\\n"
+            "Session: ABCDEF0123456789\r\n"
         );
     }
 
