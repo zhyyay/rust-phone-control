@@ -409,6 +409,7 @@ pub fn start_external_receiver(
     ) {
         Ok(process) => process,
         Err(error) => {
+            drop(runtime);
             drop(slot);
             drop(_lifecycle);
             let _ = stop();
@@ -419,6 +420,7 @@ pub fn start_external_receiver(
         Ok(None) => {}
         Ok(Some(status)) => {
             drop(process);
+            drop(runtime);
             drop(slot);
             drop(_lifecycle);
             let _ = stop();
@@ -426,6 +428,7 @@ pub fn start_external_receiver(
         }
         Err(error) => {
             drop(process);
+            drop(runtime);
             drop(slot);
             drop(_lifecycle);
             let _ = stop();
