@@ -133,7 +133,7 @@ impl LegacyPairVerifySession {
 
         let mut response = Vec::with_capacity(96);
         response.extend_from_slice(&accessory_ephemeral);
-        response.extend_from_slice(&encrypted_signature);
+        response.extend_from_slice(encrypted_signature.as_slice());
 
         Ok((
             Self {
@@ -154,12 +154,12 @@ impl LegacyPairVerifySession {
         }
         // UxPlay's legacy implementation advances the AES-CTR stream by
         // one 64-byte signature block after M2 before processing M3.
-        let signature = Zeroizing::new(legacy_aes_ctr_at_offset(
+        let signature = legacy_aes_ctr_at_offset(
             &self.aes_key,
             &self.aes_iv,
             &body[4..],
             64,
-        )?);
+        )?;
         let verifying_key = VerifyingKey::from_bytes(&self.controller_public_key)
             .map_err(|_| "invalid legacy Pair-Verify controller Ed25519 public key")?;
         let signature = Signature::from_slice(signature.as_slice())
@@ -206,7 +206,7 @@ fn legacy_aes_ctr_at_offset(
     iv: &[u8; 16],
     input: &[u8],
     offset: usize,
-) -> Result<Vec<u8>, String> {
+) -> Result<Zeroizing<Vec<u8>>, String> {
     if offset % 16 != 0 {
         return Err("legacy Pair-Verify AES-CTR offset must be block-aligned".into());
     }
@@ -229,7 +229,7 @@ fn legacy_aes_ctr_at_offset(
         block.as_mut_slice().zeroize();
         increment_aes_ctr_counter(&mut counter);
     }
-    Ok(output)
+    Ok(Zeroizing::new(output))
 }
 
 fn increment_aes_ctr_counter(counter: &mut [u8; 16]) {
@@ -836,7 +836,7 @@ mod tests {
             .unwrap()
             .verify(
                 &accessory_message,
-                &Signature::from_slice(&accessory_signature).unwrap(),
+                &Signature::from_slice(accessory_signature.as_slice()).unwrap(),
             )
             .expect("verify accessory signature");
 
@@ -848,7 +848,7 @@ mod tests {
             legacy_aes_ctr_at_offset(&aes_key, &aes_iv, &signature.to_bytes(), 64)
                 .expect("encrypt controller signature after M2 keystream");
         let mut m3 = vec![0, 0, 0, 0];
-        m3.extend_from_slice(&encrypted_signature);
+        m3.extend_from_slice(encrypted_signature.as_slice());
 
         let completion = session.finish(&m3).expect("legacy M4");
         assert!(completion.response.is_empty());
@@ -906,7 +906,7 @@ mod tests {
         let encrypted = legacy_aes_ctr_at_offset(&aes_key, &aes_iv, &invalid_signature, 64)
             .expect("encrypt invalid signature");
         let mut m3 = vec![0, 0, 0, 0];
-        m3.extend_from_slice(&encrypted);
+        m3.extend_from_slice(encrypted.as_slice());
 
         let error = session.finish(&m3).err().expect("reject invalid signature");
         assert!(error.contains("signature verification failed"));
