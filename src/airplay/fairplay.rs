@@ -1046,8 +1046,7 @@ mod tests {
 
     #[test]
     fn provider_internal_error_debug_and_display_redact_details() {
-        let error =
-            FairPlayProviderError::Internal("sensitive provider response d7e8".to_owned());
+        let error = FairPlayProviderError::Internal("sensitive provider response d7e8".to_owned());
         let debug = format!("{error:?}");
         let display = error.to_string();
 
