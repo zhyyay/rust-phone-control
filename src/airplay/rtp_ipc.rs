@@ -66,8 +66,9 @@ impl H264RtpAssembler {
     pub fn push(&mut self, packet: &RtpPacket<'_>) -> Result<Option<Vec<u8>>, H264RtpError> {
         if packet.payload.is_empty() {
             self.reset_access_unit();
+            self.discard_until_marker = !packet.marker;
             self.last_sequence = Some(packet.sequence_number);
-            self.timestamp = Some(packet.timestamp);
+            self.timestamp = if packet.marker { None } else { Some(packet.timestamp) };
             return Err(H264RtpError::EmptyPayload);
         }
 
@@ -110,6 +111,8 @@ impl H264RtpAssembler {
         }
         if self.fu_active || self.access_unit.is_empty() {
             self.reset_access_unit();
+            self.discard_until_marker = false;
+            self.timestamp = None;
             return Ok(None);
         }
 
