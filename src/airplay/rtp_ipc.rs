@@ -66,6 +66,7 @@ impl H264RtpAssembler {
     /// Push one parsed RTP packet. Incomplete access units are never emitted.
     pub fn push(&mut self, packet: &RtpPacket<'_>) -> Result<Option<Vec<u8>>, H264RtpError> {
         if packet.payload.is_empty() {
+            self.recovery_required = true;
             self.reset_access_unit();
             self.discard_until_marker = !packet.marker;
             self.last_sequence = Some(packet.sequence_number);
@@ -446,6 +447,18 @@ mod tests {
             assembler.push(&parse_rtp_packet(&end).unwrap()).unwrap().unwrap(),
             [0, 0, 0, 1, 0x65, 0xaa, 0xbb, 0xcc, 0xdd]
         );
+    }
+
+    #[test]
+    fn reports_packet_loss_to_the_decoder_recovery_gate() {
+        let mut assembler = H264RtpAssembler::new();
+        let first = packet(40, 1000, false, &[0x61, 0xaa]);
+        let gap = packet(42, 1000, false, &[0x61, 0xbb]);
+        assert!(assembler.push(&parse_rtp_packet(&first).unwrap()).unwrap().is_none());
+        assert!(!assembler.take_recovery_required());
+        assert!(assembler.push(&parse_rtp_packet(&gap).unwrap()).unwrap().is_none());
+        assert!(assembler.take_recovery_required());
+        assert!(!assembler.take_recovery_required());
     }
 
     #[test]
