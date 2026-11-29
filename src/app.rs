@@ -1821,8 +1821,26 @@ fn refresh_external_receiver_status() -> String {
         ),
         Err(error) => format!("RTP 统计不可用：{error:#}"),
     };
+    let decode = crate::airplay::external_decode_stats();
+    let first_frame = if decode.first_frame_ms == 0 {
+        "等待".to_owned()
+    } else {
+        decode.first_frame_ms.to_string()
+    };
+    let decode_label = format!(
+        "解码 {} AU / {} 字节 · 初始化 {} 次（重建 {} 次） · 输出 {} 帧 · {} 错误 · {} × {} · 首帧 {} ms",
+        decode.access_units_received,
+        decode.bytes_received,
+        decode.decoder_initializations,
+        decode.decoder_reinitializations,
+        decode.decoded_frames,
+        decode.decode_errors,
+        decode.output_width,
+        decode.output_height,
+        first_frame,
+    );
     format!(
-        "{process_label} · PID {} · {}\n{rtp_label}",
+        "{process_label} · PID {} · {}\n{rtp_label}\n{decode_label}",
         process.process_id, process.executable
     )
 }
