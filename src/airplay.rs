@@ -69,6 +69,7 @@ struct ReceiverRuntime {
     advertisement: discovery::Advertisement,
     _media_foundation: Option<Arc<decoder::MediaFoundationRuntime>>,
     video_frames: Arc<video::LatestFrameMailbox>,
+    external_video_ipc: h264_ipc::H264IpcReceiver,
 }
 
 #[cfg(windows)]
@@ -365,6 +366,10 @@ fn start_inner(fairplay_provider: Option<Arc<dyn FairPlaySapProvider>>) -> anyho
         }
     }
     let video_frames = Arc::new(video::LatestFrameMailbox::new());
+    // Bind a loopback-only H.264 ingest endpoint for a separately installed
+    // receiver backend. The selected backend can be configured with this
+    // ephemeral address without exposing a media ingest port to the LAN.
+    let external_video_ipc = h264_ipc::H264IpcReceiver::bind()?;
     let server = match fairplay_provider {
         Some(provider) => server::ControlServer::start_with_fairplay_provider(provider)?,
         None => server::ControlServer::start()?,
@@ -380,11 +385,43 @@ fn start_inner(fairplay_provider: Option<Arc<dyn FairPlaySapProvider>>) -> anyho
         advertisement,
         _media_foundation: media_foundation,
         video_frames,
+        external_video_ipc,
     });
     tracing::info!(
         "Built-in AirPlay discovery/control endpoint started; video mirroring requires an authorized FairPlay SAP provider"
     );
     Ok(())
+}
+
+/// Address for a separately installed receiver to stream H.264 access units.
+#[cfg(windows)]
+pub fn external_video_ipc_addr() -> anyhow::Result<std::net::SocketAddr> {
+    let runtime = receiver_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("AirPlay runtime lock is poisoned"))?;
+    let runtime = runtime
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("AirPlay receiver is not running"))?;
+    Ok(runtime.external_video_ipc.local_addr())
+}
+
+/// Take the next compressed H.264 access unit from the external receiver IPC queue.
+#[cfg(windows)]
+pub fn try_take_external_h264_access_unit(
+) -> anyhow::Result<Option<h264_ipc::H264AccessUnit>> {
+    let runtime = receiver_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("AirPlay runtime lock is poisoned"))?;
+    let runtime = runtime
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("AirPlay receiver is not running"))?;
+    match runtime.external_video_ipc.try_recv() {
+        Ok(access_unit) => Ok(Some(access_unit)),
+        Err(std::sync::mpsc::TryRecvError::Empty) => Ok(None),
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+            Err(anyhow::anyhow!("external H.264 IPC consumer disconnected"))
+        }
+    }
 }
 
 /// Clone the resources needed by a newly negotiated mirror media worker.
