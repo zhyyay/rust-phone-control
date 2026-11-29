@@ -16,7 +16,7 @@ pub enum MessagePhase {
     Acknowledgement = 4,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct FairPlayMessage {
     pub phase: MessagePhase,
     /// Raw four-byte M1 payload. Byte 14 is the sender capability mask.
@@ -30,6 +30,25 @@ pub struct FairPlayMessage {
     pub key_response: Option<Zeroizing<[u8; 20]>>,
     pub acknowledgement: Option<Zeroizing<[u8; 20]>>,
     pub body: Zeroizing<Vec<u8>>,
+}
+
+impl std::fmt::Debug for FairPlayMessage {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FairPlayMessage")
+            .field("phase", &self.phase)
+            .field("initial_parameters_present", &self.initial_parameters.is_some())
+            .field("initial_capabilities", &self.initial_capabilities)
+            .field("challenge_mode", &self.challenge_mode)
+            .field("challenge", &self.challenge.as_ref().map(|_| "[REDACTED]"))
+            .field("key_mode", &self.key_mode)
+            .field("key_label_present", &self.key_label.is_some())
+            .field("local_sap", &self.local_sap.as_ref().map(|_| "[REDACTED]"))
+            .field("key_response", &self.key_response.as_ref().map(|_| "[REDACTED]"))
+            .field("acknowledgement", &self.acknowledgement.as_ref().map(|_| "[REDACTED]"))
+            .field("body", &"[REDACTED]")
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,10 +132,19 @@ impl std::error::Error for FairPlayParseError {}
 /// The provider must generate this challenge from the negotiated SAP exchange;
 /// callers must never fill it with random bytes, captured responses, or a
 /// placeholder value.
-#[derive(Debug)]
 pub struct FairPlayChallenge {
     pub mode: u8,
     pub challenge: Zeroizing<[u8; 128]>,
+}
+
+impl std::fmt::Debug for FairPlayChallenge {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FairPlayChallenge")
+            .field("mode", &self.mode)
+            .field("challenge", &"[REDACTED]")
+            .finish()
+    }
 }
 
 /// Session media keys returned only after the provider authenticates M3.
