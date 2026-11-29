@@ -16,6 +16,7 @@ use super::video::{
 
 const IDLE_SLEEP: Duration = Duration::from_millis(3);
 const MAX_PARAMETER_SET_BYTES: usize = 64 * 1024;
+const STREAM_IDLE_RESET_AFTER: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ExternalDecodeStats {
@@ -81,6 +82,13 @@ fn decoder_init_retry_delay(failures: u8) -> Duration {
     Duration::from_millis(250u64.saturating_mul(1u64 << exponent)).min(Duration::from_secs(5))
 }
 
+fn stream_idle_reset_due(
+    last_access_unit_at: Option<std::time::Instant>,
+    now: std::time::Instant,
+) -> bool {
+    last_access_unit_at.is_some_and(|last| now.duration_since(last) >= STREAM_IDLE_RESET_AFTER)
+}
+
 fn decoder_retry_is_deferred(
     failed_configuration_matches: bool,
     retry_at: Option<std::time::Instant>,
@@ -140,11 +148,12 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
         }
     };
     let mut parameter_sets = CodecParameterSets::default();
+    let mut last_access_unit_at: Option<std::time::Instant> = None;
     let mut active_configuration: Option<(Vec<u8>, Vec<u8>)> = None;
     let mut pipeline: Option<H264FramePipeline<'_>> = None;
     let mut decoder_waiting_for_idr = true;
     let mut failed_configuration: Option<(Vec<u8>, Vec<u8>)> = None;
-    let mut decoder_init_failures = 0u8;
+    let mut decoder_recovery_failures = 0u8;
     let mut decoder_init_retry_at: Option<std::time::Instant> = None;
 
     tracing::info!("External RTP H.264 decode worker started");
@@ -152,6 +161,26 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
         let access_unit = match super::try_take_external_rtp_access_unit() {
             Ok(Some(access_unit)) => access_unit,
             Ok(None) => {
+                if stream_idle_reset_due(last_access_unit_at, std::time::Instant::now()) {
+                    tracing::info!(
+                        idle_ms = STREAM_IDLE_RESET_AFTER.as_millis(),
+                        "External H.264 stream went idle; clearing decoder session"
+                    );
+                    if let Err(error) = frames.clear() {
+                        tracing::warn!(%error, "Could not clear stale frame after H.264 stream idle");
+                    }
+                    pipeline = None;
+                    active_configuration = None;
+                    parameter_sets = CodecParameterSets::default();
+                    failed_configuration = None;
+                    decoder_recovery_failures = 0;
+                    decoder_init_retry_at = None;
+                    decoder_waiting_for_idr = true;
+                    last_access_unit_at = None;
+                    OUTPUT_WIDTH.store(0, Ordering::Relaxed);
+                    OUTPUT_HEIGHT.store(0, Ordering::Relaxed);
+                    LAST_FRAME_UNIX_MS.store(0, Ordering::Relaxed);
+                }
                 thread::sleep(IDLE_SLEEP);
                 continue;
             }
@@ -164,6 +193,7 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
         };
 
         first_access_unit_at.get_or_insert_with(std::time::Instant::now);
+        last_access_unit_at = Some(std::time::Instant::now());
         DECODE_AUS.fetch_add(1, Ordering::Relaxed);
         DECODE_BYTES.fetch_add(access_unit.bytes.len() as u64, Ordering::Relaxed);
         parameter_sets.update_from_annex_b(VideoCodec::H264, &access_unit.bytes);
@@ -207,9 +237,9 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
                     active_configuration = None;
                     pipeline = None;
                     failed_configuration = Some((sps.clone(), pps.clone()));
-                    decoder_init_failures = decoder_init_failures.saturating_add(1);
+                    decoder_recovery_failures = decoder_recovery_failures.saturating_add(1);
                     decoder_init_retry_at = Some(
-                        std::time::Instant::now() + decoder_init_retry_delay(decoder_init_failures),
+                        std::time::Instant::now() + decoder_init_retry_delay(decoder_recovery_failures),
                     );
                     continue;
                 }
@@ -237,7 +267,7 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
                     pipeline = Some(new_pipeline);
                     active_configuration = Some((sps.clone(), pps.clone()));
                     failed_configuration = None;
-                    decoder_init_failures = 0;
+                    decoder_recovery_failures = 0;
                     decoder_init_retry_at = None;
                     DECODER_INITS.fetch_add(1, Ordering::Relaxed);
                     if is_reinitialization {
@@ -308,6 +338,12 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
                 pipeline = None;
                 active_configuration = None;
                 decoder_waiting_for_idr = true;
+                if let Err(clear_error) = frames.clear() {
+                    tracing::warn!(%clear_error, "Could not clear stale frame after H.264 decode failure");
+                }
+                OUTPUT_WIDTH.store(0, Ordering::Relaxed);
+                OUTPUT_HEIGHT.store(0, Ordering::Relaxed);
+                LAST_FRAME_UNIX_MS.store(0, Ordering::Relaxed);
             }
         }
     }
@@ -334,6 +370,18 @@ mod tests {
         assert_eq!(decoder_init_retry_delay(5), Duration::from_secs(4));
         assert_eq!(decoder_init_retry_delay(6), Duration::from_secs(5));
         assert_eq!(decoder_init_retry_delay(u8::MAX), Duration::from_secs(5));
+    }
+
+    #[test]
+    fn stream_idle_reset_requires_a_previous_access_unit_and_timeout() {
+        let now = std::time::Instant::now();
+        assert!(!stream_idle_reset_due(None, now));
+        assert!(!stream_idle_reset_due(Some(now), now));
+        assert!(!stream_idle_reset_due(
+            Some(now),
+            now + STREAM_IDLE_RESET_AFTER - Duration::from_millis(1)
+        ));
+        assert!(stream_idle_reset_due(Some(now), now + STREAM_IDLE_RESET_AFTER));
     }
 
     #[test]
