@@ -405,7 +405,7 @@ mod tests {
         assert!(!stream_idle_reset_due(Some(now), unix_now, now, unix_now));
         assert!(!stream_idle_reset_due(
             Some(now),
-            unix_now,
+            unix_now + STREAM_IDLE_RESET_AFTER.as_millis() as u64,
             now + STREAM_IDLE_RESET_AFTER,
             unix_now + STREAM_IDLE_RESET_AFTER.as_millis() as u64
         ));
