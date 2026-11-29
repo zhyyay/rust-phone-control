@@ -108,7 +108,7 @@ impl LegacyPairVerifySession {
 
         let mut secret_bytes = [0u8; 32];
         OsRng.fill_bytes(&mut secret_bytes);
-        let accessory_secret = StaticSecret::from(secret_bytes);
+        let mut accessory_secret = StaticSecret::from(secret_bytes);
         secret_bytes.zeroize();
 
         let accessory_public = PublicKey::from(&accessory_secret);
