@@ -2064,7 +2064,7 @@ fn handle_setup_request(
 
             let Some(provider) = fairplay_provider else {
                 return Err((
-                    501,
+                    503,
                     "authorized FairPlay stream-key provider is unavailable".to_owned(),
                 ));
             };
@@ -4534,6 +4534,33 @@ mod tests {
 
         running.store(false, Ordering::Release);
         worker.join().expect("mirror TCP reader exits");
+    }
+
+    #[test]
+    fn fairplay_provider_errors_map_to_appropriate_rtsp_statuses() {
+        use crate::airplay::fairplay::FairPlayProviderError;
+
+        assert_eq!(
+            super::fairplay_provider_error_status(&FairPlayProviderError::Unavailable),
+            503
+        );
+        assert_eq!(
+            super::fairplay_provider_error_status(&FairPlayProviderError::UnsupportedMode(1)),
+            501
+        );
+        assert_eq!(
+            super::fairplay_provider_error_status(&FairPlayProviderError::InvalidMessage),
+            400
+        );
+        assert_eq!(
+            super::fairplay_provider_error_status(&FairPlayProviderError::AuthenticationFailed),
+            403
+        );
+        assert_eq!(
+            super::fairplay_provider_error_status(&FairPlayProviderError::Internal("test".into())),
+            500
+        );
+        assert_eq!(super::reason_phrase(503), "Service Unavailable");
     }
 
     #[test]
