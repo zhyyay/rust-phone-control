@@ -1,8 +1,10 @@
 //! Independent AirPlay mirror-stream cryptographic primitives.
 //!
-//! This module does not implement FairPlay key unwrapping. It accepts the
-//! 16-byte video key produced by a legitimate FairPlay implementation and
-//! derives the per-stream AES key/IV, then decrypts type-110 video payloads.
+//! This module does not implement FairPlay key unwrapping. The production
+//! media path accepts per-stream AES key/IV material supplied by an authorized
+//! FairPlay provider, then decrypts type-110 video payloads. The legacy
+//! derivation helper below is retained only for compatibility and is not used
+//! by the provider-backed RTSP media path.
 //! Each payload starts at a fresh AES block boundary while the counter remains
 //! continuous across payloads.
 
@@ -270,15 +272,50 @@ mod tests {
     }
 
     #[test]
-    fn matches_nist_aes_128_ctr_block_vector() {
-        let material = MirrorStreamKeyMaterial {
-            key: hex("2b7e151628aed2a6abf7158809cf4f3c"),
-            iv: hex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"),
-        };
+    fn provider_supplied_key_and_iv_drive_aes_ctr_decryption() {
+        // NIST SP 800-38A AES-128-CTR vector. Supplying it through the same
+        // constructor used by the FairPlay provider verifies that provider
+        // output, rather than a locally-derived substitute, initializes AES.
+        let material = MirrorStreamKeyMaterial::from_provider_output(
+            Zeroizing::new(hex("2b7e151628aed2a6abf7158809cf4f3c")),
+            Zeroizing::new(hex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff")),
+        );
         let mut cipher = MirrorStreamCipher::new(&material);
         let mut payload: [u8; AES_BLOCK_BYTES] = hex("6bc1bee22e409f96e93d7e117393172a");
         cipher.decrypt_packet(&mut payload).expect("decrypt block");
         assert_eq!(payload, hex("874d6191b620e3261bef6864990db6ce"));
+    }
+
+    #[test]
+    fn separate_provider_sessions_do_not_share_cipher_state_or_keys() {
+        let first_material = MirrorStreamKeyMaterial::from_provider_output(
+            Zeroizing::new([0xA5; AES_BLOCK_BYTES]),
+            Zeroizing::new([0x5A; AES_BLOCK_BYTES]),
+        );
+        let second_material = MirrorStreamKeyMaterial::from_provider_output(
+            Zeroizing::new([0xA6; AES_BLOCK_BYTES]),
+            Zeroizing::new([0x5B; AES_BLOCK_BYTES]),
+        );
+
+        let mut first = MirrorStreamCipher::new(&first_material);
+        let mut second = MirrorStreamCipher::new(&second_material);
+        let mut first_payload = [0x3C; AES_BLOCK_BYTES];
+        let mut second_payload = [0x3C; AES_BLOCK_BYTES];
+        first.decrypt_packet(&mut first_payload).expect("first session");
+        second.decrypt_packet(&mut second_payload).expect("second session");
+        assert_ne!(
+            first_payload, second_payload,
+            "different provider key material must produce independent stream output"
+        );
+
+        // A reconnect starts from its own IV/counter and cannot inherit the
+        // prior session's advanced CTR position.
+        let mut reconnected = MirrorStreamCipher::new(&second_material);
+        let mut reconnect_payload = [0x3C; AES_BLOCK_BYTES];
+        reconnected
+            .decrypt_packet(&mut reconnect_payload)
+            .expect("reconnected session");
+        assert_eq!(reconnect_payload, second_payload);
     }
 
     #[test]
