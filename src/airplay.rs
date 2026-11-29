@@ -19,6 +19,8 @@ mod event;
 pub mod external_receiver;
 #[cfg(windows)]
 pub mod h264_ipc;
+#[cfg(windows)]
+pub mod rtp_ipc;
 #[allow(dead_code)]
 mod fairplay;
 pub use fairplay::{
@@ -70,6 +72,7 @@ struct ReceiverRuntime {
     _media_foundation: Option<Arc<decoder::MediaFoundationRuntime>>,
     video_frames: Arc<video::LatestFrameMailbox>,
     external_video_ipc: h264_ipc::H264IpcReceiver,
+    external_rtp_ipc: rtp_ipc::H264RtpIpcReceiver,
 }
 
 #[cfg(windows)]
@@ -370,6 +373,7 @@ fn start_inner(fairplay_provider: Option<Arc<dyn FairPlaySapProvider>>) -> anyho
     // receiver backend. The selected backend can be configured with this
     // ephemeral address without exposing a media ingest port to the LAN.
     let external_video_ipc = h264_ipc::H264IpcReceiver::bind()?;
+    let external_rtp_ipc = rtp_ipc::H264RtpIpcReceiver::bind()?;
     let server = match fairplay_provider {
         Some(provider) => server::ControlServer::start_with_fairplay_provider(provider)?,
         None => server::ControlServer::start()?,
@@ -386,6 +390,7 @@ fn start_inner(fairplay_provider: Option<Arc<dyn FairPlaySapProvider>>) -> anyho
         _media_foundation: media_foundation,
         video_frames,
         external_video_ipc,
+        external_rtp_ipc,
     });
     tracing::info!(
         "Built-in AirPlay discovery/control endpoint started; video mirroring requires an authorized FairPlay SAP provider"
@@ -403,6 +408,37 @@ pub fn external_video_ipc_addr() -> anyhow::Result<std::net::SocketAddr> {
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("AirPlay receiver is not running"))?;
     Ok(runtime.external_video_ipc.local_addr())
+}
+
+/// Loopback UDP address for an external GStreamer/RTP video pipeline.
+#[cfg(windows)]
+pub fn external_rtp_ipc_addr() -> anyhow::Result<std::net::SocketAddr> {
+    let runtime = receiver_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("AirPlay runtime lock is poisoned"))?;
+    let runtime = runtime
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("AirPlay receiver is not running"))?;
+    Ok(runtime.external_rtp_ipc.local_addr())
+}
+
+/// Take the next fully reassembled Annex-B H.264 access unit from RTP IPC.
+#[cfg(windows)]
+pub fn try_take_external_rtp_access_unit(
+) -> anyhow::Result<Option<rtp_ipc::H264RtpAccessUnit>> {
+    let runtime = receiver_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("AirPlay runtime lock is poisoned"))?;
+    let runtime = runtime
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("AirPlay receiver is not running"))?;
+    match runtime.external_rtp_ipc.try_recv() {
+        Ok(access_unit) => Ok(Some(access_unit)),
+        Err(std::sync::mpsc::TryRecvError::Empty) => Ok(None),
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+            Err(anyhow::anyhow!("external H.264 RTP IPC consumer disconnected"))
+        }
+    }
 }
 
 /// Take the next compressed H.264 access unit from the external receiver IPC queue.
@@ -550,6 +586,7 @@ pub fn stop() -> anyhow::Result<()> {
         _media_foundation,
         video_frames: _,
         external_video_ipc: _,
+        external_rtp_ipc: _,
     } = runtime;
 
     tracing::info!("AirPlay shutdown: stopping control server and client workers");
