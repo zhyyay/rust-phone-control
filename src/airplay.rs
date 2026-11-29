@@ -737,16 +737,16 @@ pub fn stop() -> anyhow::Result<()> {
         external_decode_worker,
     } = runtime;
 
+    if let Some(mut external_receiver) = external_receiver {
+        if let Err(error) = external_receiver.stop() {
+            tracing::warn!(%error, "Could not stop external AirPlay receiver cleanly");
+        }
+    }
+
     external_decode_running.store(false, Ordering::Release);
     if let Some(worker) = external_decode_worker {
         if worker.join().is_err() {
             tracing::warn!("External H.264 decode worker panicked during shutdown");
-        }
-    }
-
-    if let Some(mut external_receiver) = external_receiver {
-        if let Err(error) = external_receiver.stop() {
-            tracing::warn!(%error, "Could not stop external AirPlay receiver cleanly");
         }
     }
 
