@@ -15,6 +15,7 @@ use std::sync::{
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use rand::RngCore;
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
@@ -1221,6 +1222,7 @@ pub fn serve_with_fairplay_provider(
     let mut event_channel: Option<EventChannel> = None;
     let mut timing_client: Option<TimingClient> = None;
     let mut media_receiver: Option<MediaSession> = None;
+    let mut rtsp_session_id: Option<String> = None;
     // RECORD and stream-level SETUP may arrive in either order on iOS.
     let mut record_received = false;
     tracing::info!("AirPlay RTSP session started");
@@ -1241,6 +1243,9 @@ pub fn serve_with_fairplay_provider(
             transport = ?request.header("Transport"),
             content_type = ?request.header("Content-Type"),
             user_agent = ?request.header("User-Agent"),
+            session_header = ?request.header("Session"),
+            transport_header = ?request.header("Transport"),
+            connection_header = ?request.header("Connection"),
             "AirPlay RTSP request parsed"
         );
 
@@ -1660,7 +1665,8 @@ pub fn serve_with_fairplay_provider(
                                 3
                             });
                         }
-                        write_binary_plist_response(&mut stream, &request.cseq, &body)?;
+                        let session_id = rtsp_session_id.get_or_insert_with(new_rtsp_session_id).clone();
+                        write_binary_plist_response(&mut stream, &request.cseq, &session_id, &body)?;
                     }
                     Err((status, reason)) => {
                         tracing::warn!(status, %reason, "AirPlay SETUP request rejected");
@@ -1745,6 +1751,12 @@ pub fn serve_with_fairplay_provider(
             return Ok(());
         }
     }
+}
+
+fn new_rtsp_session_id() -> String {
+    let mut bytes = [0u8; 16];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    bytes.iter().map(|byte| format!("{byte:02X}")).collect()
 }
 
 /// Read one complete request and retain bytes belonging to a subsequent request.
@@ -1943,16 +1955,17 @@ fn find_header_end(bytes: &[u8]) -> Option<usize> {
 fn write_binary_plist_response(
     stream: &mut TcpStream,
     cseq: &str,
+    session_id: &str,
     body: &[u8],
 ) -> std::io::Result<()> {
     let header = format!(
-        "RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\nServer: RustPhoneControl/0.1\r\nContent-Type: application/x-apple-binary-plist\r\nContent-Length: {}\r\n\r\n",
+        "RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\nServer: RustPhoneControl/0.1\r\nSession: {session_id}\r\nContent-Type: application/x-apple-binary-plist\r\nContent-Length: {}\r\n\r\n",
         body.len()
     );
     stream.write_all(header.as_bytes())?;
     stream.write_all(body)?;
     stream.flush()?;
-    tracing::info!(cseq, body_bytes = body.len(), "AirPlay SETUP response sent");
+    tracing::info!(cseq, session_id, body_bytes = body.len(), "AirPlay SETUP response sent");
     Ok(())
 }
 
