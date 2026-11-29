@@ -514,6 +514,48 @@ mod tests {
     }
 
     #[test]
+    fn loopback_udp_ingest_forwards_a_complete_idr_access_unit() {
+        use std::net::UdpSocket;
+        use std::time::{Duration, Instant};
+
+        let receiver = H264RtpIpcReceiver::bind().expect("bind loopback RTP receiver");
+        let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind RTP test sender");
+        sender
+            .set_write_timeout(Some(Duration::from_secs(1)))
+            .expect("set sender timeout");
+
+        let datagram = packet(7, 0x1020_3040, true, &[0x65, 0x88, 0x84, 0x21]);
+        sender
+            .send_to(&datagram, receiver.local_addr())
+            .expect("send H.264 IDR RTP packet");
+
+        let unit = receiver
+            .receiver
+            .recv_timeout(Duration::from_secs(2))
+            .expect("receive assembled H.264 access unit");
+        assert_eq!(unit.timestamp, 0x1020_3040);
+        assert_eq!(unit.stream_generation, 0);
+        assert_eq!(
+            unit.bytes,
+            [0, 0, 0, 1, 0x65, 0x88, 0x84, 0x21]
+        );
+
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let stats = loop {
+            let stats = receiver.stats();
+            if stats.packets_received == 1 || Instant::now() >= deadline {
+                break stats;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert_eq!(stats.packets_received, 1);
+        assert_eq!(stats.access_units_forwarded, 1);
+        assert_eq!(stats.malformed_rtp_packets, 0);
+        assert_eq!(stats.malformed_h264_packets, 0);
+        assert!(stats.last_packet_unix_ms > 0);
+    }
+
+    #[test]
     fn forwards_parameter_sets_before_the_first_idr() {
         let mut awaiting = true;
         let parameter_sets = [0, 0, 0, 1, 0x67, 0x42, 0, 0x1e, 0, 0, 0, 1, 0x68, 0xce];
