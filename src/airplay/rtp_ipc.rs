@@ -373,6 +373,32 @@ mod tests {
     }
 
     #[test]
+    fn drops_the_remainder_of_a_lost_access_unit_then_recovers_on_next_timestamp() {
+        let mut assembler = H264RtpAssembler::new();
+        let first = packet(20, 700, false, &[0x61, 0xaa]);
+        let lost_gap = packet(22, 700, false, &[0x61, 0xbb]);
+        let marker = packet(23, 700, true, &[0x61, 0xcc]);
+        let next_frame = packet(24, 701, true, &[0x65, 0xdd]);
+
+        assert!(assembler.push(&parse_rtp_packet(&first).unwrap()).unwrap().is_none());
+        assert!(assembler.push(&parse_rtp_packet(&lost_gap).unwrap()).unwrap().is_none());
+        assert!(assembler.push(&parse_rtp_packet(&marker).unwrap()).unwrap().is_none());
+        assert_eq!(
+            assembler.push(&parse_rtp_packet(&next_frame).unwrap()).unwrap().unwrap(),
+            [0, 0, 0, 1, 0x65, 0xdd]
+        );
+    }
+
+    #[test]
+    fn accepts_rtp_sequence_number_wraparound() {
+        let mut assembler = H264RtpAssembler::new();
+        let first = packet(u16::MAX, 900, false, &[0x67, 0x42]);
+        let last = packet(0, 900, true, &[0x68, 0xee]);
+        assert!(assembler.push(&parse_rtp_packet(&first).unwrap()).unwrap().is_none());
+        assert!(assembler.push(&parse_rtp_packet(&last).unwrap()).unwrap().is_some());
+    }
+
+    #[test]
     fn discards_discontinuous_fu_a_and_oversized_packets() {
         let mut assembler = H264RtpAssembler::new();
         let start = packet(1, 55, false, &[0x7c, 0x85, 0xaa]);
