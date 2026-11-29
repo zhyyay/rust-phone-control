@@ -154,12 +154,7 @@ impl LegacyPairVerifySession {
         }
         // UxPlay's legacy implementation advances the AES-CTR stream by
         // one 64-byte signature block after M2 before processing M3.
-        let signature = legacy_aes_ctr_at_offset(
-            &self.aes_key,
-            &self.aes_iv,
-            &body[4..],
-            64,
-        )?;
+        let signature = legacy_aes_ctr_at_offset(&self.aes_key, &self.aes_iv, &body[4..], 64)?;
         let verifying_key = VerifyingKey::from_bytes(&self.controller_public_key)
             .map_err(|_| "invalid legacy Pair-Verify controller Ed25519 public key")?;
         let signature = Signature::from_slice(signature.as_slice())
