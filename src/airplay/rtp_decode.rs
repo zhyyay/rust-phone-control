@@ -81,6 +81,14 @@ fn decoder_init_retry_delay(failures: u8) -> Duration {
     Duration::from_millis(250u64.saturating_mul(1u64 << exponent)).min(Duration::from_secs(5))
 }
 
+fn decoder_retry_is_deferred(
+    failed_configuration_matches: bool,
+    retry_at: Option<std::time::Instant>,
+    now: std::time::Instant,
+) -> bool {
+    failed_configuration_matches && retry_at.is_some_and(|deadline| now < deadline)
+}
+
 fn should_submit_access_unit(waiting_for_idr: &mut bool, bytes: &[u8]) -> bool {
     let is_idr = access_unit_contains_h264_idr(bytes);
     if *waiting_for_idr && !is_idr {
@@ -176,12 +184,13 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
             });
 
         if configuration_changed {
-            if failed_configuration
-                .as_ref()
-                .is_some_and(|(failed_sps, failed_pps)| failed_sps == sps && failed_pps == pps)
-                && decoder_init_retry_at
-                    .is_some_and(|retry_at| std::time::Instant::now() < retry_at)
-            {
+            if decoder_retry_is_deferred(
+                failed_configuration
+                    .as_ref()
+                    .is_some_and(|(failed_sps, failed_pps)| failed_sps == sps && failed_pps == pps),
+                decoder_init_retry_at,
+                std::time::Instant::now(),
+            ) {
                 continue;
             }
             decoder_waiting_for_idr = true;
@@ -287,7 +296,12 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
             Ok(_) => {}
             Err(error) => {
                 DECODE_ERRORS.fetch_add(1, Ordering::Relaxed);
-                tracing::warn!(%error, "External H.264 decode failed; waiting for a fresh IDR and decoder configuration");
+                tracing::warn!(%error, "External H.264 decode failed; scheduling decoder recovery with backoff");
+                failed_configuration = active_configuration.clone();
+                decoder_init_failures = decoder_init_failures.saturating_add(1);
+                decoder_init_retry_at = Some(
+                    std::time::Instant::now() + decoder_init_retry_delay(decoder_init_failures),
+                );
                 pipeline = None;
                 active_configuration = None;
                 decoder_waiting_for_idr = true;
@@ -317,6 +331,18 @@ mod tests {
         assert_eq!(decoder_init_retry_delay(5), Duration::from_secs(4));
         assert_eq!(decoder_init_retry_delay(6), Duration::from_secs(5));
         assert_eq!(decoder_init_retry_delay(u8::MAX), Duration::from_secs(5));
+    }
+
+    #[test]
+    fn decoder_recovery_backoff_defers_only_the_same_failed_configuration() {
+        let now = std::time::Instant::now();
+        let deadline = now + Duration::from_secs(1);
+
+        assert!(decoder_retry_is_deferred(true, Some(deadline), now));
+        assert!(!decoder_retry_is_deferred(false, Some(deadline), now));
+        assert!(!decoder_retry_is_deferred(true, None, now));
+        assert!(!decoder_retry_is_deferred(true, Some(deadline), deadline));
+        assert!(!decoder_retry_is_deferred(true, Some(deadline), deadline + Duration::from_nanos(1)));
     }
 
     #[test]
