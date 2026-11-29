@@ -402,14 +402,35 @@ pub fn start_external_receiver(
         ("RUST_PHONE_CONTROL_RTP_PAYLOAD", "H264"),
         ("RUST_PHONE_CONTROL_RTP_BIND", "127.0.0.1"),
     ];
-    let mut process = external_receiver::ExternalReceiver::start_with_env(
+    let mut process = match external_receiver::ExternalReceiver::start_with_env(
         executable,
         expanded_args,
         environment,
-    )?;
-    if let Some(status) = process.try_wait()? {
-        let _ = process.stop();
-        anyhow::bail!("external receiver exited immediately after launch: {status}");
+    ) {
+        Ok(process) => process,
+        Err(error) => {
+            drop(slot);
+            drop(_lifecycle);
+            let _ = stop();
+            return Err(error);
+        }
+    };
+    match process.try_wait() {
+        Ok(None) => {}
+        Ok(Some(status)) => {
+            drop(process);
+            drop(slot);
+            drop(_lifecycle);
+            let _ = stop();
+            anyhow::bail!("external receiver exited immediately after launch: {status}");
+        }
+        Err(error) => {
+            drop(process);
+            drop(slot);
+            drop(_lifecycle);
+            let _ = stop();
+            return Err(error);
+        }
     }
     tracing::info!(
         pid = process.process_id(),
