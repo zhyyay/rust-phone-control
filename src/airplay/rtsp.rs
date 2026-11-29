@@ -2778,9 +2778,7 @@ mod tests {
         let mut media = super::MediaSession::start_with_context(
             peer_ip,
             super::MirrorStreamContext {
-                connection_id: None,
-                pair_verify_shared_secret: None,
-                fairplay_video_key: None,
+                stream_key_material: None,
                 media_foundation: None,
                 frames: Arc::clone(&frames),
             },
@@ -2891,9 +2889,7 @@ mod tests {
         let mut media = super::MediaSession::start_with_context(
             peer_ip,
             super::MirrorStreamContext {
-                connection_id: None,
-                pair_verify_shared_secret: None,
-                fairplay_video_key: None,
+                stream_key_material: None,
                 media_foundation: None,
                 frames: Arc::clone(&frames),
             },
