@@ -27,6 +27,12 @@ The application is **not Apache-2.0-only** yet:
 | Other retained source and assets | Not yet exhaustively provenance-reviewed | Complete file-by-file ownership and third-party license inventory |
 | `THIRD_PARTY_NOTICES.md` | Updated to record removed components and current metadata | Keep synchronized with actual tree and dependency graph |
 
+## Verified direct UI framework dependency
+
+The locked direct dependency `gpui-kit 0.10.0` resolves from crates.io with checksum `228cc61c0a71c4908af2e903807a81d2deabc03ec0be7f22189d43cf552af098`. Its upstream source is `longbridge/gpui-kit`, tag `v0.10.0`. At that exact tag, the `gpui-kit`, `gpui-base`, `gpui-component`, `gpui-kit-assets`, and `gpui-component-macros` package manifests declare `Apache-2.0`; the upstream repository retains `LICENSE-APACHE`. The dependency is therefore compatible with the intended permissive dependency direction at the package level.
+
+This finding applies only to GPUI Kit's identified packages. GPUI Kit pins the underlying `gpui-pre-*` snapshot crates separately; their upstream source and notices, as well as bundled icon/font and other asset provenance, remain part of the broader transitive-source and asset audit. It does not alter the root package's GPL-3.0-only metadata or establish that the whole application can be relicensed.
+
 ## Vendored mDNS provenance
 
 The vendored `vendor/mdns-sd` crate identifies itself as version `0.21.7`, upstream repository `https://github.com/keepsimple1/mdns-sd`, and license `Apache-2.0 OR MIT`. Its `LICENSE-APACHE` and `LICENSE-MIT` files are retained. A byte-level comparison against upstream tag `v0.21.7` (commit `75eee06533dc0b4b4251cff4de222564595c4009`) found 7 of 10 vendored files identical. The local differences are:
