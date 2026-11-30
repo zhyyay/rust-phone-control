@@ -4619,17 +4619,14 @@ mod tests {
         use std::thread;
         use std::time::Duration;
 
-        fn send_request(
-            stream: &mut TcpStream,
-            method: &str,
-            cseq: u32,
-            body: &[u8],
-        ) {
+        fn send_request(stream: &mut TcpStream, method: &str, cseq: u32, body: &[u8]) {
             let header = format!(
                 "{method} * RTSP/1.0\r\nCSeq: {cseq}\r\nContent-Type: application/x-apple-binary-plist\r\nContent-Length: {}\r\n\r\n",
                 body.len()
             );
-            stream.write_all(header.as_bytes()).expect("write RTSP headers");
+            stream
+                .write_all(header.as_bytes())
+                .expect("write RTSP headers");
             stream.write_all(body).expect("write RTSP body");
             stream.flush().expect("flush RTSP request");
         }
@@ -4638,7 +4635,9 @@ mod tests {
             let mut header = Vec::new();
             let mut byte = [0u8; 1];
             while !header.ends_with(b"\r\n\r\n") {
-                stream.read_exact(&mut byte).expect("read RTSP response header");
+                stream
+                    .read_exact(&mut byte)
+                    .expect("read RTSP response header");
                 header.push(byte[0]);
                 assert!(header.len() < 16 * 1024, "RTSP response header too large");
             }
@@ -4652,7 +4651,9 @@ mod tests {
                 })
                 .unwrap_or(0);
             let mut body = vec![0u8; content_length];
-            stream.read_exact(&mut body).expect("read RTSP response body");
+            stream
+                .read_exact(&mut body)
+                .expect("read RTSP response body");
             (header, body)
         }
 
@@ -4681,7 +4682,9 @@ mod tests {
         let (setup_header, setup_body) = read_response(&mut client);
         assert!(setup_header.starts_with("RTSP/1.0 200"), "{setup_header}");
         let setup_response = plist::decode(&setup_body).expect("decode session SETUP response");
-        let setup_response = setup_response.as_dictionary().expect("SETUP response dictionary");
+        let setup_response = setup_response
+            .as_dictionary()
+            .expect("SETUP response dictionary");
         let event_port = setup_response
             .get("eventPort")
             .and_then(|value| match value {
