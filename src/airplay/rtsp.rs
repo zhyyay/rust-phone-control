@@ -131,7 +131,7 @@ struct AudioSession {
 }
 
 impl AudioSession {
-    fn bind(peer_ip: std::net::IpAddr, shared_key: Option<&[u8]>) -> io::Result<Self> {
+    fn bind(peer_ip: std::net::IpAddr, stream: &super::setup::StreamSetup) -> io::Result<Self> {
         use std::sync::atomic::{AtomicBool, Ordering};
 
         let data_socket = UdpSocket::bind(("0.0.0.0", 0))?;
@@ -141,12 +141,16 @@ impl AudioSession {
         let receiver_socket = data_socket.try_clone()?;
         let running = Arc::new(AtomicBool::new(true));
         let worker_running = Arc::clone(&running);
-        let audio_decryptor = shared_key.and_then(super::audio::AudioRtpDecryptor::new);
-        if shared_key.is_some() && audio_decryptor.is_none() {
-            tracing::warn!(
-                "AirPlay audio SETUP supplied an unsupported shared-key length; RTP will remain encrypted"
-            );
-        }
+
+        // Keep the negotiated metadata visible to the receive worker. Do not
+        // infer codec framing or packet crypto from the presence of "shk":
+        // both must be verified against actual sender packets first.
+        let audio_format = stream.audio_format;
+        let sample_rate = stream.sample_rate;
+        let samples_per_frame = stream.samples_per_frame;
+        let compression_type = stream.compression_type;
+        let shared_key_bytes = stream.shared_key.as_ref().map(|key| key.len());
+
         let worker = thread::Builder::new()
             .name("airplay-audio-rtp".to_owned())
             .spawn(move || {
@@ -156,9 +160,17 @@ impl AudioSession {
                 let mut bytes = 0u64;
                 let mut malformed = 0u64;
                 let mut foreign_peer = 0u64;
-                let mut decrypt_ok = 0u64;
-                let mut decrypt_failed = 0u64;
                 let mut last_report = Instant::now();
+
+                tracing::info!(
+                    audio_format = ?audio_format,
+                    sample_rate = ?sample_rate,
+                    samples_per_frame = ?samples_per_frame,
+                    compression_type = ?compression_type,
+                    shared_key_bytes = ?shared_key_bytes,
+                    "AirPlay audio receive worker started; codec framing and RTP crypto remain unverified"
+                );
+
                 while worker_running.load(Ordering::Acquire) {
                     match receiver_socket.recv_from(&mut buffer) {
                         Ok((length, source)) => {
@@ -180,54 +192,8 @@ impl AudioSession {
                                             payload_type = packet.payload_type,
                                             marker = packet.marker,
                                             payload_bytes = packet.payload.len(),
-                                            "AirPlay audio RTP packet observed"
+                                            "AirPlay audio RTP packet observed (payload retained as opaque bytes)"
                                         );
-                                    }
-                                    if let Some(decryptor) = audio_decryptor.as_ref() {
-                                        match decryptor.decrypt(&packet) {
-                                            Ok(plaintext) => {
-                                                decrypt_ok = decrypt_ok.saturating_add(1);
-                                                match super::audio::parse_aac_eld_access_unit(&plaintext) {
-                                                    Ok(access_unit) => {
-                                                        if decrypt_ok <= 5 {
-                                                            tracing::info!(
-                                                                %source,
-                                                                sequence = packet.sequence,
-                                                                timestamp = packet.timestamp,
-                                                                plaintext_bytes = plaintext.len(),
-                                                                aac_frame_bytes = access_unit.payload.len(),
-                                                                "AirPlay AAC-ELD access unit parsed"
-                                                            );
-                                                        }
-                                                    }
-                                                    Err(error) => {
-                                                        if decrypt_ok <= 5 {
-                                                            tracing::warn!(
-                                                                %source,
-                                                                sequence = packet.sequence,
-                                                                timestamp = packet.timestamp,
-                                                                plaintext_bytes = plaintext.len(),
-                                                                %error,
-                                                                "Decrypted AirPlay audio payload is not a supported AAC-ELD access unit"
-                                                            );
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            Err(error) => {
-                                                decrypt_failed = decrypt_failed.saturating_add(1);
-                                                if decrypt_failed <= 5 {
-                                                    tracing::warn!(
-                                                        %source,
-                                                        sequence = packet.sequence,
-                                                        timestamp = packet.timestamp,
-                                                        packet_bytes = length,
-                                                        %error,
-                                                        "AirPlay audio RTP decryption failed"
-                                                    );
-                                                }
-                                            }
-                                        }
                                     }
                                 }
                                 Err(error) => {
@@ -262,8 +228,6 @@ impl AudioSession {
                                 sequence_lost = sequence.lost,
                                 sequence_reordered = sequence.reordered,
                                 sequence_duplicates = sequence.duplicates,
-                                decrypt_ok,
-                                decrypt_failed,
                                 "AirPlay audio RTP receive statistics"
                             );
                         }
@@ -278,8 +242,6 @@ impl AudioSession {
                     sequence_lost = sequence.lost,
                     sequence_reordered = sequence.reordered,
                     sequence_duplicates = sequence.duplicates,
-                    decrypt_ok,
-                    decrypt_failed,
                     "AirPlay audio RTP receive worker stopped"
                 );
             })?;
@@ -2360,7 +2322,7 @@ fn handle_setup_request(
             // optional audio track cannot tear down the working video track.
             if stream.stream_type == 96 {
                 let audio =
-                    AudioSession::bind(peer_ip, stream.shared_key.as_deref().map(|key| key.as_slice())).map_err(|error| {
+                    AudioSession::bind(peer_ip, stream).map_err(|error| {
                         (
                             503,
                             format!("could not bind AirPlay audio UDP endpoints: {error}"),
@@ -2408,7 +2370,7 @@ fn handle_setup_request(
                     samples_per_frame = ?stream.samples_per_frame,
                     compression_type = ?stream.compression_type,
                     shared_key_bytes = stream.shared_key.as_ref().map(|key| key.len()),
-                    "AirPlay type-96 AAC-ELD audio endpoints negotiated; RTP receive/decode pipeline is ready to verify packet crypto"
+                    "AirPlay type-96 audio endpoints negotiated; codec and RTP packet crypto are recorded but not assumed"
                 );
                 return plist::encode_binary(&Value::Dictionary(response)).map_err(|error| {
                     (
