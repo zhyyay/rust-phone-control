@@ -23,9 +23,19 @@ The application is **not Apache-2.0-only** yet:
 |---|---|---|
 | `Cargo.toml` | Still declares `GPL-3.0-only` | Do not change until ownership, dependencies, and all retained source provenance are audited |
 | Root `LICENSE` | Still contains GPL-3.0 text | Replace only after the project-wide relicensing decision is supported |
-| `vendor/mdns-sd` | Vendored dependency remains | Verify exact upstream revision, license file, and local modifications |
+| `vendor/mdns-sd` | Based on upstream `keepsimple1/mdns-sd` v0.21.7 (tag commit `75eee06533dc0b4b4251cff4de222564595c4009`), declared `Apache-2.0 OR MIT`. A tree comparison found 7 of 10 vendored files byte-identical; the other 3 are local changes: manifest description plus QU-bit handling in `src/dns_parser.rs` and `src/service_daemon.rs`. | Preserve upstream notices and document local patches. The local QU changes were introduced in commits `95f9148`, `2773350`, `4041fe4`, and `4dac7b6`; review them as project changes, not upstream code. |
 | Other retained source and assets | Not yet exhaustively provenance-reviewed | Complete file-by-file ownership and third-party license inventory |
 | `THIRD_PARTY_NOTICES.md` | Updated to record removed components and current metadata | Keep synchronized with actual tree and dependency graph |
+
+## Vendored mDNS provenance
+
+The vendored `vendor/mdns-sd` crate identifies itself as version `0.21.7`, upstream repository `https://github.com/keepsimple1/mdns-sd`, and license `Apache-2.0 OR MIT`. Its `LICENSE-APACHE` and `LICENSE-MIT` files are retained. A byte-level comparison against upstream tag `v0.21.7` (commit `75eee06533dc0b4b4251cff4de222564595c4009`) found 7 of 10 vendored files identical. The local differences are:
+
+- `Cargo.toml`: description changed to mention QU unicast response support; package identity, version, dependencies, and license expression remain aligned with upstream.
+- `src/dns_parser.rs`: adds a question-specific accessor for the DNS QU bit.
+- `src/service_daemon.rs`: sends QU-requested responses by unicast while preserving the distinct legacy-unicast behavior and avoids multicast-interface setup for unicast replies.
+
+The QU-related source changes are recorded in project commits `95f9148`, `2773350`, `4041fe4`, and `4dac7b6`. This establishes the visible source baseline and patch history, but does not complete the audit of all direct/transitive dependencies, application files, or assets.
 
 ## Current FairPlay behavior
 
