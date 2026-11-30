@@ -1285,8 +1285,6 @@ fn process_media_packets(
                                 "Decrypted and discarded AirPlay packet because decoder is not ready"
                             );
                         }
-                    }
-
                     } else {
                         // Keep the AES-CTR stream position synchronized even
                         // while decoder initialization/recovery leaves no MFT
@@ -1319,6 +1317,7 @@ fn process_media_packets(
                                 );
                             }
                         }
+                    }
                 } else {
                     packets_waiting_for_fairplay = packets_waiting_for_fairplay.saturating_add(1);
                     tracing::debug!(
