@@ -62,6 +62,8 @@ pub enum FairPlayParseError {
     TooShort,
     InvalidMagic,
     UnsupportedMajorVersion(u8),
+    UnsupportedMinorVersion(u8),
+    InvalidHeaderReservedByte(u8),
     UnsupportedPhase(u8),
     InvalidPayloadLength { declared: usize, actual: usize },
     InvalidInitialLength(usize),
@@ -81,6 +83,12 @@ impl std::fmt::Display for FairPlayParseError {
             Self::InvalidMagic => write!(formatter, "FairPlay message does not start with FPLY"),
             Self::UnsupportedMajorVersion(version) => {
                 write!(formatter, "unsupported FairPlay major version {version}")
+            }
+            Self::UnsupportedMinorVersion(version) => {
+                write!(formatter, "unsupported FairPlay minor version {version}")
+            }
+            Self::InvalidHeaderReservedByte(value) => {
+                write!(formatter, "FairPlay header reserved byte must be zero, got {value}")
             }
             Self::UnsupportedPhase(phase) => {
                 write!(formatter, "unsupported FairPlay message phase {phase}")
@@ -266,6 +274,13 @@ pub fn parse_message(body: &[u8]) -> Result<FairPlayMessage, FairPlayParseError>
     // Packed FPLY header: signature[0..4], major[4], minor[5], phase[6].
     if body[4] != 3 {
         return Err(FairPlayParseError::UnsupportedMajorVersion(body[4]));
+    }
+
+    if body[5] != 1 {
+        return Err(FairPlayParseError::UnsupportedMinorVersion(body[5]));
+    }
+    if body[7] != 0 {
+        return Err(FairPlayParseError::InvalidHeaderReservedByte(body[7]));
     }
 
     let declared_payload_length =
@@ -795,6 +810,23 @@ mod tests {
         assert_eq!(message.local_sap.as_deref(), Some(&[0u8; 128]));
         assert_eq!(message.key_response.as_deref(), Some(&[0u8; 20]));
         assert_eq!(message.body.len(), 164);
+    }
+
+    #[test]
+    fn rejects_unsupported_minor_version_and_nonzero_reserved_header_byte() {
+        let mut wrong_minor = initial_message(3);
+        wrong_minor[5] = 2;
+        assert_eq!(
+            parse_message(&wrong_minor).unwrap_err(),
+            FairPlayParseError::UnsupportedMinorVersion(2)
+        );
+
+        let mut nonzero_reserved = initial_message(3);
+        nonzero_reserved[7] = 1;
+        assert_eq!(
+            parse_message(&nonzero_reserved).unwrap_err(),
+            FairPlayParseError::InvalidHeaderReservedByte(1)
+        );
     }
 
     #[test]
