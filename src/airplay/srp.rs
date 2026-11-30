@@ -176,9 +176,10 @@ impl SrpServer {
             return Err(SrpError::InvalidClientProof);
         }
 
-        // HAP's SRP transcript uses fixed-width 384-byte A and B values.
-        // Keep the same encoding in M1/M2 proofs; minimal BigUint encodings
-        // are not wire-compatible with Apple's fixed-size HAP buffers.
+        // HAP M1 hashes minimal A/B encodings, while its scrambling
+        // parameter u hashes their fixed-width 384-byte encodings.
+        let a_bytes = a.to_bytes_be();
+        let b_bytes = minimal_bytes(&self.public_b);
         let a_pad = pad(&a)?;
         let b_pad = self.public_b;
         let u = hash(&[&a_pad, &b_pad]);
@@ -187,9 +188,10 @@ impl SrpServer {
         let shared = srp_ct::modpow(&a_vu[..], &self.private_b[..])
             .map_err(|_| SrpError::ArithmeticFailure)?;
 
-        // HAP defines S as a 384-byte premaster-secret buffer. Hash all
-        // bytes, including leading zeroes, exactly as the Apple ADK API does.
-        let session_key = Zeroizing::new(hash(&[&shared[..]]));
+        // Apple HAP_srp_session_key strips leading zeroes from the 384-byte
+        // premaster-secret buffer before hashing. Preserve that wire format.
+        let shared_minimal = Zeroizing::new(minimal_bytes(&shared[..]));
+        let session_key = Zeroizing::new(hash(&[&shared_minimal]));
         let hn = hash(&[&n.to_bytes_be()]);
         let hg = hash(&[&g.to_bytes_be()]);
         let mut xor = [0u8; 64];
@@ -197,11 +199,19 @@ impl SrpServer {
             *out = left ^ right;
         }
         let hi = hash(&[USERNAME]);
-        let expected = hash(&[&xor, &hi, &self.salt, &a_pad, &b_pad, &session_key[..]]);
+        let expected = hash(&[
+            &xor,
+            &hi,
+            &self.salt,
+            &a_bytes,
+            &b_bytes,
+            &session_key[..],
+        ]);
         if !bool::from(expected.as_slice().ct_eq(client_proof)) {
             return Err(SrpError::InvalidClientProof);
         }
 
+        // Unlike M1, Apple's M2 proof hashes the complete fixed-width A.
         let server_proof = hash(&[&a_pad, &expected, &session_key[..]]);
         let mut output_key = [0u8; 64];
         output_key.copy_from_slice(&session_key[..]);
@@ -287,8 +297,7 @@ mod tests {
         let u = BigUint::from_bytes_be(&hash(&[&a_pad, &b_pad]));
         let exponent = a_private + u * x;
         let shared = base.modpow(&exponent, &n);
-        let shared_padded = pad(&shared).unwrap();
-        let session_key = hash(&[&shared_padded]);
+        let session_key = hash(&[&shared.to_bytes_be()]);
 
         let hn = hash(&[&n.to_bytes_be()]);
         let hg = hash(&[&g.to_bytes_be()]);
@@ -301,8 +310,8 @@ mod tests {
             &xor,
             &hi,
             salt,
-            &a_pad,
-            &b_pad,
+            &a_public.to_bytes_be(),
+            &b_public.to_bytes_be(),
             &session_key,
         ]);
         (session_key, proof, a_pad)
