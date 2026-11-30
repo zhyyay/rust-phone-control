@@ -3477,8 +3477,7 @@ mod tests {
             let mut session = Dictionary::new();
             session.insert("isScreenMirroringSession".into(), Value::Boolean(true));
             let session_body = plist::encode_binary(&Value::Dictionary(session)).unwrap();
-            let (status, _) =
-                exchange(reader, writer, "SETUP", "/", 3, &session_body);
+            let (status, _) = exchange(reader, writer, "SETUP", "/", 3, &session_body);
             assert!(status.starts_with("RTSP/1.0 200"), "{status}");
 
             let mut stream = Dictionary::new();
@@ -3494,8 +3493,7 @@ mod tests {
                 Value::Array(vec![Value::Dictionary(stream)]),
             );
             let stream_body = plist::encode_binary(&Value::Dictionary(setup)).unwrap();
-            let (status, _) =
-                exchange(reader, writer, "SETUP", "/", 4, &stream_body);
+            let (status, _) = exchange(reader, writer, "SETUP", "/", 4, &stream_body);
             assert!(status.starts_with("RTSP/1.0 200"), "{status}");
         }
 
