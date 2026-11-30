@@ -5730,7 +5730,7 @@ mod tests {
             "a rejected M3 must clear the exchange and prevent provider replay"
         );
 
-        let teardown = b"TEARDOWN / RTSP/1.0\\r\\nCSeq: 6\\r\\nContent-Length: 0\\r\\n\\r\\n";
+        let teardown = b"TEARDOWN / RTSP/1.0\r\nCSeq: 6\r\nContent-Length: 0\r\n\r\n";
         writer.write_all(teardown).unwrap();
         writer.flush().unwrap();
         let mut response = String::new();
