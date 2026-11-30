@@ -231,6 +231,9 @@ pub enum ScreenMirrorPacketType {
     Video,
     CodecConfiguration,
     Heartbeat,
+    /// Sender-side control/metadata packet. On iOS 1005.x this is observed
+    /// as a binary-plist payload (raw type 5) on the same TCP stream.
+    ControlMetadata,
 }
 
 /// A validated screen-mirroring packet. The payload remains borrowed and may
@@ -290,6 +293,16 @@ pub fn parse_screen_mirror_packet(
         0x1000 if header_word == 0 => ScreenMirrorPacketType::Video,
         1 => ScreenMirrorPacketType::CodecConfiguration,
         2 => ScreenMirrorPacketType::Heartbeat,
+        // iOS 1005.x may append a binary-plist control/metadata packet to
+        // the mirror TCP stream. It is not a video access unit and must not
+        // terminate the media reader. Keep the acceptance narrow so arbitrary
+        // unknown packet types remain fail-closed.
+        5 if header_word == 0
+            && packet.len() >= SCREEN_MIRROR_HEADER_SIZE + 8
+            && packet[SCREEN_MIRROR_HEADER_SIZE..].starts_with(b"bplist00") =>
+        {
+            ScreenMirrorPacketType::ControlMetadata
+        }
         other => return Err(ScreenMirrorParseError::UnsupportedPacketType(other)),
     };
     let payload_end = SCREEN_MIRROR_HEADER_SIZE
@@ -508,6 +521,21 @@ mod receiver_tests {
         let parsed = parse_screen_mirror_packet(&heartbeat).expect("valid heartbeat");
         assert_eq!(parsed.packet_type, ScreenMirrorPacketType::Heartbeat);
         assert!(parsed.payload.is_empty());
+    }
+
+    #[test]
+    #[test]
+    fn accepts_ios_1005_binary_plist_control_metadata_packet() {
+        let payload = b"bplist00\\x00\\x01\\x02";
+        let mut packet = vec![0u8; SCREEN_MIRROR_HEADER_SIZE + payload.len()];
+        packet[0..4].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+        packet[4..6].copy_from_slice(&5u16.to_le_bytes());
+        packet[6..8].copy_from_slice(&0u16.to_le_bytes());
+        packet[SCREEN_MIRROR_HEADER_SIZE..].copy_from_slice(payload);
+
+        let parsed = parse_screen_mirror_packet(&packet).expect("valid iOS metadata packet");
+        assert_eq!(parsed.packet_type, ScreenMirrorPacketType::ControlMetadata);
+        assert_eq!(parsed.payload, payload);
     }
 
     #[test]
