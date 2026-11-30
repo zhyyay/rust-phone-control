@@ -5594,8 +5594,7 @@ mod tests {
 
         // The failed provider authentication consumes and clears M1/M2 state.
         // Replaying the same M3 must be rejected before calling the provider again.
-        let (replay_status, replay_body) =
-            exchange(&mut reader, &mut writer, "/fp-setup", 3, &m3);
+        let (replay_status, replay_body) = exchange(&mut reader, &mut writer, "/fp-setup", 3, &m3);
         assert!(
             replay_status.starts_with("RTSP/1.0 403 Forbidden"),
             "{replay_status}"
@@ -5616,5 +5615,4 @@ mod tests {
         drop(writer);
         server.join().expect("RTSP server thread exits");
     }
-
 }
