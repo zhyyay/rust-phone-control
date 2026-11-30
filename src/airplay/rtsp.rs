@@ -131,10 +131,7 @@ struct AudioSession {
 }
 
 impl AudioSession {
-    fn bind(
-        peer_ip: std::net::IpAddr,
-        shared_key: Option<&[u8]>,
-    ) -> io::Result<Self> {
+    fn bind(peer_ip: std::net::IpAddr, shared_key: Option<&[u8]>) -> io::Result<Self> {
         use std::sync::atomic::{AtomicBool, Ordering};
 
         let data_socket = UdpSocket::bind(("0.0.0.0", 0))?;
@@ -144,8 +141,7 @@ impl AudioSession {
         let receiver_socket = data_socket.try_clone()?;
         let running = Arc::new(AtomicBool::new(true));
         let worker_running = Arc::clone(&running);
-        let audio_decryptor = shared_key
-            .and_then(super::audio::AudioRtpDecryptor::new);
+        let audio_decryptor = shared_key.and_then(super::audio::AudioRtpDecryptor::new);
         if shared_key.is_some() && audio_decryptor.is_none() {
             tracing::warn!(
                 "AirPlay audio SETUP supplied an unsupported shared-key length; RTP will remain encrypted"
@@ -305,7 +301,8 @@ impl AudioSession {
 
 impl Drop for AudioSession {
     fn drop(&mut self) {
-        self.running.store(false, std::sync::atomic::Ordering::Release);
+        self.running
+            .store(false, std::sync::atomic::Ordering::Release);
         if let Some(worker) = self.worker.take() {
             if worker.join().is_err() {
                 tracing::warn!("AirPlay audio RTP worker panicked");
@@ -2362,12 +2359,13 @@ fn handle_setup_request(
             // in this observed variant. Negotiate independent UDP ports so an
             // optional audio track cannot tear down the working video track.
             if stream.stream_type == 96 {
-                let audio = AudioSession::bind(peer_ip, stream.shared_key.as_deref()).map_err(|error| {
-                    (
-                        503,
-                        format!("could not bind AirPlay audio UDP endpoints: {error}"),
-                    )
-                })?;
+                let audio =
+                    AudioSession::bind(peer_ip, stream.shared_key.as_deref()).map_err(|error| {
+                        (
+                            503,
+                            format!("could not bind AirPlay audio UDP endpoints: {error}"),
+                        )
+                    })?;
                 let (data_port, control_port) = audio.ports().map_err(|error| {
                     (
                         503,
@@ -2386,16 +2384,12 @@ fn handle_setup_request(
                 // them here is protocol-safe and avoids making the type-96
                 // response look incomplete to the sender.
                 if let Some(channel) = event_channel.as_ref() {
-                    audio_stream_response.insert(
-                        "eventPort".into(),
-                        Value::Integer(channel.port().into()),
-                    );
+                    audio_stream_response
+                        .insert("eventPort".into(), Value::Integer(channel.port().into()));
                 }
                 if let Some(timing) = timing_client.as_ref() {
-                    audio_stream_response.insert(
-                        "timingPort".into(),
-                        Value::Integer(timing.port().into()),
-                    );
+                    audio_stream_response
+                        .insert("timingPort".into(), Value::Integer(timing.port().into()));
                 }
 
                 let mut response = Dictionary::new();
