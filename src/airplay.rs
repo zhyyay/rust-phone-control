@@ -8,6 +8,7 @@
 //! Only the screen-mirroring discovery bit is advertised; audio, FairPlay
 //! key recovery, PTP synchronization, and other unsupported features remain disabled.
 
+mod audio;
 mod config;
 #[cfg(windows)]
 #[allow(dead_code)]
