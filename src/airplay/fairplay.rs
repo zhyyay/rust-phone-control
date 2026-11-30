@@ -3,6 +3,9 @@
 //! This module owns FPLY framing, per-RTSP-session ordering checks, and the
 //! integration contract for an independently authorized SAP provider.
 
+use std::any::Any;
+use std::sync::Arc;
+
 use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,8 +167,13 @@ impl std::fmt::Debug for FairPlayChallenge {
 /// Provider-generated M4 acknowledgement payload. The RTSP layer retains
 /// the exact M3 bytes received from the sender after this provider authenticates
 /// them, so a provider cannot accidentally substitute a different M3 record.
+pub type FairPlayProviderSessionContext = Arc<dyn Any + Send + Sync>;
+
 pub struct FairPlayKeys {
     pub acknowledgement: Zeroizing<[u8; 20]>,
+    /// Opaque provider-owned state bound to this authenticated M1/M2/M3 exchange.
+    /// It must not be shared with another RTSP connection.
+    pub session_context: FairPlayProviderSessionContext,
 }
 
 impl std::fmt::Debug for FairPlayKeys {
@@ -173,6 +181,7 @@ impl std::fmt::Debug for FairPlayKeys {
         formatter
             .debug_struct("FairPlayKeys")
             .field("acknowledgement", &"[REDACTED]")
+            .field("session_context", &"[OPAQUE]")
             .finish()
     }
 }
@@ -217,6 +226,7 @@ pub trait FairPlaySapProvider: Send + Sync {
     fn resolve_stream_keys(
         &self,
         _key_message: &[u8; 164],
+        _session_context: &(dyn Any + Send + Sync),
         _ekey: Option<&[u8; 72]>,
         _eiv: Option<&[u8; 16]>,
         _pair_verify_shared_secret: Option<&[u8; 32]>,
@@ -564,7 +574,7 @@ mod tests {
 
     #[test]
     fn stream_key_resolution_fails_closed_by_default() {
-        let result = NoStreamKeyProvider.resolve_stream_keys(&[0; 164], None, None, None, 1);
+        let result = NoStreamKeyProvider.resolve_stream_keys(&[0; 164], &(), None, None, None, 1);
         assert!(matches!(result, Err(FairPlayProviderError::Unavailable)));
     }
 
@@ -1082,6 +1092,7 @@ mod tests {
     fn secret_debug_output_redacts_fairplay_and_stream_keys() {
         let fairplay_keys = FairPlayKeys {
             acknowledgement: Zeroizing::new([0x5A; 20]),
+            session_context: Arc::new(()),
         };
         let fairplay_debug = format!("{fairplay_keys:?}");
         assert!(fairplay_debug.contains("[REDACTED]"));
