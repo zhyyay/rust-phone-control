@@ -524,7 +524,6 @@ mod receiver_tests {
     }
 
     #[test]
-    #[test]
     fn accepts_ios_1005_binary_plist_control_metadata_packet() {
         let payload = b"bplist00\\x00\\x01\\x02";
         let mut packet = vec![0u8; SCREEN_MIRROR_HEADER_SIZE + payload.len()];
