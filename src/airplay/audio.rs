@@ -310,7 +310,4 @@ mod tests {
             Err("AAC-ELD AU-size is not byte aligned")
         );
     }
-
 }
-
-
