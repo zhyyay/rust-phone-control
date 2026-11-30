@@ -174,6 +174,7 @@ impl H264RtpAssembler {
             return Err(H264RtpError::InvalidStapA);
         }
         let mut offset = 1usize;
+        let mut max_nri = 0u8;
         while offset < payload.len() {
             if payload.len() - offset < 2 {
                 return Err(H264RtpError::InvalidStapA);
@@ -187,10 +188,11 @@ impl H264RtpAssembler {
             if nal[0] & 0x80 != 0 || !(1..=23).contains(&(nal[0] & 0x1f)) {
                 return Err(H264RtpError::InvalidStapA);
             }
+            max_nri = max_nri.max(nal[0] & 0x60);
             self.append_nal(nal)?;
             offset += length;
         }
-        if offset != payload.len() {
+        if offset != payload.len() || payload[0] & 0x60 != max_nri {
             return Err(H264RtpError::InvalidStapA);
         }
         Ok(())
@@ -745,6 +747,8 @@ mod tests {
             &[0x78, 0, 3, 0x67][..],
             &[0x78, 0, 1, 0x00][..],
             &[0x78, 0, 1, 0x80][..],
+            // STAP-A NRI must equal the highest NRI of its contained NAL units.
+            &[0x58, 0, 1, 0x67][..],
         ] {
             assert_eq!(
                 assembler.append_stap_a(payload),
