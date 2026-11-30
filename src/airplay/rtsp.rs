@@ -135,11 +135,17 @@ impl AudioSession {
         let control_socket = UdpSocket::bind(("0.0.0.0", 0))?;
         data_socket.set_nonblocking(true)?;
         control_socket.set_nonblocking(true)?;
-        Ok(Self { data_socket, control_socket })
+        Ok(Self {
+            data_socket,
+            control_socket,
+        })
     }
 
     fn ports(&self) -> io::Result<(u16, u16)> {
-        Ok((self.data_socket.local_addr()?.port(), self.control_socket.local_addr()?.port()))
+        Ok((
+            self.data_socket.local_addr()?.port(),
+            self.control_socket.local_addr()?.port(),
+        ))
     }
 }
 
@@ -1292,7 +1298,12 @@ pub fn serve_with_fairplay_provider(
     loop {
         let Some(request) = read_request(&mut stream, &mut pending)? else {
             tracing::info!("AirPlay RTSP peer closed the session");
-            stop_session_channels(&mut event_channel, &mut timing_client, &mut media_receiver, &mut audio_receiver);
+            stop_session_channels(
+                &mut event_channel,
+                &mut timing_client,
+                &mut media_receiver,
+                &mut audio_receiver,
+            );
             return Ok(());
         };
 
@@ -1808,7 +1819,7 @@ pub fn serve_with_fairplay_provider(
             }
             ("TEARDOWN", _, "RTSP/1.0") => {
                 let session_header = optional_session_header(rtsp_session_id.as_deref());
-stop_session_channels(
+                stop_session_channels(
                     &mut event_channel,
                     &mut timing_client,
                     &mut media_receiver,
@@ -1842,7 +1853,7 @@ stop_session_channels(
         }
 
         if close_after_response {
-stop_session_channels(
+            stop_session_channels(
                 &mut event_channel,
                 &mut timing_client,
                 &mut media_receiver,
@@ -2178,14 +2189,23 @@ fn handle_setup_request(
             // in this observed variant. Negotiate independent UDP ports so an
             // optional audio track cannot tear down the working video track.
             if stream.stream_type == 96 {
-                let audio = AudioSession::bind(peer_ip)
-                    .map_err(|error| (503, format!("could not bind AirPlay audio UDP endpoints: {error}")))?;
-                let (data_port, control_port) = audio.ports()
-                    .map_err(|error| (503, format!("could not inspect AirPlay audio UDP endpoints: {error}")))?;
+                let audio = AudioSession::bind(peer_ip).map_err(|error| {
+                    (
+                        503,
+                        format!("could not bind AirPlay audio UDP endpoints: {error}"),
+                    )
+                })?;
+                let (data_port, control_port) = audio.ports().map_err(|error| {
+                    (
+                        503,
+                        format!("could not inspect AirPlay audio UDP endpoints: {error}"),
+                    )
+                })?;
                 let mut audio_stream_response = Dictionary::new();
                 audio_stream_response.insert("type".into(), Value::Integer(96.into()));
                 audio_stream_response.insert("dataPort".into(), Value::Integer(data_port.into()));
-                audio_stream_response.insert("controlPort".into(), Value::Integer(control_port.into()));
+                audio_stream_response
+                    .insert("controlPort".into(), Value::Integer(control_port.into()));
                 let mut response = Dictionary::new();
                 response.insert(
                     "streams".into(),
@@ -2201,7 +2221,10 @@ fn handle_setup_request(
                     "AirPlay type-96 audio endpoints negotiated; audio decoding remains disabled"
                 );
                 return plist::encode_binary(&Value::Dictionary(response)).map_err(|error| {
-                    (503, format!("could not encode audio SETUP response: {error}"))
+                    (
+                        503,
+                        format!("could not encode audio SETUP response: {error}"),
+                    )
                 });
             }
 
@@ -4225,12 +4248,24 @@ mod tests {
         assert!(UdpSocket::bind(("0.0.0.0", timing_port)).is_err());
     }
 
+    fn body_for_audio_stream() -> Vec<u8> {
+        let mut stream = Dictionary::new();
+        stream.insert("type".into(), Value::Integer(96.into()));
+        let mut root = Dictionary::new();
+        root.insert(
+            "streams".into(),
+            Value::Array(vec![Value::Dictionary(stream)]),
+        );
+        plist::encode_binary(&Value::Dictionary(root)).expect("encode audio stream setup")
+    }
+
     #[test]
-    fn stream_setup_requires_session_setup_and_rejects_other_types() {
+    fn stream_setup_requires_session_setup_and_negotiates_audio_track() {
         let peer_ip = "127.0.0.1".parse().expect("loopback IP");
         let mut event = None;
         let mut timing = None;
         let mut media = None;
+        let mut audio = None;
         let mut stream = Dictionary::new();
         stream.insert("type".into(), Value::Integer(96.into()));
         let mut root = Dictionary::new();
@@ -4247,7 +4282,7 @@ mod tests {
                 &mut event,
                 &mut timing,
                 &mut media,
-                &mut None,
+                &mut audio,
                 &mut None,
                 &mut None,
                 None,
@@ -4258,6 +4293,7 @@ mod tests {
             .0,
             455
         );
+        assert!(audio.is_none());
 
         let mut session = Dictionary::new();
         session.insert("sessionUUID".into(), Value::String("test-session".into()));
@@ -4268,7 +4304,7 @@ mod tests {
             &mut event,
             &mut timing,
             &mut media,
-            &mut None,
+            &mut audio,
             &mut None,
             &mut None,
             None,
@@ -4277,33 +4313,30 @@ mod tests {
         )
         .expect("session setup");
 
-        let mut unsupported_stream = Dictionary::new();
-        unsupported_stream.insert("type".into(), Value::Integer(96.into()));
-        let mut root = Dictionary::new();
-        root.insert(
-            "streams".into(),
-            Value::Array(vec![Value::Dictionary(unsupported_stream)]),
-        );
-        let body =
-            plist::encode_binary(&Value::Dictionary(root)).expect("encode audio stream setup");
-        assert_eq!(
-            handle_setup_request(
-                &body,
-                peer_ip,
-                &mut event,
-                &mut timing,
-                &mut media,
-                &mut None,
-                &mut None,
-                &mut None,
-                None,
-                None,
-                None,
-            )
-            .unwrap_err()
-            .0,
-            501
-        );
+        let audio_response = handle_setup_request(
+            &body_for_audio_stream(),
+            peer_ip,
+            &mut event,
+            &mut timing,
+            &mut media,
+            &mut audio,
+            &mut None,
+            &mut None,
+            None,
+            None,
+            None,
+        )
+        .expect("type-96 audio SETUP should negotiate successfully");
+
+        assert!(!audio_response.is_empty());
+        let (data_port, control_port) = audio
+            .as_ref()
+            .expect("audio session should be retained")
+            .ports()
+            .expect("audio UDP ports should be available");
+        assert_ne!(data_port, 0);
+        assert_ne!(control_port, 0);
+        assert_ne!(data_port, control_port);
     }
 
     #[test]
