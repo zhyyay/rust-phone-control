@@ -5879,7 +5879,7 @@ mod tests {
             fn resolve_stream_keys(
                 &self,
                 key_message: &[u8; 164],
-                _session_context: &(dyn std::any::Any + Send + Sync),
+                session_context: &(dyn std::any::Any + Send + Sync),
                 ekey: Option<&[u8; 72]>,
                 _eiv: Option<&[u8; 16]>,
                 _pair_verify_shared_secret: Option<&[u8; 32]>,
@@ -6033,7 +6033,7 @@ mod tests {
         m3[144..164].fill(0x75);
         let key_message = Some(super::AuthenticatedFairPlayExchange {
             message: Zeroizing::new(m3),
-            session_context: std::sync::Arc::new(()),
+            session_context: std::sync::Arc::new(0x5Au8),
         });
 
         let peer_ip = "127.0.0.1".parse().expect("loopback peer IP");
