@@ -4656,6 +4656,105 @@ mod tests {
     }
 
     #[test]
+    fn approved_hap_controller_completes_pair_verify_through_rtsp_handler() {
+        use chacha20poly1305::aead::{Aead, KeyInit};
+        use chacha20poly1305::{ChaCha20Poly1305, Nonce};
+        use ed25519_dalek::{Signer, SigningKey};
+        use hkdf::Hkdf;
+        use sha2::Sha512;
+        use x25519_dalek::{PublicKey, StaticSecret};
+
+        const CONTROLLER_ID: &[u8] = b"rtsp-approved-controller";
+
+        let controller_identity = SigningKey::generate(&mut rand::rngs::OsRng);
+        crate::airplay::pair_setup::test_register_controller(
+            CONTROLLER_ID,
+            controller_identity.verifying_key().to_bytes(),
+        );
+
+        let controller_ephemeral = StaticSecret::random_from_rng(rand::rngs::OsRng);
+        let controller_public = PublicKey::from(&controller_ephemeral);
+        let m1 = tlv8::encode(&[
+            Tlv {
+                kind: 0x06,
+                value: vec![0x01],
+            },
+            Tlv {
+                kind: 0x03,
+                value: controller_public.as_bytes().to_vec(),
+            },
+        ]);
+        let mut session = None;
+        let (m2, no_secret) =
+            handle_pair_verify(&m1, &mut session).expect("approved Pair-Verify M1");
+        assert!(no_secret.is_none());
+
+        let m2_fields = tlv8::decode(&m2).expect("decode Pair-Verify M2");
+        let accessory_public: [u8; 32] = m2_fields
+            .iter()
+            .find(|field| field.kind == 0x03)
+            .expect("accessory ephemeral public key")
+            .value
+            .as_slice()
+            .try_into()
+            .expect("32-byte accessory ephemeral key");
+        let shared = controller_ephemeral.diffie_hellman(&PublicKey::from(accessory_public));
+        let mut encryption_key = [0u8; 32];
+        Hkdf::<Sha512>::new(Some(b"Pair-Verify-Encrypt-Salt"), shared.as_bytes())
+            .expand(b"Pair-Verify-Encrypt-Info", &mut encryption_key)
+            .expect("derive Pair-Verify encryption key");
+
+        let mut signing_key = [0u8; 32];
+        Hkdf::<Sha512>::new(Some(b"Pair-Verify-Controller-Sign-Salt"), shared.as_bytes())
+            .expand(b"Pair-Verify-Controller-Sign-Info", &mut signing_key)
+            .expect("derive controller signing key");
+        let mut signed = signing_key.to_vec();
+        signed.extend_from_slice(controller_public.as_bytes());
+        signed.extend_from_slice(CONTROLLER_ID);
+        signed.extend_from_slice(&accessory_public);
+        let signature = controller_identity.sign(&signed);
+        let inner = tlv8::encode(&[
+            Tlv {
+                kind: 0x01,
+                value: CONTROLLER_ID.to_vec(),
+            },
+            Tlv {
+                kind: 0x0a,
+                value: signature.to_bytes().to_vec(),
+            },
+        ]);
+        let cipher =
+            ChaCha20Poly1305::new_from_slice(&encryption_key).expect("Pair-Verify cipher");
+        let encrypted_m3 = cipher
+            .encrypt(Nonce::from_slice(b"PV-Msg03"), inner.as_ref())
+            .expect("encrypt Pair-Verify M3");
+        let m3 = tlv8::encode(&[
+            Tlv {
+                kind: 0x06,
+                value: vec![0x03],
+            },
+            Tlv {
+                kind: 0x05,
+                value: encrypted_m3,
+            },
+        ]);
+
+        let (m4, shared_secret) =
+            handle_pair_verify(&m3, &mut session).expect("approved Pair-Verify M3");
+        assert!(session.is_none(), "completed exchange must consume session");
+        let shared_secret = shared_secret.expect("authenticated controller session key");
+        assert_eq!(shared_secret.as_slice(), shared.as_bytes());
+        let m4_fields = tlv8::decode(&m4).expect("decode Pair-Verify M4");
+        assert!(
+            m4_fields
+                .iter()
+                .any(|field| field.kind == 0x06 && field.value == [0x04])
+        );
+
+        crate::airplay::pair_setup::test_unregister_controller(CONTROLLER_ID);
+    }
+
+    #[test]
     fn fairplay_error_responses_use_real_crlf_line_endings() {
         for (status, reason) in [
             (501, "Not Implemented"),
