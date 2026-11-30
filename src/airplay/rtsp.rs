@@ -130,8 +130,9 @@ struct AudioSession {
 
 impl AudioSession {
     fn bind(peer_ip: std::net::IpAddr) -> io::Result<Self> {
-        let data_socket = UdpSocket::bind((peer_ip, 0))?;
-        let control_socket = UdpSocket::bind((peer_ip, 0))?;
+        let _ = peer_ip;
+        let data_socket = UdpSocket::bind(("0.0.0.0", 0))?;
+        let control_socket = UdpSocket::bind(("0.0.0.0", 0))?;
         data_socket.set_nonblocking(true)?;
         control_socket.set_nonblocking(true)?;
         Ok(Self { data_socket, control_socket })
