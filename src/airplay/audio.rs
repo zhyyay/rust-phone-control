@@ -162,7 +162,9 @@ mod tests {
         );
         let mut padding = packet_header(1);
         padding[0] |= 0x20;
-        padding[12] = 4;
+        // The final byte declares the padding length; four exceeds the
+        // three-byte payload and must be rejected as invalid padding.
+        padding[14] = 4;
         assert_eq!(
             parse_rtp_packet(&padding),
             Err(RtpParseError::InvalidPadding)
