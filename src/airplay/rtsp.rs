@@ -3150,6 +3150,7 @@ mod tests {
                 Ok(FairPlayChallenge {
                     mode: 3,
                     challenge: Zeroizing::new([0x31; 128]),
+                    session_context: Arc::new(()),
                 })
             }
 
@@ -5599,6 +5600,7 @@ mod tests {
                 Ok(FairPlayChallenge {
                     mode: 3,
                     challenge: Zeroizing::new([0x31; 128]),
+                    session_context: Arc::new(()),
                 })
             }
 
@@ -5743,6 +5745,7 @@ mod tests {
                 Ok(FairPlayChallenge {
                     mode: 3,
                     challenge: Zeroizing::new([0x31; 128]),
+                    session_context: Arc::new(()),
                 })
             }
 
