@@ -5458,8 +5458,14 @@ mod tests {
         )
         .expect("authenticated video SETUP should negotiate with provider");
 
-        assert!(!response.is_empty(), "SETUP must return a binary plist response");
-        assert!(media_receiver.is_some(), "video media listener starts only after key resolution");
+        assert!(
+            !response.is_empty(),
+            "SETUP must return a binary plist response"
+        );
+        assert!(
+            media_receiver.is_some(),
+            "video media listener starts only after key resolution"
+        );
         assert_eq!(
             *provider.input.lock().unwrap(),
             Some((m3, 0x1234_5678_9ABC_DEF0)),
@@ -5469,7 +5475,6 @@ mod tests {
         drop(media_receiver);
         drop(event_channel);
     }
-
 
     #[test]
     fn fairplay_m3_authentication_rejection_clears_exchange_and_never_emits_m4() {
@@ -5582,7 +5587,10 @@ mod tests {
             rejected_status.starts_with("RTSP/1.0 403 Forbidden"),
             "{rejected_status}"
         );
-        assert!(rejected_body.is_empty(), "rejected M3 must not emit M4 bytes");
+        assert!(
+            rejected_body.is_empty(),
+            "rejected M3 must not emit M4 bytes"
+        );
 
         // The failed provider authentication consumes and clears M1/M2 state.
         // Replaying the same M3 must be rejected before calling the provider again.
