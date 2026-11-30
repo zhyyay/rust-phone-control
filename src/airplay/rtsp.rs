@@ -2167,6 +2167,7 @@ fn handle_setup_request(
                     &**key_message,
                     fairplay_ekey.as_ref().map(|value| &**value),
                     fairplay_eiv.as_ref().map(|value| &**value),
+                    pair_verify_shared_secret,
                     connection_id,
                 )
                 .map_err(|error| {
