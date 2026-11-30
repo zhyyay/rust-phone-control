@@ -5698,14 +5698,15 @@ mod tests {
             stale_body.is_empty(),
             "M3 from the superseded M1 exchange must not emit M4 bytes"
         );
+        // M3 carries no transaction identifier: after a second M1, the next
+        // M3 is necessarily evaluated against the currently pending challenge.
+        // The provider must reject bad authentication and consume that exchange.
         assert_eq!(
             *provider.calls.lock().unwrap(),
-            vec!["begin", "begin"],
-            "superseded M1 state must be rejected before provider finish"
+            vec!["begin", "begin", "finish"],
+            "the M3 is checked against the latest pending challenge"
         );
 
-        // The current M3 reaches the provider; failed authentication consumes
-        // the new exchange, and replay cannot invoke the provider again.
         let (rejected_status, rejected_body) =
             exchange(&mut reader, &mut writer, "/fp-setup", 4, &m3);
         assert!(
@@ -5801,7 +5802,7 @@ mod tests {
             body: &[u8],
         ) -> (String, Vec<u8>) {
             let request = format!(
-                "POST /fp-setup RTSP/1.0\\r\\nCSeq: {cseq}\\r\\nContent-Type: application/octet-stream\\r\\nContent-Length: {}\\r\\n\\r\\n",
+                "POST /fp-setup RTSP/1.0\r\nCSeq: {cseq}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
                 body.len()
             );
             writer.write_all(request.as_bytes()).unwrap();
@@ -5814,7 +5815,7 @@ mod tests {
             loop {
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
-                if line == "\\r\\n" || line.is_empty() {
+                if line == "\r\n" || line.is_empty() {
                     break;
                 }
                 if line.to_ascii_lowercase().starts_with("content-length:") {
