@@ -1400,6 +1400,13 @@ pub fn serve(stream: TcpStream) -> std::io::Result<()> {
     serve_with_fairplay_provider(stream, None)
 }
 
+/// One authenticated FairPlay exchange. The provider context is opaque and
+/// retained only for the lifetime of this RTSP connection's exchange.
+struct AuthenticatedFairPlayExchange {
+    message: Zeroizing<[u8; 164]>,
+    session_context: super::fairplay::FairPlayProviderSessionContext,
+}
+
 /// Serve one RTSP connection with an optional authorized FairPlay SAP provider.
 /// The default listener deliberately supplies no provider and therefore fails
 /// closed for FairPlay requests until a licensed implementation is configured.
@@ -1422,7 +1429,7 @@ pub fn serve_with_fairplay_provider(
     let mut pair_verify_shared_secret: Option<Zeroizing<[u8; 32]>> = None;
     let mut fairplay_ekey: Option<Zeroizing<[u8; 72]>> = None;
     let mut fairplay_eiv: Option<Zeroizing<[u8; 16]>> = None;
-    let mut fairplay_key_message: Option<Zeroizing<[u8; 164]>> = None;
+    let mut fairplay_key_message: Option<AuthenticatedFairPlayExchange> = None;
     let mut fairplay_session: Option<super::fairplay::FairPlaySession> = None;
     let mut fairplay_initial: Option<super::fairplay::FairPlayMessage> = None;
     let mut fairplay_challenge: Option<super::fairplay::FairPlayChallenge> = None;
@@ -1696,7 +1703,10 @@ pub fn serve_with_fairplay_provider(
                                 // byte array from the provider as the SETUP derivation input.
                                 let mut authenticated_m3 = [0u8; 164];
                                 authenticated_m3.copy_from_slice(message.body.as_slice());
-                                fairplay_key_message = Some(Zeroizing::new(authenticated_m3));
+                                fairplay_key_message = Some(AuthenticatedFairPlayExchange {
+                                    message: Zeroizing::new(authenticated_m3),
+                                    session_context: Arc::clone(&keys.session_context),
+                                });
                                 #[cfg(windows)]
                                 super::set_pipeline_stage(6);
                                 write_binary_response(&mut stream, &request.cseq, &response_body)?;
@@ -2269,7 +2279,7 @@ fn handle_setup_request(
     audio_receiver: &mut Option<AudioSession>,
     fairplay_ekey: &mut Option<Zeroizing<[u8; 72]>>,
     fairplay_eiv: &mut Option<Zeroizing<[u8; 16]>>,
-    fairplay_key_message: Option<&Zeroizing<[u8; 164]>>,
+    fairplay_key_message: Option<&AuthenticatedFairPlayExchange>,
     pair_verify_shared_secret: Option<&[u8; 32]>,
     fairplay_provider: Option<&dyn super::fairplay::FairPlaySapProvider>,
 ) -> Result<Vec<u8>, (u16, String)> {
@@ -2446,7 +2456,8 @@ fn handle_setup_request(
             };
             let stream_keys = provider
                 .resolve_stream_keys(
-                    &**key_message,
+                    &**key_message.message,
+                    key_message.session_context.as_ref(),
                     fairplay_ekey.as_ref().map(|value| &**value),
                     fairplay_eiv.as_ref().map(|value| &**value),
                     pair_verify_shared_secret,
@@ -3166,6 +3177,7 @@ mod tests {
                 self.calls.lock().unwrap().push("finish");
                 Ok(FairPlayKeys {
                     acknowledgement: Zeroizing::new([0x53; 20]),
+                    session_context: Arc::new(()),
                 })
             }
         }
@@ -5279,6 +5291,7 @@ mod tests {
             fn resolve_stream_keys(
                 &self,
                 _key_message: &[u8; 164],
+                _session_context: &(dyn std::any::Any + Send + Sync),
                 _ekey: Option<&[u8; 72]>,
                 _eiv: Option<&[u8; 16]>,
                 _pair_verify_shared_secret: Option<&[u8; 32]>,
@@ -5367,6 +5380,7 @@ mod tests {
             fn resolve_stream_keys(
                 &self,
                 key_message: &[u8; 164],
+                _session_context: &(dyn std::any::Any + Send + Sync),
                 ekey: Option<&[u8; 72]>,
                 _eiv: Option<&[u8; 16]>,
                 _pair_verify_shared_secret: Option<&[u8; 32]>,
@@ -5473,6 +5487,7 @@ mod tests {
             fn resolve_stream_keys(
                 &self,
                 m3: &[u8; 164],
+                _session_context: &(dyn std::any::Any + Send + Sync),
                 _: Option<&[u8; 72]>,
                 _: Option<&[u8; 16]>,
                 _: Option<&[u8; 32]>,
@@ -5736,12 +5751,14 @@ mod tests {
                 *self.observed_m3.lock().unwrap() = Some(exact);
                 Ok(FairPlayKeys {
                     acknowledgement: Zeroizing::new([0x42; 20]),
+                    session_context: Arc::new(()),
                 })
             }
 
             fn resolve_stream_keys(
                 &self,
                 m3: &[u8; 164],
+                _session_context: &(dyn std::any::Any + Send + Sync),
                 _: Option<&[u8; 72]>,
                 _: Option<&[u8; 16]>,
                 _: Option<&[u8; 32]>,
