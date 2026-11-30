@@ -5,8 +5,8 @@
 //! FairPlay provider, then decrypts type-110 video payloads. The legacy
 //! derivation helper below is retained only for compatibility and is not used
 //! by the provider-backed RTSP media path.
-//! Each payload starts at a fresh AES block boundary while the counter remains
-//! continuous across payloads.
+//! AES-CTR keystream position remains continuous across all video payload bytes,
+//! including partial blocks split by TCP media-packet boundaries.
 
 use aes::{
     Aes128,
