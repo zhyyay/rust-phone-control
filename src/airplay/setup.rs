@@ -134,11 +134,34 @@ pub(super) fn parse_setup_request(bytes: &[u8]) -> Result<SetupRequest, String> 
                 })?),
                 None => None,
             };
+            // Audio/video SETUP descriptors can carry different transport
+            // parameters. Record only field names and plist value kinds so we
+            // can implement negotiation without logging keys, addresses, or
+            // opaque binary payloads.
+            let descriptor_fields = stream
+                .iter()
+                .map(|(key, value)| {
+                    let kind = match value {
+                        Value::Array(_) => "array",
+                        Value::Data(_) => "data",
+                        Value::Dictionary(_) => "dictionary",
+                        Value::Boolean(_) => "boolean",
+                        Value::Integer(_) => "integer",
+                        Value::Real(_) => "real",
+                        Value::String(_) => "string",
+                        Value::Date(_) => "date",
+                        Value::Uid(_) => "uid",
+                        _ => "other",
+                    };
+                    format!("{key}:{kind}")
+                })
+                .collect::<Vec<_>>();
             tracing::info!(
                 stream_index = index,
                 stream_type,
                 connection_id_kind,
                 connection_id_present = connection_id.is_some(),
+                descriptor_fields = ?descriptor_fields,
                 "AirPlay stream SETUP descriptor inspected"
             );
             parsed.push(StreamSetup {
