@@ -3131,16 +3131,23 @@ mod tests {
             )
             .expect("media session"),
         );
+        let mut audio_receiver = None;
 
         let event_port = event_channel.as_ref().expect("event channel").port();
         let timing_port = timing_client.as_ref().expect("timing client").port();
         let media_port = media_receiver.as_ref().expect("media session").port();
 
-        super::stop_session_channels(&mut event_channel, &mut timing_client, &mut media_receiver);
+        super::stop_session_channels(
+            &mut event_channel,
+            &mut timing_client,
+            &mut media_receiver,
+            &mut audio_receiver,
+        );
 
         assert!(event_channel.is_none());
         assert!(timing_client.is_none());
         assert!(media_receiver.is_none());
+        assert!(audio_receiver.is_none());
         assert!(
             !frames
                 .has_pending_frame()
