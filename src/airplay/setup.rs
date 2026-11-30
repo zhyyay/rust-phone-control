@@ -397,6 +397,35 @@ mod tests {
     }
 
     #[test]
+    fn parses_realtime_audio_stream_without_connection_id() {
+        let mut stream = Dictionary::new();
+        stream.insert("type".into(), Value::Integer(96.into()));
+        stream.insert("audioFormat".into(), Value::Integer(0x0100_0000.into()));
+        stream.insert("sr".into(), Value::Integer(44_100.into()));
+        stream.insert("spf".into(), Value::Integer(480.into()));
+        stream.insert("controlPort".into(), Value::Integer(49_254.into()));
+        stream.insert("usingScreen".into(), Value::Boolean(true));
+        let mut root = Dictionary::new();
+        root.insert(
+            "streams".into(),
+            Value::Array(vec![Value::Dictionary(stream)]),
+        );
+        let bytes = plist::encode_binary(&Value::Dictionary(root)).expect("encode plist");
+
+        let parsed = parse_setup_request(&bytes).expect("parse audio SETUP");
+        assert_eq!(
+            parsed,
+            SetupRequest::Streams(vec![super::StreamSetup {
+                stream_type: 96,
+                connection_id: None,
+                audio_format: Some(0x0100_0000),
+                sample_rate: Some(44_100),
+                samples_per_frame: Some(480),
+            }])
+        );
+    }
+
+    #[test]
     fn parses_uid_stream_connection_id() {
         let mut stream = Dictionary::new();
         stream.insert("type".into(), Value::Integer(110.into()));
