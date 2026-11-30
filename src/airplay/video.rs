@@ -2275,6 +2275,51 @@ mod tests {
     }
 
     #[test]
+    fn malformed_decrypted_access_unit_keeps_ctr_synchronized_for_next_packet() {
+        use super::super::mirror_crypto::{MirrorStreamCipher, derive_mirror_stream_keys};
+
+        let avcc = [
+            0x01, 0x64, 0xc0, 0x28, 0xff, 0xe1, 0x00, 0x04, 0x67, 0x64, 0xc0, 0x28, 0x01, 0x00,
+            0x02, 0x68, 0xee,
+        ];
+        let mut processor = MirrorStreamProcessor::new();
+        assert!(matches!(
+            processor.process_packet(
+                super::super::media::ScreenMirrorPacketType::CodecConfiguration,
+                &avcc
+            ),
+            MirrorPacketOutcome::CodecConfigurationUpdated { .. }
+        ));
+
+        let keys = derive_mirror_stream_keys(&[0x31; 16], None, 42).unwrap();
+        let malformed_plaintext = [0, 0, 0, 0];
+        let valid_plaintext = [0, 0, 0, 2, 0x65, 0x88];
+
+        // Encrypt both packets in sequence, matching one continuous TCP stream.
+        let mut sender = MirrorStreamCipher::new(&keys);
+        let mut malformed_encrypted = malformed_plaintext;
+        sender
+            .decrypt_packet(&mut malformed_encrypted)
+            .expect("encrypt malformed packet");
+        let mut valid_encrypted = valid_plaintext;
+        sender
+            .decrypt_packet(&mut valid_encrypted)
+            .expect("encrypt following valid packet");
+
+        let mut receiver = MirrorStreamCipher::new(&keys);
+        assert!(matches!(
+            processor.decrypt_video_packet(&mut receiver, &malformed_encrypted),
+            Err(EncryptedAccessUnitError::Avc(AvcConfigError::InvalidNalLength))
+        ));
+        assert_eq!(
+            processor
+                .decrypt_video_packet(&mut receiver, &valid_encrypted)
+                .expect("following packet remains synchronized"),
+            [0, 0, 0, 1, 0x65, 0x88]
+        );
+    }
+
+    #[test]
     fn mirror_stream_processors_keep_codec_state_isolated_between_sessions() {
         use super::super::media::ScreenMirrorPacketType;
 
