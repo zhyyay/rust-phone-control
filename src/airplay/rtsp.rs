@@ -1304,11 +1304,19 @@ fn process_media_packets(
                 tracing::trace!(%packet.peer_addr, "AirPlay mirror heartbeat received");
             }
             super::video::MirrorPacketOutcome::ControlMetadata => {
-                tracing::trace!(
+                let payload_prefix_hex = packet
+                    .payload
+                    .iter()
+                    .take(32)
+                    .map(|byte| format!("{byte:02X}"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                tracing::info!(
                     %packet.peer_addr,
                     timestamp = packet.timestamp,
                     payload_bytes = packet.payload.len(),
-                    "AirPlay mirror control metadata packet received"
+                    payload_prefix_hex,
+                    "AirPlay mirror control metadata packet received (payload kept opaque)"
                 );
             }
         }
