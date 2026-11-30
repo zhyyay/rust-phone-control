@@ -150,13 +150,10 @@ impl std::fmt::Debug for FairPlayChallenge {
     }
 }
 
-/// M3 material authenticated by the configured provider and retained for
-/// provider-mediated SETUP key resolution, plus the provider-generated M4
-/// acknowledgement. Both are zeroized when the RTSP session releases them.
+/// Provider-generated M4 acknowledgement payload. The RTSP layer retains
+/// the exact M3 bytes received from the sender after this provider authenticates
+/// them, so a provider cannot accidentally substitute a different M3 record.
 pub struct FairPlayKeys {
-    /// The authenticated 164-byte M3 record, retained only for this RTSP session.
-    pub key_message: Zeroizing<[u8; 164]>,
-    /// The provider-generated 20-byte M4 acknowledgement payload.
     pub acknowledgement: Zeroizing<[u8; 20]>,
 }
 
@@ -164,7 +161,6 @@ impl std::fmt::Debug for FairPlayKeys {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("FairPlayKeys")
-            .field("key_message", &"[REDACTED]")
             .field("acknowledgement", &"[REDACTED]")
             .finish()
     }
@@ -1050,12 +1046,11 @@ mod tests {
     #[test]
     fn secret_debug_output_redacts_fairplay_and_stream_keys() {
         let fairplay_keys = FairPlayKeys {
-            key_message: Zeroizing::new([0xA5; 164]),
             acknowledgement: Zeroizing::new([0x5A; 20]),
         };
         let fairplay_debug = format!("{fairplay_keys:?}");
         assert!(fairplay_debug.contains("[REDACTED]"));
-        assert!(!fairplay_debug.contains("165"));
+        assert!(!fairplay_debug.contains("90"));
 
         let stream_keys = FairPlayStreamKeys {
             key: Zeroizing::new([0xC3; 16]),
