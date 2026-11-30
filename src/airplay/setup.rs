@@ -419,6 +419,8 @@ mod tests {
                 audio_format: None,
                 sample_rate: None,
                 samples_per_frame: None,
+                compression_type: None,
+                shared_key: None,
             }])
         );
     }
@@ -448,6 +450,8 @@ mod tests {
                 audio_format: Some(0x0100_0000),
                 sample_rate: Some(44_100),
                 samples_per_frame: Some(480),
+                compression_type: None,
+                shared_key: None,
             }])
         );
     }
@@ -476,6 +480,8 @@ mod tests {
                 audio_format: None,
                 sample_rate: None,
                 samples_per_frame: None,
+                compression_type: None,
+                shared_key: None,
             }])
         );
     }
