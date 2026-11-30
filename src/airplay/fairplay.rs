@@ -150,13 +150,13 @@ impl std::fmt::Debug for FairPlayChallenge {
     }
 }
 
-/// Authenticated M3 material retained for provider-mediated SETUP key
-/// resolution, plus the provider-generated M4 payload. Both are zeroized
-/// when the RTSP session releases them.
+/// M3 material authenticated by the configured provider and retained for
+/// provider-mediated SETUP key resolution, plus the provider-generated M4
+/// acknowledgement. Both are zeroized when the RTSP session releases them.
 pub struct FairPlayKeys {
-    /// The complete 164-byte M3 record, retained only for this RTSP session.
+    /// The authenticated 164-byte M3 record, retained only for this RTSP session.
     pub key_message: Zeroizing<[u8; 164]>,
-    /// Legacy M4 body: the final 20 bytes copied from M3.
+    /// The provider-generated 20-byte M4 acknowledgement payload.
     pub acknowledgement: Zeroizing<[u8; 20]>,
 }
 
