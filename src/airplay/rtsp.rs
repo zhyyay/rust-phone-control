@@ -5673,9 +5673,11 @@ mod tests {
         assert_eq!(m2.len(), 142);
 
         // Re-negotiating M1 replaces the pending challenge on this connection.
-        let (second_m2_status, second_m2) =
-            exchange(&mut reader, &mut writer, "/fp-setup", 2, &m1);
-        assert!(second_m2_status.starts_with("RTSP/1.0 200"), "{second_m2_status}");
+        let (second_m2_status, second_m2) = exchange(&mut reader, &mut writer, "/fp-setup", 2, &m1);
+        assert!(
+            second_m2_status.starts_with("RTSP/1.0 200"),
+            "{second_m2_status}"
+        );
         assert_eq!(second_m2.len(), 142);
 
         let mut m3 = vec![0u8; 164];
@@ -5687,8 +5689,7 @@ mod tests {
         m3[16..144].fill(0x64);
         m3[144..164].fill(0x75);
 
-        let (stale_status, stale_body) =
-            exchange(&mut reader, &mut writer, "/fp-setup", 3, &m3);
+        let (stale_status, stale_body) = exchange(&mut reader, &mut writer, "/fp-setup", 3, &m3);
         assert!(
             stale_status.starts_with("RTSP/1.0 403 Forbidden"),
             "{stale_status}"
@@ -5711,7 +5712,10 @@ mod tests {
             rejected_status.starts_with("RTSP/1.0 403 Forbidden"),
             "{rejected_status}"
         );
-        assert!(rejected_body.is_empty(), "rejected M3 must not emit M4 bytes");
+        assert!(
+            rejected_body.is_empty(),
+            "rejected M3 must not emit M4 bytes"
+        );
 
         let (replay_status, replay_body) = exchange(&mut reader, &mut writer, "/fp-setup", 5, &m3);
         assert!(
