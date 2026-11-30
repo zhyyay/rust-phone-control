@@ -2456,6 +2456,12 @@ fn handle_setup_request(
                 ));
             };
 
+            validate_fairplay_stream_inputs(
+                fairplay_ekey.is_some(),
+                fairplay_eiv.is_some(),
+                pair_verify_shared_secret.is_some(),
+            )?;
+
             let Some(provider) = fairplay_provider else {
                 return Err((
                     503,
@@ -2552,6 +2558,26 @@ fn write_binary_response(stream: &mut TcpStream, cseq: &str, body: &[u8]) -> std
     stream.write_all(header.as_bytes())?;
     stream.write_all(body)?;
     stream.flush()
+}
+
+/// Reject incomplete screen-mirroring key negotiation before calling a provider.
+/// The session SETUP carries ekey/eiv and Pair-Verify supplies the ECDH secret;
+/// silently passing missing inputs makes provider implementations guess at defaults.
+fn validate_fairplay_stream_inputs(
+    has_ekey: bool,
+    has_eiv: bool,
+    has_pair_verify_secret: bool,
+) -> Result<(), (u16, String)> {
+    if !has_ekey {
+        return Err((400, "screen mirroring session SETUP is missing the 72-byte ekey".into()));
+    }
+    if !has_eiv {
+        return Err((400, "screen mirroring session SETUP is missing the 16-byte eiv".into()));
+    }
+    if !has_pair_verify_secret {
+        return Err((403, "screen mirroring requires a completed Pair-Verify exchange".into()));
+    }
+    Ok(())
 }
 
 fn fairplay_provider_error_status(error: &super::fairplay::FairPlayProviderError) -> u16 {
@@ -3131,6 +3157,29 @@ mod tests {
         client.shutdown(std::net::Shutdown::Write)?;
         let mut pending = Vec::new();
         super::read_request(&mut server, &mut pending)
+    }
+
+    #[test]
+    fn screen_mirroring_requires_all_session_key_inputs() {
+        assert_eq!(
+            super::validate_fairplay_stream_inputs(false, true, true)
+                .unwrap_err()
+                .0,
+            400
+        );
+        assert_eq!(
+            super::validate_fairplay_stream_inputs(true, false, true)
+                .unwrap_err()
+                .0,
+            400
+        );
+        assert_eq!(
+            super::validate_fairplay_stream_inputs(true, true, false)
+                .unwrap_err()
+                .0,
+            403
+        );
+        assert!(super::validate_fairplay_stream_inputs(true, true, true).is_ok());
     }
 
     #[test]
