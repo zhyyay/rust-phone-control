@@ -187,8 +187,6 @@ impl SrpServer {
         let shared = srp_ct::modpow(&a_vu[..], &self.private_b[..])
             .map_err(|_| SrpError::ArithmeticFailure)?;
 
-        // Preserve the existing HAP implementation's minimal big-endian S
-        // encoding in K and the minimal A/B encoding in the proof transcript.
         // HAP defines S as a 384-byte premaster-secret buffer. Hash all
         // bytes, including leading zeroes, exactly as the Apple ADK API does.
         let session_key = Zeroizing::new(hash(&[&shared[..]]));
@@ -251,13 +249,6 @@ fn fixed_width(value: &[u8]) -> Result<Zeroizing<[u8; MODULUS_BYTES]>, SrpError>
     Ok(output)
 }
 
-fn minimal_bytes(value: &[u8]) -> Zeroizing<Vec<u8>> {
-    let first = value
-        .iter()
-        .position(|byte| *byte != 0)
-        .unwrap_or(value.len());
-    Zeroizing::new(value[first..].to_vec())
-}
 
 fn pad(value: &BigUint) -> Result<Vec<u8>, SrpError> {
     let bytes = value.to_bytes_be();
