@@ -176,8 +176,9 @@ impl SrpServer {
             return Err(SrpError::InvalidClientProof);
         }
 
-        let a_bytes = a.to_bytes_be();
-        let b_bytes = minimal_bytes(&self.public_b);
+        // HAP's SRP transcript uses fixed-width 384-byte A and B values.
+        // Keep the same encoding in M1/M2 proofs; minimal BigUint encodings
+        // are not wire-compatible with Apple's fixed-size HAP buffers.
         let a_pad = pad(&a)?;
         let b_pad = self.public_b;
         let u = hash(&[&a_pad, &b_pad]);
@@ -188,8 +189,9 @@ impl SrpServer {
 
         // Preserve the existing HAP implementation's minimal big-endian S
         // encoding in K and the minimal A/B encoding in the proof transcript.
-        let shared_minimal = Zeroizing::new(minimal_bytes(&shared[..]));
-        let session_key = Zeroizing::new(hash(&[&shared_minimal]));
+        // HAP defines S as a 384-byte premaster-secret buffer. Hash all
+        // bytes, including leading zeroes, exactly as the Apple ADK API does.
+        let session_key = Zeroizing::new(hash(&[&shared[..]]));
         let hn = hash(&[&n.to_bytes_be()]);
         let hg = hash(&[&g.to_bytes_be()]);
         let mut xor = [0u8; 64];
@@ -197,12 +199,12 @@ impl SrpServer {
             *out = left ^ right;
         }
         let hi = hash(&[USERNAME]);
-        let expected = hash(&[&xor, &hi, &self.salt, &a_bytes, &b_bytes, &session_key[..]]);
+        let expected = hash(&[&xor, &hi, &self.salt, &a_pad, &b_pad, &session_key[..]]);
         if !bool::from(expected.as_slice().ct_eq(client_proof)) {
             return Err(SrpError::InvalidClientProof);
         }
 
-        let server_proof = hash(&[&a_bytes, &expected, &session_key[..]]);
+        let server_proof = hash(&[&a_pad, &expected, &session_key[..]]);
         let mut output_key = [0u8; 64];
         output_key.copy_from_slice(&session_key[..]);
         Ok(SrpServerProof {
@@ -294,7 +296,8 @@ mod tests {
         let u = BigUint::from_bytes_be(&hash(&[&a_pad, &b_pad]));
         let exponent = a_private + u * x;
         let shared = base.modpow(&exponent, &n);
-        let session_key = hash(&[&shared.to_bytes_be()]);
+        let shared_padded = pad(&shared).unwrap();
+        let session_key = hash(&[&shared_padded]);
 
         let hn = hash(&[&n.to_bytes_be()]);
         let hg = hash(&[&g.to_bytes_be()]);
@@ -307,8 +310,8 @@ mod tests {
             &xor,
             &hi,
             salt,
-            &a_public.to_bytes_be(),
-            &b_public.to_bytes_be(),
+            &a_pad,
+            &b_pad,
             &session_key,
         ]);
         (session_key, proof, a_pad)
@@ -348,10 +351,9 @@ mod tests {
 
         let result = server.verify_client(&client_a, &client_m1).unwrap();
         assert_eq!(result.session_key, client_key);
-        let client_a_minimal = BigUint::from_bytes_be(&client_a).to_bytes_be();
         assert_eq!(
             result.proof,
-            hash(&[&client_a_minimal, &client_m1, &client_key])
+            hash(&[&client_a, &client_m1, &client_key])
         );
     }
 
