@@ -1779,6 +1779,7 @@ pub fn serve_with_fairplay_provider(
                         &mut audio_receiver,
                     );
                     pair_verify_shared_secret = None;
+                    reset_rtsp_control_session_state(&mut rtsp_session_id, &mut record_received);
                     fairplay_ekey = None;
                     fairplay_eiv = None;
                     fairplay_key_message = None;
@@ -1811,6 +1812,7 @@ pub fn serve_with_fairplay_provider(
                             );
                             pair_verify_session = None;
                             pair_verify_shared_secret = None;
+                            reset_rtsp_control_session_state(&mut rtsp_session_id, &mut record_received);
                             fairplay_ekey = None;
                             fairplay_eiv = None;
                             fairplay_key_message = None;
@@ -2010,6 +2012,14 @@ pub fn serve_with_fairplay_provider(
             return Ok(());
         }
     }
+}
+
+fn reset_rtsp_control_session_state(
+    session_id: &mut Option<String>,
+    record_received: &mut bool,
+) {
+    *session_id = None;
+    *record_received = false;
 }
 
 fn reset_rtsp_session_id_for_setup(session_id: &mut Option<String>, body: &[u8]) {
@@ -3898,6 +3908,17 @@ mod tests {
         session.stop();
         assert!(session.accept_worker.is_none());
         assert!(session.worker.is_none());
+    }
+
+    #[test]
+    fn new_pair_verify_context_clears_old_rtsp_session_state() {
+        let mut session_id = Some("old-session-id".to_owned());
+        let mut record_received = true;
+
+        super::reset_rtsp_control_session_state(&mut session_id, &mut record_received);
+
+        assert!(session_id.is_none());
+        assert!(!record_received);
     }
 
     #[test]
