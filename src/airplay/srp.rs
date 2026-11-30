@@ -274,6 +274,47 @@ fn pad(value: &BigUint) -> Result<Vec<u8>, SrpError> {
 }
 
 #[cfg(test)]
+pub(super) fn client_proof_for_test(
+    setup_code: &str,
+    salt: &[u8; 16],
+    a_private: &BigUint,
+    b_public_bytes: &[u8],
+) -> ([u8; 64], [u8; 64], [u8; 384]) {
+    let n = modulus();
+    let g = generator();
+    let b_public = BigUint::from_bytes_be(b_public_bytes);
+    let a_public = g.modpow(a_private, &n);
+    let a_pad: [u8; 384] = pad(&a_public).unwrap().try_into().unwrap();
+    let b_pad: [u8; 384] = pad(&b_public).unwrap().try_into().unwrap();
+    let k = BigUint::from_bytes_be(&hash(&[&pad(&n).unwrap(), &pad(&g).unwrap()]));
+    let x = BigUint::from_bytes_be(&password_exponent(salt, setup_code)[..]);
+    let gx = g.modpow(&x, &n);
+    let kgx = (&k * gx) % &n;
+    let base = (&b_public + &n - kgx) % &n;
+    let u = BigUint::from_bytes_be(&hash(&[&a_pad, &b_pad]));
+    let exponent = a_private + u * x;
+    let shared = base.modpow(&exponent, &n);
+    let session_key = hash(&[&minimal_bytes(&pad(&shared).unwrap())]);
+
+    let hn = hash(&[&n.to_bytes_be()]);
+    let hg = hash(&[&g.to_bytes_be()]);
+    let mut xor = [0u8; 64];
+    for (out, (left, right)) in xor.iter_mut().zip(hn.iter().zip(hg.iter())) {
+        *out = left ^ right;
+    }
+    let hi = hash(&[b"Pair-Setup"]);
+    let client_m1 = hash(&[
+        &xor,
+        &hi,
+        salt,
+        &minimal_bytes(&a_pad),
+        &minimal_bytes(&b_pad),
+        &session_key,
+    ]);
+    (session_key, client_m1, a_pad)
+}
+
+#[cfg(test)]
 mod tests {
     use super::{
         MODULUS_BYTES, SrpError, SrpServer, generator, hash, modulus, pad, password_exponent,
@@ -287,37 +328,7 @@ mod tests {
         a_private: &BigUint,
         b_public: &BigUint,
     ) -> ([u8; 64], [u8; 64], [u8; 384]) {
-        let n = modulus();
-        let g = generator();
-        let a_public = g.modpow(a_private, &n);
-        let a_pad: [u8; 384] = pad(&a_public).unwrap().try_into().unwrap();
-        let b_pad: [u8; 384] = pad(b_public).unwrap().try_into().unwrap();
-        let k = BigUint::from_bytes_be(&hash(&[&pad(&n).unwrap(), &pad(&g).unwrap()]));
-        let x = BigUint::from_bytes_be(&password_exponent(salt, setup_code)[..]);
-        let gx = g.modpow(&x, &n);
-        let kgx = (&k * gx) % &n;
-        let base = (b_public + &n - kgx) % &n;
-        let u = BigUint::from_bytes_be(&hash(&[&a_pad, &b_pad]));
-        let exponent = a_private + u * x;
-        let shared = base.modpow(&exponent, &n);
-        let session_key = hash(&[&shared.to_bytes_be()]);
-
-        let hn = hash(&[&n.to_bytes_be()]);
-        let hg = hash(&[&g.to_bytes_be()]);
-        let mut xor = [0u8; 64];
-        for (out, (left, right)) in xor.iter_mut().zip(hn.iter().zip(hg.iter())) {
-            *out = left ^ right;
-        }
-        let hi = hash(&[b"Pair-Setup"]);
-        let proof = hash(&[
-            &xor,
-            &hi,
-            salt,
-            &a_public.to_bytes_be(),
-            &b_public.to_bytes_be(),
-            &session_key,
-        ]);
-        (session_key, proof, a_pad)
+        super::client_proof_for_test(setup_code, salt, a_private, &b_public.to_bytes_be())
     }
 
     #[test]
