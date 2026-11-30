@@ -190,8 +190,8 @@ pub trait FairPlaySapProvider: Send + Sync {
     /// Process the sender's initial FPLY record and return the receiver challenge.
     fn begin(&self, initial: &FairPlayMessage) -> Result<FairPlayChallenge, FairPlayProviderError>;
 
-    /// Authenticate M3 and return the provider-generated M4 payload plus the
-    /// authenticated M3 material needed for later SETUP key resolution.
+    /// Cryptographically authenticate the sender's M3 and return only the
+    /// provider-generated M4 payload. The RTSP layer retains the exact M3 bytes.
     fn finish(
         &self,
         initial: &FairPlayMessage,
