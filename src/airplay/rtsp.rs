@@ -382,10 +382,27 @@ fn read_mirror_stream(
                     .map(|byte| format!("{byte:02X}"))
                     .collect::<Vec<_>>()
                     .join(" ");
+                let payload_prefix_hex = packet_bytes
+                    [SCREEN_MIRROR_HEADER_SIZE..]
+                    .iter()
+                    .take(32)
+                    .map(|byte| format!("{byte:02X}"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let raw_packet_type = u16::from_le_bytes([header[4], header[5]]);
+                let header_word = u16::from_le_bytes([header[6], header[7]]);
+                let packet_timestamp = u64::from_le_bytes([
+                    header[8], header[9], header[10], header[11],
+                    header[12], header[13], header[14], header[15],
+                ]);
                 tracing::warn!(
                     %peer_addr,
                     %error,
+                    raw_packet_type,
+                    header_word,
+                    packet_timestamp,
                     header_prefix_hex,
+                    payload_prefix_hex,
                     declared_payload_bytes = payload_size,
                     "Discarding invalid AirPlay mirror TCP packet"
                 );
