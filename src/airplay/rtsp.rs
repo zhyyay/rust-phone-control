@@ -6048,7 +6048,7 @@ mod tests {
             fn resolve_stream_keys(
                 &self,
                 m3: &[u8; 164],
-                _session_context: &(dyn std::any::Any + Send + Sync),
+                session_context: &(dyn std::any::Any + Send + Sync),
                 _: Option<&[u8; 72]>,
                 _: Option<&[u8; 16]>,
                 pair_verify_shared_secret: Option<&[u8; 32]>,
