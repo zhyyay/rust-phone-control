@@ -1286,6 +1286,39 @@ fn process_media_packets(
                             );
                         }
                     }
+
+                    } else {
+                        // Keep the AES-CTR stream position synchronized even
+                        // while decoder initialization/recovery leaves no MFT
+                        // pipeline available. Decrypted bytes are discarded.
+                        match processor.decrypt_video_packet(cipher, &packet.payload) {
+                            Ok(access_unit) => {
+                                decrypted_access_units_discarded =
+                                    decrypted_access_units_discarded.saturating_add(1);
+                                tracing::debug!(
+                                    %packet.peer_addr,
+                                    timestamp = packet.timestamp,
+                                    payload_bytes = payload_bytes,
+                                    access_unit_bytes = access_unit.len(),
+                                    received,
+                                    "Decrypted and discarded AirPlay video packet while decoder is unavailable"
+                                );
+                            }
+                            Err(error) => {
+                                decode_errors = decode_errors.saturating_add(1);
+                                let cipher_state_lost = error.invalidates_mirror_cipher();
+                                if cipher_state_lost {
+                                    mirror_cipher = None;
+                                }
+                                tracing::warn!(
+                                    %packet.peer_addr,
+                                    %error,
+                                    timestamp = packet.timestamp,
+                                    cipher_state_lost,
+                                    "Could not advance AirPlay video cipher while decoder is unavailable"
+                                );
+                            }
+                        }
                 } else {
                     packets_waiting_for_fairplay = packets_waiting_for_fairplay.saturating_add(1);
                     tracing::debug!(
