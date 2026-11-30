@@ -1620,6 +1620,7 @@ pub fn serve_with_fairplay_provider(
                         &mut event_channel,
                         &mut timing_client,
                         &mut media_receiver,
+                        &mut audio_receiver,
                     );
                     pair_verify_shared_secret = None;
                     fairplay_ekey = None;
