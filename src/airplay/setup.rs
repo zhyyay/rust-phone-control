@@ -122,12 +122,23 @@ pub(super) fn parse_setup_request(bytes: &[u8]) -> Result<SetupRequest, String> 
             let stream_type = unsigned_integer(stream.get("type")).ok_or_else(|| {
                 format!("SETUP streams[{index}].type must be an unsigned integer")
             })?;
-            let connection_id = match stream.get("streamConnectionID") {
-                Some(value) => Some(unsigned_integer(Some(value)).ok_or_else(|| {
-                    format!("SETUP streams[{index}].streamConnectionID must be an unsigned integer")
+            let connection_id_value = stream.get("streamConnectionID");
+            let connection_id_kind = connection_id_value.map(plist_value_kind).unwrap_or("missing");
+            let connection_id = match connection_id_value {
+                Some(value) => Some(stream_connection_id(Some(value)).ok_or_else(|| {
+                    format!(
+                        "SETUP streams[{index}].streamConnectionID has unsupported plist type {connection_id_kind}; expected a non-negative integer or UID"
+                    )
                 })?),
                 None => None,
             };
+            tracing::info!(
+                stream_index = index,
+                stream_type,
+                connection_id_kind,
+                connection_id_present = connection_id.is_some(),
+                "AirPlay stream SETUP descriptor inspected"
+            );
             parsed.push(StreamSetup {
                 stream_type,
                 connection_id,
@@ -222,9 +233,32 @@ fn fixed_data<const N: usize>(
     Ok(Some(Zeroizing::new(data)))
 }
 
+fn plist_value_kind(value: &Value) -> &'static str {
+    match value {
+        Value::Array(_) => "array",
+        Value::Data(_) => "data",
+        Value::Dictionary(_) => "dictionary",
+        Value::Boolean(_) => "boolean",
+        Value::Integer(_) => "integer",
+        Value::Real(_) => "real",
+        Value::String(_) => "string",
+        Value::Date(_) => "date",
+        Value::Uid(_) => "uid",
+        _ => "other",
+    }
+}
+
 fn unsigned_integer(value: Option<&Value>) -> Option<u64> {
     match value? {
         Value::Integer(integer) => integer.as_unsigned(),
+        _ => None,
+    }
+}
+
+fn stream_connection_id(value: Option<&Value>) -> Option<u64> {
+    match value? {
+        Value::Integer(integer) => integer.as_unsigned(),
+        Value::Uid(uid) => Some(uid.get()),
         _ => None,
     }
 }
@@ -233,7 +267,7 @@ fn unsigned_integer(value: Option<&Value>) -> Option<u64> {
 mod tests {
     use super::{SetupRequest, parse_setup_request, zeroize_plist_data};
     use crate::airplay::plist;
-    use ::plist::{Dictionary, Value};
+    use ::plist::{Dictionary, Uid, Value};
 
     #[test]
     fn recursively_zeroizes_binary_data_in_nested_arrays_and_dictionaries() {
@@ -322,6 +356,31 @@ mod tests {
             SetupRequest::Streams(vec![super::StreamSetup {
                 stream_type: 110,
                 connection_id: Some(3_873_339_193_950_757_022),
+            }])
+        );
+    }
+
+    #[test]
+    fn parses_uid_stream_connection_id() {
+        let mut stream = Dictionary::new();
+        stream.insert("type".into(), Value::Integer(110.into()));
+        stream.insert(
+            "streamConnectionID".into(),
+            Value::Uid(Uid::from(0x1234_5678_9ABC_DEF0u64)),
+        );
+        let mut root = Dictionary::new();
+        root.insert(
+            "streams".into(),
+            Value::Array(vec![Value::Dictionary(stream)]),
+        );
+        let bytes = plist::encode_binary(&Value::Dictionary(root)).expect("encode plist");
+
+        let parsed = parse_setup_request(&bytes).expect("parse UID stream SETUP");
+        assert_eq!(
+            parsed,
+            SetupRequest::Streams(vec![super::StreamSetup {
+                stream_type: 110,
+                connection_id: Some(0x1234_5678_9ABC_DEF0),
             }])
         );
     }

@@ -377,7 +377,18 @@ fn read_mirror_stream(
         let parsed = match parse_screen_mirror_packet(&packet_bytes) {
             Ok(packet) => packet,
             Err(error) => {
-                tracing::warn!(%peer_addr, %error, "Discarding invalid AirPlay mirror TCP packet");
+                let header_prefix_hex = header[..32]
+                    .iter()
+                    .map(|byte| format!("{byte:02X}"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                tracing::warn!(
+                    %peer_addr,
+                    %error,
+                    header_prefix_hex,
+                    declared_payload_bytes = payload_size,
+                    "Discarding invalid AirPlay mirror TCP packet"
+                );
                 break;
             }
         };
@@ -855,10 +866,18 @@ fn process_media_packets(
                         "Could not clear preview after invalid codec reconfiguration"
                     );
                 }
+                let payload_prefix_hex = packet.payload
+                    .iter()
+                    .take(64)
+                    .map(|byte| format!("{byte:02X}"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
                 tracing::warn!(
                     %packet.peer_addr,
                     %error,
                     timestamp = packet.timestamp,
+                    payload_bytes = packet.payload.len(),
+                    payload_prefix_hex,
                     "Rejected invalid AirPlay H.264 codec configuration"
                 );
             }
@@ -1715,6 +1734,24 @@ pub fn serve_with_fairplay_provider(
                         "AirPlay RECORD accepted; awaiting stream-level SETUP before media reception"
                     );
                 }
+                write_response(&mut stream, &response, 200)?;
+            }
+            ("SET_PARAMETER", _, "RTSP/1.0") => {
+                // iOS senders use SET_PARAMETER for runtime playback/stream
+                // parameters (for example volume and progress metadata).
+                // The receiver currently has no mutable parameters to apply,
+                // but acknowledging the request keeps optional control traffic
+                // from terminating an otherwise active mirroring session.
+                tracing::debug!(
+                    body_bytes = request.body.len(),
+                    content_type = ?request.content_type,
+                    "Acknowledging AirPlay SET_PARAMETER without applying optional parameters"
+                );
+                let session_header = optional_session_header(rtsp_session_id.as_deref());
+                let response = format!(
+                    "RTSP/1.0 200 OK\r\nCSeq: {}\r\nServer: RustPhoneControl/0.1\r\n{session_header}Content-Length: 0\r\n\r\n",
+                    request.cseq
+                );
                 write_response(&mut stream, &response, 200)?;
             }
             ("POST", "/feedback", "RTSP/1.0") => {
