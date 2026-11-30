@@ -5739,7 +5739,6 @@ mod tests {
         server.join().expect("RTSP server thread exits");
     }
 
-
     #[test]
     fn concurrent_rtsp_connections_keep_fairplay_provider_contexts_isolated() {
         use crate::airplay::fairplay::{
@@ -5747,10 +5746,10 @@ mod tests {
             FairPlaySapProvider,
         };
         use std::io::{BufRead, BufReader, Read, Write};
-        use std::net::TcpListener;
+        use std::net::{TcpListener, TcpStream};
         use std::sync::{
-            atomic::{AtomicU64, Ordering},
             Arc, Mutex,
+            atomic::{AtomicU64, Ordering},
         };
         use std::thread;
         use zeroize::Zeroizing;
