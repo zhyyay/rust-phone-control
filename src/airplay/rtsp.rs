@@ -5435,7 +5435,9 @@ mod tests {
         let key_message = Some(Zeroizing::new(m3));
 
         let peer_ip = "127.0.0.1".parse().expect("loopback peer IP");
-        let mut event_channel = Some(EventChannel::bind(peer_ip).expect("bind event channel"));
+        let mut event_channel = Some(
+            super::super::event::EventChannel::bind(peer_ip).expect("bind event channel"),
+        );
         let mut timing_client = None;
         let mut media_receiver = None;
         let mut audio_receiver = None;
