@@ -4726,7 +4726,7 @@ mod tests {
         let cipher =
             ChaCha20Poly1305::new_from_slice(&encryption_key).expect("Pair-Verify cipher");
         let encrypted_m3 = cipher
-            .encrypt(Nonce::from_slice(b"PV-Msg03"), inner.as_ref())
+            .encrypt(Nonce::from_slice(b"PV-Msg03\\0\\0\\0\\0"), inner.as_ref())
             .expect("encrypt Pair-Verify M3");
         let m3 = tlv8::encode(&[
             Tlv {
