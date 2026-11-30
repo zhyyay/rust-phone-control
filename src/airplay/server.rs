@@ -281,12 +281,16 @@ mod tests {
 
         for (reader, cseq) in [(&mut first_reader, 11), (&mut second_reader, 22)] {
             let mut status = String::new();
-            reader.read_line(&mut status).expect("read concurrent status");
+            reader
+                .read_line(&mut status)
+                .expect("read concurrent status");
             assert!(status.starts_with("RTSP/1.0 200"), "{status}");
             let mut saw_cseq = false;
             loop {
                 let mut line = String::new();
-                reader.read_line(&mut line).expect("read concurrent headers");
+                reader
+                    .read_line(&mut line)
+                    .expect("read concurrent headers");
                 if line == "\r\n" || line.is_empty() {
                     break;
                 }
@@ -302,5 +306,4 @@ mod tests {
         stop.store(true, Ordering::Release);
         worker.join().expect("AirPlay listener worker exits");
     }
-
 }
