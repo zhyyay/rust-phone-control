@@ -12,6 +12,33 @@ pub(super) enum RtpParseError {
     TruncatedExtension,
     InvalidPadding,
     EmptyPayload,
+
+    #[test]
+    fn parses_single_aac_eld_au_header() {
+        // AU-header-length = 16 bits; AU-size = 24 bytes; AU-index = 0.
+        let mut packet = vec![0x00, 0x10, 0x00, 0xC0];
+        packet.extend(std::iter::repeat_n(0x5A, 24));
+        let au = parse_aac_eld_access_unit(&packet).expect("parse AAC-ELD AU");
+        assert_eq!(au.payload.len(), 24);
+        assert!(au.payload.iter().all(|byte| *byte == 0x5A));
+    }
+
+    #[test]
+    fn rejects_truncated_aac_eld_au() {
+        assert_eq!(
+            parse_aac_eld_access_unit(&[0, 0]),
+            Err("AAC-ELD RTP payload is too short for an AU header")
+        );
+        assert_eq!(
+            parse_aac_eld_access_unit(&[0, 15, 0, 0]),
+            Err("AAC-ELD AU-header length is not a positive 16-bit multiple")
+        );
+        assert_eq!(
+            parse_aac_eld_access_unit(&[0, 16, 0, 0]),
+            Err("AAC-ELD AU-size is not byte aligned")
+        );
+    }
+
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,6 +148,59 @@ pub(super) fn parse_rtp_packet(bytes: &[u8]) -> Result<RtpPacket<'_>, RtpParseEr
         timestamp: u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
         ssrc: u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]),
         payload: &bytes[offset..payload_end],
+    })
+}
+
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct AacEldAccessUnit<'a> {
+    pub payload: &'a [u8],
+}
+
+/// Parse the MPEG-4 generic AU-header section used by the observed AAC-ELD
+/// RTP profile. The default AAC-ELD profile uses a 13-bit AU-size field and a
+/// 3-bit AU-index field. We deliberately reject ambiguous/truncated headers
+/// instead of treating arbitrary decrypted bytes as AAC.
+pub(super) fn parse_aac_eld_access_unit(
+    plaintext: &[u8],
+) -> Result<AacEldAccessUnit<'_>, &'static str> {
+    if plaintext.len() < 4 {
+        return Err("AAC-ELD RTP payload is too short for an AU header");
+    }
+
+    let au_header_bits = u16::from_be_bytes([plaintext[0], plaintext[1]]);
+    if au_header_bits == 0 || au_header_bits % 16 != 0 {
+        return Err("AAC-ELD AU-header length is not a positive 16-bit multiple");
+    }
+
+    let au_header_bytes = usize::from(au_header_bits / 8);
+    if plaintext.len() < 2 + au_header_bytes {
+        return Err("AAC-ELD AU-header section is truncated");
+    }
+
+    // One 16-bit AU header is sufficient for the normal one-frame-per-packet
+    // case: 13 bits of AU-size followed by 3 bits of AU-index.
+    if au_header_bytes < 2 {
+        return Err("AAC-ELD RTP payload has no complete AU header");
+    }
+
+    let header = u16::from_be_bytes([plaintext[2], plaintext[3]]);
+    let au_size_bits = usize::from(header >> 3);
+    if au_size_bits == 0 || au_size_bits % 8 != 0 {
+        return Err("AAC-ELD AU-size is not byte aligned");
+    }
+
+    let au_size = au_size_bits / 8;
+    let payload_offset = 2 + au_header_bytes;
+    let payload_end = payload_offset
+        .checked_add(au_size)
+        .ok_or("AAC-ELD AU payload length overflow")?;
+    if payload_end > plaintext.len() {
+        return Err("AAC-ELD AU payload is truncated");
+    }
+
+    Ok(AacEldAccessUnit {
+        payload: &plaintext[payload_offset..payload_end],
     })
 }
 
