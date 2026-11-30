@@ -5672,6 +5672,12 @@ mod tests {
         assert!(m2_status.starts_with("RTSP/1.0 200"), "{m2_status}");
         assert_eq!(m2.len(), 142);
 
+        // Re-negotiating M1 replaces the pending challenge on this connection.
+        let (second_m2_status, second_m2) =
+            exchange(&mut reader, &mut writer, "/fp-setup", 2, &m1);
+        assert!(second_m2_status.starts_with("RTSP/1.0 200"), "{second_m2_status}");
+        assert_eq!(second_m2.len(), 142);
+
         let mut m3 = vec![0u8; 164];
         m3[..4].copy_from_slice(b"FPLY");
         m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
@@ -5681,20 +5687,33 @@ mod tests {
         m3[16..144].fill(0x64);
         m3[144..164].fill(0x75);
 
+        let (stale_status, stale_body) =
+            exchange(&mut reader, &mut writer, "/fp-setup", 3, &m3);
+        assert!(
+            stale_status.starts_with("RTSP/1.0 403 Forbidden"),
+            "{stale_status}"
+        );
+        assert!(
+            stale_body.is_empty(),
+            "M3 from the superseded M1 exchange must not emit M4 bytes"
+        );
+        assert_eq!(
+            *provider.calls.lock().unwrap(),
+            vec!["begin", "begin"],
+            "superseded M1 state must be rejected before provider finish"
+        );
+
+        // The current M3 reaches the provider; failed authentication consumes
+        // the new exchange, and replay cannot invoke the provider again.
         let (rejected_status, rejected_body) =
-            exchange(&mut reader, &mut writer, "/fp-setup", 2, &m3);
+            exchange(&mut reader, &mut writer, "/fp-setup", 4, &m3);
         assert!(
             rejected_status.starts_with("RTSP/1.0 403 Forbidden"),
             "{rejected_status}"
         );
-        assert!(
-            rejected_body.is_empty(),
-            "rejected M3 must not emit M4 bytes"
-        );
+        assert!(rejected_body.is_empty(), "rejected M3 must not emit M4 bytes");
 
-        // The failed provider authentication consumes and clears M1/M2 state.
-        // Replaying the same M3 must be rejected before calling the provider again.
-        let (replay_status, replay_body) = exchange(&mut reader, &mut writer, "/fp-setup", 3, &m3);
+        let (replay_status, replay_body) = exchange(&mut reader, &mut writer, "/fp-setup", 5, &m3);
         assert!(
             replay_status.starts_with("RTSP/1.0 403 Forbidden"),
             "{replay_status}"
@@ -5702,11 +5721,11 @@ mod tests {
         assert!(replay_body.is_empty());
         assert_eq!(
             *provider.calls.lock().unwrap(),
-            vec!["begin", "finish"],
+            vec!["begin", "begin", "finish"],
             "a rejected M3 must clear the exchange and prevent provider replay"
         );
 
-        let teardown = b"TEARDOWN / RTSP/1.0\r\nCSeq: 4\r\nContent-Length: 0\r\n\r\n";
+        let teardown = b"TEARDOWN / RTSP/1.0\\r\\nCSeq: 6\\r\\nContent-Length: 0\\r\\n\\r\\n";
         writer.write_all(teardown).unwrap();
         writer.flush().unwrap();
         let mut response = String::new();
