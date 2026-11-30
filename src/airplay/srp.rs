@@ -359,6 +359,30 @@ mod tests {
     }
 
     #[test]
+    fn m2_proof_hashes_the_full_width_client_public_key() {
+        let salt = [0x7cu8; 16];
+        let server =
+            SrpServer::new_with_parameters("518-08-582", salt, BigUint::from(0x12345u32))
+                .unwrap();
+        let b_public = BigUint::from_bytes_be(&server.public_b);
+        // A = g^3 = 125, so its 384-byte wire representation has 383
+        // leading zero bytes. M1 uses minimal A; M2 must use fixed-width A.
+        let (client_key, client_m1, client_a) =
+            client_proof("518-08-582", &salt, &BigUint::from(3u8), &b_public);
+        assert!(client_a[..MODULUS_BYTES - 1].iter().all(|byte| *byte == 0));
+
+        let result = server.verify_client(&client_a, &client_m1).unwrap();
+        assert_eq!(result.proof, hash(&[&client_a, &client_m1, &client_key]));
+
+        let minimal_a = BigUint::from_bytes_be(&client_a).to_bytes_be();
+        assert_ne!(
+            result.proof,
+            hash(&[&minimal_a, &client_m1, &client_key]),
+            "M2 must not use the minimal A encoding"
+        );
+    }
+
+    #[test]
     fn rejects_a_tampered_client_proof() {
         let salt = [0x33u8; 16];
         let server =
