@@ -57,8 +57,7 @@ impl AudioRtpDecryptor {
         let (tag_bytes, nonce_suffix) = trailer.split_at(TAG_BYTES);
 
         let mut nonce_bytes = [0u8; 12];
-        nonce_bytes[4..6].copy_from_slice(&packet.sequence.to_le_bytes());
-        nonce_bytes[6..12].copy_from_slice(&nonce_suffix[..6]);
+        nonce_bytes[4..12].copy_from_slice(nonce_suffix);
 
         let mut plaintext = ciphertext.to_vec();
         let mut aad = [0u8; 8];
