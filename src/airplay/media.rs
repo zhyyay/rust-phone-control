@@ -281,8 +281,13 @@ pub fn parse_screen_mirror_packet(
 
     let payload_size = u32::from_le_bytes([packet[0], packet[1], packet[2], packet[3]]) as usize;
     let raw_type = u16::from_le_bytes([packet[4], packet[5]]);
+    let header_word = u16::from_le_bytes([packet[6], packet[7]]);
     let packet_type = match raw_type {
         0 => ScreenMirrorPacketType::Video,
+        // AirPlay/1005.13.1 on the tested iPhone emits video packets with
+        // type 0x1000 and a zero flags word. Keep this narrowly gated: the
+        // published legacy framing uses type 0 with flags word 6.
+        0x1000 if header_word == 0 => ScreenMirrorPacketType::Video,
         1 => ScreenMirrorPacketType::CodecConfiguration,
         2 => ScreenMirrorPacketType::Heartbeat,
         other => return Err(ScreenMirrorParseError::UnsupportedPacketType(other)),
@@ -503,6 +508,31 @@ mod receiver_tests {
         let parsed = parse_screen_mirror_packet(&heartbeat).expect("valid heartbeat");
         assert_eq!(parsed.packet_type, ScreenMirrorPacketType::Heartbeat);
         assert!(parsed.payload.is_empty());
+    }
+
+    #[test]
+    fn parses_ios_1005_encrypted_video_packet_variant() {
+        let mut packet = vec![0u8; SCREEN_MIRROR_HEADER_SIZE + 4];
+        packet[0..4].copy_from_slice(&4u32.to_le_bytes());
+        packet[4..6].copy_from_slice(&0x1000u16.to_le_bytes());
+        packet[6..8].copy_from_slice(&0u16.to_le_bytes());
+        packet[8..16].copy_from_slice(&0x0102_0304_0506_0708u64.to_le_bytes());
+        packet[SCREEN_MIRROR_HEADER_SIZE..].copy_from_slice(&[0xD3, 0xF0, 0x1E, 0xA5]);
+
+        let parsed = parse_screen_mirror_packet(&packet)
+            .expect("observed iOS encrypted video packet variant");
+        assert_eq!(parsed.packet_type, ScreenMirrorPacketType::Video);
+        assert_eq!(parsed.payload_size, 4);
+        assert_eq!(parsed.timestamp, 0x0102_0304_0506_0708);
+        assert_eq!(parsed.payload, &[0xD3, 0xF0, 0x1E, 0xA5]);
+
+        // Do not generalize the compatibility alias to packets carrying
+        // unknown non-zero flag bits.
+        packet[6..8].copy_from_slice(&1u16.to_le_bytes());
+        assert_eq!(
+            parse_screen_mirror_packet(&packet),
+            Err(ScreenMirrorParseError::UnsupportedPacketType(0x1000))
+        );
     }
 
     #[test]
