@@ -2253,7 +2253,7 @@ mod tests {
 
     #[test]
     fn decrypts_encrypted_avcc_payload_and_converts_to_annex_b() {
-        use super::super::mirror_crypto::{MirrorStreamCipher, derive_mirror_stream_keys};
+        use super::super::mirror_crypto::{MirrorStreamCipher, MirrorStreamKeyMaterial};
         use super::{AvcConfiguration, decrypt_access_unit_to_annex_b};
 
         let avcc = [
@@ -2261,7 +2261,10 @@ mod tests {
             0x02, 0x68, 0xee,
         ];
         let configuration = AvcConfiguration::parse(&avcc).unwrap();
-        let keys = derive_mirror_stream_keys(&[0x31; 16], None, 42).unwrap();
+        let keys = MirrorStreamKeyMaterial::from_provider_output(
+            zeroize::Zeroizing::new([0x31; 16]),
+            zeroize::Zeroizing::new([0x42; 16]),
+        );
 
         let mut encrypted = vec![0x00, 0x00, 0x00, 0x02, 0x65, 0x88];
         MirrorStreamCipher::new(&keys)
@@ -2276,7 +2279,7 @@ mod tests {
 
     #[test]
     fn malformed_decrypted_access_unit_keeps_ctr_synchronized_for_next_packet() {
-        use super::super::mirror_crypto::{MirrorStreamCipher, derive_mirror_stream_keys};
+        use super::super::mirror_crypto::{MirrorStreamCipher, MirrorStreamKeyMaterial};
 
         let avcc = [
             0x01, 0x64, 0xc0, 0x28, 0xff, 0xe1, 0x00, 0x04, 0x67, 0x64, 0xc0, 0x28, 0x01, 0x00,
@@ -2291,7 +2294,10 @@ mod tests {
             MirrorPacketOutcome::CodecConfigurationUpdated { .. }
         ));
 
-        let keys = derive_mirror_stream_keys(&[0x31; 16], None, 42).unwrap();
+        let keys = MirrorStreamKeyMaterial::from_provider_output(
+            zeroize::Zeroizing::new([0x31; 16]),
+            zeroize::Zeroizing::new([0x42; 16]),
+        );
         let malformed_plaintext = [0, 0, 0, 0];
         let valid_plaintext = [0, 0, 0, 2, 0x65, 0x88];
 
@@ -2353,9 +2359,12 @@ mod tests {
     #[test]
     fn stream_processor_decrypts_video_only_after_codec_configuration() {
         use super::super::media::ScreenMirrorPacketType;
-        use super::super::mirror_crypto::{MirrorStreamCipher, derive_mirror_stream_keys};
+        use super::super::mirror_crypto::{MirrorStreamCipher, MirrorStreamKeyMaterial};
 
-        let keys = derive_mirror_stream_keys(&[0x31; 16], None, 42).unwrap();
+        let keys = MirrorStreamKeyMaterial::from_provider_output(
+            zeroize::Zeroizing::new([0x31; 16]),
+            zeroize::Zeroizing::new([0x42; 16]),
+        );
         let mut decryptor = MirrorStreamCipher::new(&keys);
         let mut processor = MirrorStreamProcessor::new();
 
