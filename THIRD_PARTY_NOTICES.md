@@ -70,3 +70,8 @@ listener is not proof of secure mirroring.
 
 See `docs/FAIRPLAY_PROVIDER_INTEGRATION.md` and
 `docs/LICENSING_AUDIT.md` for the provider boundary and remaining work.
+
+
+## GPUI Kit bundled Lucide icons
+
+The application registers `gpui_kit::assets::Assets` in `src/main.rs`, so the default icon bundle from the locked `gpui-kit-assets 0.10.0` package is part of the application asset path. The crate's Rust package manifest declares Apache-2.0, but its bundled SVG icon artwork has separate upstream terms: Lucide icons are under ISC, and the Feather-derived subset identified in `LICENSES/GPUI-KIT-LUCIDE.txt` is under MIT. The upstream license notice is reproduced in that file from GPUI Kit tag `v0.10.0` (`crates/assets/LICENSE-LUCIDE`). Preserve it in distributions that include the bundled icons. This notice does not claim that every icon in the full catalog is embedded; GPUI Kit's default `Assets` source uses its default icon list.
