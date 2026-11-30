@@ -159,20 +159,25 @@ pub fn derive_mirror_stream_keys(
 /// Stateful AES-128-CTR decryptor for one AirPlay mirror TCP stream.
 ///
 /// Counter bytes are incremented as a big-endian 128-bit integer. The
-/// keystream is continuous across packets, but unused bytes at the end of a
-/// payload are discarded so the next payload begins at the next block
-/// boundary.
+/// keystream remains continuous across packet boundaries, including a
+/// partially consumed AES block at the end of a payload.
 /// The AES-128 implementation is built with its `zeroize` feature enabled,
 /// so its expanded backend key schedule is cleared when this field is dropped.
 pub struct MirrorStreamCipher {
     cipher: Aes128,
+    /// Counter for the next keystream block that has not yet been generated.
     counter: [u8; AES_BLOCK_BYTES],
+    /// Cached keystream block, retained when a TCP media packet ends mid-block.
+    keystream_block: [u8; AES_BLOCK_BYTES],
+    /// Next byte in `keystream_block`; AES_BLOCK_BYTES means no cached bytes remain.
+    keystream_offset: usize,
 }
 
 impl Drop for MirrorStreamCipher {
     fn drop(&mut self) {
-        // Clear the stream counter when the per-session cipher is released.
         self.counter.zeroize();
+        self.keystream_block.zeroize();
+        self.keystream_offset = AES_BLOCK_BYTES;
     }
 }
 
@@ -191,29 +196,35 @@ impl MirrorStreamCipher {
             cipher: Aes128::new_from_slice(&material.key)
                 .expect("AES-128 key material always has 16 bytes"),
             counter: material.iv,
+            keystream_block: [0u8; AES_BLOCK_BYTES],
+            keystream_offset: AES_BLOCK_BYTES,
         }
     }
 
     /// Decrypt one complete mirror payload in place.
     ///
-    /// The final partial block consumes a complete counter block. Calling
-    /// this method for the next payload therefore starts at the next block.
+    /// The byte offset within the current AES block is retained between calls:
+    /// TCP media packet boundaries do not reset or round the CTR keystream.
     pub fn decrypt_packet(&mut self, payload: &mut [u8]) -> Result<(), MirrorCryptoError> {
-        let block_count = payload.len().div_ceil(AES_BLOCK_BYTES);
+        let cached_bytes = AES_BLOCK_BYTES.saturating_sub(self.keystream_offset);
+        let bytes_requiring_new_blocks = payload.len().saturating_sub(cached_bytes);
+        let block_count = bytes_requiring_new_blocks.div_ceil(AES_BLOCK_BYTES);
         if !counter_can_advance(&self.counter, block_count) {
             return Err(MirrorCryptoError::CounterExhausted);
         }
 
-        for chunk in payload.chunks_mut(AES_BLOCK_BYTES) {
-            let mut counter_block = Block::<Aes128>::clone_from_slice(&self.counter);
-            self.cipher.encrypt_block(&mut counter_block);
-
-            for (byte, mask) in chunk.iter_mut().zip(counter_block.iter()) {
-                *byte ^= *mask;
+        for byte in payload.iter_mut() {
+            if self.keystream_offset == AES_BLOCK_BYTES {
+                let mut counter_block = Block::<Aes128>::clone_from_slice(&self.counter);
+                self.cipher.encrypt_block(&mut counter_block);
+                self.keystream_block.copy_from_slice(&counter_block);
+                counter_block.zeroize();
+                increment_counter(&mut self.counter)?;
+                self.keystream_offset = 0;
             }
 
-            counter_block.zeroize();
-            increment_counter(&mut self.counter)?;
+            *byte ^= self.keystream_block[self.keystream_offset];
+            self.keystream_offset += 1;
         }
         Ok(())
     }
@@ -349,7 +360,7 @@ mod tests {
         split.decrypt_packet(&mut second).expect("second packet");
 
         assert_eq!(&whole[..17], first.as_slice());
-        assert_eq!(&whole[32..63], second.as_slice());
+        assert_eq!(&whole[17..48], second.as_slice());
     }
 
     #[test]
