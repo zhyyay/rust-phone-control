@@ -49,7 +49,7 @@ pub fn derive_mirror_stream_key_material(
     let key_digest = key_hash.finalize();
 
     let mut iv_hash = Sha512::new();
-    iv_hash.update(b"AirPlayStreamIV");
+    iv_hash.update(b"AirPlayStreamIv");
     iv_hash.update(stream_id.as_bytes());
     iv_hash.update(&eaes_hash[..16]);
     let iv_digest = iv_hash.finalize();
