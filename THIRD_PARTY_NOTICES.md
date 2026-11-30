@@ -23,6 +23,14 @@ text in `LICENSES/Apache-2.0.txt` applies only where the relevant files were
 originally offered under that license; it does not automatically relicense
 the whole repository.
 
+## Vendored mDNS dependency: mdns-sd 0.21.7
+
+The project vendors `mdns-sd` from [keepsimple1/mdns-sd](https://github.com/keepsimple1/mdns-sd), upstream tag `v0.21.7` (commit `75eee06533dc0b4b4251cff4de222564595c4009`). The upstream package declares `Apache-2.0 OR MIT`; both upstream license texts are retained in `vendor/mdns-sd/LICENSE-APACHE` and `vendor/mdns-sd/LICENSE-MIT`.
+
+A byte-level comparison against that upstream tag found 7 of 10 vendored files unchanged. Local changes are limited to the package description in `vendor/mdns-sd/Cargo.toml` and QU-bit unicast handling in `vendor/mdns-sd/src/dns_parser.rs` and `vendor/mdns-sd/src/service_daemon.rs`. The QU patch history is recorded in project commits `95f9148`, `2773350`, `4041fe4`, and `4dac7b6`. These local changes must remain distinguishable from upstream code in future updates.
+
+This notice covers the vendored crate only; it is not a complete inventory of the root project's dependency graph or a relicensing statement.
+
 ## Current FairPlay status
 
 The built-in receiver has no production FairPlay SAP provider configured and
