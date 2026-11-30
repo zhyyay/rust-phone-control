@@ -553,7 +553,7 @@ mod tests {
 
     #[test]
     fn stream_key_resolution_fails_closed_by_default() {
-        let result = NoStreamKeyProvider.resolve_stream_keys(&[0; 164], None, None, 1);
+        let result = NoStreamKeyProvider.resolve_stream_keys(&[0; 164], None, None, None, 1);
         assert!(matches!(result, Err(FairPlayProviderError::Unavailable)));
     }
 
