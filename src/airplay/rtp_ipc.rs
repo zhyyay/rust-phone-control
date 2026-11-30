@@ -58,6 +58,7 @@ pub struct H264RtpAssembler {
     last_sequence: Option<u16>,
     access_unit: Vec<u8>,
     fu_active: bool,
+    fu_nal_header: Option<u8>,
     discard_until_marker: bool,
     recovery_required: bool,
     ssrc: Option<u32>,
@@ -210,14 +211,18 @@ impl H264RtpAssembler {
             self.append_bytes(&[reconstructed_header])?;
             self.append_bytes(&payload[2..])?;
             self.fu_active = true;
+            self.fu_nal_header = Some(reconstructed_header);
         } else {
-            if !self.fu_active {
+            if !self.fu_active
+                || self.fu_nal_header != Some((indicator & 0xe0) | nal_type)
+            {
                 return Err(H264RtpError::FragmentSequence);
             }
             self.append_bytes(&payload[2..])?;
         }
         if end {
             self.fu_active = false;
+            self.fu_nal_header = None;
         }
         Ok(())
     }
@@ -247,6 +252,7 @@ impl H264RtpAssembler {
     fn reset_access_unit(&mut self) {
         self.access_unit.clear();
         self.fu_active = false;
+        self.fu_nal_header = None;
     }
 
     pub fn discard_until_marker(&mut self) {
@@ -656,6 +662,25 @@ mod tests {
                 .unwrap(),
             [0, 0, 0, 1, 0x65, 0xaa, 0xbb, 0xcc, 0xdd]
         );
+    }
+
+    #[test]
+    fn rejects_fu_a_fragments_with_a_changed_nal_header() {
+        let mut assembler = H264RtpAssembler::new();
+        let start = packet(1, 55, false, &[0x7c, 0x85, 0xaa]);
+        let changed_header = packet(2, 55, true, &[0x5c, 0x45, 0xbb]);
+
+        assert!(
+            assembler
+                .push(&parse_rtp_packet(&start).unwrap())
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            assembler.push(&parse_rtp_packet(&changed_header).unwrap()),
+            Err(H264RtpError::FragmentSequence)
+        );
+        assert!(assembler.take_recovery_required());
     }
 
     #[test]
