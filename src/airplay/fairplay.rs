@@ -168,15 +168,11 @@ impl std::fmt::Debug for FairPlayChallenge {
     }
 }
 
-/// Provider-generated M4 acknowledgement payload. The RTSP layer retains
-/// the exact M3 bytes received from the sender after this provider authenticates
-/// them, so a provider cannot accidentally substitute a different M3 record.
+/// Opaque provider-owned state bound to this authenticated M1/M2/M3 exchange.
+/// It must not be shared with another RTSP connection.
 pub type FairPlayProviderSessionContext = Arc<dyn Any + Send + Sync>;
 
 pub struct FairPlayKeys {
-    pub acknowledgement: Zeroizing<[u8; 20]>,
-    /// Opaque provider-owned state bound to this authenticated M1/M2/M3 exchange.
-    /// It must not be shared with another RTSP connection.
     pub session_context: FairPlayProviderSessionContext,
 }
 
@@ -184,7 +180,6 @@ impl std::fmt::Debug for FairPlayKeys {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("FairPlayKeys")
-            .field("acknowledgement", &"[REDACTED]")
             .field("session_context", &"[OPAQUE]")
             .finish()
     }
@@ -452,6 +447,15 @@ pub fn build_m4(acknowledgement: &[u8; 20]) -> [u8; 32] {
     record
 }
 
+/// Build the receiver acknowledgement from the exact M3 response tail.
+/// Call only after the configured provider has authenticated the complete M3.
+pub fn build_m4_from_m3(authenticated_m3: &[u8; 164]) -> [u8; 32] {
+    let acknowledgement: &[u8; 20] = authenticated_m3[144..164]
+        .try_into()
+        .expect("M3 response tail is exactly 20 bytes");
+    build_m4(acknowledgement)
+}
+
 #[derive(Debug, Default)]
 pub struct FairPlaySession {
     initial_parameters: Option<[u8; 4]>,
@@ -625,6 +629,20 @@ mod tests {
         let parsed_m4 = parse_message(&m4).unwrap();
         assert_eq!(parsed_m4.phase, MessagePhase::Acknowledgement);
         assert_eq!(parsed_m4.acknowledgement.as_deref(), Some(&acknowledgement));
+    }
+
+    #[test]
+    fn m4_echoes_the_authenticated_m3_response_tail() {
+        let mut m3 = [0u8; 164];
+        m3[..4].copy_from_slice(b"FPLY");
+        m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+        m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        m3[12] = 3;
+        m3[144..164].copy_from_slice(&[0xA7; 20]);
+
+        let m4 = build_m4_from_m3(&m3);
+        assert_eq!(&m4[..12], b"FPLY\\x03\\x01\\x04\\x00\\x00\\x00\\x00\\x14");
+        assert_eq!(&m4[12..], &[0xA7; 20]);
     }
 
     #[test]
@@ -1096,7 +1114,6 @@ mod tests {
     #[test]
     fn secret_debug_output_redacts_fairplay_and_stream_keys() {
         let fairplay_keys = FairPlayKeys {
-            acknowledgement: Zeroizing::new([0x5A; 20]),
             session_context: Arc::new(()),
         };
         let fairplay_debug = format!("{fairplay_keys:?}");
