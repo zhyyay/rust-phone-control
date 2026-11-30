@@ -2321,8 +2321,8 @@ fn handle_setup_request(
             // in this observed variant. Negotiate independent UDP ports so an
             // optional audio track cannot tear down the working video track.
             if stream.stream_type == 96 {
-                let audio =
-                    AudioSession::bind(peer_ip, stream).map_err(|error| {
+                let audio = AudioSession::bind(peer_ip, stream)
+                    .map_err(|error| {
                         (
                             503,
                             format!("could not bind AirPlay audio UDP endpoints: {error}"),
