@@ -1,3 +1,7 @@
+use chacha20poly1305::{
+    aead::{AeadInPlace, KeyInit},
+    ChaCha20Poly1305, Key, Nonce, Tag,
+};
 //! Bounded RTP packet inspection for the AirPlay type-96 audio track.
 //!
 //! This stage deliberately observes transport framing only. It does not guess
@@ -22,6 +26,56 @@ pub(super) struct RtpPacket<'a> {
     pub timestamp: u32,
     pub ssrc: u32,
     pub payload: &'a [u8],
+}
+
+/// Decrypts the AirPlay 2 audio RTP construction observed with a 32-byte
+/// shared RTP key: ciphertext || Poly1305 tag || 8-byte transmitted nonce
+/// suffix. The RTP timestamp and SSRC form the additional authenticated data.
+pub(super) struct AudioRtpDecryptor {
+    cipher: ChaCha20Poly1305,
+}
+
+impl AudioRtpDecryptor {
+    pub fn new(shared_key: &[u8]) -> Option<Self> {
+        if shared_key.len() != 32 {
+            return None;
+        }
+        Some(Self {
+            cipher: ChaCha20Poly1305::new(Key::from_slice(shared_key)),
+        })
+    }
+
+    pub fn decrypt(&self, packet: &RtpPacket<'_>) -> Result<Vec<u8>, &'static str> {
+        const TAG_BYTES: usize = 16;
+        const NONCE_SUFFIX_BYTES: usize = 8;
+        if packet.payload.len() < TAG_BYTES + NONCE_SUFFIX_BYTES {
+            return Err("encrypted audio payload is shorter than tag+nonce");
+        }
+
+        let split = packet.payload.len() - TAG_BYTES - NONCE_SUFFIX_BYTES;
+        let (ciphertext, trailer) = packet.payload.split_at(split);
+        let (tag_bytes, nonce_suffix) = trailer.split_at(TAG_BYTES);
+
+        let mut nonce_bytes = [0u8; 12];
+        nonce_bytes[4..6].copy_from_slice(&packet.sequence.to_le_bytes());
+        nonce_bytes[6..12].copy_from_slice(&nonce_suffix[..6]);
+
+        let mut plaintext = ciphertext.to_vec();
+        let mut aad = [0u8; 8];
+        aad[..4].copy_from_slice(&packet.timestamp.to_be_bytes());
+        aad[4..].copy_from_slice(&packet.ssrc.to_be_bytes());
+
+        self.cipher
+            .decrypt_in_place_detached(
+                Nonce::from_slice(&nonce_bytes),
+                &aad,
+                &mut plaintext,
+                Tag::from_slice(tag_bytes),
+            )
+            .map_err(|_| "AirPlay audio RTP authentication failed")?;
+
+        Ok(plaintext)
+    }
 }
 
 pub(super) fn parse_rtp_packet(bytes: &[u8]) -> Result<RtpPacket<'_>, RtpParseError> {
