@@ -1779,7 +1779,10 @@ pub fn serve_with_fairplay_provider(
                         &mut audio_receiver,
                     );
                     pair_verify_shared_secret = None;
-                    reset_rtsp_control_session_state(&mut rtsp_session_id, &mut record_received);
+                    reset_rtsp_control_session_state(
+                                &mut rtsp_session_id,
+                                &mut record_received,
+                            );
                     fairplay_ekey = None;
                     fairplay_eiv = None;
                     fairplay_key_message = None;
@@ -1812,7 +1815,10 @@ pub fn serve_with_fairplay_provider(
                             );
                             pair_verify_session = None;
                             pair_verify_shared_secret = None;
-                            reset_rtsp_control_session_state(&mut rtsp_session_id, &mut record_received);
+                            reset_rtsp_control_session_state(
+                                &mut rtsp_session_id,
+                                &mut record_received,
+                            );
                             fairplay_ekey = None;
                             fairplay_eiv = None;
                             fairplay_key_message = None;
@@ -2014,10 +2020,7 @@ pub fn serve_with_fairplay_provider(
     }
 }
 
-fn reset_rtsp_control_session_state(
-    session_id: &mut Option<String>,
-    record_received: &mut bool,
-) {
+fn reset_rtsp_control_session_state(session_id: &mut Option<String>, record_received: &mut bool) {
     *session_id = None;
     *record_received = false;
 }
