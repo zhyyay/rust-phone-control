@@ -256,7 +256,10 @@ fn fixed_width(value: &[u8]) -> Result<Zeroizing<[u8; MODULUS_BYTES]>, SrpError>
 // Match HAP's variable-width integer transcript encoding by stripping
 // leading zero octets from a fixed-width big-endian value.
 fn minimal_bytes(value: &[u8]) -> Vec<u8> {
-    let first_nonzero = value.iter().position(|byte| *byte != 0).unwrap_or(value.len());
+    let first_nonzero = value
+        .iter()
+        .position(|byte| *byte != 0)
+        .unwrap_or(value.len());
     value[first_nonzero..].to_vec()
 }
 
