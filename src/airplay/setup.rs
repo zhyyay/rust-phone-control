@@ -34,6 +34,12 @@ pub(super) struct SessionSetup {
 pub(super) struct StreamSetup {
     pub stream_type: u64,
     pub connection_id: Option<u64>,
+    /// Optional audio codec identifier from a type-96 descriptor.
+    pub audio_format: Option<u64>,
+    /// Audio sample rate in hertz, when supplied by the sender.
+    pub sample_rate: Option<u64>,
+    /// Number of audio samples carried per frame, when supplied.
+    pub samples_per_frame: Option<u64>,
 }
 
 /// Owns the decoded plist and clears every binary data value on drop.
