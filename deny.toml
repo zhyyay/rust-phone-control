@@ -9,6 +9,7 @@ yanked = "warn"
 allow = [
   "MIT",
   "MIT-0",
+  "0BSD",
   "Apache-2.0",
   "BSD-2-Clause",
   "BSD-3-Clause",
@@ -29,3 +30,13 @@ unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 allow-git = []
+
+# Narrow, package-specific exceptions: the workspace itself is still GPL-3.0-only,
+# and webpki-roots distributes CA root data under CDLA-Permissive-2.0.
+[[licenses.exceptions]]
+name = "rust-phone-control"
+allow = ["GPL-3.0-only"]
+
+[[licenses.exceptions]]
+name = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]
