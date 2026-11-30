@@ -1,8 +1,7 @@
 //! FairPlay SAP wire framing and session-state validation.
 //!
-//! This module owns FPLY framing and per-RTSP-session ordering checks.
-//! The legacy receiver-side PlayFair implementation and its third-party
-//! license notices live in the sibling playfair module and vendor/ directory.
+//! This module owns FPLY framing, per-RTSP-session ordering checks, and the
+//! integration contract for an independently authorized SAP provider.
 
 use zeroize::Zeroizing;
 
@@ -134,9 +133,8 @@ impl std::fmt::Display for FairPlayParseError {
 
 impl std::error::Error for FairPlayParseError {}
 
-/// Receiver challenge selected by the configured FairPlay provider after M1.
-/// The legacy PlayFair provider selects a mode-specific M2 record from its
-/// vendored compatibility table; this is not a claim of SAP authentication.
+/// Receiver challenge returned by the configured, authorized SAP provider
+/// after processing M1. Constructing this value alone does not authenticate M3.
 pub struct FairPlayChallenge {
     pub mode: u8,
     pub challenge: Zeroizing<[u8; 128]>,
@@ -152,10 +150,9 @@ impl std::fmt::Debug for FairPlayChallenge {
     }
 }
 
-/// M3 material retained for the later SETUP ekey unwrap, plus the M4 payload.
-///
-/// The legacy PlayFair compatibility path does not independently authenticate
-/// M3; both values are zeroized when the RTSP session releases them.
+/// Authenticated M3 material retained for provider-mediated SETUP key
+/// resolution, plus the provider-generated M4 payload. Both are zeroized
+/// when the RTSP session releases them.
 pub struct FairPlayKeys {
     /// The complete 164-byte M3 record, retained only for this RTSP session.
     pub key_message: Zeroizing<[u8; 164]>,
@@ -191,14 +188,14 @@ impl std::fmt::Debug for FairPlayStreamKeys {
 }
 
 /// Integration boundary for a FairPlay SAP receiver implementation.
-/// Implementations must document whether M3 is cryptographically authenticated
-/// or handled through legacy compatibility behavior.
+/// Implementations must cryptographically authenticate M3 before returning
+/// keys. Unauthenticated compatibility behavior is not supported.
 pub trait FairPlaySapProvider: Send + Sync {
     /// Process the sender's initial FPLY record and return the receiver challenge.
     fn begin(&self, initial: &FairPlayMessage) -> Result<FairPlayChallenge, FairPlayProviderError>;
 
-    /// Process M3 and return the M4 payload plus the M3 bytes needed for later
-    /// SETUP ekey unwrapping. This alone does not imply cryptographic authentication.
+    /// Authenticate M3 and return the provider-generated M4 payload plus the
+    /// authenticated M3 material needed for later SETUP key resolution.
     fn finish(
         &self,
         initial: &FairPlayMessage,
@@ -206,7 +203,7 @@ pub trait FairPlaySapProvider: Send + Sync {
         key_message: &FairPlayMessage,
     ) -> Result<FairPlayKeys, FairPlayProviderError>;
 
-    /// Resolve stream-specific AES key/IV from retained M3, SETUP material,
+    /// Resolve stream-specific AES key/IV from authenticated M3, SETUP material,
     /// the Pair-Verify ECDH secret, and the opaque stream connection ID.
     /// Providers must perform the protocol-appropriate stream-key derivation;
     /// the SETUP eiv is retained as input for legacy provider variants.
