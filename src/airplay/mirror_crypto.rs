@@ -16,6 +16,52 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 const AES_BLOCK_BYTES: usize = 16;
 
+const AES_BLOCK_BYTES: usize = 16;
+
+/// Derive the type-110 AirPlay mirror AES-128 key and CTR IV after the
+/// FairPlay provider has independently unwrapped the 16-byte session key.
+///
+/// The derivation is SHA-512 based:
+/// 1. SHA512(unwrapped_fairplay_key || Pair-Verify ECDH shared secret)
+/// 2. SHA512("AirPlayStreamKey" || unsigned_decimal(stream_id) || eaes_hash[0..16])
+/// 3. SHA512("AirPlayStreamIV"  || unsigned_decimal(stream_id) || eaes_hash[0..16])
+///
+/// The first 16 bytes of steps 2 and 3 are the AES key and IV. This helper
+/// deliberately does not unwrap ekey or authenticate the FairPlay M3 exchange.
+pub fn derive_mirror_stream_key_material(
+    unwrapped_fairplay_key: &[u8; AES_BLOCK_BYTES],
+    pair_verify_shared_secret: &[u8; 32],
+    stream_connection_id: u64,
+) -> MirrorStreamKeyMaterial {
+    use sha2::{Digest, Sha512};
+
+    let mut first_stage = Sha512::new();
+    first_stage.update(unwrapped_fairplay_key);
+    first_stage.update(pair_verify_shared_secret);
+    let eaes_hash: zeroize::Zeroizing<[u8; 64]> =
+        zeroize::Zeroizing::new(first_stage.finalize().into());
+
+    let stream_id = stream_connection_id.to_string();
+    let mut key_hash = Sha512::new();
+    key_hash.update(b"AirPlayStreamKey");
+    key_hash.update(stream_id.as_bytes());
+    key_hash.update(&eaes_hash[..16]);
+    let key_digest = key_hash.finalize();
+
+    let mut iv_hash = Sha512::new();
+    iv_hash.update(b"AirPlayStreamIV");
+    iv_hash.update(stream_id.as_bytes());
+    iv_hash.update(&eaes_hash[..16]);
+    let iv_digest = iv_hash.finalize();
+
+    let mut key = [0u8; AES_BLOCK_BYTES];
+    let mut iv = [0u8; AES_BLOCK_BYTES];
+    key.copy_from_slice(&key_digest[..AES_BLOCK_BYTES]);
+    iv.copy_from_slice(&iv_digest[..AES_BLOCK_BYTES]);
+
+    MirrorStreamKeyMaterial { key, iv }
+}
+
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct MirrorStreamKeyMaterial {
     key: [u8; AES_BLOCK_BYTES],
@@ -175,6 +221,51 @@ mod tests {
                 .expect("valid hexadecimal test vector");
         }
         output
+    }
+
+    #[test]
+    fn derives_airplay_type_110_stream_key_and_iv_from_sha512_vector() {
+        // Independently calculated SHA-512 vector:
+        // aes key = 00..0f, ECDH secret = 20..3f,
+        // streamConnectionID = 0x123456789abcdef0 (unsigned decimal).
+        let mut fairplay_key = [0u8; AES_BLOCK_BYTES];
+        for (index, byte) in fairplay_key.iter_mut().enumerate() {
+            *byte = index as u8;
+        }
+        let mut shared_secret = [0u8; 32];
+        for (index, byte) in shared_secret.iter_mut().enumerate() {
+            *byte = (index + 32) as u8;
+        }
+
+        let material = derive_mirror_stream_key_material(
+            &fairplay_key,
+            &shared_secret,
+            0x1234_5678_9ABC_DEF0,
+        );
+        assert_eq!(
+            material.key(),
+            &hex("1c6d4d16d1633cb6d4bee09c265478f4")
+        );
+        assert_eq!(
+            material.iv(),
+            &hex("77c6cd5dd0771d49820de12c894dac27")
+        );
+    }
+
+    #[test]
+    fn stream_key_derivation_uses_unsigned_decimal_stream_connection_id() {
+        let material = derive_mirror_stream_key_material(
+            &[0x11; AES_BLOCK_BYTES],
+            &[0x22; 32],
+            u64::MAX,
+        );
+        let expected = derive_mirror_stream_key_material(
+            &[0x11; AES_BLOCK_BYTES],
+            &[0x22; 32],
+            18_446_744_073_709_551_615,
+        );
+        assert_eq!(material.key(), expected.key());
+        assert_eq!(material.iv(), expected.iv());
     }
 
     #[test]
