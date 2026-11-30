@@ -2309,6 +2309,25 @@ fn handle_setup_request(
                 audio_stream_response.insert("dataPort".into(), Value::Integer(data_port.into()));
                 audio_stream_response
                     .insert("controlPort".into(), Value::Integer(control_port.into()));
+
+                // Some iOS versions expect the session-level event/timing ports
+                // to be echoed in the stream SETUP response as well. They are
+                // already allocated by the preceding session SETUP, so returning
+                // them here is protocol-safe and avoids making the type-96
+                // response look incomplete to the sender.
+                if let Some(channel) = event_channel.as_ref() {
+                    audio_stream_response.insert(
+                        "eventPort".into(),
+                        Value::Integer(channel.port().into()),
+                    );
+                }
+                if let Some(timing) = timing_client.as_ref() {
+                    audio_stream_response.insert(
+                        "timingPort".into(),
+                        Value::Integer(timing.port().into()),
+                    );
+                }
+
                 let mut response = Dictionary::new();
                 response.insert(
                     "streams".into(),
@@ -2318,10 +2337,13 @@ fn handle_setup_request(
                 tracing::info!(
                     data_port,
                     control_port,
+                    event_port = event_channel.as_ref().map(EventChannel::port),
+                    timing_port = timing_client.as_ref().map(TimingClient::port),
                     audio_format = ?stream.audio_format,
                     sample_rate = ?stream.sample_rate,
                     samples_per_frame = ?stream.samples_per_frame,
-                    "AirPlay type-96 audio endpoints negotiated; audio decoding remains disabled"
+                    compression_type = ?stream.compression_type,
+                    "AirPlay type-96 AAC-ELD audio endpoints negotiated; RTP receive/decode pipeline is awaiting verified packet crypto"
                 );
                 return plist::encode_binary(&Value::Dictionary(response)).map_err(|error| {
                     (
