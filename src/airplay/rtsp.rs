@@ -1687,7 +1687,7 @@ pub fn serve_with_fairplay_provider(
                                 // provider just authenticated; never accept a replacement
                                 // byte array from the provider as the SETUP derivation input.
                                 let mut authenticated_m3 = [0u8; 164];
-                                authenticated_m3.copy_from_slice(&message.body);
+                                authenticated_m3.copy_from_slice(message.body.as_slice());
                                 fairplay_key_message = Some(Zeroizing::new(authenticated_m3));
                                 #[cfg(windows)]
                                 super::set_pipeline_stage(6);
