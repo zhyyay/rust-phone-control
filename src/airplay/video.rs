@@ -758,6 +758,7 @@ pub enum MirrorPacketOutcome {
         has_configuration: bool,
     },
     Heartbeat,
+    ControlMetadata,
 }
 
 /// Bounds decoder construction attempts for one accepted AVC configuration.
@@ -898,6 +899,9 @@ impl MirrorStreamProcessor {
                 }
             }
             super::media::ScreenMirrorPacketType::Heartbeat => MirrorPacketOutcome::Heartbeat,
+            super::media::ScreenMirrorPacketType::ControlMetadata => {
+                MirrorPacketOutcome::ControlMetadata
+            }
         }
     }
 }
