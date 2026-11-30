@@ -230,6 +230,7 @@ pub trait FairPlaySapProvider: Send + Sync {
         _ekey: Option<&[u8; 72]>,
         _eiv: Option<&[u8; 16]>,
         _pair_verify_shared_secret: Option<&[u8; 32]>,
+        _mix_pair_verify_shared_secret: bool,
         _stream_connection_id: u64,
     ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
         Err(FairPlayProviderError::Unavailable)
@@ -583,7 +584,7 @@ mod tests {
 
     #[test]
     fn stream_key_resolution_fails_closed_by_default() {
-        let result = NoStreamKeyProvider.resolve_stream_keys(&[0; 164], &(), None, None, None, 1);
+        let result = NoStreamKeyProvider.resolve_stream_keys(&[0; 164], &(), None, None, None, false, 1);
         assert!(matches!(result, Err(FairPlayProviderError::Unavailable)));
     }
 
