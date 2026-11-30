@@ -2456,7 +2456,7 @@ fn handle_setup_request(
             };
             let stream_keys = provider
                 .resolve_stream_keys(
-                    &**key_message.message,
+                    &*key_message.message,
                     key_message.session_context.as_ref(),
                     fairplay_ekey.as_ref().map(|value| &**value),
                     fairplay_eiv.as_ref().map(|value| &**value),
@@ -5324,7 +5324,10 @@ mod tests {
             let mut audio_receiver = None;
             let mut ekey = None;
             let mut eiv = None;
-            let key_message = Zeroizing::new([0x42; 164]);
+            let key_message = AuthenticatedFairPlayExchange {
+                message: Zeroizing::new([0x42; 164]),
+                session_context: Arc::new(()),
+            };
             let result = super::handle_setup_request(
                 &stream_setup_body(),
                 peer_ip,
@@ -5523,7 +5526,10 @@ mod tests {
         m3[13..16].copy_from_slice(b"KEY");
         m3[16..144].fill(0x64);
         m3[144..164].fill(0x75);
-        let key_message = Some(Zeroizing::new(m3));
+        let key_message = Some(AuthenticatedFairPlayExchange {
+            message: Zeroizing::new(m3),
+            session_context: Arc::new(()),
+        });
 
         let peer_ip = "127.0.0.1".parse().expect("loopback peer IP");
         let mut event_channel =
