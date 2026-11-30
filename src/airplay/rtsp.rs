@@ -5735,6 +5735,165 @@ mod tests {
         server.join().expect("RTSP server thread exits");
     }
 
+
+    #[test]
+    fn concurrent_rtsp_connections_keep_fairplay_provider_contexts_isolated() {
+        use crate::airplay::fairplay::{
+            FairPlayChallenge, FairPlayKeys, FairPlayMessage, FairPlayProviderError,
+            FairPlaySapProvider,
+        };
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{
+            atomic::{AtomicU64, Ordering},
+            Arc, Mutex,
+        };
+        use std::thread;
+        use zeroize::Zeroizing;
+
+        #[derive(Default)]
+        struct IsolatedProvider {
+            next_context: AtomicU64,
+            begun: Mutex<Vec<u64>>,
+            finished: Mutex<Vec<u64>>,
+        }
+
+        impl FairPlaySapProvider for IsolatedProvider {
+            fn begin(
+                &self,
+                _: &FairPlayMessage,
+            ) -> Result<FairPlayChallenge, FairPlayProviderError> {
+                let id = self.next_context.fetch_add(1, Ordering::SeqCst) + 1;
+                self.begun.lock().unwrap().push(id);
+                Ok(FairPlayChallenge {
+                    mode: 3,
+                    challenge: Zeroizing::new([id as u8; 128]),
+                    session_context: Arc::new(id),
+                })
+            }
+
+            fn finish(
+                &self,
+                _: &FairPlayMessage,
+                challenge: &FairPlayChallenge,
+                _: &FairPlayMessage,
+            ) -> Result<FairPlayKeys, FairPlayProviderError> {
+                let id = challenge
+                    .session_context
+                    .downcast_ref::<u64>()
+                    .copied()
+                    .ok_or(FairPlayProviderError::AuthenticationFailed)?;
+                self.finished.lock().unwrap().push(id);
+                Ok(FairPlayKeys {
+                    acknowledgement: Zeroizing::new([0x42; 20]),
+                    session_context: Arc::clone(&challenge.session_context),
+                })
+            }
+        }
+
+        fn exchange(
+            reader: &mut BufReader<TcpStream>,
+            writer: &mut TcpStream,
+            cseq: u32,
+            body: &[u8],
+        ) -> (String, Vec<u8>) {
+            let request = format!(
+                "POST /fp-setup RTSP/1.0\\r\\nCSeq: {cseq}\\r\\nContent-Type: application/octet-stream\\r\\nContent-Length: {}\\r\\n\\r\\n",
+                body.len()
+            );
+            writer.write_all(request.as_bytes()).unwrap();
+            writer.write_all(body).unwrap();
+            writer.flush().unwrap();
+
+            let mut status = String::new();
+            reader.read_line(&mut status).unwrap();
+            let mut content_length = 0usize;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\\r\\n" || line.is_empty() {
+                    break;
+                }
+                if line.to_ascii_lowercase().starts_with("content-length:") {
+                    content_length = line.split_once(':').unwrap().1.trim().parse().unwrap();
+                }
+            }
+            let mut response_body = vec![0; content_length];
+            reader.read_exact(&mut response_body).unwrap();
+            (status, response_body)
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind RTSP test listener");
+        let address = listener.local_addr().unwrap();
+        let provider = Arc::new(IsolatedProvider::default());
+        let server_provider: Arc<dyn FairPlaySapProvider> = provider.clone();
+        let server = thread::spawn(move || {
+            let mut workers = Vec::new();
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().expect("accept RTSP peer");
+                let provider = Arc::clone(&server_provider);
+                workers.push(thread::spawn(move || {
+                    super::serve_with_fairplay_provider(stream, Some(provider))
+                        .expect("serve independent RTSP connection");
+                }));
+            }
+            for worker in workers {
+                worker.join().expect("RTSP connection worker exits");
+            }
+        });
+
+        let clients: Vec<_> = (0..2)
+            .map(|_| {
+                let address = address;
+                thread::spawn(move || {
+                    let mut writer =
+                        TcpStream::connect(address).expect("connect independent RTSP client");
+                    writer
+                        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                        .unwrap();
+                    let mut reader = BufReader::new(writer.try_clone().unwrap());
+
+                    let mut m1 = vec![0u8; 16];
+                    m1[..4].copy_from_slice(b"FPLY");
+                    m1[4..8].copy_from_slice(&[3, 1, 1, 0]);
+                    m1[8..12].copy_from_slice(&4u32.to_be_bytes());
+                    m1[12..16].copy_from_slice(&[0x02, 0x00, 0x02, 0xbb]);
+                    let (m2_status, m2) = exchange(&mut reader, &mut writer, 1, &m1);
+                    assert!(m2_status.starts_with("RTSP/1.0 200"), "{m2_status}");
+                    assert_eq!(m2.len(), 142);
+
+                    let mut m3 = vec![0u8; 164];
+                    m3[..4].copy_from_slice(b"FPLY");
+                    m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+                    m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+                    m3[12] = 3;
+                    m3[13..16].copy_from_slice(b"KEY");
+                    m3[16..144].fill(0x64);
+                    m3[144..164].fill(0x75);
+                    let (m4_status, m4) = exchange(&mut reader, &mut writer, 2, &m3);
+                    assert!(m4_status.starts_with("RTSP/1.0 200"), "{m4_status}");
+                    assert_eq!(m4.len(), 32);
+                    drop(writer);
+                })
+            })
+            .collect();
+
+        for client in clients {
+            client.join().expect("RTSP test client succeeds");
+        }
+        server.join().expect("RTSP test server exits");
+
+        let mut begun = provider.begun.lock().unwrap().clone();
+        let mut finished = provider.finished.lock().unwrap().clone();
+        begun.sort_unstable();
+        finished.sort_unstable();
+        assert_eq!(begun, vec![1, 2], "each connection gets a fresh context");
+        assert_eq!(
+            finished, begun,
+            "each connection's M3 must finish with its own challenge context"
+        );
+    }
+
     #[test]
     fn authenticated_fairplay_exchange_reaches_video_stream_setup_on_same_rtsp_connection() {
         use crate::airplay::fairplay::{
