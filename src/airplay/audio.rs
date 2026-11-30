@@ -1,7 +1,3 @@
-use chacha20poly1305::{
-    aead::{AeadInPlace, KeyInit},
-    ChaCha20Poly1305, Key, Nonce, Tag,
-};
 //! Bounded RTP packet inspection for the AirPlay type-96 audio track.
 //!
 //! This stage deliberately observes transport framing only. It does not guess
@@ -222,3 +218,9 @@ mod tests {
         assert_eq!(tracker.reordered, 1);
     }
 }
+
+
+use chacha20poly1305::{
+    aead::{AeadInPlace, KeyInit},
+    ChaCha20Poly1305, Key, Nonce, Tag,
+};
