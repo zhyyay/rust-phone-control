@@ -152,6 +152,9 @@ impl std::error::Error for FairPlayParseError {}
 pub struct FairPlayChallenge {
     pub mode: u8,
     pub challenge: Zeroizing<[u8; 128]>,
+    /// Opaque provider-owned state created during M1 and carried into M3.
+    /// This value must remain scoped to the RTSP connection that created it.
+    pub session_context: FairPlayProviderSessionContext,
 }
 
 impl std::fmt::Debug for FairPlayChallenge {
@@ -160,6 +163,7 @@ impl std::fmt::Debug for FairPlayChallenge {
             .debug_struct("FairPlayChallenge")
             .field("mode", &self.mode)
             .field("challenge", &"[REDACTED]")
+            .field("session_context", &"[OPAQUE]")
             .finish()
     }
 }
@@ -1067,6 +1071,7 @@ mod tests {
         let challenge = FairPlayChallenge {
             mode: 3,
             challenge: Zeroizing::new([0xD7; 128]),
+            session_context: Arc::new(()),
         };
         let debug = format!("{challenge:?}");
         assert!(debug.contains("[REDACTED]"));
