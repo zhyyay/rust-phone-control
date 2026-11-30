@@ -293,16 +293,12 @@ pub fn parse_screen_mirror_packet(
         0x1000 if header_word == 0 => ScreenMirrorPacketType::Video,
         1 => ScreenMirrorPacketType::CodecConfiguration,
         2 => ScreenMirrorPacketType::Heartbeat,
-        // iOS 1005.x may append a binary-plist control/metadata packet to
-        // the mirror TCP stream. It is not a video access unit and must not
-        // terminate the media reader. Keep the acceptance narrow so arbitrary
-        // unknown packet types remain fail-closed.
-        5 if header_word == 0
-            && packet.len() >= SCREEN_MIRROR_HEADER_SIZE + 8
-            && packet[SCREEN_MIRROR_HEADER_SIZE..].starts_with(b"bplist00") =>
-        {
-            ScreenMirrorPacketType::ControlMetadata
-        }
+        // The tested iOS 1005.x sender emits type-5 control/metadata
+        // packets on this TCP stream. Their payload is intentionally opaque:
+        // do not assume a plist encoding or feed it to the video decoder.
+        // Require the observed zero flags word and a non-empty payload while
+        // keeping all other unknown packet types fail-closed.
+        5 if header_word == 0 && payload_size > 0 => ScreenMirrorPacketType::ControlMetadata,
         other => return Err(ScreenMirrorParseError::UnsupportedPacketType(other)),
     };
     let payload_end = SCREEN_MIRROR_HEADER_SIZE
@@ -524,17 +520,32 @@ mod receiver_tests {
     }
 
     #[test]
-    fn accepts_ios_1005_binary_plist_control_metadata_packet() {
-        let payload = b"bplist00\\x00\\x01\\x02";
+    fn accepts_ios_1005_type_five_control_packet_as_opaque_metadata() {
+        // The sender's type-5 payload is not decoded here. In particular,
+        // recognition must not depend on an unverified binary-plist assumption.
+        let payload = [0xDE, 0xAD, 0xBE, 0xEF];
         let mut packet = vec![0u8; SCREEN_MIRROR_HEADER_SIZE + payload.len()];
         packet[0..4].copy_from_slice(&(payload.len() as u32).to_le_bytes());
         packet[4..6].copy_from_slice(&5u16.to_le_bytes());
         packet[6..8].copy_from_slice(&0u16.to_le_bytes());
-        packet[SCREEN_MIRROR_HEADER_SIZE..].copy_from_slice(payload);
+        packet[SCREEN_MIRROR_HEADER_SIZE..].copy_from_slice(&payload);
 
-        let parsed = parse_screen_mirror_packet(&packet).expect("valid iOS metadata packet");
+        let parsed = parse_screen_mirror_packet(&packet).expect("valid iOS control packet");
         assert_eq!(parsed.packet_type, ScreenMirrorPacketType::ControlMetadata);
         assert_eq!(parsed.payload, payload);
+
+        packet[0..4].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(
+            parse_screen_mirror_packet(&packet),
+            Err(ScreenMirrorParseError::UnsupportedPacketType(5))
+        );
+
+        packet[0..4].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+        packet[6..8].copy_from_slice(&1u16.to_le_bytes());
+        assert_eq!(
+            parse_screen_mirror_packet(&packet),
+            Err(ScreenMirrorParseError::UnsupportedPacketType(5))
+        );
     }
 
     #[test]
