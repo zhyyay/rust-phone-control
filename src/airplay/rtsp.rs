@@ -7,7 +7,7 @@
 //! Media Foundation; decoded frames are then published to the desktop preview.
 
 use std::io::{self, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::sync::{
     Arc,
     mpsc::{self, Receiver},
@@ -120,6 +120,28 @@ struct MirrorStreamContext {
 /// The worker reads each 128-byte packet header and its declared payload,
 /// validates avcC configuration, initializes the H.264 decoder, and—when
 /// authenticated FairPlay keys are supplied—decrypts and submits access units.
+/// Independent UDP endpoints for the optional type-96 audio track.
+/// Audio decoding is not implemented yet; these sockets let video mirroring
+/// continue without falsely rejecting the sender's audio SETUP.
+struct AudioSession {
+    data_socket: UdpSocket,
+    control_socket: UdpSocket,
+}
+
+impl AudioSession {
+    fn bind(peer_ip: std::net::IpAddr) -> io::Result<Self> {
+        let data_socket = UdpSocket::bind((peer_ip, 0))?;
+        let control_socket = UdpSocket::bind((peer_ip, 0))?;
+        data_socket.set_nonblocking(true)?;
+        control_socket.set_nonblocking(true)?;
+        Ok(Self { data_socket, control_socket })
+    }
+
+    fn ports(&self) -> io::Result<(u16, u16)> {
+        Ok((self.data_socket.local_addr()?.port(), self.control_socket.local_addr()?.port()))
+    }
+}
+
 struct MediaSession {
     local_addr: std::net::SocketAddr,
     running: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -1211,6 +1233,7 @@ fn stop_session_channels(
     event_channel: &mut Option<EventChannel>,
     timing_client: &mut Option<TimingClient>,
     media_receiver: &mut Option<MediaSession>,
+    audio_receiver: &mut Option<AudioSession>,
 ) {
     // Stop media reception first so no new video packets are accepted while
     // the control-side channels are being released. MediaSession::drop joins
@@ -1219,7 +1242,8 @@ fn stop_session_channels(
         tracing::info!("AirPlay RTSP session: stopping media pipeline");
     }
     media_receiver.take();
-    tracing::debug!("AirPlay RTSP session: media pipeline released");
+    audio_receiver.take();
+    tracing::debug!("AirPlay RTSP session: media/audio endpoints released");
     timing_client.take();
     event_channel.take();
     tracing::debug!("AirPlay RTSP session channels released");
@@ -1258,6 +1282,7 @@ pub fn serve_with_fairplay_provider(
     let mut event_channel: Option<EventChannel> = None;
     let mut timing_client: Option<TimingClient> = None;
     let mut media_receiver: Option<MediaSession> = None;
+    let mut audio_receiver: Option<AudioSession> = None;
     let mut rtsp_session_id: Option<String> = None;
     // RECORD and stream-level SETUP may arrive in either order on iOS.
     let mut record_received = false;
@@ -1266,7 +1291,7 @@ pub fn serve_with_fairplay_provider(
     loop {
         let Some(request) = read_request(&mut stream, &mut pending)? else {
             tracing::info!("AirPlay RTSP peer closed the session");
-            stop_session_channels(&mut event_channel, &mut timing_client, &mut media_receiver);
+            stop_session_channels(&mut event_channel, &mut timing_client, &mut media_receiver, &mut audio_receiver);
             return Ok(());
         };
 
@@ -1675,6 +1700,7 @@ pub fn serve_with_fairplay_provider(
                     &mut event_channel,
                     &mut timing_client,
                     &mut media_receiver,
+                    &mut audio_receiver,
                     &mut fairplay_ekey,
                     &mut fairplay_eiv,
                     fairplay_key_message.as_ref(),
@@ -2049,6 +2075,7 @@ fn handle_setup_request(
     event_channel: &mut Option<EventChannel>,
     timing_client: &mut Option<TimingClient>,
     media_receiver: &mut Option<MediaSession>,
+    audio_receiver: &mut Option<AudioSession>,
     fairplay_ekey: &mut Option<Zeroizing<[u8; 72]>>,
     fairplay_eiv: &mut Option<Zeroizing<[u8; 16]>>,
     fairplay_key_message: Option<&Zeroizing<[u8; 164]>>,
@@ -2111,6 +2138,7 @@ fn handle_setup_request(
             // Stop any previous stream listener before publishing the new
             // event/timing channels so stale media workers cannot outlive it.
             *media_receiver = None;
+            *audio_receiver = None;
             *event_channel = Some(channel);
             *timing_client = new_timing_client;
             plist::encode_binary(&Value::Dictionary(response)).map_err(|error| {
@@ -2131,6 +2159,39 @@ fn handle_setup_request(
                 ));
             }
             let stream = &streams[0];
+
+            // iOS sends realtime audio (type 96) in a separate SETUP after
+            // the screen-mirroring (type 110) track. It has no streamConnectionID
+            // in this observed variant. Negotiate independent UDP ports so an
+            // optional audio track cannot tear down the working video track.
+            if stream.stream_type == 96 {
+                let audio = AudioSession::bind(peer_ip)
+                    .map_err(|error| (503, format!("could not bind AirPlay audio UDP endpoints: {error}")))?;
+                let (data_port, control_port) = audio.ports()
+                    .map_err(|error| (503, format!("could not inspect AirPlay audio UDP endpoints: {error}")))?;
+                let mut audio_stream_response = Dictionary::new();
+                audio_stream_response.insert("type".into(), Value::Integer(96.into()));
+                audio_stream_response.insert("dataPort".into(), Value::Integer(data_port.into()));
+                audio_stream_response.insert("controlPort".into(), Value::Integer(control_port.into()));
+                let mut response = Dictionary::new();
+                response.insert(
+                    "streams".into(),
+                    Value::Array(vec![Value::Dictionary(audio_stream_response)]),
+                );
+                *audio_receiver = Some(audio);
+                tracing::info!(
+                    data_port,
+                    control_port,
+                    audio_format = ?stream.audio_format,
+                    sample_rate = ?stream.sample_rate,
+                    samples_per_frame = ?stream.samples_per_frame,
+                    "AirPlay type-96 audio endpoints negotiated; audio decoding remains disabled"
+                );
+                return plist::encode_binary(&Value::Dictionary(response)).map_err(|error| {
+                    (503, format!("could not encode audio SETUP response: {error}"))
+                });
+            }
+
             if stream.stream_type != 110 {
                 return Err((
                     501,
