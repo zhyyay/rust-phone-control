@@ -5694,7 +5694,7 @@ mod tests {
             body: &[u8],
         ) -> (String, Vec<u8>) {
             let request = format!(
-                "{method} {path} RTSP/1.0\\r\\nCSeq: {cseq}\\r\\nContent-Type: application/octet-stream\\r\\nContent-Length: {}\\r\\n\\r\\n",
+                "{method} {path} RTSP/1.0\r\nCSeq: {cseq}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
                 body.len()
             );
             writer.write_all(request.as_bytes()).unwrap();
@@ -5707,7 +5707,7 @@ mod tests {
             loop {
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
-                if line == "\\r\\n" || line.is_empty() {
+                if line == "\r\n" || line.is_empty() {
                     break;
                 }
                 if line.to_ascii_lowercase().starts_with("content-length:") {
@@ -5811,7 +5811,7 @@ mod tests {
             Some(0x1234_5678_9ABC_DEF0)
         );
 
-        let teardown = b"TEARDOWN / RTSP/1.0\\r\\nCSeq: 5\\r\\nContent-Length: 0\\r\\n\\r\\n";
+        let teardown = b"TEARDOWN / RTSP/1.0\r\nCSeq: 5\r\nContent-Length: 0\r\n\r\n";
         writer.write_all(teardown).unwrap();
         writer.flush().unwrap();
         let mut response = String::new();
