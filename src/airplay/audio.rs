@@ -1,14 +1,13 @@
-use chacha20poly1305::{
-    aead::{AeadInPlace, KeyInit},
-    ChaCha20Poly1305, Key, Nonce, Tag,
-};
-
-
 //! Bounded RTP packet inspection for the AirPlay type-96 audio track.
 //!
 //! This stage deliberately observes transport framing only. It does not guess
 //! an AAC-ELD payload format or claim to decode audio until the sender's actual
 //! packetization and encryption have been verified from captured packets.
+
+use chacha20poly1305::{
+    aead::{AeadInPlace, KeyInit},
+    ChaCha20Poly1305, Key, Nonce, Tag,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RtpParseError {
