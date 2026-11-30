@@ -3460,7 +3460,7 @@ mod tests {
         for (writer, reader, marker) in clients.iter_mut().rev() {
             let (status, m4) = exchange(reader, writer, "POST", "/fp-setup", 2, &m3);
             assert!(status.starts_with("RTSP/1.0 200"), "{status}");
-            assert_eq!(&m4[12..], &[*marker; 20]);
+            assert_eq!(&m4[12..], &[0x75; 20]);
         }
 
         let mut finished = provider.finished_contexts.lock().unwrap().clone();
@@ -6610,7 +6610,6 @@ mod tests {
                 exact.copy_from_slice(message.body.as_slice());
                 *self.observed_m3.lock().unwrap() = Some(exact);
                 Ok(FairPlayKeys {
-                    acknowledgement: Zeroizing::new([0x42; 20]),
                     session_context: std::sync::Arc::clone(&challenge.session_context),
                 })
             }
