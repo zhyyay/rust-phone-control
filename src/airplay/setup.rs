@@ -371,7 +371,7 @@ mod tests {
         stream.insert("type".into(), Value::Integer(110.into()));
         stream.insert(
             "streamConnectionID".into(),
-            Value::Uid(Uid::from(0x1234_5678_9ABC_DEF0u64)),
+            Value::Uid(Uid::new(0x1234_5678_9ABC_DEF0u64)),
         );
         let mut root = Dictionary::new();
         root.insert(
