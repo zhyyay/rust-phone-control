@@ -19,20 +19,20 @@ mod event;
 pub mod external_receiver;
 #[allow(dead_code)]
 mod fairplay;
-mod playfair;
 #[cfg(windows)]
 pub mod h264_ipc;
+mod playfair;
 #[cfg(windows)]
 mod rtp_decode;
 #[cfg(windows)]
 pub use rtp_decode::ExternalDecodeStats;
 #[cfg(windows)]
 pub mod rtp_ipc;
-pub use playfair::PlayFairProvider;
 pub use fairplay::{
     FairPlayChallenge, FairPlayKeys, FairPlayMessage, FairPlayParseError, FairPlayProviderError,
     FairPlaySapProvider, MessagePhase, parse_message as parse_fairplay_message,
 };
+pub use playfair::PlayFairProvider;
 mod latest_slot;
 #[allow(dead_code)]
 mod media;

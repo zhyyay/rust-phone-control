@@ -1380,9 +1380,7 @@ pub fn serve_with_fairplay_provider(
                         let Some(provider) = fairplay_provider.as_ref() else {
                             #[cfg(windows)]
                             super::set_pipeline_stage(4);
-                            tracing::warn!(
-                                "FairPlay SAP unavailable: no provider configured"
-                            );
+                            tracing::warn!("FairPlay SAP unavailable: no provider configured");
                             let response =
                                 fairplay_error_response(503, "Service Unavailable", &request.cseq);
                             write_response(&mut stream, &response, 503)?;
@@ -1666,8 +1664,15 @@ pub fn serve_with_fairplay_provider(
                                 3
                             });
                         }
-                        let session_id = rtsp_session_id.get_or_insert_with(new_rtsp_session_id).clone();
-                        write_binary_plist_response(&mut stream, &request.cseq, &session_id, &body)?;
+                        let session_id = rtsp_session_id
+                            .get_or_insert_with(new_rtsp_session_id)
+                            .clone();
+                        write_binary_plist_response(
+                            &mut stream,
+                            &request.cseq,
+                            &session_id,
+                            &body,
+                        )?;
                     }
                     Err((status, reason)) => {
                         tracing::warn!(status, %reason, "AirPlay SETUP request rejected");
@@ -1976,7 +1981,12 @@ fn write_binary_plist_response(
     stream.write_all(header.as_bytes())?;
     stream.write_all(body)?;
     stream.flush()?;
-    tracing::info!(cseq, session_id, body_bytes = body.len(), "AirPlay SETUP response sent");
+    tracing::info!(
+        cseq,
+        session_id,
+        body_bytes = body.len(),
+        "AirPlay SETUP response sent"
+    );
     Ok(())
 }
 
@@ -2578,7 +2588,10 @@ fn screen_mirroring_info_dictionary() -> Result<Dictionary, String> {
     dictionary.insert("macAddress".into(), Value::String(device_id));
     dictionary.insert("model".into(), Value::String(config::MODEL.into()));
     dictionary.insert("name".into(), Value::String(config::SERVICE_NAME.into()));
-    dictionary.insert("sourceVersion".into(), Value::String(config::SOURCE_VERSION.into()));
+    dictionary.insert(
+        "sourceVersion".into(),
+        Value::String(config::SOURCE_VERSION.into()),
+    );
     dictionary.insert("statusFlags".into(), Value::Integer(4.into()));
     dictionary.insert("pi".into(), Value::String(pairing_id.clone()));
     dictionary.insert("pk".into(), Value::Data(public_key));
@@ -4253,8 +4266,14 @@ mod tests {
         ] {
             assert!(dict.contains_key(key), "missing /info key {key}");
         }
-        assert_eq!(dict.get("pk").and_then(Value::as_data).map(<[u8]>::len), Some(32));
-        let displays = dict.get("displays").and_then(Value::as_array).expect("displays");
+        assert_eq!(
+            dict.get("pk").and_then(Value::as_data).map(<[u8]>::len),
+            Some(32)
+        );
+        let displays = dict
+            .get("displays")
+            .and_then(Value::as_array)
+            .expect("displays");
         assert_eq!(displays.len(), 1);
         let display = displays[0].as_dictionary().expect("display dictionary");
         assert!(matches!(
@@ -4925,11 +4944,8 @@ mod tests {
                 _eiv: Option<&[u8; 16]>,
                 stream_connection_id: u64,
             ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
-                *self.received.lock().expect("provider mutex") = Some((
-                    key_message[0],
-                    ekey.is_some(),
-                    stream_connection_id,
-                ));
+                *self.received.lock().expect("provider mutex") =
+                    Some((key_message[0], ekey.is_some(), stream_connection_id));
                 Ok(FairPlayStreamKeys {
                     key: Zeroizing::new([0xA5; 16]),
                     iv: Zeroizing::new([0x5A; 16]),

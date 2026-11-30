@@ -231,10 +231,7 @@ pub enum FairPlayProviderError {
 impl std::fmt::Display for FairPlayProviderError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unavailable => write!(
-                formatter,
-                "no FairPlay SAP provider is configured"
-            ),
+            Self::Unavailable => write!(formatter, "no FairPlay SAP provider is configured"),
             Self::UnsupportedMode(mode) => {
                 write!(formatter, "FairPlay SAP mode {mode} is unsupported")
             }

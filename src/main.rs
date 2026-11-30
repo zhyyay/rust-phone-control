@@ -29,11 +29,7 @@ fn main() -> Result<()> {
         // be distinguished from an unexpected event-loop exit in startup logs.
         cx.on_window_closed(|cx, closed_window_id| {
             let remaining_windows = cx.windows().len();
-            tracing::warn!(
-                ?closed_window_id,
-                remaining_windows,
-                "GPUI window closed"
-            );
+            tracing::warn!(?closed_window_id, remaining_windows, "GPUI window closed");
             if remaining_windows == 0 {
                 tracing::warn!(
                     "The last GPUI window closed; the application event loop is expected to exit"
