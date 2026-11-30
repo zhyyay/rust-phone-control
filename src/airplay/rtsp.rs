@@ -4632,7 +4632,10 @@ mod tests {
 
         super::reset_pair_verify_authentication(&mut session, &mut shared_secret);
 
-        assert!(session.is_none(), "old ephemeral exchange must be discarded");
+        assert!(
+            session.is_none(),
+            "old ephemeral exchange must be discarded"
+        );
         assert!(
             shared_secret.is_none(),
             "old transport secret must not survive reauthentication"
