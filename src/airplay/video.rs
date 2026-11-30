@@ -2164,7 +2164,7 @@ mod tests {
             AvcConfiguration::parse(&config),
             Err(AvcConfigError::InvalidReservedBits)
         );
-        config[15] = 0xf8;
+        config[14] = 0xf0;
         assert_eq!(
             AvcConfiguration::parse(&config),
             Err(AvcConfigError::InvalidReservedBits)
