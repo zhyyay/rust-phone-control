@@ -4613,6 +4613,110 @@ mod tests {
     }
 
     #[test]
+    fn rtsp_teardown_returns_success_and_releases_session_channels() {
+        use std::io::{Read, Write};
+        use std::net::{TcpListener, UdpSocket};
+        use std::thread;
+        use std::time::Duration;
+
+        fn send_request(
+            stream: &mut TcpStream,
+            method: &str,
+            cseq: u32,
+            body: &[u8],
+        ) {
+            let header = format!(
+                "{method} * RTSP/1.0\r\nCSeq: {cseq}\r\nContent-Type: application/x-apple-binary-plist\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(header.as_bytes()).expect("write RTSP headers");
+            stream.write_all(body).expect("write RTSP body");
+            stream.flush().expect("flush RTSP request");
+        }
+
+        fn read_response(stream: &mut TcpStream) -> (String, Vec<u8>) {
+            let mut header = Vec::new();
+            let mut byte = [0u8; 1];
+            while !header.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).expect("read RTSP response header");
+                header.push(byte[0]);
+                assert!(header.len() < 16 * 1024, "RTSP response header too large");
+            }
+            let header = String::from_utf8(header).expect("RTSP response header is ASCII");
+            let content_length = header
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().expect("valid content length"))
+                })
+                .unwrap_or(0);
+            let mut body = vec![0u8; content_length];
+            stream.read_exact(&mut body).expect("read RTSP response body");
+            (header, body)
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind RTSP listener");
+        let address = listener.local_addr().expect("RTSP listener address");
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().expect("accept RTSP peer");
+            super::serve(stream).expect("serve RTSP peer through TEARDOWN");
+        });
+        let mut client = TcpStream::connect(address).expect("connect RTSP peer");
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("set RTSP response timeout");
+
+        let sender = UdpSocket::bind("127.0.0.1:0").expect("bind timing sender");
+        let mut session = Dictionary::new();
+        session.insert("sessionUUID".into(), Value::String("teardown-test".into()));
+        session.insert("timingProtocol".into(), Value::String("NTP".into()));
+        session.insert(
+            "timingPort".into(),
+            Value::Integer(sender.local_addr().expect("sender address").port().into()),
+        );
+        let session_body =
+            plist::encode_binary(&Value::Dictionary(session)).expect("encode session SETUP");
+        send_request(&mut client, "SETUP", 1, &session_body);
+        let (setup_header, setup_body) = read_response(&mut client);
+        assert!(setup_header.starts_with("RTSP/1.0 200"), "{setup_header}");
+        let setup_response = plist::decode(&setup_body).expect("decode session SETUP response");
+        let setup_response = setup_response.as_dictionary().expect("SETUP response dictionary");
+        let event_port = setup_response
+            .get("eventPort")
+            .and_then(|value| match value {
+                Value::Integer(integer) => integer.as_unsigned(),
+                _ => None,
+            })
+            .expect("event port") as u16;
+        let timing_port = setup_response
+            .get("timingPort")
+            .and_then(|value| match value {
+                Value::Integer(integer) => integer.as_unsigned(),
+                _ => None,
+            })
+            .expect("timing port") as u16;
+
+        send_request(&mut client, "TEARDOWN", 2, &[]);
+        let (teardown_header, teardown_body) = read_response(&mut client);
+        assert!(
+            teardown_header.starts_with("RTSP/1.0 200"),
+            "TEARDOWN must return 200 OK, got {teardown_header}"
+        );
+        assert!(teardown_body.is_empty());
+
+        server.join().expect("RTSP server exits after TEARDOWN");
+        assert!(
+            TcpListener::bind(("0.0.0.0", event_port)).is_ok(),
+            "TEARDOWN must release the event TCP listener"
+        );
+        assert!(
+            UdpSocket::bind(("0.0.0.0", timing_port)).is_ok(),
+            "TEARDOWN must release the timing UDP socket"
+        );
+    }
+
+    #[test]
     fn ntp_session_setup_returns_live_timing_port() {
         use std::net::UdpSocket;
         use std::time::Duration;
