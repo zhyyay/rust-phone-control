@@ -3296,7 +3296,7 @@ mod tests {
     fn concurrent_rtsp_connections_keep_fairplay_m1_m3_contexts_isolated() {
         use crate::airplay::fairplay::{
             FairPlayChallenge, FairPlayKeys, FairPlayMessage, FairPlayProviderError,
-            FairPlaySapProvider,
+            FairPlaySapProvider, FairPlayStreamKeys,
         };
         use std::io::{BufRead, BufReader, Read, Write};
         use std::net::TcpListener;
