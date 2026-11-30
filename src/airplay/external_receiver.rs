@@ -220,11 +220,10 @@ mod tests {
     #[test]
     fn passes_media_endpoint_environment_to_child() {
         let mut receiver = ExternalReceiver::start_with_env(
-            "powershell.exe",
+            "cmd.exe",
             [
-                "-NoProfile",
-                "-Command",
-                "if ($env:RUST_PHONE_CONTROL_RTP_URL -eq 'udp://127.0.0.1:50123') { exit 0 } else { exit 9 }",
+                "/C",
+                "if \"%RUST_PHONE_CONTROL_RTP_URL%\"==\"udp://127.0.0.1:50123\" (exit /b 0) else (exit /b 9)",
             ],
             [("RUST_PHONE_CONTROL_RTP_URL", "udp://127.0.0.1:50123")],
         )
