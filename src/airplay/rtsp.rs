@@ -186,17 +186,37 @@ impl AudioSession {
                                             payload_bytes = packet.payload.len(),
                                             "AirPlay audio RTP packet observed"
                                         );
+                                    }
                                     if let Some(decryptor) = audio_decryptor.as_ref() {
                                         match decryptor.decrypt(&packet) {
                                             Ok(plaintext) => {
                                                 decrypt_ok = decrypt_ok.saturating_add(1);
-                                                tracing::info!(
-                                                    %source,
-                                                    sequence = packet.sequence,
-                                                    timestamp = packet.timestamp,
-                                                    plaintext_bytes = plaintext.len(),
-                                                    "AirPlay AAC-ELD RTP payload authenticated and decrypted"
-                                                );
+                                                match super::audio::parse_aac_eld_access_unit(&plaintext) {
+                                                    Ok(access_unit) => {
+                                                        if decrypt_ok <= 5 {
+                                                            tracing::info!(
+                                                                %source,
+                                                                sequence = packet.sequence,
+                                                                timestamp = packet.timestamp,
+                                                                plaintext_bytes = plaintext.len(),
+                                                                aac_frame_bytes = access_unit.payload.len(),
+                                                                "AirPlay AAC-ELD access unit parsed"
+                                                            );
+                                                        }
+                                                    }
+                                                    Err(error) => {
+                                                        if decrypt_ok <= 5 {
+                                                            tracing::warn!(
+                                                                %source,
+                                                                sequence = packet.sequence,
+                                                                timestamp = packet.timestamp,
+                                                                plaintext_bytes = plaintext.len(),
+                                                                %error,
+                                                                "Decrypted AirPlay audio payload is not a supported AAC-ELD access unit"
+                                                            );
+                                                        }
+                                                    }
+                                                }
                                             }
                                             Err(error) => {
                                                 decrypt_failed = decrypt_failed.saturating_add(1);
@@ -212,7 +232,6 @@ impl AudioSession {
                                                 }
                                             }
                                         }
-                                    }
                                     }
                                 }
                                 Err(error) => {
