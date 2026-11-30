@@ -5725,6 +5725,7 @@ mod tests {
             calls: Mutex<Vec<&'static str>>,
             observed_m3: Mutex<Option<[u8; 164]>>,
             observed_connection_id: Mutex<Option<u64>>,
+            observed_context_id: Mutex<Option<u64>>,
         }
 
         impl FairPlaySapProvider for AcceptingProvider {
@@ -5751,14 +5752,14 @@ mod tests {
                 *self.observed_m3.lock().unwrap() = Some(exact);
                 Ok(FairPlayKeys {
                     acknowledgement: Zeroizing::new([0x42; 20]),
-                    session_context: Arc::new(()),
+                    session_context: Arc::new(0xFA17_u64),
                 })
             }
 
             fn resolve_stream_keys(
                 &self,
                 m3: &[u8; 164],
-                _session_context: &(dyn std::any::Any + Send + Sync),
+                session_context: &(dyn std::any::Any + Send + Sync),
                 _: Option<&[u8; 72]>,
                 _: Option<&[u8; 16]>,
                 _: Option<&[u8; 32]>,
@@ -5771,6 +5772,8 @@ mod tests {
                     "SETUP must receive the exact M3 authenticated by finish"
                 );
                 *self.observed_connection_id.lock().unwrap() = Some(connection_id);
+                *self.observed_context_id.lock().unwrap() =
+                    session_context.downcast_ref::<u64>().copied();
                 Ok(FairPlayStreamKeys {
                     key: Zeroizing::new([0xA5; 16]),
                     iv: Zeroizing::new([0x5A; 16]),
@@ -5902,6 +5905,11 @@ mod tests {
         assert_eq!(
             *provider.observed_connection_id.lock().unwrap(),
             Some(0x1234_5678_9ABC_DEF0)
+        );
+        assert_eq!(
+            *provider.observed_context_id.lock().unwrap(),
+            Some(0xFA17),
+            "SETUP must receive the same opaque context created by M3 authentication"
         );
 
         let teardown = b"TEARDOWN / RTSP/1.0\r\nCSeq: 5\r\nContent-Length: 0\r\n\r\n";
