@@ -2,9 +2,9 @@
 //!
 //! This module does not implement FairPlay key unwrapping. The production
 //! media path accepts per-stream AES key/IV material supplied by an authorized
-//! FairPlay provider, then decrypts type-110 video payloads. The legacy
-//! derivation helper below is retained only for compatibility and is not used
-//! by the provider-backed RTSP media path.
+//! FairPlay provider, then decrypts type-110 video payloads. The explicit
+//! Pair-Verify/ECDH derivation helper below is retained for independent
+//! verification and is not used by the provider-backed RTSP media path.
 //! AES-CTR keystream position remains continuous across all video payload bytes,
 //! including partial blocks split by TCP media-packet boundaries.
 
@@ -16,15 +16,13 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 const AES_BLOCK_BYTES: usize = 16;
 
-const AES_BLOCK_BYTES: usize = 16;
-
 /// Derive the type-110 AirPlay mirror AES-128 key and CTR IV after the
 /// FairPlay provider has independently unwrapped the 16-byte session key.
 ///
 /// The derivation is SHA-512 based:
 /// 1. SHA512(unwrapped_fairplay_key || Pair-Verify ECDH shared secret)
 /// 2. SHA512("AirPlayStreamKey" || unsigned_decimal(stream_id) || eaes_hash[0..16])
-/// 3. SHA512("AirPlayStreamIV"  || unsigned_decimal(stream_id) || eaes_hash[0..16])
+/// 3. SHA512("AirPlayStreamIv"  || unsigned_decimal(stream_id) || eaes_hash[0..16])
 ///
 /// The first 16 bytes of steps 2 and 3 are the AES key and IV. This helper
 /// deliberately does not unwrap ekey or authenticate the FairPlay M3 exchange.
