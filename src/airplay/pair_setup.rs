@@ -23,6 +23,10 @@ const TLV_IDENTIFIER: u8 = 0x01;
 const TLV_PUBLIC_KEY: u8 = 0x03;
 const TLV_SIGNATURE: u8 = 0x0a;
 const TLV_ENCRYPTED_DATA: u8 = 0x05;
+// Apple HAP passes the 8-byte ASCII nonce to its legacy ChaCha20-Poly1305
+// API. This crate uses the IETF 96-bit-nonce variant; prefixing four zero
+// bytes maps the legacy 64-bit nonce and zero initial 64-bit block counter
+// to the same ChaCha state. Do not suffix-pad these labels.
 const NONCE_M5: &[u8; 12] = b"\0\0\0\0PS-Msg05";
 const NONCE_M6: &[u8; 12] = b"\0\0\0\0PS-Msg06";
 
