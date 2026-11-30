@@ -3150,7 +3150,7 @@ mod tests {
                 Ok(FairPlayChallenge {
                     mode: 3,
                     challenge: Zeroizing::new([0x31; 128]),
-                    session_context: Arc::new(()),
+                    session_context: std::sync::Arc::new(()),
                 })
             }
 
@@ -3178,7 +3178,7 @@ mod tests {
                 self.calls.lock().unwrap().push("finish");
                 Ok(FairPlayKeys {
                     acknowledgement: Zeroizing::new([0x53; 20]),
-                    session_context: Arc::new(()),
+                    session_context: std::sync::Arc::new(()),
                 })
             }
         }
@@ -5325,9 +5325,9 @@ mod tests {
             let mut audio_receiver = None;
             let mut ekey = None;
             let mut eiv = None;
-            let key_message = AuthenticatedFairPlayExchange {
+            let key_message = super::AuthenticatedFairPlayExchange {
                 message: Zeroizing::new([0x42; 164]),
-                session_context: Arc::new(()),
+                session_context: std::sync::Arc::new(()),
             };
             let result = super::handle_setup_request(
                 &stream_setup_body(),
@@ -5527,9 +5527,9 @@ mod tests {
         m3[13..16].copy_from_slice(b"KEY");
         m3[16..144].fill(0x64);
         m3[144..164].fill(0x75);
-        let key_message = Some(AuthenticatedFairPlayExchange {
+        let key_message = Some(super::AuthenticatedFairPlayExchange {
             message: Zeroizing::new(m3),
-            session_context: Arc::new(()),
+            session_context: std::sync::Arc::new(()),
         });
 
         let peer_ip = "127.0.0.1".parse().expect("loopback peer IP");
@@ -5600,7 +5600,7 @@ mod tests {
                 Ok(FairPlayChallenge {
                     mode: 3,
                     challenge: Zeroizing::new([0x31; 128]),
-                    session_context: Arc::new(()),
+                    session_context: std::sync::Arc::new(()),
                 })
             }
 
@@ -5745,7 +5745,7 @@ mod tests {
                 Ok(FairPlayChallenge {
                     mode: 3,
                     challenge: Zeroizing::new([0x31; 128]),
-                    session_context: Arc::new(()),
+                    session_context: std::sync::Arc::new(()),
                 })
             }
 
