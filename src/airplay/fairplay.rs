@@ -641,7 +641,7 @@ mod tests {
         m3[144..164].copy_from_slice(&[0xA7; 20]);
 
         let m4 = build_m4_from_m3(&m3);
-        assert_eq!(&m4[..12], b"FPLY\\x03\\x01\\x04\\x00\\x00\\x00\\x00\\x14");
+        assert_eq!(&m4[..12], b"FPLY\x03\x01\x04\x00\x00\x00\x00\x14");
         assert_eq!(&m4[12..], &[0xA7; 20]);
     }
 
