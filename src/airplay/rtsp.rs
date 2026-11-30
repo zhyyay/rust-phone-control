@@ -1285,6 +1285,7 @@ fn process_media_packets(
                                 "Decrypted and discarded AirPlay packet because decoder is not ready"
                             );
                         }
+                    }
 
                 } else {
                     packets_waiting_for_fairplay = packets_waiting_for_fairplay.saturating_add(1);
