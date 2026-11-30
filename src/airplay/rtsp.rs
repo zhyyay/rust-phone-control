@@ -5038,6 +5038,7 @@ mod tests {
                 _key_message: &[u8; 164],
                 _ekey: Option<&[u8; 72]>,
                 _eiv: Option<&[u8; 16]>,
+                _pair_verify_shared_secret: Option<&[u8; 32]>,
                 _stream_connection_id: u64,
             ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
                 Err(FairPlayProviderError::AuthenticationFailed)
@@ -5125,6 +5126,7 @@ mod tests {
                 key_message: &[u8; 164],
                 ekey: Option<&[u8; 72]>,
                 _eiv: Option<&[u8; 16]>,
+                _pair_verify_shared_secret: Option<&[u8; 32]>,
                 stream_connection_id: u64,
             ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
                 *self.received.lock().expect("provider mutex") =
