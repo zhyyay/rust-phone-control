@@ -153,7 +153,7 @@ mod tests {
         assert_eq!(parse_rtp_packet(&extension), Err(RtpParseError::TruncatedExtension));
         let mut padding = packet_header(1);
         padding[0] |= 0x20;
-        padding[12] = 0;
+        padding[12] = 4;
         assert_eq!(parse_rtp_packet(&padding), Err(RtpParseError::InvalidPadding));
     }
 
