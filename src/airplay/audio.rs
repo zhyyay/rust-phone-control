@@ -19,6 +19,7 @@ pub(super) enum RtpParseError {
     EmptyPayload,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub(super) struct RtpPacket<'a> {
     pub marker: bool,
     pub payload_type: u8,
