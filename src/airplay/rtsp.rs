@@ -2017,10 +2017,7 @@ pub fn serve_with_fairplay_provider(
     }
 }
 
-fn reset_rtsp_control_session_state(
-    session_id: &mut Option<String>,
-    record_received: &mut bool,
-) {
+fn reset_rtsp_control_session_state(session_id: &mut Option<String>, record_received: &mut bool) {
     *session_id = None;
     *record_received = false;
 }
