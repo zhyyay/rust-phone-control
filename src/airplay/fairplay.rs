@@ -168,8 +168,8 @@ impl std::fmt::Debug for FairPlayChallenge {
     }
 }
 
-/// Opaque provider-owned state bound to this authenticated M1/M2/M3 exchange.
-/// It must not be shared with another RTSP connection.
+/// Opaque provider-owned state bound to one authenticated M1/M2/M3 exchange.
+/// The RTSP layer retains the exact M3 bytes separately for M4 and later SETUP.
 pub type FairPlayProviderSessionContext = Arc<dyn Any + Send + Sync>;
 
 pub struct FairPlayKeys {
@@ -209,8 +209,9 @@ pub trait FairPlaySapProvider: Send + Sync {
     /// Process the sender's initial FPLY record and return the receiver challenge.
     fn begin(&self, initial: &FairPlayMessage) -> Result<FairPlayChallenge, FairPlayProviderError>;
 
-    /// Cryptographically authenticate the sender's M3 and return only the
-    /// provider-generated M4 payload. The RTSP layer retains the exact M3 bytes.
+    /// Cryptographically authenticate the sender's complete M3 and return
+    /// opaque per-exchange state. The RTSP layer constructs the M4 echo from
+    /// the exact authenticated M3 bytes after this method succeeds.
     fn finish(
         &self,
         initial: &FairPlayMessage,
