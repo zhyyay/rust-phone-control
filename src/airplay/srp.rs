@@ -200,14 +200,7 @@ impl SrpServer {
             *out = left ^ right;
         }
         let hi = hash(&[USERNAME]);
-        let expected = hash(&[
-            &xor,
-            &hi,
-            &self.salt,
-            &a_bytes,
-            &b_bytes,
-            &session_key[..],
-        ]);
+        let expected = hash(&[&xor, &hi, &self.salt, &a_bytes, &b_bytes, &session_key[..]]);
         if !bool::from(expected.as_slice().ct_eq(client_proof)) {
             return Err(SrpError::InvalidClientProof);
         }
@@ -259,7 +252,6 @@ fn fixed_width(value: &[u8]) -> Result<Zeroizing<[u8; MODULUS_BYTES]>, SrpError>
     output[MODULUS_BYTES - value.len()..].copy_from_slice(value);
     Ok(output)
 }
-
 
 fn pad(value: &BigUint) -> Result<Vec<u8>, SrpError> {
     let bytes = value.to_bytes_be();
@@ -352,18 +344,14 @@ mod tests {
 
         let result = server.verify_client(&client_a, &client_m1).unwrap();
         assert_eq!(result.session_key, client_key);
-        assert_eq!(
-            result.proof,
-            hash(&[&client_a, &client_m1, &client_key])
-        );
+        assert_eq!(result.proof, hash(&[&client_a, &client_m1, &client_key]));
     }
 
     #[test]
     fn m2_proof_hashes_the_full_width_client_public_key() {
         let salt = [0x7cu8; 16];
         let server =
-            SrpServer::new_with_parameters("518-08-582", salt, BigUint::from(0x12345u32))
-                .unwrap();
+            SrpServer::new_with_parameters("518-08-582", salt, BigUint::from(0x12345u32)).unwrap();
         let b_public = BigUint::from_bytes_be(&server.public_b);
         // A = g^3 = 125, so its 384-byte wire representation has 383
         // leading zero bytes. M1 uses minimal A; M2 must use fixed-width A.
