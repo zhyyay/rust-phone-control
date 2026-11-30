@@ -257,7 +257,12 @@ fn unsigned_integer(value: Option<&Value>) -> Option<u64> {
 
 fn stream_connection_id(value: Option<&Value>) -> Option<u64> {
     match value? {
-        Value::Integer(integer) => integer.as_unsigned(),
+        // AirPlay uses an opaque uint64 connection identifier. The plist
+        // binary decoder may expose values with bit 63 set as a negative i64;
+        // preserve the original 64-bit pattern rather than rejecting it.
+        Value::Integer(integer) => integer
+            .as_unsigned()
+            .or_else(|| integer.as_signed().map(|signed| signed as u64)),
         Value::Uid(uid) => Some(uid.get()),
         _ => None,
     }
@@ -341,7 +346,7 @@ mod tests {
         stream.insert("type".into(), Value::Integer(110.into()));
         stream.insert(
             "streamConnectionID".into(),
-            Value::Integer(3_873_339_193_950_757_022u64.into()),
+            Value::Integer(14_222_814_325_069_401_711u64.into()),
         );
         let mut root = Dictionary::new();
         root.insert(
@@ -355,7 +360,7 @@ mod tests {
             parsed,
             SetupRequest::Streams(vec![super::StreamSetup {
                 stream_type: 110,
-                connection_id: Some(3_873_339_193_950_757_022),
+                connection_id: Some(14_222_814_325_069_401_711),
             }])
         );
     }
