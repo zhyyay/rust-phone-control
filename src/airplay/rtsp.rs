@@ -5362,4 +5362,112 @@ mod tests {
         let bytes = plist::encode_binary(&Value::Dictionary(request)).expect("encode request");
         assert!(build_info_response(&bytes).is_err());
     }
+
+    #[test]
+    fn video_setup_passes_authenticated_m3_and_connection_id_to_provider() {
+        use crate::airplay::fairplay::{
+            FairPlayChallenge, FairPlayKeys, FairPlayMessage, FairPlayProviderError,
+            FairPlaySapProvider, FairPlayStreamKeys,
+        };
+        use std::sync::Mutex;
+        use zeroize::Zeroizing;
+
+        #[derive(Default)]
+        struct CapturingProvider {
+            input: Mutex<Option<([u8; 164], u64)>>,
+        }
+
+        impl FairPlaySapProvider for CapturingProvider {
+            fn begin(
+                &self,
+                _: &FairPlayMessage,
+            ) -> Result<FairPlayChallenge, FairPlayProviderError> {
+                Err(FairPlayProviderError::Unavailable)
+            }
+
+            fn finish(
+                &self,
+                _: &FairPlayMessage,
+                _: &FairPlayChallenge,
+                _: &FairPlayMessage,
+            ) -> Result<FairPlayKeys, FairPlayProviderError> {
+                Err(FairPlayProviderError::Unavailable)
+            }
+
+            fn resolve_stream_keys(
+                &self,
+                m3: &[u8; 164],
+                _: Option<&[u8; 72]>,
+                _: Option<&[u8; 16]>,
+                _: Option<&[u8; 32]>,
+                connection_id: u64,
+            ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
+                *self.input.lock().unwrap() = Some((*m3, connection_id));
+                Ok(FairPlayStreamKeys {
+                    key: Zeroizing::new([0xA1; 16]),
+                    iv: Zeroizing::new([0xB2; 16]),
+                })
+            }
+        }
+
+        let mut stream = Dictionary::new();
+        stream.insert("type".into(), Value::Integer(110.into()));
+        stream.insert(
+            "streamConnectionID".into(),
+            Value::Integer(0x1234_5678_9ABC_DEF0u64.into()),
+        );
+        let mut root = Dictionary::new();
+        root.insert(
+            "streams".into(),
+            Value::Array(vec![Value::Dictionary(stream)]),
+        );
+        let setup_body = plist::encode_binary(&Value::Dictionary(root))
+            .expect("encode video stream SETUP plist");
+
+        let mut m3 = [0u8; 164];
+        m3[..4].copy_from_slice(b"FPLY");
+        m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+        m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        m3[12] = 3;
+        m3[13..16].copy_from_slice(b"KEY");
+        m3[16..144].fill(0x64);
+        m3[144..164].fill(0x75);
+        let key_message = Some(Zeroizing::new(m3));
+
+        let peer_ip = "127.0.0.1".parse().expect("loopback peer IP");
+        let mut event_channel = Some(EventChannel::bind(peer_ip).expect("bind event channel"));
+        let mut timing_client = None;
+        let mut media_receiver = None;
+        let mut audio_receiver = None;
+        let mut fairplay_ekey = None;
+        let mut fairplay_eiv = None;
+        let provider = CapturingProvider::default();
+
+        let response = handle_setup_request(
+            &setup_body,
+            peer_ip,
+            &mut event_channel,
+            &mut timing_client,
+            &mut media_receiver,
+            &mut audio_receiver,
+            &mut fairplay_ekey,
+            &mut fairplay_eiv,
+            key_message.as_ref(),
+            None,
+            Some(&provider),
+        )
+        .expect("authenticated video SETUP should negotiate with provider");
+
+        assert!(!response.is_empty(), "SETUP must return a binary plist response");
+        assert!(media_receiver.is_some(), "video media listener starts only after key resolution");
+        assert_eq!(
+            *provider.input.lock().unwrap(),
+            Some((m3, 0x1234_5678_9ABC_DEF0)),
+            "provider must receive the exact authenticated M3 and opaque stream connection ID"
+        );
+
+        drop(media_receiver);
+        drop(event_channel);
+    }
+
 }
