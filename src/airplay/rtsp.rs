@@ -3093,6 +3093,7 @@ mod tests {
         #[derive(Default)]
         struct TestProvider {
             calls: Mutex<Vec<&'static str>>,
+            authenticated_m3: Mutex<Option<[u8; 164]>>,
         }
 
         impl FairPlaySapProvider for TestProvider {
@@ -3126,6 +3127,12 @@ mod tests {
                     key_message.phase,
                     crate::airplay::fairplay::MessagePhase::KeyMessage
                 );
+                let exact_m3: [u8; 164] = key_message
+                    .body
+                    .as_slice()
+                    .try_into()
+                    .expect("parser must provide a complete 164-byte M3");
+                *self.authenticated_m3.lock().unwrap() = Some(exact_m3);
                 self.calls.lock().unwrap().push("finish");
                 Ok(FairPlayKeys {
                     acknowledgement: Zeroizing::new([0x53; 20]),
@@ -3211,6 +3218,11 @@ mod tests {
         assert_eq!(m4[6], 4);
         assert_eq!(&m4[12..], &[0x53; 20]);
         assert_eq!(*provider.calls.lock().unwrap(), vec!["begin", "finish"]);
+        assert_eq!(
+            *provider.authenticated_m3.lock().unwrap(),
+            Some(m3.as_slice().try_into().expect("test M3 is 164 bytes")),
+            "the SAP provider must authenticate the exact sender-supplied M3 bytes"
+        );
 
         let teardown = b"TEARDOWN / RTSP/1.0\r\nCSeq: 3\r\nContent-Length: 0\r\n\r\n";
         writer.write_all(teardown).unwrap();
