@@ -1788,7 +1788,10 @@ pub fn serve_with_fairplay_provider(
                         &mut media_receiver,
                         &mut audio_receiver,
                     );
-                    pair_verify_shared_secret = None;
+                    reset_pair_verify_authentication(
+                        &mut pair_verify_session,
+                        &mut pair_verify_shared_secret,
+                    );
                     reset_rtsp_control_session_state(&mut rtsp_session_id, &mut record_received);
                     fairplay_ekey = None;
                     fairplay_eiv = None;
@@ -1820,8 +1823,10 @@ pub fn serve_with_fairplay_provider(
                                 &mut media_receiver,
                                 &mut audio_receiver,
                             );
-                            pair_verify_session = None;
-                            pair_verify_shared_secret = None;
+                            reset_pair_verify_authentication(
+                                &mut pair_verify_session,
+                                &mut pair_verify_shared_secret,
+                            );
                             reset_rtsp_control_session_state(
                                 &mut rtsp_session_id,
                                 &mut record_received,
@@ -2025,6 +2030,16 @@ pub fn serve_with_fairplay_provider(
             return Ok(());
         }
     }
+}
+
+fn reset_pair_verify_authentication(
+    session: &mut Option<PairVerifySession>,
+    shared_secret: &mut Option<Zeroizing<[u8; 32]>>,
+) {
+    // A fresh or failed authentication exchange must never inherit transport
+    // keys or an unfinished ephemeral Pair-Verify context from the prior one.
+    session.take();
+    shared_secret.take();
 }
 
 fn reset_rtsp_control_session_state(session_id: &mut Option<String>, record_received: &mut bool) {
@@ -4593,6 +4608,35 @@ mod tests {
         assert_ne!(data_port, 0);
         assert_ne!(control_port, 0);
         assert_ne!(data_port, control_port);
+    }
+
+    #[test]
+    fn fresh_pair_verify_context_discards_previous_shared_secret_and_pending_exchange() {
+        use x25519_dalek::{PublicKey, StaticSecret};
+
+        let controller_secret = StaticSecret::random_from_rng(rand::rngs::OsRng);
+        let controller_public = PublicKey::from(&controller_secret);
+        let m1 = tlv8::encode(&[
+            Tlv {
+                kind: 0x06,
+                value: vec![1],
+            },
+            Tlv {
+                kind: 0x03,
+                value: controller_public.as_bytes().to_vec(),
+            },
+        ]);
+        let (pending, _) = PairVerifySession::start(&m1).expect("start pending exchange");
+        let mut session = Some(pending);
+        let mut shared_secret = Some(Zeroizing::new([0xA5; 32]));
+
+        reset_pair_verify_authentication(&mut session, &mut shared_secret);
+
+        assert!(session.is_none(), "old ephemeral exchange must be discarded");
+        assert!(
+            shared_secret.is_none(),
+            "old transport secret must not survive reauthentication"
+        );
     }
 
     #[test]
