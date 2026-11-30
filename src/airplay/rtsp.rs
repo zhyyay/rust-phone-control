@@ -1744,7 +1744,6 @@ pub fn serve_with_fairplay_provider(
                 // from terminating an otherwise active mirroring session.
                 tracing::debug!(
                     body_bytes = request.body.len(),
-                    content_type = ?request.content_type,
                     "Acknowledging AirPlay SET_PARAMETER without applying optional parameters"
                 );
                 let session_header = optional_session_header(rtsp_session_id.as_deref());
