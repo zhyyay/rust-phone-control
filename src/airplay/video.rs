@@ -2309,7 +2309,9 @@ mod tests {
         let mut receiver = MirrorStreamCipher::new(&keys);
         assert!(matches!(
             processor.decrypt_video_packet(&mut receiver, &malformed_encrypted),
-            Err(EncryptedAccessUnitError::Avc(AvcConfigError::InvalidNalLength))
+            Err(EncryptedAccessUnitError::Avc(
+                AvcConfigError::InvalidNalLength
+            ))
         ));
         assert_eq!(
             processor
