@@ -210,7 +210,7 @@ mod tests {
         let mut reader = BufReader::new(writer.try_clone().expect("clone client stream"));
         write!(
             writer,
-            "OPTIONS * RTSP/1.0\r\\nCSeq: {cseq}\r\\nContent-Length: 0\r\\n\r\\n"
+            "OPTIONS * RTSP/1.0\r\nCSeq: {cseq}\r\nContent-Length: 0\r\n\r\n"
         )
         .expect("write OPTIONS request");
         writer.flush().expect("flush OPTIONS request");
@@ -222,10 +222,10 @@ mod tests {
         loop {
             let mut line = String::new();
             reader.read_line(&mut line).expect("read OPTIONS headers");
-            if line == "\r\\n" || line.is_empty() {
+            if line == "\r\n" || line.is_empty() {
                 break;
             }
-            if line.eq_ignore_ascii_case(&format!("CSeq: {cseq}\r\\n")) {
+            if line.eq_ignore_ascii_case(&format!("CSeq: {cseq}\r\n")) {
                 saw_cseq = true;
             }
         }
