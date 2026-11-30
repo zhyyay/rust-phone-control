@@ -5256,7 +5256,7 @@ mod tests {
         );
 
         struct AcceptingProvider {
-            received: std::sync::Mutex<Option<(u8, bool, u64)>>,
+            received: std::sync::Mutex<Option<([u8; 164], bool, u64)>>,
         }
 
         impl FairPlaySapProvider for AcceptingProvider {
@@ -5285,7 +5285,7 @@ mod tests {
                 stream_connection_id: u64,
             ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
                 *self.received.lock().expect("provider mutex") =
-                    Some((key_message[0], ekey.is_some(), stream_connection_id));
+                    Some((*key_message, ekey.is_some(), stream_connection_id));
                 Ok(FairPlayStreamKeys {
                     key: Zeroizing::new([0xA5; 16]),
                     iv: Zeroizing::new([0x5A; 16]),
@@ -5307,8 +5307,8 @@ mod tests {
         );
         assert_eq!(
             *accepting.received.lock().expect("provider mutex"),
-            Some((0x42, false, 7)),
-            "provider must receive the M3 record and stream connection ID"
+            Some(([0x42; 164], false, 7)),
+            "provider must receive every authenticated M3 byte unchanged and the stream connection ID"
         );
         drop(accepted_media);
     }
