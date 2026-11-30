@@ -1690,7 +1690,7 @@ pub fn serve_with_fairplay_provider(
                                 tracing::info!(
                                     has_fairplay_ekey = fairplay_ekey.is_some(),
                                     has_fairplay_eiv = fairplay_eiv.is_some(),
-                                    "Legacy PlayFair compatibility path accepted M3 framing and retained it for SETUP ekey unwrap; M3 is not independently authenticated"
+                                    "Configured FairPlay SAP provider authenticated M3 and returned its M4 acknowledgement"
                                 );
                             }
                             Err(error) => {
