@@ -382,8 +382,7 @@ fn read_mirror_stream(
                     .map(|byte| format!("{byte:02X}"))
                     .collect::<Vec<_>>()
                     .join(" ");
-                let payload_prefix_hex = packet_bytes
-                    [SCREEN_MIRROR_HEADER_SIZE..]
+                let payload_prefix_hex = packet_bytes[SCREEN_MIRROR_HEADER_SIZE..]
                     .iter()
                     .take(32)
                     .map(|byte| format!("{byte:02X}"))
@@ -392,8 +391,8 @@ fn read_mirror_stream(
                 let raw_packet_type = u16::from_le_bytes([header[4], header[5]]);
                 let header_word = u16::from_le_bytes([header[6], header[7]]);
                 let packet_timestamp = u64::from_le_bytes([
-                    header[8], header[9], header[10], header[11],
-                    header[12], header[13], header[14], header[15],
+                    header[8], header[9], header[10], header[11], header[12], header[13],
+                    header[14], header[15],
                 ]);
                 tracing::warn!(
                     %peer_addr,
