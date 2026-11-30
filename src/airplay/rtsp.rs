@@ -3293,6 +3293,166 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_rtsp_connections_keep_fairplay_m1_m3_contexts_isolated() {
+        use crate::airplay::fairplay::{
+            FairPlayChallenge, FairPlayKeys, FairPlayMessage, FairPlayProviderError,
+            FairPlaySapProvider,
+        };
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{Arc, Mutex};
+        use std::thread;
+        use zeroize::Zeroizing;
+
+        #[derive(Default)]
+        struct IsolatedProvider {
+            finished_contexts: Mutex<Vec<u8>>,
+        }
+
+        impl FairPlaySapProvider for IsolatedProvider {
+            fn begin(
+                &self,
+                initial: &FairPlayMessage,
+            ) -> Result<FairPlayChallenge, FairPlayProviderError> {
+                let marker = initial
+                    .initial_parameters
+                    .expect("parsed M1 has initial parameters")[2];
+                Ok(FairPlayChallenge {
+                    mode: 3,
+                    challenge: Zeroizing::new([marker; 128]),
+                    session_context: Arc::new(marker),
+                })
+            }
+
+            fn finish(
+                &self,
+                initial: &FairPlayMessage,
+                challenge: &FairPlayChallenge,
+                _: &FairPlayMessage,
+            ) -> Result<FairPlayKeys, FairPlayProviderError> {
+                let marker = initial
+                    .initial_parameters
+                    .expect("M1 context remains attached to this connection")[2];
+                assert_eq!(
+                    challenge.challenge.as_ref(),
+                    &[marker; 128],
+                    "another RTSP connection's M2 challenge must never be reused"
+                );
+                assert_eq!(
+                    challenge.session_context.downcast_ref::<u8>(),
+                    Some(&marker),
+                    "provider context must remain bound to the originating M1"
+                );
+                self.finished_contexts.lock().unwrap().push(marker);
+                Ok(FairPlayKeys {
+                    acknowledgement: Zeroizing::new([marker; 20]),
+                    session_context: Arc::clone(&challenge.session_context),
+                })
+            }
+        }
+
+        fn exchange(
+            reader: &mut BufReader<TcpStream>,
+            writer: &mut TcpStream,
+            cseq: u32,
+            body: &[u8],
+        ) -> (String, Vec<u8>) {
+            let request = format!(
+                "POST /fp-setup RTSP/1.0\r\nCSeq: {cseq}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            );
+            writer.write_all(request.as_bytes()).unwrap();
+            writer.write_all(body).unwrap();
+            writer.flush().unwrap();
+
+            let mut status = String::new();
+            reader.read_line(&mut status).unwrap();
+            let mut content_length = 0usize;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                if line.to_ascii_lowercase().starts_with("content-length:") {
+                    content_length = line.split_once(':').unwrap().1.trim().parse().unwrap();
+                }
+            }
+            let mut response_body = vec![0; content_length];
+            reader.read_exact(&mut response_body).unwrap();
+            (status, response_body)
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind concurrent RTSP listener");
+        let address = listener.local_addr().unwrap();
+        let provider = Arc::new(IsolatedProvider::default());
+        let server_provider: Arc<dyn FairPlaySapProvider> = provider.clone();
+        let server = thread::spawn(move || {
+            let mut workers = Vec::new();
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().expect("accept RTSP client");
+                let provider = Arc::clone(&server_provider);
+                workers.push(thread::spawn(move || {
+                    super::serve_with_fairplay_provider(stream, Some(provider)).unwrap();
+                }));
+            }
+            for worker in workers {
+                worker.join().expect("RTSP connection worker exits");
+            }
+        });
+
+        let mut clients = Vec::new();
+        for marker in [0x11u8, 0x22u8] {
+            let mut writer = TcpStream::connect(address).expect("connect RTSP client");
+            writer
+                .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                .unwrap();
+            let reader = BufReader::new(writer.try_clone().unwrap());
+            clients.push((writer, reader, marker));
+        }
+
+        // Start both exchanges before completing either one, forcing the
+        // server to retain two independent M1/M2 contexts concurrently.
+        for (writer, reader, marker) in &mut clients {
+            let mut m1 = vec![0u8; 16];
+            m1[..4].copy_from_slice(b"FPLY");
+            m1[4..8].copy_from_slice(&[3, 1, 1, 0]);
+            m1[8..12].copy_from_slice(&4u32.to_be_bytes());
+            m1[12..16].copy_from_slice(&[0x02, 0x00, *marker, 0xbb]);
+            let (status, m2) = exchange(reader, writer, 1, &m1);
+            assert!(status.starts_with("RTSP/1.0 200"), "{status}");
+            assert_eq!(m2[14..], [*marker; 128]);
+        }
+
+        let mut m3 = vec![0u8; 164];
+        m3[..4].copy_from_slice(b"FPLY");
+        m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+        m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        m3[12] = 3;
+        m3[13..16].copy_from_slice(b"KEY");
+        m3[16..144].fill(0x64);
+        m3[144..164].fill(0x75);
+
+        // Complete in reverse order to detect accidental cross-connection
+        // state sharing rather than merely sequential session reuse.
+        for (writer, reader, marker) in clients.iter_mut().rev() {
+            let (status, m4) = exchange(reader, writer, 2, &m3);
+            assert!(status.starts_with("RTSP/1.0 200"), "{status}");
+            assert_eq!(&m4[12..], &[*marker; 20]);
+        }
+
+        let mut finished = provider.finished_contexts.lock().unwrap().clone();
+        finished.sort_unstable();
+        assert_eq!(finished, vec![0x11, 0x22]);
+
+        for (writer, _, _) in &mut clients {
+            writer.shutdown(std::net::Shutdown::Both).unwrap();
+        }
+        drop(clients);
+        server.join().expect("concurrent RTSP server exits");
+    }
+
+    #[test]
     fn fairplay_m1_fails_closed_without_sap_provider() {
         use std::io::{Read, Write};
         use std::net::TcpListener;
