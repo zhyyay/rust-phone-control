@@ -5794,18 +5794,9 @@ mod tests {
         );
         let stream_body =
             plist::encode_binary(&Value::Dictionary(root)).expect("encode video stream SETUP");
-        let (stream_status, stream_response) = exchange(
-            &mut reader,
-            &mut writer,
-            "SETUP",
-            "/setup",
-            4,
-            &stream_body,
-        );
-        assert!(
-            stream_status.starts_with("RTSP/1.0 200"),
-            "{stream_status}"
-        );
+        let (stream_status, stream_response) =
+            exchange(&mut reader, &mut writer, "SETUP", "/setup", 4, &stream_body);
+        assert!(stream_status.starts_with("RTSP/1.0 200"), "{stream_status}");
         assert!(
             !stream_response.is_empty(),
             "video SETUP must return negotiated data port"
