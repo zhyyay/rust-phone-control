@@ -167,6 +167,9 @@ pub(super) fn parse_setup_request(bytes: &[u8]) -> Result<SetupRequest, String> 
             parsed.push(StreamSetup {
                 stream_type,
                 connection_id,
+                audio_format: unsigned_integer(stream.get("audioFormat")),
+                sample_rate: unsigned_integer(stream.get("sr")),
+                samples_per_frame: unsigned_integer(stream.get("spf")),
             });
         }
         return Ok(SetupRequest::Streams(parsed));
@@ -386,6 +389,9 @@ mod tests {
             SetupRequest::Streams(vec![super::StreamSetup {
                 stream_type: 110,
                 connection_id: Some(14_222_814_325_069_401_711),
+                audio_format: None,
+                sample_rate: None,
+                samples_per_frame: None,
             }])
         );
     }
@@ -411,6 +417,9 @@ mod tests {
             SetupRequest::Streams(vec![super::StreamSetup {
                 stream_type: 110,
                 connection_id: Some(0x1234_5678_9ABC_DEF0),
+                audio_format: None,
+                sample_rate: None,
+                samples_per_frame: None,
             }])
         );
     }
