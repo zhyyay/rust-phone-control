@@ -1683,7 +1683,12 @@ pub fn serve_with_fairplay_provider(
                             Ok(keys) => {
                                 let response_body =
                                     super::fairplay::build_m4(&keys.acknowledgement);
-                                fairplay_key_message = Some(keys.key_message);
+                                // Retain the exact sender-supplied M3 record that the
+                                // provider just authenticated; never accept a replacement
+                                // byte array from the provider as the SETUP derivation input.
+                                let mut authenticated_m3 = [0u8; 164];
+                                authenticated_m3.copy_from_slice(&message.body);
+                                fairplay_key_message = Some(Zeroizing::new(authenticated_m3));
                                 #[cfg(windows)]
                                 super::set_pipeline_stage(6);
                                 write_binary_response(&mut stream, &request.cseq, &response_body)?;
@@ -3123,7 +3128,6 @@ mod tests {
                 );
                 self.calls.lock().unwrap().push("finish");
                 Ok(FairPlayKeys {
-                    key_message: Zeroizing::new([0x42; 164]),
                     acknowledgement: Zeroizing::new([0x53; 20]),
                 })
             }
