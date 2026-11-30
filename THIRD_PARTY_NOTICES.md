@@ -23,6 +23,20 @@ text in `LICENSES/Apache-2.0.txt` applies only where the relevant files were
 originally offered under that license; it does not automatically relicense
 the whole repository.
 
+## UI framework dependency: GPUI Kit 0.10.0
+
+The locked `gpui-kit 0.10.0` dependency (crates.io checksum
+`228cc61c0a71c4908af2e903807a81d2deabc03ec0be7f22189d43cf552af098`)
+comes from [longbridge/gpui-kit](https://github.com/longbridge/gpui-kit),
+upstream tag `v0.10.0`. The `gpui-kit`, `gpui-base`,
+`gpui-component`, `gpui-kit-assets`, and
+`gpui-component-macros` manifests at that tag declare Apache-2.0, and the
+upstream `LICENSE-APACHE` is retained in that repository. This notice is
+limited to those GPUI Kit packages; pinned `gpui-pre-*` snapshots and
+bundled asset provenance remain subject to the transitive dependency and
+asset review. This dependency license does not change the root project's
+GPL-3.0-only status.
+
 ## Vendored mDNS dependency: mdns-sd 0.21.7
 
 The project vendors `mdns-sd` from [keepsimple1/mdns-sd](https://github.com/keepsimple1/mdns-sd), upstream tag `v0.21.7` (commit `75eee06533dc0b4b4251cff4de222564595c4009`). The upstream package declares `Apache-2.0 OR MIT`; both upstream license texts are retained in `vendor/mdns-sd/LICENSE-APACHE` and `vendor/mdns-sd/LICENSE-MIT`.
