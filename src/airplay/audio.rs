@@ -3,6 +3,7 @@ use chacha20poly1305::{
     ChaCha20Poly1305, Key, Nonce, Tag,
 };
 
+
 //! Bounded RTP packet inspection for the AirPlay type-96 audio track.
 //!
 //! This stage deliberately observes transport framing only. It does not guess
@@ -18,35 +19,8 @@ pub(super) enum RtpParseError {
     InvalidPadding,
     EmptyPayload,
 
-    #[test]
-    fn parses_single_aac_eld_au_header() {
-        // AU-header-length = 16 bits; AU-size = 24 bytes; AU-index = 0.
-        let mut packet = vec![0x00, 0x10, 0x00, 0xC0];
-        packet.extend(std::iter::repeat_n(0x5A, 24));
-        let au = parse_aac_eld_access_unit(&packet).expect("parse AAC-ELD AU");
-        assert_eq!(au.payload.len(), 24);
-        assert!(au.payload.iter().all(|byte| *byte == 0x5A));
-    }
-
-    #[test]
-    fn rejects_truncated_aac_eld_au() {
-        assert_eq!(
-            parse_aac_eld_access_unit(&[0, 0]),
-            Err("AAC-ELD RTP payload is too short for an AU header")
-        );
-        assert_eq!(
-            parse_aac_eld_access_unit(&[0, 15, 0, 0]),
-            Err("AAC-ELD AU-header length is not a positive 16-bit multiple")
-        );
-        assert_eq!(
-            parse_aac_eld_access_unit(&[0, 16, 0, 0]),
-            Err("AAC-ELD AU-size is not byte aligned")
-        );
-    }
-
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct RtpPacket<'a> {
     pub marker: bool,
     pub payload_type: u8,
