@@ -253,6 +253,13 @@ fn fixed_width(value: &[u8]) -> Result<Zeroizing<[u8; MODULUS_BYTES]>, SrpError>
     Ok(output)
 }
 
+// Match HAP's variable-width integer transcript encoding by stripping
+// leading zero octets from a fixed-width big-endian value.
+fn minimal_bytes(value: &[u8]) -> Vec<u8> {
+    let first_nonzero = value.iter().position(|byte| *byte != 0).unwrap_or(value.len());
+    value[first_nonzero..].to_vec()
+}
+
 fn pad(value: &BigUint) -> Result<Vec<u8>, SrpError> {
     let bytes = value.to_bytes_be();
     if bytes.len() > MODULUS_BYTES {
@@ -308,6 +315,13 @@ mod tests {
             &session_key,
         ]);
         (session_key, proof, a_pad)
+    }
+
+    #[test]
+    fn minimal_bytes_strips_only_leading_zero_octets() {
+        assert_eq!(super::minimal_bytes(&[0, 0, 1, 2, 3]), [1, 2, 3]);
+        assert_eq!(super::minimal_bytes(&[1, 0, 2]), [1, 0, 2]);
+        assert!(super::minimal_bytes(&[0, 0, 0]).is_empty());
     }
 
     #[test]
