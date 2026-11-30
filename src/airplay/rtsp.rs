@@ -1867,6 +1867,9 @@ pub fn serve_with_fairplay_provider(
                     fairplay_provider.as_deref(),
                 ) {
                     Ok(body) => {
+                        // A successful session-level SETUP replaces the RTSP
+                        // session itself, so do not echo the previous Session ID.
+                        reset_rtsp_session_id_for_setup(&mut rtsp_session_id, &request.body);
                         // Session-level SETUP only negotiates event/timing
                         // channels. Advance the media stage only after the
                         // stream-level SETUP has actually created its listener.
@@ -2006,6 +2009,15 @@ pub fn serve_with_fairplay_provider(
             );
             return Ok(());
         }
+    }
+}
+
+fn reset_rtsp_session_id_for_setup(session_id: &mut Option<String>, body: &[u8]) {
+    if matches!(
+        setup::parse_setup_request(body),
+        Ok(SetupRequest::Session(_))
+    ) {
+        *session_id = None;
     }
 }
 
@@ -3886,6 +3898,41 @@ mod tests {
         session.stop();
         assert!(session.accept_worker.is_none());
         assert!(session.worker.is_none());
+    }
+
+    #[test]
+    fn successful_session_setup_replaces_rtsp_session_identifier() {
+        let mut session = Dictionary::new();
+        session.insert("sessionUUID".into(), Value::String("new-session".into()));
+        session.insert("isScreenMirroringSession".into(), Value::Boolean(true));
+        let session_body =
+            plist::encode_binary(&Value::Dictionary(session)).expect("encode session setup");
+
+        let mut session_id = Some("previous-session-id".to_owned());
+        super::reset_rtsp_session_id_for_setup(&mut session_id, &session_body);
+        assert!(
+            session_id.is_none(),
+            "a new session-level SETUP must cause a fresh RTSP Session ID"
+        );
+
+        let mut stream = Dictionary::new();
+        stream.insert("type".into(), Value::Integer(110.into()));
+        stream.insert("streamConnectionID".into(), Value::Integer(42.into()));
+        let mut root = Dictionary::new();
+        root.insert(
+            "streams".into(),
+            Value::Array(vec![Value::Dictionary(stream)]),
+        );
+        let stream_body =
+            plist::encode_binary(&Value::Dictionary(root)).expect("encode stream setup");
+
+        session_id = Some("active-session-id".to_owned());
+        super::reset_rtsp_session_id_for_setup(&mut session_id, &stream_body);
+        assert_eq!(
+            session_id.as_deref(),
+            Some("active-session-id"),
+            "a repeated stream-level SETUP stays within the existing RTSP session"
+        );
     }
 
     #[test]
