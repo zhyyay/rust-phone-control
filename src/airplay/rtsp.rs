@@ -3165,7 +3165,7 @@ mod tests {
                 Ok(FairPlayChallenge {
                     mode: 3,
                     challenge: Zeroizing::new([0x31; 128]),
-                    session_context: std::sync::Arc::new(()),
+                    session_context: std::sync::Arc::new(0x5Au8),
                 })
             }
 
@@ -5787,7 +5787,7 @@ mod tests {
             fn resolve_stream_keys(
                 &self,
                 _key_message: &[u8; 164],
-                _session_context: &(dyn std::any::Any + Send + Sync),
+                session_context: &(dyn std::any::Any + Send + Sync),
                 _ekey: Option<&[u8; 72]>,
                 _eiv: Option<&[u8; 16]>,
                 _pair_verify_shared_secret: Option<&[u8; 32]>,
@@ -5963,7 +5963,7 @@ mod tests {
 
         #[derive(Default)]
         struct CapturingProvider {
-            input: Mutex<Option<([u8; 164], u64, Option<[u8; 32]>)>>,
+            input: Mutex<Option<([u8; 164], u64, Option<[u8; 32]>, u8)>>,
         }
 
         impl FairPlaySapProvider for CapturingProvider {
@@ -5992,8 +5992,16 @@ mod tests {
                 pair_verify_shared_secret: Option<&[u8; 32]>,
                 connection_id: u64,
             ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
-                *self.input.lock().unwrap() =
-                    Some((*m3, connection_id, pair_verify_shared_secret.copied()));
+                let context_marker = session_context
+                    .downcast_ref::<u8>()
+                    .copied()
+                    .expect("provider must receive the opaque context created by M1");
+                *self.input.lock().unwrap() = Some((
+                    *m3,
+                    connection_id,
+                    pair_verify_shared_secret.copied(),
+                    context_marker,
+                ));
                 Ok(FairPlayStreamKeys {
                     key: Zeroizing::new([0xA1; 16]),
                     iv: Zeroizing::new([0xB2; 16]),
@@ -6064,8 +6072,8 @@ mod tests {
         );
         assert_eq!(
             *provider.input.lock().unwrap(),
-            Some((m3, 0x1234_5678_9ABC_DEF0, Some(pair_verify_secret))),
-            "provider must receive the exact authenticated M3, Pair-Verify secret, and stream connection ID"
+            Some((m3, 0x1234_5678_9ABC_DEF0, Some(pair_verify_secret), 0x5A)),
+            "provider must receive the exact M3, opaque M1 context, Pair-Verify secret, and stream connection ID"
         );
 
         drop(media_receiver);
