@@ -93,3 +93,12 @@ The automated check is an inventory and policy gate, not a legal opinion or a su
 The application entry point explicitly registers `gpui_kit::assets::Assets` via `application().with_assets(assets::Assets)`. The locked GPUI Kit asset package is `gpui-kit-assets 0.10.0` (upstream tag `v0.10.0`). Although its Rust package manifest declares Apache-2.0, the bundled Lucide SVG artwork has separate asset terms: ISC for Lucide icons and MIT for the listed Feather-derived subset. The exact upstream attribution and license text from `crates/assets/LICENSE-LUCIDE` is retained as `LICENSES/GPUI-KIT-LUCIDE.txt`. GPUI Kit documents that the default `Assets` source contains the original default component icon set, rather than the complete catalog. This asset-specific notice supplements the crate-level cargo-deny metadata check.
 
 The repository tree contains no application-owned raster/vector image, font, audio, or video files at the audited revision. This finding is limited to files tracked in this repository; dependency-provided resources must be audited separately, as done here for the registered GPUI Kit icon bundle. It does not establish project-wide Apache-2.0 eligibility or change the root GPL-3.0-only declaration.
+
+
+## Dependency gate coverage
+
+The license workflow runs `cargo-deny` with `--all-features` on every push to `main` / `feature/**` and every pull request targeting `main`; it no longer filters out source, asset, documentation, or workflow-only changes. The command is the full `cargo deny check`, so the configured advisory, bans, license, and source checks all execute rather than only the license and source subsets.
+
+A lockfile inventory at the audited revision contained 841 package entries: 839 crates.io registry packages and two path packages (`rust-phone-control` and vendored `mdns-sd`), with no Git-sourced packages. The lockfile contains multiple versions of 84 crate names. The current policy reports duplicate versions as warnings, not errors; this is a maintenance signal, not a license violation. Avoid mass-upgrading or deduplicating transitive crates without checking the Windows build and GPUI snapshot compatibility.
+
+The cargo-deny graph is intentionally scoped to `x86_64-pc-windows-msvc`, matching the current Windows-first release target. It is not a complete cross-platform audit. The tool checks dependency metadata and advisory/source databases; it does not replace source-level provenance review, embedded-asset review, or legal advice.
