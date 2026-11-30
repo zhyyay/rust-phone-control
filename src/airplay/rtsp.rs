@@ -4766,39 +4766,83 @@ mod tests {
         const NONCE_M6: &[u8; 12] = b"\\0\\0\\0\\0PS-Msg06";
 
         let m1 = tlv8::encode(&[
-            Tlv { kind: 0x06, value: vec![0x01] },
-            Tlv { kind: 0x00, value: vec![0x00] },
+            Tlv {
+                kind: 0x06,
+                value: vec![0x01],
+            },
+            Tlv {
+                kind: 0x00,
+                value: vec![0x00],
+            },
         ]);
         let mut srp = None;
         let mut session_key = None;
         let m2 = handle_pair_setup(&m1, &mut srp, &mut session_key, Some(SETUP_CODE))
             .expect("M1 should return M2");
         let m2_fields = tlv8::decode(&m2).expect("decode M2");
-        let salt: [u8; 16] = m2_fields.iter()
-            .find(|field| field.kind == 0x02).expect("M2 salt")
-            .value.as_slice().try_into().expect("16-byte salt");
-        let server_public = m2_fields.iter()
-            .find(|field| field.kind == 0x03).expect("M2 public key").value.clone();
+        let salt: [u8; 16] = m2_fields
+            .iter()
+            .find(|field| field.kind == 0x02)
+            .expect("M2 salt")
+            .value
+            .as_slice()
+            .try_into()
+            .expect("16-byte salt");
+        let server_public = m2_fields
+            .iter()
+            .find(|field| field.kind == 0x03)
+            .expect("M2 public key")
+            .value
+            .clone();
 
-        let (client_key, client_m1, client_a) =
-            crate::airplay::srp::client_proof_for_test(
-                SETUP_CODE, &salt, &BigUint::from(0x123456789abcdefu64), &server_public,
-            );
+        let (client_key, client_m1, client_a) = crate::airplay::srp::client_proof_for_test(
+            SETUP_CODE,
+            &salt,
+            &BigUint::from(0x123456789abcdefu64),
+            &server_public,
+        );
         let m3 = tlv8::encode(&[
-            Tlv { kind: 0x06, value: vec![0x03] },
-            Tlv { kind: 0x03, value: client_a.to_vec() },
-            Tlv { kind: 0x04, value: client_m1.to_vec() },
+            Tlv {
+                kind: 0x06,
+                value: vec![0x03],
+            },
+            Tlv {
+                kind: 0x03,
+                value: client_a.to_vec(),
+            },
+            Tlv {
+                kind: 0x04,
+                value: client_m1.to_vec(),
+            },
         ]);
         let m4 = handle_pair_setup(&m3, &mut srp, &mut session_key, Some(SETUP_CODE))
             .expect("M3 should return M4");
         let m4_fields = tlv8::decode(&m4).expect("decode M4");
-        assert!(m4_fields.iter().any(|field| field.kind == 0x06 && field.value == [0x04]));
-        let expected_m4 = Sha512::digest([client_a.as_slice(), client_m1.as_slice(), client_key.as_slice()].concat());
+        assert!(
+            m4_fields
+                .iter()
+                .any(|field| field.kind == 0x06 && field.value == [0x04])
+        );
+        let expected_m4 = Sha512::digest(
+            [
+                client_a.as_slice(),
+                client_m1.as_slice(),
+                client_key.as_slice(),
+            ]
+            .concat(),
+        );
         assert_eq!(
-            m4_fields.iter().find(|field| field.kind == 0x04).expect("M4 proof").value,
+            m4_fields
+                .iter()
+                .find(|field| field.kind == 0x04)
+                .expect("M4 proof")
+                .value,
             expected_m4.as_slice(),
         );
-        assert_eq!(session_key.as_ref().expect("SRP key retained").as_slice(), &client_key);
+        assert_eq!(
+            session_key.as_ref().expect("SRP key retained").as_slice(),
+            &client_key
+        );
 
         let controller = SigningKey::generate(&mut OsRng);
         let controller_id = b"rtsp-e2e-controller";
@@ -4813,35 +4857,73 @@ mod tests {
         let controller_signature = controller.sign(&controller_signed);
 
         let m5_plaintext = tlv8::encode(&[
-            Tlv { kind: 0x01, value: controller_id.to_vec() },
-            Tlv { kind: 0x03, value: controller_public.to_vec() },
-            Tlv { kind: 0x0a, value: controller_signature.to_bytes().to_vec() },
+            Tlv {
+                kind: 0x01,
+                value: controller_id.to_vec(),
+            },
+            Tlv {
+                kind: 0x03,
+                value: controller_public.to_vec(),
+            },
+            Tlv {
+                kind: 0x0a,
+                value: controller_signature.to_bytes().to_vec(),
+            },
         ]);
         let mut encryption_key = [0u8; 32];
         Hkdf::<Sha512>::new(Some(b"Pair-Setup-Encrypt-Salt"), &client_key)
             .expand(b"Pair-Setup-Encrypt-Info", &mut encryption_key)
             .expect("derive M5 encryption key");
         let cipher = ChaCha20Poly1305::new_from_slice(&encryption_key).expect("M5 cipher");
-        let encrypted_m5 = cipher.encrypt(Nonce::from_slice(NONCE_M5), m5_plaintext.as_ref())
+        let encrypted_m5 = cipher
+            .encrypt(Nonce::from_slice(NONCE_M5), m5_plaintext.as_ref())
             .expect("encrypt M5");
         let m5 = tlv8::encode(&[
-            Tlv { kind: 0x06, value: vec![0x05] },
-            Tlv { kind: 0x05, value: encrypted_m5 },
+            Tlv {
+                kind: 0x06,
+                value: vec![0x05],
+            },
+            Tlv {
+                kind: 0x05,
+                value: encrypted_m5,
+            },
         ]);
         let m6 = handle_pair_setup(&m5, &mut srp, &mut session_key, Some(SETUP_CODE))
             .expect("M5 should return M6");
         assert!(session_key.is_none(), "M5 must consume the session key");
         let m6_fields = tlv8::decode(&m6).expect("decode M6 envelope");
-        assert!(m6_fields.iter().any(|field| field.kind == 0x06 && field.value == [0x06]));
-        let encrypted_m6 = &m6_fields.iter().find(|field| field.kind == 0x05).expect("M6 encrypted data").value;
-        let m6_plaintext = cipher.decrypt(Nonce::from_slice(NONCE_M6), encrypted_m6.as_ref())
+        assert!(
+            m6_fields
+                .iter()
+                .any(|field| field.kind == 0x06 && field.value == [0x06])
+        );
+        let encrypted_m6 = &m6_fields
+            .iter()
+            .find(|field| field.kind == 0x05)
+            .expect("M6 encrypted data")
+            .value;
+        let m6_plaintext = cipher
+            .decrypt(Nonce::from_slice(NONCE_M6), encrypted_m6.as_ref())
             .expect("decrypt M6");
         let identity = tlv8::decode(&m6_plaintext).expect("decode M6 identity");
-        let accessory_id = &identity.iter().find(|field| field.kind == 0x01).expect("accessory identifier").value;
-        let accessory_public: [u8; 32] = identity.iter()
-            .find(|field| field.kind == 0x03).expect("accessory public key")
-            .value.as_slice().try_into().expect("32-byte accessory public key");
-        let accessory_signature = &identity.iter().find(|field| field.kind == 0x0a).expect("accessory signature").value;
+        let accessory_id = &identity
+            .iter()
+            .find(|field| field.kind == 0x01)
+            .expect("accessory identifier")
+            .value;
+        let accessory_public: [u8; 32] = identity
+            .iter()
+            .find(|field| field.kind == 0x03)
+            .expect("accessory public key")
+            .value
+            .as_slice()
+            .try_into()
+            .expect("32-byte accessory public key");
+        let accessory_signature = &identity
+            .iter()
+            .find(|field| field.kind == 0x0a)
+            .expect("accessory signature")
+            .value;
         let mut accessory_sign_key = [0u8; 32];
         Hkdf::<Sha512>::new(Some(b"Pair-Setup-Accessory-Sign-Salt"), &client_key)
             .expand(b"Pair-Setup-Accessory-Sign-Info", &mut accessory_sign_key)
@@ -4849,10 +4931,12 @@ mod tests {
         let mut accessory_signed = accessory_sign_key.to_vec();
         accessory_signed.extend_from_slice(accessory_id);
         accessory_signed.extend_from_slice(&accessory_public);
-        VerifyingKey::from_bytes(&accessory_public).expect("accessory verifying key")
+        VerifyingKey::from_bytes(&accessory_public)
+            .expect("accessory verifying key")
             .verify(
                 &accessory_signed,
-                &ed25519_dalek::Signature::from_slice(accessory_signature).expect("64-byte signature"),
+                &ed25519_dalek::Signature::from_slice(accessory_signature)
+                    .expect("64-byte signature"),
             )
             .expect("M6 accessory signature must verify");
     }
