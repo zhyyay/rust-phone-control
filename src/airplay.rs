@@ -122,7 +122,7 @@ pub fn pipeline_status_label() -> &'static str {
         3 => "配对验证通过：等待 FairPlay SAP",
         4 => "FairPlay 阻塞：未配置授权 SAP Provider",
         5 => "FairPlay：已发送 M2，等待 iPhone M3",
-        6 => "FairPlay：M3 已接收（PlayFair 兼容模式），等待媒体 SETUP",
+        6 => "FairPlay：M3 已由 Provider 处理，等待媒体 SETUP",
         7 => "RTSP SETUP：媒体流监听已建立",
         8 => "RTSP RECORD：媒体接收会话已就绪",
         9 => "媒体 TCP：iPhone 已连接",
