@@ -4616,8 +4616,8 @@ mod tests {
 
         let controller_secret = StaticSecret::random_from_rng(rand::rngs::OsRng);
         let controller_public = PublicKey::from(&controller_secret);
-        let m1 = tlv8::encode(&[
-            Tlv {
+        let m1 = super::tlv8::encode(&[
+            super::Tlv {
                 kind: 0x06,
                 value: vec![1],
             },
@@ -4626,11 +4626,11 @@ mod tests {
                 value: controller_public.as_bytes().to_vec(),
             },
         ]);
-        let (pending, _) = PairVerifySession::start(&m1).expect("start pending exchange");
+        let (pending, _) = super::PairVerifySession::start(&m1).expect("start pending exchange");
         let mut session = Some(pending);
-        let mut shared_secret = Some(Zeroizing::new([0xA5; 32]));
+        let mut shared_secret = Some(zeroize::Zeroizing::new([0xA5; 32]));
 
-        reset_pair_verify_authentication(&mut session, &mut shared_secret);
+        super::reset_pair_verify_authentication(&mut session, &mut shared_secret);
 
         assert!(session.is_none(), "old ephemeral exchange must be discarded");
         assert!(
