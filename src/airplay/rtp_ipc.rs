@@ -692,9 +692,17 @@ mod tests {
         let start = packet(1, 55, false, &[0x7c, 0x85, 0xaa]);
         let next_frame = packet(2, 56, true, &[0x65, 0xbb]);
 
-        assert!(assembler.push(&parse_rtp_packet(&start).unwrap()).unwrap().is_none());
+        assert!(
+            assembler
+                .push(&parse_rtp_packet(&start).unwrap())
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
-            assembler.push(&parse_rtp_packet(&next_frame).unwrap()).unwrap().unwrap(),
+            assembler
+                .push(&parse_rtp_packet(&next_frame).unwrap())
+                .unwrap()
+                .unwrap(),
             [0, 0, 0, 1, 0x65, 0xbb]
         );
         assert!(assembler.take_recovery_required());
@@ -706,11 +714,18 @@ mod tests {
         let start = packet(1, 55, false, &[0x7c, 0x85, 0xaa]);
         let premature_marker = packet(2, 55, true, &[0x7c, 0x05, 0xbb]);
 
-        assert!(assembler.push(&parse_rtp_packet(&start).unwrap()).unwrap().is_none());
-        assert!(assembler
-            .push(&parse_rtp_packet(&premature_marker).unwrap())
-            .unwrap()
-            .is_none());
+        assert!(
+            assembler
+                .push(&parse_rtp_packet(&start).unwrap())
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            assembler
+                .push(&parse_rtp_packet(&premature_marker).unwrap())
+                .unwrap()
+                .is_none()
+        );
         assert!(assembler.take_recovery_required());
         assert!(!assembler.fu_active);
         assert!(assembler.access_unit.is_empty());
@@ -725,7 +740,10 @@ mod tests {
             &[0x78, 0, 1, 0x00][..],
             &[0x78, 0, 1, 0x80][..],
         ] {
-            assert_eq!(assembler.append_stap_a(payload), Err(H264RtpError::InvalidStapA));
+            assert_eq!(
+                assembler.append_stap_a(payload),
+                Err(H264RtpError::InvalidStapA)
+            );
             assembler.reset_access_unit();
         }
     }
