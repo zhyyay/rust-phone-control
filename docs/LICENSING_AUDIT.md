@@ -33,6 +33,25 @@ The locked direct dependency `gpui-kit 0.10.0` resolves from crates.io with chec
 
 This finding applies only to GPUI Kit's identified packages. GPUI Kit pins the underlying `gpui-pre-*` snapshot crates separately; their upstream source and notices, as well as bundled icon/font and other asset provenance, remain part of the broader transitive-source and asset audit. It does not alter the root package's GPL-3.0-only metadata or establish that the whole application can be relicensed.
 
+## GPUI / Zed snapshot dependency family
+
+The locked `gpui-pre-*` family is a published snapshot of Zed source revision
+`d2a4fb6` (the release description on docs.rs identifies this revision).
+The corresponding upstream Zed tree contains `LICENSE-APACHE`; inspected
+manifests for the core GPUI, platform, Windows, WGPU, Apple, iOS, Linux, Web,
+utility, and macro crates declare `Apache-2.0`. The Zed snapshot publishing
+process documents that it preserves Zed's license, copyright notices, and
+`LICENSE-APACHE`, and rejects a selected crate that is not Apache-2.0.
+This establishes the provenance and declared license for the GPUI snapshot
+family used here; it is not a substitute for reviewing every transitive
+crate and embedded asset independently.
+
+The separate `gpui-pre-reqwest 0.12.15` lock entry is a snapshot of
+`zed-industries/request` revision `c156624`, not a member of the Zed GPUI
+snapshot family. Its published license declaration is `MIT OR Apache-2.0`.
+Its transitive dependencies remain governed by the lockfile and the
+`cargo-deny` policy.
+
 ## Vendored mDNS provenance
 
 The vendored `vendor/mdns-sd` crate identifies itself as version `0.21.7`, upstream repository `https://github.com/keepsimple1/mdns-sd`, and license `Apache-2.0 OR MIT`. Its `LICENSE-APACHE` and `LICENSE-MIT` files are retained. A byte-level comparison against upstream tag `v0.21.7` (commit `75eee06533dc0b4b4251cff4de222564595c4009`) found 7 of 10 vendored files identical. The local differences are:
