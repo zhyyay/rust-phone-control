@@ -1696,13 +1696,12 @@ pub fn serve_with_fairplay_provider(
 
                         match provider.finish(initial, challenge, &message) {
                             Ok(keys) => {
-                                let response_body =
-                                    super::fairplay::build_m4(&keys.acknowledgement);
                                 // Retain the exact sender-supplied M3 record that the
-                                // provider just authenticated; never accept a replacement
-                                // byte array from the provider as the SETUP derivation input.
+                                // provider just authenticated. M4 echoes M3[144..164].
                                 let mut authenticated_m3 = [0u8; 164];
                                 authenticated_m3.copy_from_slice(message.body.as_slice());
+                                let response_body =
+                                    super::fairplay::build_m4_from_m3(&authenticated_m3);
                                 fairplay_key_message = Some(AuthenticatedFairPlayExchange {
                                     message: Zeroizing::new(authenticated_m3),
                                     session_context: Arc::clone(&keys.session_context),
@@ -1713,7 +1712,7 @@ pub fn serve_with_fairplay_provider(
                                 tracing::info!(
                                     has_fairplay_ekey = fairplay_ekey.is_some(),
                                     has_fairplay_eiv = fairplay_eiv.is_some(),
-                                    "Configured FairPlay SAP provider authenticated M3 and returned its M4 acknowledgement"
+                                    "Configured FairPlay SAP provider authenticated M3; M4 echoes the M3 response tail"
                                 );
                             }
                             Err(error) => {
@@ -3192,7 +3191,6 @@ mod tests {
                 *self.authenticated_m3.lock().unwrap() = Some(exact_m3);
                 self.calls.lock().unwrap().push("finish");
                 Ok(FairPlayKeys {
-                    acknowledgement: Zeroizing::new([0x53; 20]),
                     session_context: std::sync::Arc::new(()),
                 })
             }
@@ -3274,7 +3272,7 @@ mod tests {
         assert_eq!(m4.len(), 32);
         assert_eq!(&m4[..4], b"FPLY");
         assert_eq!(m4[6], 4);
-        assert_eq!(&m4[12..], &[0x53; 20]);
+        assert_eq!(&m4[12..], &[0x75; 20]);
         assert_eq!(*provider.calls.lock().unwrap(), vec!["begin", "finish"]);
         assert_eq!(
             *provider.authenticated_m3.lock().unwrap(),
@@ -3346,7 +3344,6 @@ mod tests {
                 );
                 self.finished_contexts.lock().unwrap().push(marker);
                 Ok(FairPlayKeys {
-                    acknowledgement: Zeroizing::new([marker; 20]),
                     session_context: Arc::clone(&challenge.session_context),
                 })
             }
@@ -6461,7 +6458,6 @@ mod tests {
                     .ok_or(FairPlayProviderError::AuthenticationFailed)?;
                 self.finished.lock().unwrap().push(id);
                 Ok(FairPlayKeys {
-                    acknowledgement: Zeroizing::new([0x42; 20]),
                     session_context: Arc::clone(&challenge.session_context),
                 })
             }
