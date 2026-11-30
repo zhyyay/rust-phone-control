@@ -4,11 +4,6 @@
 //! an AAC-ELD payload format or claim to decode audio until the sender's actual
 //! packetization and encryption have been verified from captured packets.
 
-use chacha20poly1305::{
-    ChaCha20Poly1305, Key, Nonce, Tag,
-    aead::{AeadInPlace, KeyInit},
-};
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RtpParseError {
     TooShort,
@@ -27,55 +22,6 @@ pub(super) struct RtpPacket<'a> {
     pub timestamp: u32,
     pub ssrc: u32,
     pub payload: &'a [u8],
-}
-
-/// Decrypts the AirPlay 2 audio RTP construction observed with a 32-byte
-/// shared RTP key: ciphertext || Poly1305 tag || 8-byte transmitted nonce
-/// suffix. The RTP timestamp and SSRC form the additional authenticated data.
-pub(super) struct AudioRtpDecryptor {
-    cipher: ChaCha20Poly1305,
-}
-
-impl AudioRtpDecryptor {
-    pub fn new(shared_key: &[u8]) -> Option<Self> {
-        if shared_key.len() != 32 {
-            return None;
-        }
-        Some(Self {
-            cipher: ChaCha20Poly1305::new(Key::from_slice(shared_key)),
-        })
-    }
-
-    pub fn decrypt(&self, packet: &RtpPacket<'_>) -> Result<Vec<u8>, &'static str> {
-        const TAG_BYTES: usize = 16;
-        const NONCE_SUFFIX_BYTES: usize = 8;
-        if packet.payload.len() < TAG_BYTES + NONCE_SUFFIX_BYTES {
-            return Err("encrypted audio payload is shorter than tag+nonce");
-        }
-
-        let split = packet.payload.len() - TAG_BYTES - NONCE_SUFFIX_BYTES;
-        let (ciphertext, trailer) = packet.payload.split_at(split);
-        let (tag_bytes, nonce_suffix) = trailer.split_at(TAG_BYTES);
-
-        let mut nonce_bytes = [0u8; 12];
-        nonce_bytes[4..12].copy_from_slice(nonce_suffix);
-
-        let mut plaintext = ciphertext.to_vec();
-        let mut aad = [0u8; 8];
-        aad[..4].copy_from_slice(&packet.timestamp.to_be_bytes());
-        aad[4..].copy_from_slice(&packet.ssrc.to_be_bytes());
-
-        self.cipher
-            .decrypt_in_place_detached(
-                Nonce::from_slice(&nonce_bytes),
-                &aad,
-                &mut plaintext,
-                Tag::from_slice(tag_bytes),
-            )
-            .map_err(|_| "AirPlay audio RTP authentication failed")?;
-
-        Ok(plaintext)
-    }
 }
 
 pub(super) fn parse_rtp_packet(bytes: &[u8]) -> Result<RtpPacket<'_>, RtpParseError> {
@@ -132,58 +78,6 @@ pub(super) fn parse_rtp_packet(bytes: &[u8]) -> Result<RtpPacket<'_>, RtpParseEr
         timestamp: u32::from_be_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
         ssrc: u32::from_be_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]),
         payload: &bytes[offset..payload_end],
-    })
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct AacEldAccessUnit<'a> {
-    pub payload: &'a [u8],
-}
-
-/// Parse the MPEG-4 generic AU-header section used by the observed AAC-ELD
-/// RTP profile. The default AAC-ELD profile uses a 13-bit AU-size field and a
-/// 3-bit AU-index field. We deliberately reject ambiguous/truncated headers
-/// instead of treating arbitrary decrypted bytes as AAC.
-pub(super) fn parse_aac_eld_access_unit(
-    plaintext: &[u8],
-) -> Result<AacEldAccessUnit<'_>, &'static str> {
-    if plaintext.len() < 4 {
-        return Err("AAC-ELD RTP payload is too short for an AU header");
-    }
-
-    let au_header_bits = u16::from_be_bytes([plaintext[0], plaintext[1]]);
-    if au_header_bits == 0 || au_header_bits % 16 != 0 {
-        return Err("AAC-ELD AU-header length is not a positive 16-bit multiple");
-    }
-
-    let au_header_bytes = usize::from(au_header_bits / 8);
-    if plaintext.len() < 2 + au_header_bytes {
-        return Err("AAC-ELD AU-header section is truncated");
-    }
-
-    // One 16-bit AU header is sufficient for the normal one-frame-per-packet
-    // case: 13 bits of AU-size followed by 3 bits of AU-index.
-    if au_header_bytes < 2 {
-        return Err("AAC-ELD RTP payload has no complete AU header");
-    }
-
-    let header = u16::from_be_bytes([plaintext[2], plaintext[3]]);
-    let au_size_bits = usize::from(header >> 3);
-    if au_size_bits == 0 || au_size_bits % 8 != 0 {
-        return Err("AAC-ELD AU-size is not byte aligned");
-    }
-
-    let au_size = au_size_bits / 8;
-    let payload_offset = 2 + au_header_bytes;
-    let payload_end = payload_offset
-        .checked_add(au_size)
-        .ok_or("AAC-ELD AU payload length overflow")?;
-    if payload_end > plaintext.len() {
-        return Err("AAC-ELD AU payload is truncated");
-    }
-
-    Ok(AacEldAccessUnit {
-        payload: &plaintext[payload_offset..payload_end],
     })
 }
 
@@ -285,30 +179,5 @@ mod tests {
         assert_eq!(tracker.lost, 1);
         assert_eq!(tracker.duplicates, 1);
         assert_eq!(tracker.reordered, 1);
-    }
-    #[test]
-    fn parses_single_aac_eld_au_header() {
-        // AU-header-length = 16 bits; AU-size = 24 bytes; AU-index = 0.
-        let mut packet = vec![0x00, 0x10, 0x00, 0xC0];
-        packet.extend(std::iter::repeat_n(0x5A, 24));
-        let au = parse_aac_eld_access_unit(&packet).expect("parse AAC-ELD AU");
-        assert_eq!(au.payload.len(), 24);
-        assert!(au.payload.iter().all(|byte| *byte == 0x5A));
-    }
-
-    #[test]
-    fn rejects_truncated_aac_eld_au() {
-        assert_eq!(
-            parse_aac_eld_access_unit(&[0, 0]),
-            Err("AAC-ELD RTP payload is too short for an AU header")
-        );
-        assert_eq!(
-            parse_aac_eld_access_unit(&[0, 15, 0, 0]),
-            Err("AAC-ELD AU-header length is not a positive 16-bit multiple")
-        );
-        assert_eq!(
-            parse_aac_eld_access_unit(&[0, 16, 0, 0]),
-            Err("AAC-ELD AU-size is not byte aligned")
-        );
     }
 }
