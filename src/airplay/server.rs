@@ -190,7 +190,6 @@ fn handle_client(
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::run_listener;
