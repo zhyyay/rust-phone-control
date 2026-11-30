@@ -4762,8 +4762,8 @@ mod tests {
         use sha2::{Digest, Sha512};
 
         const SETUP_CODE: &str = "518-08-582";
-        const NONCE_M5: &[u8; 12] = b"\\0\\0\\0\\0PS-Msg05";
-        const NONCE_M6: &[u8; 12] = b"\\0\\0\\0\\0PS-Msg06";
+        const NONCE_M5: &[u8; 12] = b"\0\0\0\0PS-Msg05";
+        const NONCE_M6: &[u8; 12] = b"\0\0\0\0PS-Msg06";
 
         let m1 = tlv8::encode(&[
             Tlv {
