@@ -126,18 +126,110 @@ struct MirrorStreamContext {
 struct AudioSession {
     data_socket: UdpSocket,
     control_socket: UdpSocket,
+    running: Arc<std::sync::atomic::AtomicBool>,
+    worker: Option<JoinHandle<()>>,
 }
 
 impl AudioSession {
     fn bind(peer_ip: std::net::IpAddr) -> io::Result<Self> {
-        let _ = peer_ip;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
         let data_socket = UdpSocket::bind(("0.0.0.0", 0))?;
         let control_socket = UdpSocket::bind(("0.0.0.0", 0))?;
         data_socket.set_nonblocking(true)?;
         control_socket.set_nonblocking(true)?;
+        let receiver_socket = data_socket.try_clone()?;
+        let running = Arc::new(AtomicBool::new(true));
+        let worker_running = Arc::clone(&running);
+        let worker = thread::Builder::new()
+            .name("airplay-audio-rtp".to_owned())
+            .spawn(move || {
+                let mut buffer = [0u8; 65_536];
+                let mut sequence = super::audio::RtpSequenceTracker::default();
+                let mut packets = 0u64;
+                let mut bytes = 0u64;
+                let mut malformed = 0u64;
+                let mut foreign_peer = 0u64;
+                let mut last_report = Instant::now();
+                while worker_running.load(Ordering::Acquire) {
+                    match receiver_socket.recv_from(&mut buffer) {
+                        Ok((length, source)) => {
+                            if source.ip() != peer_ip {
+                                foreign_peer = foreign_peer.saturating_add(1);
+                                continue;
+                            }
+                            match super::audio::parse_rtp_packet(&buffer[..length]) {
+                                Ok(packet) => {
+                                    sequence.observe(packet.sequence);
+                                    packets = packets.saturating_add(1);
+                                    bytes = bytes.saturating_add(length as u64);
+                                    if packets <= 5 {
+                                        tracing::info!(
+                                            %source,
+                                            sequence = packet.sequence,
+                                            timestamp = packet.timestamp,
+                                            ssrc = packet.ssrc,
+                                            payload_type = packet.payload_type,
+                                            marker = packet.marker,
+                                            payload_bytes = packet.payload.len(),
+                                            "AirPlay audio RTP packet observed"
+                                        );
+                                    }
+                                }
+                                Err(error) => {
+                                    malformed = malformed.saturating_add(1);
+                                    if malformed <= 5 {
+                                        tracing::warn!(
+                                            %source,
+                                            packet_bytes = length,
+                                            ?error,
+                                            "Rejected malformed AirPlay audio datagram"
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                            thread::sleep(Duration::from_millis(2));
+                        }
+                        Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                        Err(error) => {
+                            tracing::warn!(%error, "AirPlay audio RTP receive worker stopped");
+                            break;
+                        }
+                    }
+                    if last_report.elapsed() >= Duration::from_secs(5) {
+                        if packets > 0 || malformed > 0 || foreign_peer > 0 {
+                            tracing::info!(
+                                packets,
+                                bytes,
+                                malformed,
+                                foreign_peer,
+                                sequence_lost = sequence.lost,
+                                sequence_reordered = sequence.reordered,
+                                sequence_duplicates = sequence.duplicates,
+                                "AirPlay audio RTP receive statistics"
+                            );
+                        }
+                        last_report = Instant::now();
+                    }
+                }
+                tracing::info!(
+                    packets,
+                    bytes,
+                    malformed,
+                    foreign_peer,
+                    sequence_lost = sequence.lost,
+                    sequence_reordered = sequence.reordered,
+                    sequence_duplicates = sequence.duplicates,
+                    "AirPlay audio RTP receive worker stopped"
+                );
+            })?;
         Ok(Self {
             data_socket,
             control_socket,
+            running,
+            worker: Some(worker),
         })
     }
 
@@ -146,6 +238,17 @@ impl AudioSession {
             self.data_socket.local_addr()?.port(),
             self.control_socket.local_addr()?.port(),
         ))
+    }
+}
+
+impl Drop for AudioSession {
+    fn drop(&mut self) {
+        self.running.store(false, std::sync::atomic::Ordering::Release);
+        if let Some(worker) = self.worker.take() {
+            if worker.join().is_err() {
+                tracing::warn!("AirPlay audio RTP worker panicked");
+            }
+        }
     }
 }
 
