@@ -237,8 +237,13 @@ mod tests {
         let wrapped_key = [0u8; 72];
         let eiv = [0x6du8; 16];
         let keys = provider
-            .resolve_stream_keys(&message3, Some(&wrapped_key), Some(&eiv), 42)
+            .resolve_stream_keys(&message3, Some(&wrapped_key), Some(&eiv), None, 42)
             .expect("vendored PlayFair transform");
-        assert_eq!(keys.iv.as_ref(), &eiv);
+        assert_eq!(keys.key.as_ref().len(), 16);
+        assert_ne!(
+            keys.iv.as_ref(),
+            &eiv,
+            "the stream IV is derived from FairPlay material and stream ID, not copied from SETUP eiv"
+        );
     }
 }
