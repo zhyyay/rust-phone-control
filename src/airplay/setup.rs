@@ -40,6 +40,8 @@ pub(super) struct StreamSetup {
     pub sample_rate: Option<u64>,
     /// Number of audio samples carried per frame, when supplied.
     pub samples_per_frame: Option<u64>,
+    pub compression_type: Option<u64>,
+    pub shared_key: Option<Zeroizing<Vec<u8>>>,
 }
 
 /// Owns the decoded plist and clears every binary data value on drop.
@@ -176,6 +178,25 @@ pub(super) fn parse_setup_request(bytes: &[u8]) -> Result<SetupRequest, String> 
                 audio_format: unsigned_integer(stream.get("audioFormat")),
                 sample_rate: unsigned_integer(stream.get("sr")),
                 samples_per_frame: unsigned_integer(stream.get("spf")),
+                compression_type: unsigned_integer(stream.get("ct")),
+                shared_key: match stream.get("shk") {
+                    Some(Value::Data(bytes)) if bytes.len() == 32 || bytes.len() == 64 => {
+                        Some(Zeroizing::new(bytes.clone()))
+                    }
+                    Some(Value::Data(bytes)) => {
+                        return Err(format!(
+                            "SETUP streams[{index}].shk must contain 32 or 64 bytes, got {}",
+                            bytes.len()
+                        ));
+                    }
+                    Some(value) => {
+                        return Err(format!(
+                            "SETUP streams[{index}].shk has unsupported plist type {}; expected data",
+                            plist_value_kind(value)
+                        ));
+                    }
+                    None => None,
+                },
             });
         }
         return Ok(SetupRequest::Streams(parsed));
