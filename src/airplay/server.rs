@@ -189,3 +189,65 @@ fn handle_client(
         }
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::run_listener;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    use std::thread;
+    use std::time::Duration;
+
+    fn options_round_trip(address: std::net::SocketAddr, cseq: u32) {
+        let mut writer = TcpStream::connect(address).expect("connect AirPlay client");
+        writer
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("set client read timeout");
+        let mut reader = BufReader::new(writer.try_clone().expect("clone client stream"));
+        write!(
+            writer,
+            "OPTIONS * RTSP/1.0\\r\\nCSeq: {cseq}\\r\\nContent-Length: 0\\r\\n\\r\\n"
+        )
+        .expect("write OPTIONS request");
+        writer.flush().expect("flush OPTIONS request");
+
+        let mut status = String::new();
+        reader.read_line(&mut status).expect("read OPTIONS status");
+        assert!(status.starts_with("RTSP/1.0 200"), "{status}");
+        let mut saw_cseq = false;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("read OPTIONS headers");
+            if line == "\\r\\n" || line.is_empty() {
+                break;
+            }
+            if line.eq_ignore_ascii_case(&format!("CSeq: {cseq}\\r\\n")) {
+                saw_cseq = true;
+            }
+        }
+        assert!(saw_cseq, "OPTIONS response must echo CSeq {cseq}");
+    }
+
+    #[test]
+    fn listener_accepts_a_new_rtsp_client_after_previous_disconnect() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test AirPlay listener");
+        listener
+            .set_nonblocking(true)
+            .expect("set test listener nonblocking");
+        let address = listener.local_addr().expect("read test listener address");
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker_stop = Arc::clone(&stop);
+        let worker = thread::spawn(move || run_listener(listener, worker_stop, None));
+
+        options_round_trip(address, 1);
+        options_round_trip(address, 2);
+
+        stop.store(true, Ordering::Release);
+        worker.join().expect("AirPlay listener worker exits");
+    }
+}
