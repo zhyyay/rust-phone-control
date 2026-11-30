@@ -88,23 +88,43 @@ impl FairPlaySapProvider for PlayFairProvider {
         key_message: &[u8; 164],
         ekey: Option<&[u8; 72]>,
         eiv: Option<&[u8; 16]>,
-        _stream_connection_id: u64,
+        pair_verify_shared_secret: Option<&[u8; 32]>,
+        stream_connection_id: u64,
     ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
         let wrapped_key = ekey.ok_or(FairPlayProviderError::InvalidMessage)?;
-        let iv = eiv.ok_or(FairPlayProviderError::InvalidMessage)?;
-        let mut key = Zeroizing::new([0u8; 16]);
+        // The SETUP IV is required by this legacy exchange, but modern paired
+        // AirPlay mirror streams derive their actual stream IV from the
+        // FairPlay key, Pair-Verify ECDH secret, and streamConnectionID.
+        let _setup_iv = eiv.ok_or(FairPlayProviderError::InvalidMessage)?;
+        let mut fairplay_video_key = Zeroizing::new([0u8; 16]);
         let result = unsafe {
-            rust_phone_playfair_unwrap(key_message.as_ptr(), wrapped_key.as_ptr(), key.as_mut_ptr())
+            rust_phone_playfair_unwrap(
+                key_message.as_ptr(),
+                wrapped_key.as_ptr(),
+                fairplay_video_key.as_mut_ptr(),
+            )
         };
         if result != 0 {
-            key.zeroize();
+            fairplay_video_key.zeroize();
             return Err(FairPlayProviderError::Internal(
                 "PlayFair ekey unwrap failed".to_owned(),
             ));
         }
+
+        let stream_material = super::mirror_crypto::derive_mirror_stream_keys(
+            fairplay_video_key.as_ref(),
+            pair_verify_shared_secret.map(|secret| secret.as_slice()),
+            stream_connection_id,
+        )
+        .map_err(|error| {
+            FairPlayProviderError::Internal(format!(
+                "AirPlay stream key derivation failed: {error}"
+            ))
+        })?;
+
         Ok(FairPlayStreamKeys {
-            key,
-            iv: Zeroizing::new(*iv),
+            key: Zeroizing::new(*stream_material.key()),
+            iv: Zeroizing::new(*stream_material.iv()),
         })
     }
 }

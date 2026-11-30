@@ -206,13 +206,16 @@ pub trait FairPlaySapProvider: Send + Sync {
         key_message: &FairPlayMessage,
     ) -> Result<FairPlayKeys, FairPlayProviderError>;
 
-    /// Resolve stream-specific AES key/IV from retained M3 and SETUP material.
-    /// Legacy PlayFair unwraps the 72-byte ekey using M3 and uses eiv as the IV.
+    /// Resolve stream-specific AES key/IV from retained M3, SETUP material,
+    /// the Pair-Verify ECDH secret, and the opaque stream connection ID.
+    /// Providers must perform the protocol-appropriate stream-key derivation;
+    /// the SETUP eiv is retained as input for legacy provider variants.
     fn resolve_stream_keys(
         &self,
         _key_message: &[u8; 164],
         _ekey: Option<&[u8; 72]>,
         _eiv: Option<&[u8; 16]>,
+        _pair_verify_shared_secret: Option<&[u8; 32]>,
         _stream_connection_id: u64,
     ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
         Err(FairPlayProviderError::Unavailable)
