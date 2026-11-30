@@ -462,6 +462,50 @@ mod tests {
     }
 
     #[test]
+    fn counter_exhaustion_does_not_consume_cached_keystream_bytes() {
+        let material = MirrorStreamKeyMaterial {
+            key: [0x31; AES_BLOCK_BYTES],
+            iv: {
+                let mut iv = [0xff; AES_BLOCK_BYTES];
+                iv[AES_BLOCK_BYTES - 1] = 0xfe;
+                iv
+            },
+        };
+        let mut actual = MirrorStreamCipher::new(&material);
+        let mut expected = MirrorStreamCipher::new(&material);
+
+        let mut first_actual = [0x11];
+        let mut first_expected = [0x11];
+        actual
+            .decrypt_packet(&mut first_actual)
+            .expect("consume one byte from the penultimate counter block");
+        expected
+            .decrypt_packet(&mut first_expected)
+            .expect("advance reference cipher");
+
+        // One byte would require a new counter block after the cached 15
+        // bytes, but the 128-bit counter has no representable successor.
+        let mut rejected = [0x22; AES_BLOCK_BYTES];
+        assert_eq!(
+            actual.decrypt_packet(&mut rejected),
+            Err(MirrorCryptoError::CounterExhausted)
+        );
+        assert_eq!(rejected, [0x22; AES_BLOCK_BYTES]);
+
+        // The rejected call must not consume the 15 cached bytes. A payload
+        // that fits entirely in the cache still decrypts identically.
+        let mut cached_actual = [0x33; AES_BLOCK_BYTES - 1];
+        let mut cached_expected = [0x33; AES_BLOCK_BYTES - 1];
+        actual
+            .decrypt_packet(&mut cached_actual)
+            .expect("consume remaining cached keystream");
+        expected
+            .decrypt_packet(&mut cached_expected)
+            .expect("consume reference cached keystream");
+        assert_eq!(cached_actual, cached_expected);
+    }
+
+    #[test]
     fn empty_payload_does_not_consume_a_counter_block() {
         let material = MirrorStreamKeyMaterial {
             key: [0x31; AES_BLOCK_BYTES],
