@@ -89,7 +89,8 @@ impl SrpServer {
         }
 
         let mut salt = [0u8; 16];
-        let mut private = Zeroizing::new([0u8; 64]);
+        // Apple HAP defines the server private ephemeral as 32 bytes.
+        let mut private = Zeroizing::new([0u8; 32]);
         OsRng.fill_bytes(&mut salt);
         OsRng.fill_bytes(&mut *private);
         Self::new_with_private_bytes(setup_code, salt, &private[..])
