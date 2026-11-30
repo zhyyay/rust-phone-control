@@ -5745,14 +5745,14 @@ mod tests {
                 Ok(FairPlayChallenge {
                     mode: 3,
                     challenge: Zeroizing::new([0x31; 128]),
-                    session_context: std::sync::Arc::new(()),
+                    session_context: std::sync::Arc::new(0xFA17_u64),
                 })
             }
 
             fn finish(
                 &self,
                 _: &FairPlayMessage,
-                _: &FairPlayChallenge,
+                challenge: &FairPlayChallenge,
                 message: &FairPlayMessage,
             ) -> Result<FairPlayKeys, FairPlayProviderError> {
                 self.calls.lock().unwrap().push("finish");
@@ -5761,7 +5761,7 @@ mod tests {
                 *self.observed_m3.lock().unwrap() = Some(exact);
                 Ok(FairPlayKeys {
                     acknowledgement: Zeroizing::new([0x42; 20]),
-                    session_context: std::sync::Arc::new(0xFA17_u64),
+                    session_context: std::sync::Arc::clone(&challenge.session_context),
                 })
             }
 
