@@ -170,6 +170,9 @@ impl H264RtpAssembler {
     }
 
     fn append_stap_a(&mut self, payload: &[u8]) -> Result<(), H264RtpError> {
+        if payload[0] & 0x80 != 0 {
+            return Err(H264RtpError::InvalidStapA);
+        }
         let mut offset = 1usize;
         while offset < payload.len() {
             if payload.len() - offset < 2 {
@@ -198,6 +201,9 @@ impl H264RtpAssembler {
             return Err(H264RtpError::InvalidFuA);
         }
         let indicator = payload[0];
+        if indicator & 0x80 != 0 {
+            return Err(H264RtpError::InvalidFuA);
+        }
         let header = payload[1];
         let start = header & 0x80 != 0;
         let end = header & 0x40 != 0;
@@ -746,6 +752,19 @@ mod tests {
             );
             assembler.reset_access_unit();
         }
+    }
+
+    #[test]
+    fn rejects_forbidden_zero_bit_in_stap_a_and_fu_a_headers() {
+        let mut assembler = H264RtpAssembler::new();
+        assert_eq!(
+            assembler.append_stap_a(&[0xf8, 0, 1, 0x67]),
+            Err(H264RtpError::InvalidStapA)
+        );
+        assert_eq!(
+            assembler.append_fu_a(&[0xfc, 0x85, 0xaa]),
+            Err(H264RtpError::InvalidFuA)
+        );
     }
 
     #[test]
