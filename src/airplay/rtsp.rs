@@ -1650,6 +1650,7 @@ pub fn serve_with_fairplay_provider(
                                 &mut event_channel,
                                 &mut timing_client,
                                 &mut media_receiver,
+                                &mut audio_receiver,
                             );
                             pair_verify_session = None;
                             pair_verify_shared_secret = None;
@@ -1806,7 +1807,12 @@ pub fn serve_with_fairplay_provider(
             }
             ("TEARDOWN", _, "RTSP/1.0") => {
                 let session_header = optional_session_header(rtsp_session_id.as_deref());
-                stop_session_channels(&mut event_channel, &mut timing_client, &mut media_receiver);
+stop_session_channels(
+                    &mut event_channel,
+                    &mut timing_client,
+                    &mut media_receiver,
+                    &mut audio_receiver,
+                );
                 let response = format!(
                     "RTSP/1.0 200 OK\r\nCSeq: {}\r\nServer: RustPhoneControl/0.1\r\n{session_header}Content-Length: 0\r\n\r\n",
                     request.cseq
@@ -1835,7 +1841,12 @@ pub fn serve_with_fairplay_provider(
         }
 
         if close_after_response {
-            stop_session_channels(&mut event_channel, &mut timing_client, &mut media_receiver);
+stop_session_channels(
+                &mut event_channel,
+                &mut timing_client,
+                &mut media_receiver,
+                &mut audio_receiver,
+            );
             return Ok(());
         }
     }
