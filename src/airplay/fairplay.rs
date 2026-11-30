@@ -88,7 +88,10 @@ impl std::fmt::Display for FairPlayParseError {
                 write!(formatter, "unsupported FairPlay minor version {version}")
             }
             Self::InvalidHeaderReservedByte(value) => {
-                write!(formatter, "FairPlay header reserved byte must be zero, got {value}")
+                write!(
+                    formatter,
+                    "FairPlay header reserved byte must be zero, got {value}"
+                )
             }
             Self::UnsupportedPhase(phase) => {
                 write!(formatter, "unsupported FairPlay message phase {phase}")
