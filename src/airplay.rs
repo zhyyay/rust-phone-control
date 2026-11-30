@@ -22,7 +22,6 @@ pub mod external_receiver;
 mod fairplay;
 #[cfg(windows)]
 pub mod h264_ipc;
-mod playfair;
 #[cfg(windows)]
 mod rtp_decode;
 #[cfg(windows)]
@@ -33,7 +32,6 @@ pub use fairplay::{
     FairPlayChallenge, FairPlayKeys, FairPlayMessage, FairPlayParseError, FairPlayProviderError,
     FairPlaySapProvider, MessagePhase, parse_message as parse_fairplay_message,
 };
-pub use playfair::PlayFairProvider;
 mod latest_slot;
 #[allow(dead_code)]
 mod media;
