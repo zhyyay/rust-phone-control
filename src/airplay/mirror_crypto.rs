@@ -12,12 +12,9 @@ use aes::{
     Aes128,
     cipher::{Block, BlockEncrypt, KeyInit},
 };
-use sha2::{Digest, Sha512};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 const AES_BLOCK_BYTES: usize = 16;
-const FAIRPLAY_KEY_BYTES: usize = 16;
-const X25519_SHARED_SECRET_BYTES: usize = 32;
 
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct MirrorStreamKeyMaterial {
@@ -60,99 +57,18 @@ impl MirrorStreamKeyMaterial {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirrorCryptoError {
-    InvalidFairPlayKeyLength(usize),
-    InvalidSharedSecretLength(usize),
     CounterExhausted,
 }
 
 impl std::fmt::Display for MirrorCryptoError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::InvalidFairPlayKeyLength(length) => {
-                write!(
-                    formatter,
-                    "FairPlay video key must be 16 bytes, got {length}"
-                )
-            }
-            Self::InvalidSharedSecretLength(length) => {
-                write!(
-                    formatter,
-                    "X25519 shared secret must be 32 bytes, got {length}"
-                )
-            }
             Self::CounterExhausted => formatter.write_str("AES-CTR counter exhausted"),
         }
     }
 }
 
 impl std::error::Error for MirrorCryptoError {}
-
-/// Experimental legacy key derivation retained for regression tests only.
-///
-/// This construction is not verified against an authoritative AirPlay
-/// specification or a captured, successful iPhone session. It does not
-/// unwrap the sender's FairPlay ekey and MUST NOT be used by the production
-/// media path. Production stream keys must come from an independently
-/// validated FairPlay provider via `MirrorStreamKeyMaterial::from_provider_output`.
-pub fn derive_mirror_stream_keys(
-    fairplay_video_key: &[u8],
-    pair_verify_shared_secret: Option<&[u8]>,
-    stream_connection_id: u64,
-) -> Result<MirrorStreamKeyMaterial, MirrorCryptoError> {
-    if fairplay_video_key.len() != FAIRPLAY_KEY_BYTES {
-        return Err(MirrorCryptoError::InvalidFairPlayKeyLength(
-            fairplay_video_key.len(),
-        ));
-    }
-
-    // These legacy derivation branches are preserved only to keep their
-    // deterministic behavior covered by regression tests. Their protocol
-    // correctness has not been established; do not route production traffic
-    // through this helper.
-    let mut seed: [u8; FAIRPLAY_KEY_BYTES] = match pair_verify_shared_secret {
-        Some(shared_secret) => {
-            if shared_secret.len() != X25519_SHARED_SECRET_BYTES {
-                return Err(MirrorCryptoError::InvalidSharedSecretLength(
-                    shared_secret.len(),
-                ));
-            }
-            let mut digest = Sha512::new();
-            digest.update(fairplay_video_key);
-            digest.update(shared_secret);
-            let digest = digest.finalize();
-            let mut seed = [0u8; FAIRPLAY_KEY_BYTES];
-            seed.copy_from_slice(&digest[..FAIRPLAY_KEY_BYTES]);
-            seed
-        }
-        None => {
-            let mut seed = [0u8; FAIRPLAY_KEY_BYTES];
-            seed.copy_from_slice(fairplay_video_key);
-            seed
-        }
-    };
-
-    let stream_id = stream_connection_id.to_string();
-    let key_label = format!("AirPlayStreamKey{stream_id}");
-    let iv_label = format!("AirPlayStreamIV{stream_id}");
-
-    let mut key_digest = Sha512::new();
-    key_digest.update(key_label.as_bytes());
-    key_digest.update(seed);
-    let key_hash = key_digest.finalize();
-
-    let mut iv_digest = Sha512::new();
-    iv_digest.update(iv_label.as_bytes());
-    iv_digest.update(seed);
-    let iv_hash = iv_digest.finalize();
-
-    let mut key = [0u8; AES_BLOCK_BYTES];
-    let mut iv = [0u8; AES_BLOCK_BYTES];
-    key.copy_from_slice(&key_hash[..AES_BLOCK_BYTES]);
-    iv.copy_from_slice(&iv_hash[..AES_BLOCK_BYTES]);
-    seed.zeroize();
-
-    Ok(MirrorStreamKeyMaterial { key, iv })
-}
 
 /// Stateful AES-128-CTR decryptor for one AirPlay mirror TCP stream.
 ///
@@ -399,51 +315,6 @@ mod tests {
             .decrypt_packet(&mut incorrectly_decrypted_idr)
             .expect("decrypt IDR from fresh cipher");
         assert_ne!(recovered_idr, incorrectly_decrypted_idr);
-    }
-
-    #[test]
-    fn derives_distinct_keys_for_stream_ids() {
-        let fairplay_key = [0x5a; FAIRPLAY_KEY_BYTES];
-        let first = derive_mirror_stream_keys(&fairplay_key, None, 7).unwrap();
-        let second = derive_mirror_stream_keys(&fairplay_key, None, 8).unwrap();
-        assert_ne!(first.key(), second.key());
-        assert_ne!(first.iv(), second.iv());
-    }
-
-    #[test]
-    fn derives_expected_legacy_stream_key_and_iv_vector() {
-        let material = derive_mirror_stream_keys(&[0x5a; 16], None, 7).unwrap();
-        assert_eq!(material.key(), &hex("fd5d96a562458132f0570f3e6767ec94"));
-        assert_eq!(material.iv(), &hex("9aed3fdb8c1a350dd4c9196598126771"));
-    }
-
-    #[test]
-    fn includes_pair_verify_secret_when_supplied() {
-        let fairplay_key = [0x5a; FAIRPLAY_KEY_BYTES];
-        let shared_secret = [0xa5; X25519_SHARED_SECRET_BYTES];
-        let legacy = derive_mirror_stream_keys(&fairplay_key, None, 7).unwrap();
-        let paired = derive_mirror_stream_keys(&fairplay_key, Some(&shared_secret), 7).unwrap();
-        assert_ne!(legacy.key(), paired.key());
-        assert_ne!(legacy.iv(), paired.iv());
-    }
-
-    #[test]
-    fn derives_expected_pair_verify_stream_key_and_iv_vector() {
-        let material = derive_mirror_stream_keys(&[0x5a; 16], Some(&[0xa5; 32]), 7).unwrap();
-        assert_eq!(material.key(), &hex("3f8251c13e9102c0d002d64d323a4fe1"));
-        assert_eq!(material.iv(), &hex("3adc1a20eae4a5efc7eec9b89ee39e35"));
-    }
-
-    #[test]
-    fn rejects_invalid_secret_lengths() {
-        assert_eq!(
-            derive_mirror_stream_keys(&[0; 15], None, 1).unwrap_err(),
-            MirrorCryptoError::InvalidFairPlayKeyLength(15)
-        );
-        assert_eq!(
-            derive_mirror_stream_keys(&[0; 16], Some(&[0; 31]), 1).unwrap_err(),
-            MirrorCryptoError::InvalidSharedSecretLength(31)
-        );
     }
 
     #[test]
