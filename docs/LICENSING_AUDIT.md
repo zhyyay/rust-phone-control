@@ -55,3 +55,9 @@ The receiver's FPLY parser and `FairPlaySapProvider` interface are protocol fram
 ## Current decision
 
 The specific vendored GPL/LGPL FairPlay implementation has been removed from this branch's build and source tree. This is meaningful progress, but it does **not** by itself make the whole project Apache-2.0. No root license metadata has been changed.
+
+## Automated dependency checks
+
+The repository now includes a Windows-targeted `cargo-deny` policy in `deny.toml` and a dedicated GitHub Actions workflow at `.github/workflows/license-audit.yml`. The graph is evaluated for `x86_64-pc-windows-msvc` with all features. Unknown/unlicensed dependency expressions and unapproved source registries are denied; copyleft licenses are reported as warnings rather than silently treated as permissive. This is intentional while the root package remains GPL-3.0-only.
+
+The automated check is an inventory and policy gate, not a legal opinion or a substitute for reviewing source files, embedded assets, vendored patches, build scripts, and license-text/metadata consistency. In particular, cargo-deny relies primarily on crate metadata and recognized license files and cannot prove that a package's declared metadata fully describes all code it contains. Review every warning and exception before any relicensing decision.
