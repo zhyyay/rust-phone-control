@@ -123,7 +123,9 @@ pub(super) fn parse_setup_request(bytes: &[u8]) -> Result<SetupRequest, String> 
                 format!("SETUP streams[{index}].type must be an unsigned integer")
             })?;
             let connection_id_value = stream.get("streamConnectionID");
-            let connection_id_kind = connection_id_value.map(plist_value_kind).unwrap_or("missing");
+            let connection_id_kind = connection_id_value
+                .map(plist_value_kind)
+                .unwrap_or("missing");
             let connection_id = match connection_id_value {
                 Some(value) => Some(stream_connection_id(Some(value)).ok_or_else(|| {
                     format!(

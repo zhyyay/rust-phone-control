@@ -866,7 +866,8 @@ fn process_media_packets(
                         "Could not clear preview after invalid codec reconfiguration"
                     );
                 }
-                let payload_prefix_hex = packet.payload
+                let payload_prefix_hex = packet
+                    .payload
                     .iter()
                     .take(64)
                     .map(|byte| format!("{byte:02X}"))
