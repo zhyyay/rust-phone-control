@@ -5470,4 +5470,143 @@ mod tests {
         drop(event_channel);
     }
 
+
+    #[test]
+    fn fairplay_m3_authentication_rejection_clears_exchange_and_never_emits_m4() {
+        use crate::airplay::fairplay::{
+            FairPlayChallenge, FairPlayMessage, FairPlayProviderError, FairPlaySapProvider,
+        };
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{Arc, Mutex};
+        use std::thread;
+        use zeroize::Zeroizing;
+
+        #[derive(Default)]
+        struct RejectingProvider {
+            calls: Mutex<Vec<&'static str>>,
+        }
+
+        impl FairPlaySapProvider for RejectingProvider {
+            fn begin(
+                &self,
+                _: &FairPlayMessage,
+            ) -> Result<FairPlayChallenge, FairPlayProviderError> {
+                self.calls.lock().unwrap().push("begin");
+                Ok(FairPlayChallenge {
+                    mode: 3,
+                    challenge: Zeroizing::new([0x31; 128]),
+                })
+            }
+
+            fn finish(
+                &self,
+                _: &FairPlayMessage,
+                _: &FairPlayChallenge,
+                _: &FairPlayMessage,
+            ) -> Result<super::super::fairplay::FairPlayKeys, FairPlayProviderError> {
+                self.calls.lock().unwrap().push("finish");
+                Err(FairPlayProviderError::AuthenticationFailed)
+            }
+        }
+
+        fn exchange(
+            reader: &mut BufReader<TcpStream>,
+            writer: &mut TcpStream,
+            path: &str,
+            cseq: u32,
+            body: &[u8],
+        ) -> (String, Vec<u8>) {
+            let request = format!(
+                "POST {path} RTSP/1.0\r\nCSeq: {cseq}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            );
+            writer.write_all(request.as_bytes()).unwrap();
+            writer.write_all(body).unwrap();
+            writer.flush().unwrap();
+
+            let mut status = String::new();
+            reader.read_line(&mut status).unwrap();
+            let mut content_length = 0usize;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                if line.to_ascii_lowercase().starts_with("content-length:") {
+                    content_length = line.split_once(':').unwrap().1.trim().parse().unwrap();
+                }
+            }
+            let mut response_body = vec![0; content_length];
+            reader.read_exact(&mut response_body).unwrap();
+            (status, response_body)
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind RTSP test listener");
+        let address = listener.local_addr().unwrap();
+        let provider = Arc::new(RejectingProvider::default());
+        let server_provider: Arc<dyn FairPlaySapProvider> = provider.clone();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            super::serve_with_fairplay_provider(stream, Some(server_provider)).unwrap();
+        });
+
+        let mut writer = TcpStream::connect(address).expect("connect RTSP test client");
+        writer
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let mut reader = BufReader::new(writer.try_clone().unwrap());
+
+        let mut m1 = vec![0u8; 16];
+        m1[..4].copy_from_slice(b"FPLY");
+        m1[4..8].copy_from_slice(&[3, 1, 1, 0]);
+        m1[8..12].copy_from_slice(&4u32.to_be_bytes());
+        m1[12..16].copy_from_slice(&[0x02, 0x00, 0x02, 0xbb]);
+        let (m2_status, m2) = exchange(&mut reader, &mut writer, "/fp-setup", 1, &m1);
+        assert!(m2_status.starts_with("RTSP/1.0 200"), "{m2_status}");
+        assert_eq!(m2.len(), 142);
+
+        let mut m3 = vec![0u8; 164];
+        m3[..4].copy_from_slice(b"FPLY");
+        m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+        m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        m3[12] = 3;
+        m3[13..16].copy_from_slice(b"KEY");
+        m3[16..144].fill(0x64);
+        m3[144..164].fill(0x75);
+
+        let (rejected_status, rejected_body) =
+            exchange(&mut reader, &mut writer, "/fp-setup", 2, &m3);
+        assert!(
+            rejected_status.starts_with("RTSP/1.0 403 Forbidden"),
+            "{rejected_status}"
+        );
+        assert!(rejected_body.is_empty(), "rejected M3 must not emit M4 bytes");
+
+        // The failed provider authentication consumes and clears M1/M2 state.
+        // Replaying the same M3 must be rejected before calling the provider again.
+        let (replay_status, replay_body) =
+            exchange(&mut reader, &mut writer, "/fp-setup", 3, &m3);
+        assert!(
+            replay_status.starts_with("RTSP/1.0 403 Forbidden"),
+            "{replay_status}"
+        );
+        assert!(replay_body.is_empty());
+        assert_eq!(
+            *provider.calls.lock().unwrap(),
+            vec!["begin", "finish"],
+            "a rejected M3 must clear the exchange and prevent provider replay"
+        );
+
+        let teardown = b"TEARDOWN / RTSP/1.0\r\nCSeq: 4\r\nContent-Length: 0\r\n\r\n";
+        writer.write_all(teardown).unwrap();
+        writer.flush().unwrap();
+        let mut response = String::new();
+        reader.read_line(&mut response).unwrap();
+        assert!(response.starts_with("RTSP/1.0 200"), "{response}");
+        drop(writer);
+        server.join().expect("RTSP server thread exits");
+    }
+
 }
