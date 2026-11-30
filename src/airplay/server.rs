@@ -249,4 +249,58 @@ mod tests {
         stop.store(true, Ordering::Release);
         worker.join().expect("AirPlay listener worker exits");
     }
+    #[test]
+    fn listener_serves_two_concurrent_rtsp_clients() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test AirPlay listener");
+        listener
+            .set_nonblocking(true)
+            .expect("set test listener nonblocking");
+        let address = listener.local_addr().expect("read test listener address");
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker_stop = Arc::clone(&stop);
+        let worker = thread::spawn(move || run_listener(listener, worker_stop, None));
+
+        let mut first = TcpStream::connect(address).expect("connect first RTSP client");
+        let mut second = TcpStream::connect(address).expect("connect second RTSP client");
+        for stream in [&first, &second] {
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .expect("set concurrent client read timeout");
+        }
+        let mut first_reader = BufReader::new(first.try_clone().expect("clone first client"));
+        let mut second_reader = BufReader::new(second.try_clone().expect("clone second client"));
+
+        for (stream, cseq) in [(&mut first, 11), (&mut second, 22)] {
+            write!(
+                stream,
+                "OPTIONS * RTSP/1.0\r\nCSeq: {cseq}\r\nContent-Length: 0\r\n\r\n"
+            )
+            .expect("write concurrent OPTIONS request");
+            stream.flush().expect("flush concurrent OPTIONS request");
+        }
+
+        for (reader, cseq) in [(&mut first_reader, 11), (&mut second_reader, 22)] {
+            let mut status = String::new();
+            reader.read_line(&mut status).expect("read concurrent status");
+            assert!(status.starts_with("RTSP/1.0 200"), "{status}");
+            let mut saw_cseq = false;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).expect("read concurrent headers");
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                if line.eq_ignore_ascii_case(&format!("CSeq: {cseq}\r\n")) {
+                    saw_cseq = true;
+                }
+            }
+            assert!(saw_cseq, "concurrent response must echo CSeq {cseq}");
+        }
+
+        drop(first);
+        drop(second);
+        stop.store(true, Ordering::Release);
+        worker.join().expect("AirPlay listener worker exits");
+    }
+
 }
