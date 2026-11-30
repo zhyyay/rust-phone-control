@@ -37,6 +37,21 @@ bundled asset provenance remain subject to the transitive dependency and
 asset review. This dependency license does not change the root project's
 GPL-3.0-only status.
 
+## GPUI / Zed snapshot crates
+
+The locked `gpui-pre-*` packages are snapshots of Zed source revision
+`d2a4fb6`. The upstream Zed tree carries `LICENSE-APACHE`, and inspected
+GPUI core/platform/backend manifests declare Apache-2.0. Zed's snapshot
+publishing process documents preserving the upstream Apache license and
+copyright notices. The exact snapshot revision and package versions are
+recorded in `Cargo.lock`; this notice does not replace review of the
+remaining transitive dependencies or bundled assets.
+
+The separately published `gpui-pre-reqwest 0.12.15` is derived from
+`zed-industries/request` revision `c156624` and declares dual
+`MIT OR Apache-2.0` licensing. It is not part of the Zed GPUI snapshot
+family.
+
 ## Vendored mDNS dependency: mdns-sd 0.21.7
 
 The project vendors `mdns-sd` from [keepsimple1/mdns-sd](https://github.com/keepsimple1/mdns-sd), upstream tag `v0.21.7` (commit `75eee06533dc0b4b4251cff4de222564595c4009`). The upstream package declares `Apache-2.0 OR MIT`; both upstream license texts are retained in `vendor/mdns-sd/LICENSE-APACHE` and `vendor/mdns-sd/LICENSE-MIT`.
