@@ -5,8 +5,8 @@
 //! packetization and encryption have been verified from captured packets.
 
 use chacha20poly1305::{
-    aead::{AeadInPlace, KeyInit},
     ChaCha20Poly1305, Key, Nonce, Tag,
+    aead::{AeadInPlace, KeyInit},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,7 +17,6 @@ pub(super) enum RtpParseError {
     TruncatedExtension,
     InvalidPadding,
     EmptyPayload,
-
 }
 
 pub(super) struct RtpPacket<'a> {
@@ -89,8 +88,12 @@ pub(super) fn parse_rtp_packet(bytes: &[u8]) -> Result<RtpPacket<'_>, RtpParseEr
     let csrc_count = usize::from(bytes[0] & 0x0f);
     let has_extension = bytes[0] & 0x10 != 0;
     let has_padding = bytes[0] & 0x20 != 0;
-    let csrc_bytes = csrc_count.checked_mul(4).ok_or(RtpParseError::TruncatedCsrc)?;
-    let mut offset = 12usize.checked_add(csrc_bytes).ok_or(RtpParseError::TruncatedCsrc)?;
+    let csrc_bytes = csrc_count
+        .checked_mul(4)
+        .ok_or(RtpParseError::TruncatedCsrc)?;
+    let mut offset = 12usize
+        .checked_add(csrc_bytes)
+        .ok_or(RtpParseError::TruncatedCsrc)?;
     if offset > bytes.len() {
         return Err(RtpParseError::TruncatedCsrc);
     }
@@ -99,7 +102,9 @@ pub(super) fn parse_rtp_packet(bytes: &[u8]) -> Result<RtpPacket<'_>, RtpParseEr
             return Err(RtpParseError::TruncatedExtension);
         }
         let words = usize::from(u16::from_be_bytes([bytes[offset + 2], bytes[offset + 3]]));
-        let extension_bytes = words.checked_mul(4).ok_or(RtpParseError::TruncatedExtension)?;
+        let extension_bytes = words
+            .checked_mul(4)
+            .ok_or(RtpParseError::TruncatedExtension)?;
         offset = offset
             .checked_add(4)
             .and_then(|value| value.checked_add(extension_bytes))
@@ -128,7 +133,6 @@ pub(super) fn parse_rtp_packet(bytes: &[u8]) -> Result<RtpPacket<'_>, RtpParseEr
         payload: &bytes[offset..payload_end],
     })
 }
-
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct AacEldAccessUnit<'a> {
@@ -257,11 +261,17 @@ mod tests {
         assert_eq!(parse_rtp_packet(&csrc), Err(RtpParseError::TruncatedCsrc));
         let mut extension = packet_header(1);
         extension[0] |= 0x10;
-        assert_eq!(parse_rtp_packet(&extension), Err(RtpParseError::TruncatedExtension));
+        assert_eq!(
+            parse_rtp_packet(&extension),
+            Err(RtpParseError::TruncatedExtension)
+        );
         let mut padding = packet_header(1);
         padding[0] |= 0x20;
         padding[12] = 4;
-        assert_eq!(parse_rtp_packet(&padding), Err(RtpParseError::InvalidPadding));
+        assert_eq!(
+            parse_rtp_packet(&padding),
+            Err(RtpParseError::InvalidPadding)
+        );
     }
 
     #[test]
