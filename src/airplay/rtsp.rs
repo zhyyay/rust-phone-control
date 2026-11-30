@@ -1427,6 +1427,7 @@ pub fn serve_with_fairplay_provider(
     let mut pair_setup_session_key: Option<Zeroizing<[u8; 64]>> = None;
     let mut pair_verify_session: Option<PairVerifySession> = None;
     let mut pair_verify_shared_secret: Option<Zeroizing<[u8; 32]>> = None;
+    let mut mix_pair_verify_shared_secret = false;
     let mut fairplay_ekey: Option<Zeroizing<[u8; 72]>> = None;
     let mut fairplay_eiv: Option<Zeroizing<[u8; 16]>> = None;
     let mut fairplay_key_message: Option<AuthenticatedFairPlayExchange> = None;
@@ -1777,6 +1778,27 @@ pub fn serve_with_fairplay_provider(
                 }
             }
             ("POST", "/pair-verify", "RTSP/1.0") => {
+                let request_mix_mode = match parse_pair_verify_mix_header(request.header("X-Apple-PD")) {
+                    Ok(value) => value,
+                    Err(reason) => {
+                        tracing::warn!(%reason, "Invalid X-Apple-PD Pair-Verify header");
+                        reset_pair_verify_authentication(&mut pair_verify_session, &mut pair_verify_shared_secret);
+                        mix_pair_verify_shared_secret = false;
+                        let response = pair_verify::error_response();
+                        write_response(&mut stream, &response, 400)?;
+                        continue;
+                    }
+                };
+                if pair_verify_session.is_none() {
+                    mix_pair_verify_shared_secret = request_mix_mode.unwrap_or(false);
+                } else if request_mix_mode.is_some_and(|value| value != mix_pair_verify_shared_secret) {
+                    tracing::warn!("X-Apple-PD changed during Pair-Verify exchange");
+                    reset_pair_verify_authentication(&mut pair_verify_session, &mut pair_verify_shared_secret);
+                    mix_pair_verify_shared_secret = false;
+                    let response = pair_verify::error_response();
+                    write_response(&mut stream, &response, 400)?;
+                    continue;
+                }
                 // A new Pair-Verify M1 starts a fresh authenticated transport
                 // context. Do not tear it down again when the matching M3 arrives.
                 if pair_verify_session.is_none() {
@@ -1826,6 +1848,7 @@ pub fn serve_with_fairplay_provider(
                                 &mut pair_verify_session,
                                 &mut pair_verify_shared_secret,
                             );
+                            mix_pair_verify_shared_secret = false;
                             reset_rtsp_control_session_state(
                                 &mut rtsp_session_id,
                                 &mut record_received,
@@ -1872,7 +1895,7 @@ pub fn serve_with_fairplay_provider(
                 }
             }
             ("SETUP", _, "RTSP/1.0") => {
-                match handle_setup_request(
+                match handle_setup_request_with_mode(
                     &request.body,
                     peer_ip,
                     &mut event_channel,
@@ -1883,6 +1906,7 @@ pub fn serve_with_fairplay_provider(
                     &mut fairplay_eiv,
                     fairplay_key_message.as_ref(),
                     pair_verify_shared_secret.as_deref(),
+                    mix_pair_verify_shared_secret,
                     fairplay_provider.as_deref(),
                 ) {
                     Ok(body) => {
@@ -2028,6 +2052,15 @@ pub fn serve_with_fairplay_provider(
             );
             return Ok(());
         }
+    }
+}
+
+fn parse_pair_verify_mix_header(value: Option<&str>) -> Result<Option<bool>, String> {
+    match value.map(str::trim) {
+        None => Ok(None),
+        Some("0") => Ok(Some(false)),
+        Some("1") => Ok(Some(true)),
+        Some(_) => Err("X-Apple-PD must be 0 or 1".to_owned()),
     }
 }
 
@@ -2297,6 +2330,27 @@ fn handle_setup_request(
     pair_verify_shared_secret: Option<&[u8; 32]>,
     fairplay_provider: Option<&dyn super::fairplay::FairPlaySapProvider>,
 ) -> Result<Vec<u8>, (u16, String)> {
+    handle_setup_request_with_mode(
+        body, peer_ip, event_channel, timing_client, media_receiver, audio_receiver,
+        fairplay_ekey, fairplay_eiv, fairplay_key_message, pair_verify_shared_secret,
+        false, fairplay_provider,
+    )
+}
+
+fn handle_setup_request_with_mode(
+    body: &[u8],
+    peer_ip: std::net::IpAddr,
+    event_channel: &mut Option<EventChannel>,
+    timing_client: &mut Option<TimingClient>,
+    media_receiver: &mut Option<MediaSession>,
+    audio_receiver: &mut Option<AudioSession>,
+    fairplay_ekey: &mut Option<Zeroizing<[u8; 72]>>,
+    fairplay_eiv: &mut Option<Zeroizing<[u8; 16]>>,
+    fairplay_key_message: Option<&AuthenticatedFairPlayExchange>,
+    pair_verify_shared_secret: Option<&[u8; 32]>,
+    mix_pair_verify_shared_secret: bool,
+    fairplay_provider: Option<&dyn super::fairplay::FairPlaySapProvider>,
+) -> Result<Vec<u8>, (u16, String)> {
     let setup = setup::parse_setup_request(body).map_err(|reason| (400, reason))?;
     match setup {
         SetupRequest::Session(session) => {
@@ -2481,6 +2535,7 @@ fn handle_setup_request(
                     fairplay_ekey.as_ref().map(|value| &**value),
                     fairplay_eiv.as_ref().map(|value| &**value),
                     pair_verify_shared_secret,
+                    mix_pair_verify_shared_secret,
                     connection_id,
                 )
                 .map_err(|error| {
@@ -3404,6 +3459,7 @@ mod tests {
                 _: Option<&[u8; 72]>,
                 _: Option<&[u8; 16]>,
                 _: Option<&[u8; 32]>,
+                _: bool,
                 connection_id: u64,
             ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
                 let marker = *session_context
@@ -6004,6 +6060,7 @@ mod tests {
                 _ekey: Option<&[u8; 72]>,
                 _eiv: Option<&[u8; 16]>,
                 _pair_verify_shared_secret: Option<&[u8; 32]>,
+                _mix_pair_verify_shared_secret: bool,
                 _stream_connection_id: u64,
             ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
                 Err(FairPlayProviderError::AuthenticationFailed)
@@ -6203,6 +6260,7 @@ mod tests {
                 _: Option<&[u8; 72]>,
                 _: Option<&[u8; 16]>,
                 pair_verify_shared_secret: Option<&[u8; 32]>,
+                _: bool,
                 connection_id: u64,
             ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
                 let context_marker = session_context
@@ -6670,6 +6728,7 @@ mod tests {
                 _: Option<&[u8; 72]>,
                 _: Option<&[u8; 16]>,
                 _: Option<&[u8; 32]>,
+                _: bool,
                 connection_id: u64,
             ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
                 self.calls.lock().unwrap().push("resolve_stream_keys");
