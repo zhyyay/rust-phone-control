@@ -28,7 +28,7 @@ The ordinary `airplay::start()` path remains provider-free and fail-closed. The 
 - Do not generate placeholder/random M2 challenges, replay captured M2/M4 messages, or use fixed/test media keys in production.
 - Do not derive or guess media keys from M1/M3 fields.
 - Do not log raw FairPlay messages, challenges, acknowledgements, wrapped keys, IVs, or derived keys.
-- Keep provider implementation, dependencies, licensing, and provenance separate from this Apache-2.0 receiver.
+- Keep provider implementation, dependencies, licensing, and provenance separate from the intended permissively licensed receiver distribution. The repository currently still declares GPL-3.0-only in its root `Cargo.toml` and `LICENSE`; it is not yet Apache-2.0.
 - Keep temporary secrets in zeroizing buffers where supported; bind all state to one RTSP connection.
 - Clear provider session state and key material on TEARDOWN, disconnect, failed authentication, and stream renegotiation.
 - Do not bundle unlicensed Apple code, reverse-engineered SAP tables, or incompatible copyleft implementations.
@@ -53,7 +53,7 @@ The following public leads were checked. They are research leads, not approved d
 | Candidate | Publicly documented scope | Decision for this project |
 |---|---|---|
 | [NXP AirPlay SDK](https://www.nxp.com/products/processors-and-microcontrollers/arm-processors/i-mx-applications-processors/i-mx-8-applications-processors/airplay-software-development-kit-sdk:AIRPLAY-SDK) | NXP describes an AirPlay SDK for audio applications on selected i.MX Linux platforms; purchase is restricted to verified MFi licensees. | Not a drop-in Windows screen-mirroring SAP provider. Ask NXP whether a separately licensed receiver-side SAP component exists for Windows and whether it covers video mirroring before considering it further. |
-| [air-display/apsdk-public](https://github.com/air-display/apsdk-public) | Public receiver project; its README says the FairPlay submodule is private and unavailable in the public checkout. A public mirror identifies the project as GPL. | Excluded: no accessible, auditable FairPlay provider and incompatible with this repository's Apache-2.0-only integration constraint. Do not vendor or copy its code. |
+| [air-display/apsdk-public](https://github.com/air-display/apsdk-public) | Public receiver project; its README says the FairPlay submodule is private and unavailable in the public checkout. A public mirror identifies the project as GPL. | Excluded: no accessible, auditable FairPlay provider and incompatible with the intended Apache-2.0 distribution goal; the repository's current root metadata remains GPL-3.0-only. Do not vendor or copy its code. |
 | [openairplay/airplay2-receiver](https://github.com/openairplay/airplay2-receiver) | Public receiver project states that MFi authentication requires an MFi hardware module and is not implemented. | Useful corroboration of the hardware authorization boundary, not a FairPlay SAP provider and not a source of credentials. |
 
 ### Vendor inquiry checklist
@@ -64,7 +64,7 @@ If contacting Apple MFi or a vendor, request written answers to all of the follo
 2. Does it provide the MFi-SAP/FairPlay receiver-side operations required by this repository's `FairPlaySapProvider` contract, including stream-key resolution?
 3. Which Apple-issued authentication IC, certificate, provisioning, or other credentials are required, and how are they provisioned to the customer?
 4. Are Windows x64 and the target iOS device generations supported? Is a hardware token or a particular bus/driver required?
-5. What are the SDK/API, redistribution, runtime, and per-device licensing terms? Can the adapter remain a separately licensed binary without contaminating this Apache-2.0 repository?
+5. What are the SDK/API, redistribution, runtime, and per-device licensing terms? Can the adapter remain a separately licensed binary without contaminating the intended Apache-2.0 distribution?
 6. Can the vendor provide authorized test vectors and a supported interoperability test process?
 
 No candidate above is currently approved or known to satisfy these requirements. Keep the production path disabled until a vendor provides affirmative, documented answers and the adapter passes the acceptance gate.
