@@ -23,8 +23,8 @@ const TLV_IDENTIFIER: u8 = 0x01;
 const TLV_PUBLIC_KEY: u8 = 0x03;
 const TLV_SIGNATURE: u8 = 0x0a;
 const TLV_ENCRYPTED_DATA: u8 = 0x05;
-const NONCE_M5: &[u8; 12] = b"PS-Msg05\0\0\0\0";
-const NONCE_M6: &[u8; 12] = b"PS-Msg06\0\0\0\0";
+const NONCE_M5: &[u8; 12] = b"\0\0\0\0PS-Msg05";
+const NONCE_M6: &[u8; 12] = b"\0\0\0\0PS-Msg06";
 
 pub struct AccessoryIdentity {
     identifier: Vec<u8>,
@@ -645,6 +645,12 @@ mod tests {
     use ed25519_dalek::{Signer, SigningKey, Verifier, VerifyingKey};
     use rand::rngs::OsRng;
     use sha2::Digest;
+
+    #[test]
+    fn hap_pair_setup_nonces_prefix_four_zero_bytes_to_the_eight_byte_labels() {
+        assert_eq!(NONCE_M5, b"\0\0\0\0PS-Msg05");
+        assert_eq!(NONCE_M6, b"\0\0\0\0PS-Msg06");
+    }
 
     #[test]
     fn m5_authenticates_controller_and_returns_decryptable_signed_m6() {
