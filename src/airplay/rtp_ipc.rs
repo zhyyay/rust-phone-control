@@ -142,6 +142,11 @@ impl H264RtpAssembler {
             return Ok(None);
         }
         if self.fu_active || self.access_unit.is_empty() {
+            if self.fu_active {
+                // A marker closes the access unit; an unfinished FU-A at this
+                // boundary is truncated and the decoder must recover at an IDR.
+                self.recovery_required = true;
+            }
             self.reset_access_unit();
             self.discard_until_marker = false;
             self.timestamp = None;
@@ -213,9 +218,7 @@ impl H264RtpAssembler {
             self.fu_active = true;
             self.fu_nal_header = Some(reconstructed_header);
         } else {
-            if !self.fu_active
-                || self.fu_nal_header != Some((indicator & 0xe0) | nal_type)
-            {
+            if !self.fu_active || self.fu_nal_header != Some((indicator & 0xe0) | nal_type) {
                 return Err(H264RtpError::FragmentSequence);
             }
             self.append_bytes(&payload[2..])?;
@@ -681,6 +684,50 @@ mod tests {
             Err(H264RtpError::FragmentSequence)
         );
         assert!(assembler.take_recovery_required());
+    }
+
+    #[test]
+    fn timestamp_change_discards_an_incomplete_fu_a_and_recovers() {
+        let mut assembler = H264RtpAssembler::new();
+        let start = packet(1, 55, false, &[0x7c, 0x85, 0xaa]);
+        let next_frame = packet(2, 56, true, &[0x65, 0xbb]);
+
+        assert!(assembler.push(&parse_rtp_packet(&start).unwrap()).unwrap().is_none());
+        assert_eq!(
+            assembler.push(&parse_rtp_packet(&next_frame).unwrap()).unwrap().unwrap(),
+            [0, 0, 0, 1, 0x65, 0xbb]
+        );
+        assert!(assembler.take_recovery_required());
+    }
+
+    #[test]
+    fn marker_before_fu_a_end_discards_the_truncated_access_unit() {
+        let mut assembler = H264RtpAssembler::new();
+        let start = packet(1, 55, false, &[0x7c, 0x85, 0xaa]);
+        let premature_marker = packet(2, 55, true, &[0x7c, 0x05, 0xbb]);
+
+        assert!(assembler.push(&parse_rtp_packet(&start).unwrap()).unwrap().is_none());
+        assert!(assembler
+            .push(&parse_rtp_packet(&premature_marker).unwrap())
+            .unwrap()
+            .is_none());
+        assert!(assembler.take_recovery_required());
+        assert!(!assembler.fu_active);
+        assert!(assembler.access_unit.is_empty());
+    }
+
+    #[test]
+    fn rejects_malformed_stap_a_lengths_and_nal_types() {
+        let mut assembler = H264RtpAssembler::new();
+        for payload in [
+            &[0x78, 0, 0][..],
+            &[0x78, 0, 3, 0x67][..],
+            &[0x78, 0, 1, 0x00][..],
+            &[0x78, 0, 1, 0x80][..],
+        ] {
+            assert_eq!(assembler.append_stap_a(payload), Err(H264RtpError::InvalidStapA));
+            assembler.reset_access_unit();
+        }
     }
 
     #[test]
