@@ -5616,4 +5616,184 @@ mod tests {
         drop(writer);
         server.join().expect("RTSP server thread exits");
     }
+
+    #[test]
+    fn authenticated_fairplay_exchange_reaches_video_stream_setup_on_same_rtsp_connection() {
+        use crate::airplay::fairplay::{
+            FairPlayChallenge, FairPlayKeys, FairPlayMessage, FairPlayProviderError,
+            FairPlaySapProvider, FairPlayStreamKeys,
+        };
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{Arc, Mutex};
+        use std::thread;
+        use zeroize::Zeroizing;
+
+        #[derive(Default)]
+        struct AcceptingProvider {
+            calls: Mutex<Vec<&'static str>>,
+            observed_m3: Mutex<Option<[u8; 164]>>,
+            observed_connection_id: Mutex<Option<u64>>,
+        }
+
+        impl FairPlaySapProvider for AcceptingProvider {
+            fn begin(
+                &self,
+                _: &FairPlayMessage,
+            ) -> Result<FairPlayChallenge, FairPlayProviderError> {
+                self.calls.lock().unwrap().push("begin");
+                Ok(FairPlayChallenge {
+                    mode: 3,
+                    challenge: Zeroizing::new([0x31; 128]),
+                })
+            }
+
+            fn finish(
+                &self,
+                _: &FairPlayMessage,
+                _: &FairPlayChallenge,
+                message: &FairPlayMessage,
+            ) -> Result<FairPlayKeys, FairPlayProviderError> {
+                self.calls.lock().unwrap().push("finish");
+                let mut exact = [0u8; 164];
+                exact.copy_from_slice(message.body.as_slice());
+                *self.observed_m3.lock().unwrap() = Some(exact);
+                Ok(FairPlayKeys {
+                    acknowledgement: Zeroizing::new([0x42; 20]),
+                })
+            }
+
+            fn resolve_stream_keys(
+                &self,
+                m3: &[u8; 164],
+                _: Option<&[u8; 72]>,
+                _: Option<&[u8; 16]>,
+                _: Option<&[u8; 32]>,
+                connection_id: u64,
+            ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
+                self.calls.lock().unwrap().push("resolve_stream_keys");
+                assert_eq!(
+                    Some(*m3),
+                    *self.observed_m3.lock().unwrap(),
+                    "SETUP must receive the exact M3 authenticated by finish"
+                );
+                *self.observed_connection_id.lock().unwrap() = Some(connection_id);
+                Ok(FairPlayStreamKeys {
+                    key: Zeroizing::new([0xA5; 16]),
+                    iv: Zeroizing::new([0x5A; 16]),
+                })
+            }
+        }
+
+        fn exchange(
+            reader: &mut BufReader<TcpStream>,
+            writer: &mut TcpStream,
+            method: &str,
+            path: &str,
+            cseq: u32,
+            body: &[u8],
+        ) -> (String, Vec<u8>) {
+            let request = format!(
+                "{method} {path} RTSP/1.0\\r\\nCSeq: {cseq}\\r\\nContent-Type: application/octet-stream\\r\\nContent-Length: {}\\r\\n\\r\\n",
+                body.len()
+            );
+            writer.write_all(request.as_bytes()).unwrap();
+            writer.write_all(body).unwrap();
+            writer.flush().unwrap();
+
+            let mut status = String::new();
+            reader.read_line(&mut status).unwrap();
+            let mut content_length = 0usize;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\\r\\n" || line.is_empty() {
+                    break;
+                }
+                if line.to_ascii_lowercase().starts_with("content-length:") {
+                    content_length = line.split_once(':').unwrap().1.trim().parse().unwrap();
+                }
+            }
+            let mut response_body = vec![0; content_length];
+            reader.read_exact(&mut response_body).unwrap();
+            (status, response_body)
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind RTSP test listener");
+        let address = listener.local_addr().unwrap();
+        let provider = Arc::new(AcceptingProvider::default());
+        let server_provider: Arc<dyn FairPlaySapProvider> = provider.clone();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            super::serve_with_fairplay_provider(stream, Some(server_provider)).unwrap();
+        });
+
+        let mut writer = TcpStream::connect(address).expect("connect RTSP test client");
+        writer
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let mut reader = BufReader::new(writer.try_clone().unwrap());
+
+        let mut m1 = vec![0u8; 16];
+        m1[..4].copy_from_slice(b"FPLY");
+        m1[4..8].copy_from_slice(&[3, 1, 1, 0]);
+        m1[8..12].copy_from_slice(&4u32.to_be_bytes());
+        m1[12..16].copy_from_slice(&[0x02, 0x00, 0x02, 0xbb]);
+        let (m2_status, m2) = exchange(&mut reader, &mut writer, "POST", "/fp-setup", 1, &m1);
+        assert!(m2_status.starts_with("RTSP/1.0 200"), "{m2_status}");
+        assert_eq!(m2.len(), 142);
+
+        let mut m3 = vec![0u8; 164];
+        m3[..4].copy_from_slice(b"FPLY");
+        m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+        m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        m3[12] = 3;
+        m3[13..16].copy_from_slice(b"KEY");
+        m3[16..144].fill(0x64);
+        m3[144..164].fill(0x75);
+        let (m4_status, m4) = exchange(&mut reader, &mut writer, "POST", "/fp-setup", 2, &m3);
+        assert!(m4_status.starts_with("RTSP/1.0 200"), "{m4_status}");
+        assert_eq!(m4.len(), 32, "M4 response must be emitted only after provider acceptance");
+
+        let mut session = Dictionary::new();
+        session.insert("sessionUUID".into(), Value::String("integration-session".into()));
+        session.insert("isScreenMirroringSession".into(), Value::Boolean(true));
+        let session_body =
+            plist::encode_binary(&Value::Dictionary(session)).expect("encode session SETUP");
+        let (session_status, session_response) =
+            exchange(&mut reader, &mut writer, "SETUP", "/setup", 3, &session_body);
+        assert!(session_status.starts_with("RTSP/1.0 200"), "{session_status}");
+        assert!(!session_response.is_empty());
+
+        let mut stream = Dictionary::new();
+        stream.insert("type".into(), Value::Integer(110.into()));
+        stream.insert("streamConnectionID".into(), Value::Integer(0x1234_5678_9ABC_DEF0u64.into()));
+        let mut root = Dictionary::new();
+        root.insert("streams".into(), Value::Array(vec![Value::Dictionary(stream)]));
+        let stream_body =
+            plist::encode_binary(&Value::Dictionary(root)).expect("encode video stream SETUP");
+        let (stream_status, stream_response) =
+            exchange(&mut reader, &mut writer, "SETUP", "/setup", 4, &stream_body);
+        assert!(stream_status.starts_with("RTSP/1.0 200"), "{stream_status}");
+        assert!(!stream_response.is_empty(), "video SETUP must return negotiated data port");
+
+        assert_eq!(
+            *provider.calls.lock().unwrap(),
+            vec!["begin", "finish", "resolve_stream_keys"]
+        );
+        assert_eq!(
+            *provider.observed_connection_id.lock().unwrap(),
+            Some(0x1234_5678_9ABC_DEF0)
+        );
+
+        let teardown = b"TEARDOWN / RTSP/1.0\\r\\nCSeq: 5\\r\\nContent-Length: 0\\r\\n\\r\\n";
+        writer.write_all(teardown).unwrap();
+        writer.flush().unwrap();
+        let mut response = String::new();
+        reader.read_line(&mut response).unwrap();
+        assert!(response.starts_with("RTSP/1.0 200"), "{response}");
+        drop(writer);
+        server.join().expect("RTSP server thread exits");
+    }
+
 }
