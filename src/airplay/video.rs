@@ -198,9 +198,17 @@ impl AvcConfiguration {
             if !profile_has_extension || data.len() - offset < 4 {
                 return Err(AvcConfigError::TrailingData);
             }
-            if data[offset] & 0xfc != 0xfc
-                || data[offset + 1] & 0xf8 != 0xf8
-                || data[offset + 2] & 0xf8 != 0xf8
+            // Apple AirPlay senders may emit this optional high-profile
+            // extension with the three reserved-bit groups cleared to zero
+            // instead of the ISO/IEC all-ones pattern. Accept that narrowly
+            // defined variant, but reject mixed/other reserved-bit patterns.
+            let extension_reserved = [
+                data[offset] & 0xfc,
+                data[offset + 1] & 0xf8,
+                data[offset + 2] & 0xf8,
+            ];
+            if extension_reserved != [0xfc, 0xf8, 0xf8]
+                && extension_reserved != [0x00, 0x00, 0x00]
             {
                 return Err(AvcConfigError::InvalidReservedBits);
             }
@@ -2125,6 +2133,44 @@ mod tests {
         assert_eq!(
             parsed.access_unit_to_annex_b(&[0, 0, 0, 0]),
             Err(AvcConfigError::InvalidNalLength)
+        );
+    }
+
+    #[test]
+    fn parses_apple_airplay_high_profile_avcc_with_zeroed_extension_reserved_bits() {
+        // Captured from an iPhone 17 AirPlay stream. The standard avcC
+        // header, SPS and PPS are valid; Apple clears the reserved bits in
+        // the optional high-profile extension (02 00 00 00).
+        let config = [
+            0x01, 0x64, 0x00, 0x2a, 0xff, 0xe1, 0x00, 0x11,
+            0x27, 0x64, 0x00, 0x2a, 0xac, 0x13, 0x14, 0x50,
+            0x38, 0x03, 0xc7, 0x9f, 0x9b, 0x80, 0x86, 0x80,
+            0x81, 0x01, 0x00, 0x04, 0x28, 0xee, 0x3c, 0xb0,
+            0x02, 0x00, 0x00, 0x00,
+        ];
+        let parsed = AvcConfiguration::parse(&config)
+            .expect("captured Apple AirPlay avcC should be accepted");
+        assert_eq!(parsed.profile, 0x64);
+        assert_eq!(parsed.level, 0x2a);
+        assert_eq!(parsed.nal_length_size, 4);
+        assert_eq!(parsed.sequence_parameter_sets.len(), 1);
+        assert_eq!(parsed.picture_parameter_sets.len(), 1);
+    }
+
+    #[test]
+    fn rejects_mixed_reserved_bits_in_high_profile_avcc_extension() {
+        let mut config = vec![
+            0x01, 0x64, 0x00, 0x2a, 0xff, 0xe1, 0x00, 0x01, 0x67,
+            0x01, 0x00, 0x01, 0x68, 0xfc, 0xf8, 0x00, 0x00,
+        ];
+        assert_eq!(
+            AvcConfiguration::parse(&config),
+            Err(AvcConfigError::InvalidReservedBits)
+        );
+        config[15] = 0xf8;
+        assert_eq!(
+            AvcConfiguration::parse(&config),
+            Err(AvcConfigError::InvalidReservedBits)
         );
     }
 
