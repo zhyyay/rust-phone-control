@@ -4023,6 +4023,16 @@ mod tests {
     }
 
     #[test]
+    fn parses_pair_verify_fairplay_mix_header_strictly() {
+        assert_eq!(parse_pair_verify_mix_header(None), Ok(None));
+        assert_eq!(parse_pair_verify_mix_header(Some("0")), Ok(Some(false)));
+        assert_eq!(parse_pair_verify_mix_header(Some("1")), Ok(Some(true)));
+        assert_eq!(parse_pair_verify_mix_header(Some(" 1 ")), Ok(Some(true)));
+        assert!(parse_pair_verify_mix_header(Some("2")).is_err());
+        assert!(parse_pair_verify_mix_header(Some("yes")).is_err());
+    }
+
+    #[test]
     fn rejects_request_body_larger_than_configured_limit() {
         let request = b"POST /info RTSP/1.0\r\nCSeq: 1\r\nContent-Length: 65537\r\n\r\n";
         let error = read_request_from_bytes(request).expect_err("oversized body rejected");
@@ -6153,6 +6163,7 @@ mod tests {
                 ekey: Option<&[u8; 72]>,
                 _eiv: Option<&[u8; 16]>,
                 _pair_verify_shared_secret: Option<&[u8; 32]>,
+                _: bool,
                 stream_connection_id: u64,
             ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
                 *self.received.lock().expect("provider mutex") =
