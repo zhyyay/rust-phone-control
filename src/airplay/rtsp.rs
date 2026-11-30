@@ -5803,7 +5803,7 @@ mod tests {
 
         #[derive(Default)]
         struct CapturingProvider {
-            input: Mutex<Option<([u8; 164], u64)>>,
+            input: Mutex<Option<([u8; 164], u64, Option<[u8; 32]>)>>,
         }
 
         impl FairPlaySapProvider for CapturingProvider {
@@ -5829,10 +5829,11 @@ mod tests {
                 _session_context: &(dyn std::any::Any + Send + Sync),
                 _: Option<&[u8; 72]>,
                 _: Option<&[u8; 16]>,
-                _: Option<&[u8; 32]>,
+                pair_verify_shared_secret: Option<&[u8; 32]>,
                 connection_id: u64,
             ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
-                *self.input.lock().unwrap() = Some((*m3, connection_id));
+                *self.input.lock().unwrap() =
+                    Some((*m3, connection_id, pair_verify_shared_secret.copied()));
                 Ok(FairPlayStreamKeys {
                     key: Zeroizing::new([0xA1; 16]),
                     iv: Zeroizing::new([0xB2; 16]),
@@ -5876,6 +5877,7 @@ mod tests {
         let mut fairplay_ekey = None;
         let mut fairplay_eiv = None;
         let provider = CapturingProvider::default();
+        let pair_verify_secret = [0xC3; 32];
 
         let response = handle_setup_request(
             &setup_body,
@@ -5887,7 +5889,7 @@ mod tests {
             &mut fairplay_ekey,
             &mut fairplay_eiv,
             key_message.as_ref(),
-            None,
+            Some(&pair_verify_secret),
             Some(&provider),
         )
         .expect("authenticated video SETUP should negotiate with provider");
@@ -5902,8 +5904,8 @@ mod tests {
         );
         assert_eq!(
             *provider.input.lock().unwrap(),
-            Some((m3, 0x1234_5678_9ABC_DEF0)),
-            "provider must receive the exact authenticated M3 and opaque stream connection ID"
+            Some((m3, 0x1234_5678_9ABC_DEF0, Some(pair_verify_secret))),
+            "provider must receive the exact authenticated M3, Pair-Verify secret, and stream connection ID"
         );
 
         drop(media_receiver);
