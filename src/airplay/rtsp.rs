@@ -1285,39 +1285,7 @@ fn process_media_packets(
                                 "Decrypted and discarded AirPlay packet because decoder is not ready"
                             );
                         }
-                    } else {
-                        // Keep the AES-CTR stream position synchronized even
-                        // while decoder initialization/recovery leaves no MFT
-                        // pipeline available. Decrypted bytes are discarded.
-                        let mut discarded_payload = packet.payload.clone();
-                        match cipher.decrypt_packet(&mut discarded_payload) {
-                            Ok(()) => {
-                                decrypted_access_units_discarded =
-                                    decrypted_access_units_discarded.saturating_add(1);
-                                tracing::debug!(
-                                    %packet.peer_addr,
-                                    timestamp = packet.timestamp,
-                                    payload_bytes = payload_bytes,
-                                    received,
-                                    has_configuration,
-                                    "Advanced AirPlay video cipher and discarded packet while decoder is unavailable"
-                                );
-                            }
-                            Err(error) => {
-                                decode_errors = decode_errors.saturating_add(1);
-                                // MirrorCryptoError currently only reports
-                                // counter exhaustion, which leaves no safe
-                                // continuation point for this stream.
-                                mirror_cipher = None;
-                                tracing::warn!(
-                                    %packet.peer_addr,
-                                    %error,
-                                    timestamp = packet.timestamp,
-                                    "Could not advance AirPlay video cipher while decoder is unavailable; disabling cipher"
-                                );
-                            }
-                        }
-                    }
+
                 } else {
                     packets_waiting_for_fairplay = packets_waiting_for_fairplay.saturating_add(1);
                     tracing::debug!(
