@@ -540,7 +540,9 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(1);
         let stats = loop {
             let stats = receiver.stats();
-            if stats.packets_received == 1 || Instant::now() >= deadline {
+            if stats.packets_received == 1 && stats.access_units_forwarded == 1
+                || Instant::now() >= deadline
+            {
                 break stats;
             }
             std::thread::sleep(Duration::from_millis(5));
