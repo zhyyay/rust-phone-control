@@ -3138,7 +3138,7 @@ mod tests {
     fn fairplay_tcp_exchange_runs_m1_m2_m3_m4_through_test_provider() {
         use crate::airplay::fairplay::{
             FairPlayChallenge, FairPlayKeys, FairPlayMessage, FairPlayProviderError,
-            FairPlaySapProvider,
+            FairPlaySapProvider, FairPlayStreamKeys,
         };
         use std::io::{BufRead, BufReader, Read, Write};
         use std::net::TcpListener;
@@ -3307,6 +3307,7 @@ mod tests {
         #[derive(Default)]
         struct IsolatedProvider {
             finished_contexts: Mutex<Vec<u8>>,
+            resolved_streams: Mutex<Vec<(u8, u64)>>,
         }
 
         impl FairPlaySapProvider for IsolatedProvider {
@@ -3349,16 +3350,40 @@ mod tests {
                     session_context: Arc::clone(&challenge.session_context),
                 })
             }
+
+            fn resolve_stream_keys(
+                &self,
+                _: &[u8; 164],
+                session_context: &(dyn std::any::Any + Send + Sync),
+                _: Option<&[u8; 72]>,
+                _: Option<&[u8; 16]>,
+                _: Option<&[u8; 32]>,
+                connection_id: u64,
+            ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
+                let marker = *session_context
+                    .downcast_ref::<u8>()
+                    .expect("stream setup retains its own FairPlay M1 context");
+                self.resolved_streams
+                    .lock()
+                    .unwrap()
+                    .push((marker, connection_id));
+                Ok(FairPlayStreamKeys {
+                    key: Zeroizing::new([marker; 16]),
+                    iv: Zeroizing::new([marker.wrapping_add(1); 16]),
+                })
+            }
         }
 
         fn exchange(
             reader: &mut BufReader<TcpStream>,
             writer: &mut TcpStream,
+            method: &str,
+            path: &str,
             cseq: u32,
             body: &[u8],
         ) -> (String, Vec<u8>) {
             let request = format!(
-                "POST /fp-setup RTSP/1.0\r\nCSeq: {cseq}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
+                "{method} {path} RTSP/1.0\r\nCSeq: {cseq}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
                 body.len()
             );
             writer.write_all(request.as_bytes()).unwrap();
@@ -3419,7 +3444,7 @@ mod tests {
             m1[4..8].copy_from_slice(&[3, 1, 1, 0]);
             m1[8..12].copy_from_slice(&4u32.to_be_bytes());
             m1[12..16].copy_from_slice(&[0x02, 0x00, *marker, 0xbb]);
-            let (status, m2) = exchange(reader, writer, 1, &m1);
+            let (status, m2) = exchange(reader, writer, "POST", "/fp-setup", 1, &m1);
             assert!(status.starts_with("RTSP/1.0 200"), "{status}");
             assert_eq!(m2[14..], [*marker; 128]);
         }
@@ -3436,7 +3461,7 @@ mod tests {
         // Complete in reverse order to detect accidental cross-connection
         // state sharing rather than merely sequential session reuse.
         for (writer, reader, marker) in clients.iter_mut().rev() {
-            let (status, m4) = exchange(reader, writer, 2, &m3);
+            let (status, m4) = exchange(reader, writer, "POST", "/fp-setup", 2, &m3);
             assert!(status.starts_with("RTSP/1.0 200"), "{status}");
             assert_eq!(&m4[12..], &[*marker; 20]);
         }
@@ -3444,6 +3469,43 @@ mod tests {
         let mut finished = provider.finished_contexts.lock().unwrap().clone();
         finished.sort_unstable();
         assert_eq!(finished, vec![0x11, 0x22]);
+
+        // Continue both independent RTSP sessions through session SETUP and
+        // video stream SETUP. The stream-key callback must receive the opaque
+        // context returned by the matching M1/M2/M3 exchange.
+        for (writer, reader, marker) in &mut clients {
+            let mut session = Dictionary::new();
+            session.insert("isScreenMirroringSession".into(), Value::Boolean(true));
+            let session_body = plist::encode_binary(&Value::Dictionary(session)).unwrap();
+            let (status, _) =
+                exchange(reader, writer, "SETUP", "/", 3, &session_body);
+            assert!(status.starts_with("RTSP/1.0 200"), "{status}");
+
+            let mut stream = Dictionary::new();
+            stream.insert("type".into(), Value::Integer(110.into()));
+            let connection_id = 0x1000u64 + u64::from(*marker);
+            stream.insert(
+                "streamConnectionID".into(),
+                Value::Integer(connection_id.into()),
+            );
+            let mut setup = Dictionary::new();
+            setup.insert(
+                "streams".into(),
+                Value::Array(vec![Value::Dictionary(stream)]),
+            );
+            let stream_body = plist::encode_binary(&Value::Dictionary(setup)).unwrap();
+            let (status, _) =
+                exchange(reader, writer, "SETUP", "/", 4, &stream_body);
+            assert!(status.starts_with("RTSP/1.0 200"), "{status}");
+        }
+
+        let mut resolved = provider.resolved_streams.lock().unwrap().clone();
+        resolved.sort_unstable();
+        assert_eq!(
+            resolved,
+            vec![(0x11, 0x1011), (0x22, 0x1022)],
+            "each video SETUP must resolve keys with its originating FairPlay context"
+        );
 
         for (writer, _, _) in &mut clients {
             writer.shutdown(std::net::Shutdown::Both).unwrap();
