@@ -87,14 +87,13 @@ impl std::fmt::Display for MirrorCryptoError {
 
 impl std::error::Error for MirrorCryptoError {}
 
-/// Derive the type-110 mirror stream key and IV.
+/// Experimental legacy key derivation retained for regression tests only.
 ///
-/// When a Pair-Verify shared secret is supplied, it is combined with the
-/// FairPlay video key using SHA-512 before the stream-specific key/IV hashes.
-/// The stream ID is formatted as an unsigned decimal integer, as used by the
-/// AirPlay stream key labels.
-///
-/// This function deliberately does not unwrap the sender's FairPlay ekey.
+/// This construction is not verified against an authoritative AirPlay
+/// specification or a captured, successful iPhone session. It does not
+/// unwrap the sender's FairPlay ekey and MUST NOT be used by the production
+/// media path. Production stream keys must come from an independently
+/// validated FairPlay provider via `MirrorStreamKeyMaterial::from_provider_output`.
 pub fn derive_mirror_stream_keys(
     fairplay_video_key: &[u8],
     pair_verify_shared_secret: Option<&[u8]>,
@@ -106,11 +105,10 @@ pub fn derive_mirror_stream_keys(
         ));
     }
 
-    // The paired path hashes the FairPlay key and Pair-Verify ECDH secret,
-    // then uses the first 16 bytes as the stream-key derivation input.
-    // The legacy path uses the unmodified 16-byte FairPlay key.
-    // These paths follow independently documented AirPlay receiver behavior;
-    // they still require validation against a captured iPhone session.
+    // These legacy derivation branches are preserved only to keep their
+    // deterministic behavior covered by regression tests. Their protocol
+    // correctness has not been established; do not route production traffic
+    // through this helper.
     let mut seed: [u8; FAIRPLAY_KEY_BYTES] = match pair_verify_shared_secret {
         Some(shared_secret) => {
             if shared_secret.len() != X25519_SHARED_SECRET_BYTES {
