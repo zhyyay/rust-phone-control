@@ -102,3 +102,16 @@ The license workflow runs `cargo-deny` with `--all-features` on every push to `m
 A lockfile inventory at the audited revision contained 841 package entries: 839 crates.io registry packages and two path packages (`rust-phone-control` and vendored `mdns-sd`), with no Git-sourced packages. The lockfile contains multiple versions of 84 crate names. The current policy reports duplicate versions as warnings, not errors; this is a maintenance signal, not a license violation. Avoid mass-upgrading or deduplicating transitive crates without checking the Windows build and GPUI snapshot compatibility.
 
 The cargo-deny graph is intentionally scoped to `x86_64-pc-windows-msvc`, matching the current Windows-first release target. It is not a complete cross-platform audit. The tool checks dependency metadata and advisory/source databases; it does not replace source-level provenance review, embedded-asset review, or legal advice.
+
+
+## Security advisory review: curve25519-dalek AVX-512 backend
+
+The full `cargo deny check` exposed `RUSTSEC-2026-0620` for the locked `curve25519-dalek 4.1.3`. The dependency is introduced by both direct cryptographic dependencies, `ed25519-dalek 2.2.0` and `x25519-dalek 2.0.1`. The advisory is specifically about incorrect scalar-multiplication results in the AVX-512 backend; it states that the serial, fiat, and AVX2 backends are unaffected, and that the vulnerable backend for 4.0.0–4.1.3 requires nightly compilation plus an AVX-512-capable CPU. The advisory also identifies x-only multiplication used by `x25519-dalek` as unaffected.
+
+The current dependency constraints (`ed25519-dalek 2.x` and `x25519-dalek 2.x`) both require `curve25519-dalek ^4`, so the fixed `curve25519-dalek 5.1.0` is not a compatible drop-in update. The repository now pins the Rust toolchain to the stable channel in `rust-toolchain.toml`, matching CI's stable toolchain and preventing the nightly-only AVX-512 backend for this locked 4.1.3 release. The advisory is narrowly ignored in `deny.toml` with an explicit rationale and expiry of 2026-12-31; it is not treated as permanently resolved. Reassess as soon as compatible upstream Dalek releases become available, and do not add nightly builds, AVX-512 backend cfg flags, or `-C target-cpu=native` to this project while this mitigation is in place.
+
+This is a scoped build-configuration mitigation, not a claim that the affected crate version is patched. Production cryptographic use still requires an independent review of the Pair-Setup / Pair-Verify implementation and its variable-time SRP path.
+
+## Duplicate-version review notes
+
+The lockfile currently contains 84 crate names with more than one version. The versions are pulled in by distinct framework and application dependency lines, including the separately versioned GPUI Kit / Zed snapshot stack. Examples include `rand 0.8` from application dependencies versus `rand 0.9` in the Zed snapshot family, and the `sha2 0.10` family used by the current Dalek 2.x cryptographic stack versus newer digest-family versions used elsewhere. These duplicates are not by themselves security defects. Avoid blanket unification; review each graph path and update only when the owning upstream dependency supports a compatible version. The duplicate warnings remain visible to cargo-deny.
