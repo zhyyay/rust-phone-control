@@ -5761,7 +5761,7 @@ mod tests {
                 *self.observed_m3.lock().unwrap() = Some(exact);
                 Ok(FairPlayKeys {
                     acknowledgement: Zeroizing::new([0x42; 20]),
-                    session_context: Arc::new(0xFA17_u64),
+                    session_context: std::sync::Arc::new(0xFA17_u64),
                 })
             }
 
