@@ -5753,29 +5753,63 @@ mod tests {
         m3[144..164].fill(0x75);
         let (m4_status, m4) = exchange(&mut reader, &mut writer, "POST", "/fp-setup", 2, &m3);
         assert!(m4_status.starts_with("RTSP/1.0 200"), "{m4_status}");
-        assert_eq!(m4.len(), 32, "M4 response must be emitted only after provider acceptance");
+        assert_eq!(
+            m4.len(),
+            32,
+            "M4 response must be emitted only after provider acceptance"
+        );
 
         let mut session = Dictionary::new();
-        session.insert("sessionUUID".into(), Value::String("integration-session".into()));
+        session.insert(
+            "sessionUUID".into(),
+            Value::String("integration-session".into()),
+        );
         session.insert("isScreenMirroringSession".into(), Value::Boolean(true));
         let session_body =
             plist::encode_binary(&Value::Dictionary(session)).expect("encode session SETUP");
-        let (session_status, session_response) =
-            exchange(&mut reader, &mut writer, "SETUP", "/setup", 3, &session_body);
-        assert!(session_status.starts_with("RTSP/1.0 200"), "{session_status}");
+        let (session_status, session_response) = exchange(
+            &mut reader,
+            &mut writer,
+            "SETUP",
+            "/setup",
+            3,
+            &session_body,
+        );
+        assert!(
+            session_status.starts_with("RTSP/1.0 200"),
+            "{session_status}"
+        );
         assert!(!session_response.is_empty());
 
         let mut stream = Dictionary::new();
         stream.insert("type".into(), Value::Integer(110.into()));
-        stream.insert("streamConnectionID".into(), Value::Integer(0x1234_5678_9ABC_DEF0u64.into()));
+        stream.insert(
+            "streamConnectionID".into(),
+            Value::Integer(0x1234_5678_9ABC_DEF0u64.into()),
+        );
         let mut root = Dictionary::new();
-        root.insert("streams".into(), Value::Array(vec![Value::Dictionary(stream)]));
+        root.insert(
+            "streams".into(),
+            Value::Array(vec![Value::Dictionary(stream)]),
+        );
         let stream_body =
             plist::encode_binary(&Value::Dictionary(root)).expect("encode video stream SETUP");
-        let (stream_status, stream_response) =
-            exchange(&mut reader, &mut writer, "SETUP", "/setup", 4, &stream_body);
-        assert!(stream_status.starts_with("RTSP/1.0 200"), "{stream_status}");
-        assert!(!stream_response.is_empty(), "video SETUP must return negotiated data port");
+        let (stream_status, stream_response) = exchange(
+            &mut reader,
+            &mut writer,
+            "SETUP",
+            "/setup",
+            4,
+            &stream_body,
+        );
+        assert!(
+            stream_status.starts_with("RTSP/1.0 200"),
+            "{stream_status}"
+        );
+        assert!(
+            !stream_response.is_empty(),
+            "video SETUP must return negotiated data port"
+        );
 
         assert_eq!(
             *provider.calls.lock().unwrap(),
@@ -5795,5 +5829,4 @@ mod tests {
         drop(writer);
         server.join().expect("RTSP server thread exits");
     }
-
 }
