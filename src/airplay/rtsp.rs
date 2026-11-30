@@ -1282,6 +1282,14 @@ fn process_media_packets(
                 heartbeat_packets = heartbeat_packets.saturating_add(1);
                 tracing::trace!(%packet.peer_addr, "AirPlay mirror heartbeat received");
             }
+            super::video::MirrorPacketOutcome::ControlMetadata => {
+                tracing::trace!(
+                    %packet.peer_addr,
+                    timestamp = packet.timestamp,
+                    payload_bytes = packet.payload.len(),
+                    "AirPlay mirror control metadata packet received"
+                );
+            }
         }
     }
     if let Err(error) = frames.clear() {
