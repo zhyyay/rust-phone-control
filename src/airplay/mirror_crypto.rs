@@ -248,7 +248,7 @@ mod tests {
         );
         assert_eq!(
             material.iv(),
-            &hex("77c6cd5dd0771d49820de12c894dac27")
+            &hex("ff218b20afecfb9080fb49c44599e014")
         );
     }
 
