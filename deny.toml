@@ -6,9 +6,6 @@ all-features = true
 yanked = "warn"
 
 [licenses]
-unlicensed = "deny"
-copyleft = "warn"
-default = "deny"
 allow = [
   "MIT",
   "MIT-0",
