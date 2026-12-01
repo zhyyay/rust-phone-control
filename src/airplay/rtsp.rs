@@ -6702,6 +6702,20 @@ mod tests {
                     let (m4_status, m4) = exchange(&mut reader, &mut writer, 2, &m3);
                     assert!(m4_status.starts_with("RTSP/1.0 200"), "{m4_status}");
                     assert_eq!(m4.len(), 32);
+
+                    // A successful M3 consumes the pending challenge too.
+                    // Replaying it on the same persistent RTSP connection
+                    // must not invoke the provider a second time or emit M4.
+                    let (replay_status, replay_body) =
+                        exchange(&mut reader, &mut writer, 3, &m3);
+                    assert!(
+                        replay_status.starts_with("RTSP/1.0 403 Forbidden"),
+                        "{replay_status}"
+                    );
+                    assert!(
+                        replay_body.is_empty(),
+                        "successful M3 replay must not receive another M4"
+                    );
                     drop(writer);
                 })
             })
