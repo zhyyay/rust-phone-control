@@ -1117,6 +1117,56 @@ mod tests {
     }
 
     #[test]
+    fn parses_all_m3_fields_without_conflating_authentication_and_structure() {
+        let mut body = key_message();
+        body[12] = 3;
+        body[13..16].copy_from_slice(&[0x8f, 0x1a, 0x9c]);
+        for (index, byte) in body[16..144].iter_mut().enumerate() {
+            *byte = (index as u8).wrapping_mul(17).wrapping_add(9);
+        }
+        body[144..164].copy_from_slice(&[0xd3; 20]);
+
+        let message = parse_message(&body).expect("well-formed M3");
+        assert_eq!(message.phase, MessagePhase::KeyMessage);
+        assert_eq!(message.key_mode, Some(3));
+        assert_eq!(message.key_label, Some([0x8f, 0x1a, 0x9c]));
+        assert_eq!(
+            message.local_sap.as_deref(),
+            Some(body[16..144].try_into().expect("128-byte local SAP"))
+        );
+        assert_eq!(
+            message.key_response.as_deref(),
+            Some(&[0xd3; 20])
+        );
+        assert_eq!(message.body.as_slice(), body.as_slice());
+
+        // Parsing proves framing and field boundaries only. Provider
+        // authentication remains a separate, mandatory state transition.
+        let mut session = FairPlaySession::new();
+        session.accept(parse_message(&initial_message(3)).unwrap()).unwrap();
+        session.mark_challenge_sent(3, [0x55; 128]).unwrap();
+        assert_eq!(
+            session.accept(message).unwrap(),
+            FairPlayState::KeyMessageReceivedUnverified
+        );
+    }
+
+    #[test]
+    fn m3_mode_and_label_are_not_accepted_as_authentication_proof() {
+        let mut session = FairPlaySession::new();
+        session.accept(parse_message(&initial_message(3)).unwrap()).unwrap();
+        session.mark_challenge_sent(3, [0x66; 128]).unwrap();
+        let mut m3 = key_message();
+        m3[13..16].copy_from_slice(&[0xff, 0xff, 0xff]);
+        let parsed = parse_message(&m3).expect("label is opaque framing data");
+        assert_eq!(parsed.key_label, Some([0xff, 0xff, 0xff]));
+        assert_eq!(
+            session.accept(parsed).unwrap(),
+            FairPlayState::KeyMessageReceivedUnverified
+        );
+    }
+
+    #[test]
     fn rejects_duplicate_m1_and_challenge_transitions() {
         let mut session = FairPlaySession::new();
         session
