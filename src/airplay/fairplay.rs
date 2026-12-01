@@ -1346,3 +1346,45 @@ mod tests {
 
         first
             .accept(parse_message(&initial_message(3)).unwrap())
+            .expect("first session accepts its own M1");
+        second
+            .accept(parse_message(&initial_message(3)).unwrap())
+            .expect("second session accepts its own M1");
+
+        let first_challenge = [0x11; 128];
+        let second_challenge = [0x22; 128];
+        first
+            .mark_challenge_sent(3, first_challenge)
+            .expect("first session records its challenge");
+        second
+            .mark_challenge_sent(3, second_challenge)
+            .expect("second session records its challenge");
+
+        assert_eq!(first.challenge(), Some(&first_challenge));
+        assert_eq!(second.challenge(), Some(&second_challenge));
+
+        let m3 = parse_message(&key_message()).expect("well-formed M3");
+        assert_eq!(
+            first.accept(m3.clone()).unwrap(),
+            FairPlayState::KeyMessageReceivedUnverified
+        );
+        assert!(
+            first.accept(m3.clone()).unwrap_err().contains("already received"),
+            "replaying M3 on the same session must be rejected"
+        );
+
+        // The same wire bytes are not a replay across independent control
+        // connections: each connection owns a distinct negotiation state.
+        assert_eq!(
+            second.accept(m3.clone()).unwrap(),
+            FairPlayState::KeyMessageReceivedUnverified
+        );
+        assert!(
+            second.accept(m3).unwrap_err().contains("already received"),
+            "the second session must independently reject its own replay"
+        );
+
+        assert!(first.has_key_message());
+        assert!(second.has_key_message());
+    }
+}
