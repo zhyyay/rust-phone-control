@@ -2635,9 +2635,31 @@ fn validate_fairplay_stream_inputs(
     Ok(())
 }
 
+#[cfg(test)]
+mod fairplay_provider_status_tests {
+    use super::super::fairplay::FairPlayProviderError;
+
+    #[test]
+    fn missing_sap_provider_and_missing_ekey_unwrapper_are_service_unavailable() {
+        assert_eq!(super::fairplay_provider_error_status(&FairPlayProviderError::Unavailable), 503);
+        assert_eq!(
+            super::fairplay_provider_error_status(&FairPlayProviderError::KeyUnwrapUnavailable),
+            503
+        );
+    }
+
+    #[test]
+    fn authentication_and_protocol_failures_keep_distinct_statuses() {
+        assert_eq!(super::fairplay_provider_error_status(&FairPlayProviderError::AuthenticationFailed), 403);
+        assert_eq!(super::fairplay_provider_error_status(&FairPlayProviderError::InvalidMessage), 400);
+        assert_eq!(super::fairplay_provider_error_status(&FairPlayProviderError::UnsupportedMode(9)), 501);
+    }
+}
+
 fn fairplay_provider_error_status(error: &super::fairplay::FairPlayProviderError) -> u16 {
     match error {
-        super::fairplay::FairPlayProviderError::Unavailable => 503,
+        super::fairplay::FairPlayProviderError::Unavailable
+        | super::fairplay::FairPlayProviderError::KeyUnwrapUnavailable => 503,
         super::fairplay::FairPlayProviderError::UnsupportedMode(_) => 501,
         super::fairplay::FairPlayProviderError::InvalidMessage => 400,
         super::fairplay::FairPlayProviderError::AuthenticationFailed => 403,
