@@ -832,8 +832,13 @@ mod tests {
         ekey[8..12].copy_from_slice(&0x3cu32.to_be_bytes());
         ekey[32..36].copy_from_slice(&16u32.to_be_bytes());
         let eiv = [0u8; 16];
+        let mut m3 = [0u8; 164];
+        m3[..4].copy_from_slice(b"FPLY");
+        m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+        m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        m3[12] = 3;
         let result = NoStreamKeyProvider.resolve_stream_keys(
-            &[0; 164], &(), Some(&ekey), Some(&eiv), None, false, 1,
+            &m3, &(), Some(&ekey), Some(&eiv), None, false, 1,
         );
         assert!(matches!(result, Err(FairPlayProviderError::KeyUnwrapUnavailable)));
     }
