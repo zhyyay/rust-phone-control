@@ -42,6 +42,55 @@ impl std::fmt::Debug for FairPlayEkeyRecord {
     }
 }
 
+
+/// Validated inputs required by an independent FairPlay ekey unwrapper.
+///
+/// Construct this only after the SAP provider has authenticated the exact M3
+/// exchange. The opaque session context must belong to that same RTSP session.
+pub struct FairPlayKeyUnwrapRequest<'a> {
+    pub key_message: &'a [u8; 164],
+    pub ekey: &'a FairPlayEkeyRecord,
+    pub session_context: &'a (dyn Any + Send + Sync),
+    pub pair_verify_shared_secret: Option<&'a [u8; 32]>,
+    pub mix_pair_verify_shared_secret: bool,
+}
+
+impl<'a> FairPlayKeyUnwrapRequest<'a> {
+    pub fn new(
+        key_message: &'a [u8; 164],
+        ekey: &'a FairPlayEkeyRecord,
+        session_context: &'a (dyn Any + Send + Sync),
+        pair_verify_shared_secret: Option<&'a [u8; 32]>,
+        mix_pair_verify_shared_secret: bool,
+    ) -> Result<Self, FairPlayProviderError> {
+        let parsed = parse_message(key_message).map_err(|_| FairPlayProviderError::InvalidMessage)?;
+        if parsed.phase != MessagePhase::KeyMessage {
+            return Err(FairPlayProviderError::InvalidMessage);
+        }
+        if mix_pair_verify_shared_secret && pair_verify_shared_secret.is_none() {
+            return Err(FairPlayProviderError::InvalidMessage);
+        }
+        Ok(Self {
+            key_message,
+            ekey,
+            session_context,
+            pair_verify_shared_secret,
+            mix_pair_verify_shared_secret,
+        })
+    }
+}
+
+/// Pluggable boundary for the proprietary 72-byte ekey unwrap.
+///
+/// Implementations must verify the ekey MAC before returning a key. Returning
+/// the masked payload directly is explicitly not a valid implementation.
+pub trait FairPlayKeyUnwrapper: Send + Sync {
+    fn unwrap_key(
+        &self,
+        request: &FairPlayKeyUnwrapRequest<'_>,
+    ) -> Result<Zeroizing<[u8; 16]>, FairPlayProviderError>;
+}
+
 impl FairPlayEkeyRecord {
     pub const LEN: usize = 72;
 
@@ -736,6 +785,38 @@ mod tests {
             FairPlayEkeyRecord::parse(&record).unwrap_err(),
             FairPlayEkeyError::UnsupportedRawKeyLength(15)
         );
+    }
+
+    #[test]
+    fn unwrap_request_requires_valid_m3_and_mix_secret() {
+        let mut raw_ekey = [0u8; FairPlayEkeyRecord::LEN];
+        raw_ekey[..4].copy_from_slice(b"FPLY");
+        raw_ekey[4..8].copy_from_slice(&[1, 2, 1, 0]);
+        raw_ekey[8..12].copy_from_slice(&0x3cu32.to_be_bytes());
+        raw_ekey[32..36].copy_from_slice(&16u32.to_be_bytes());
+        let ekey = FairPlayEkeyRecord::parse(&raw_ekey).unwrap();
+        let mut m3 = [0u8; 164];
+        m3[..4].copy_from_slice(b"FPLY");
+        m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+        m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        m3[12] = 3;
+
+        let missing_mix_secret = FairPlayKeyUnwrapRequest::new(
+            &m3, &ekey, &(), None, true,
+        );
+        assert!(matches!(missing_mix_secret, Err(FairPlayProviderError::InvalidMessage)));
+
+        let request = FairPlayKeyUnwrapRequest::new(
+            &m3, &ekey, &(), None, false,
+        ).expect("valid legacy unwrap request");
+        assert!(!request.mix_pair_verify_shared_secret);
+
+        let mut wrong_phase = m3;
+        wrong_phase[6] = 1;
+        assert!(matches!(
+            FairPlayKeyUnwrapRequest::new(&wrong_phase, &ekey, &(), None, false),
+            Err(FairPlayProviderError::InvalidMessage)
+        ));
     }
 
     #[test]
