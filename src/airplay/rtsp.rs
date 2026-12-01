@@ -1695,7 +1695,10 @@ pub fn serve_with_fairplay_provider(
                             continue;
                         }
 
-                        match provider.finish(initial, challenge, &message) {
+                        // End the temporary M1/M2 negotiation borrow before
+                        // consuming its challenge state on successful M3.
+                        let finish_result = provider.finish(initial, challenge, &message);
+                        match finish_result {
                             Ok(keys) => {
                                 // Retain the exact sender-supplied M3 record that the
                                 // provider just authenticated. M4 echoes M3[144..164].
@@ -1707,6 +1710,13 @@ pub fn serve_with_fairplay_provider(
                                     message: Zeroizing::new(authenticated_m3),
                                     session_context: Arc::clone(&keys.session_context),
                                 });
+                                // M3 has consumed the pending challenge. Keep only
+                                // the authenticated exchange context needed by SETUP;
+                                // dropping these objects releases provider-side
+                                // challenge material and prevents accidental reuse.
+                                fairplay_initial = None;
+                                fairplay_challenge = None;
+                                fairplay_session = None;
                                 #[cfg(windows)]
                                 super::set_pipeline_stage(6);
                                 write_binary_response(&mut stream, &request.cseq, &response_body)?;
