@@ -434,13 +434,12 @@ pub trait FairPlaySapProvider: Send + Sync {
         key_message: &FairPlayMessage,
     ) -> Result<FairPlayKeys, FairPlayProviderError>;
 
-    /// Resolve stream-specific AES key/IV from authenticated M3, SETUP material,
-    /// the Pair-Verify ECDH secret, and the opaque stream connection ID.
-    /// Providers must perform the protocol-appropriate stream-key derivation;
-    /// the SETUP eiv is supplied as opaque protocol input.
     /// Return the independently authorized implementation of the proprietary
-    /// SAP ekey unwrap. The default stream resolver below composes this with
-    /// the repository's independently implemented type-110 SHA-512 KDF.
+    /// SAP ekey unwrap. The default stream resolver composes this with the
+    /// repository's independently implemented type-110 SHA-512 KDF.
+    ///
+    /// The SETUP eiv is still required and validated by the resolver, but is
+    /// not part of the type-110 stream KDF.
     fn key_unwrapper(&self) -> Option<&dyn FairPlayKeyUnwrapper> {
         None
     }
