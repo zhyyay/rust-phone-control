@@ -1006,6 +1006,62 @@ mod tests {
         ));
     }
 
+    struct RejectingResolverTestProvider;
+
+    static REJECTING_KEY_UNWRAPPER: RejectingKeyUnwrapper = RejectingKeyUnwrapper;
+
+    impl FairPlaySapProvider for RejectingResolverTestProvider {
+        fn begin(
+            &self,
+            _initial: &FairPlayMessage,
+        ) -> Result<FairPlayChallenge, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+
+        fn finish(
+            &self,
+            _initial: &FairPlayMessage,
+            _challenge: &FairPlayChallenge,
+            _key_message: &FairPlayMessage,
+        ) -> Result<FairPlayKeys, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+
+        fn key_unwrapper(&self) -> Option<&dyn FairPlayKeyUnwrapper> {
+            Some(&REJECTING_KEY_UNWRAPPER)
+        }
+    }
+
+    #[test]
+    fn provider_default_stream_resolver_propagates_ekey_authentication_failure() {
+        let provider = RejectingResolverTestProvider;
+        let mut ekey = [0u8; 72];
+        ekey[..4].copy_from_slice(b"FPLY");
+        ekey[4..8].copy_from_slice(&[1, 2, 1, 0]);
+        ekey[8..12].copy_from_slice(&0x3cu32.to_be_bytes());
+        ekey[32..36].copy_from_slice(&16u32.to_be_bytes());
+
+        let mut m3 = [0u8; 164];
+        m3[..4].copy_from_slice(b"FPLY");
+        m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+        m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        m3[12] = 3;
+        let setup_eiv = [0x44; 16];
+
+        assert!(matches!(
+            provider.resolve_stream_keys(
+                &m3,
+                &(),
+                Some(&ekey),
+                Some(&setup_eiv),
+                None,
+                false,
+                7,
+            ),
+            Err(FairPlayProviderError::AuthenticationFailed)
+        ));
+    }
+
     #[test]
     fn fairplay_stream_resolver_derives_legacy_and_mixed_material() {
         let mut ekey = [0u8; 72];
