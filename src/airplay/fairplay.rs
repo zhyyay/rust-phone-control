@@ -153,13 +153,6 @@ impl FairPlayEkeyRecord {
         })
     }
 
-    pub fn masked_key(&self) -> Zeroizing<[u8; 16]> {
-        let mut value = [0u8; 16];
-        for i in 0..16 {
-            value[i] = self.wrapped_key[i] ^ self.mask[i];
-        }
-        Zeroizing::new(value)
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -879,7 +872,12 @@ mod tests {
 
         let parsed = FairPlayEkeyRecord::parse(&record).unwrap();
         assert_eq!(parsed.raw_key_length, 16);
-        assert_eq!(parsed.masked_key().as_slice(), &[0x22; 16]);
+        assert_eq!(parsed.mask.as_slice(), &[0x11; 16]);
+        assert_eq!(parsed.mac.as_slice(), &[0x22; 20]);
+        assert_eq!(parsed.wrapped_key.as_slice(), &[0x33; 16]);
+        // Parsing exposes only opaque ekey fields. It must not offer a helper
+        // that XORs mask and wrapped bytes and presents the result as a key:
+        // the provider must authenticate the MAC and perform the real unwrap.
     }
 
     #[test]
