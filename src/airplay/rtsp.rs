@@ -2646,6 +2646,118 @@ fn validate_fairplay_stream_inputs(
 }
 
 #[cfg(test)]
+mod fairplay_setup_fail_closed_tests {
+    use super::{
+        AuthenticatedFairPlayExchange, EventChannel, MediaSession, TimingClient,
+        fairplay_provider_error_status, handle_setup_request_with_mode,
+    };
+    use super::super::fairplay::{
+        FairPlayChallenge, FairPlayKeyUnwrapper, FairPlayKeys, FairPlayMessage,
+        FairPlayProviderError, FairPlaySapProvider, FairPlayStreamKeys,
+    };
+    use ::plist::{Dictionary, Value};
+    use std::sync::Arc;
+    use zeroize::{Zeroizing};
+
+    struct RejectingKeyUnwrapper;
+
+    impl FairPlayKeyUnwrapper for RejectingKeyUnwrapper {
+        fn unwrap_key(
+            &self,
+            _request: &super::super::fairplay::FairPlayKeyUnwrapRequest<'_>,
+        ) -> Result<Zeroizing<[u8; 16]>, FairPlayProviderError> {
+            Err(FairPlayProviderError::AuthenticationFailed)
+        }
+    }
+
+    struct RejectingSetupProvider;
+
+    static REJECTING_UNWRAPPER: RejectingKeyUnwrapper = RejectingKeyUnwrapper;
+
+    impl FairPlaySapProvider for RejectingSetupProvider {
+        fn begin(
+            &self,
+            _initial: &FairPlayMessage,
+        ) -> Result<FairPlayChallenge, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+
+        fn finish(
+            &self,
+            _initial: &FairPlayMessage,
+            _challenge: &FairPlayChallenge,
+            _key_message: &FairPlayMessage,
+        ) -> Result<FairPlayKeys, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+
+        fn key_unwrapper(&self) -> Option<&dyn FairPlayKeyUnwrapper> {
+            Some(&REJECTING_UNWRAPPER)
+        }
+    }
+
+    #[test]
+    fn ekey_authentication_failure_does_not_start_media_listener_or_decoder() {
+        let mut stream = Dictionary::new();
+        stream.insert("type".into(), Value::Integer(110.into()));
+        stream.insert("streamConnectionID".into(), Value::Integer(7.into()));
+        let mut root = Dictionary::new();
+        root.insert("streams".into(), Value::Array(vec![Value::Dictionary(stream)]));
+        let setup_body = super::super::plist::encode_binary(&Value::Dictionary(root))
+            .expect("encode stream SETUP");
+
+        let mut ekey = [0u8; 72];
+        ekey[..4].copy_from_slice(b"FPLY");
+        ekey[4..8].copy_from_slice(&[1, 2, 1, 0]);
+        ekey[8..12].copy_from_slice(&0x3cu32.to_be_bytes());
+        ekey[32..36].copy_from_slice(&16u32.to_be_bytes());
+        let mut eiv = [0x44u8; 16];
+
+        let mut m3 = [0u8; 164];
+        m3[..4].copy_from_slice(b"FPLY");
+        m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+        m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        m3[12] = 3;
+        let authenticated_exchange = AuthenticatedFairPlayExchange {
+            message: Zeroizing::new(m3),
+            session_context: Arc::new(()),
+        };
+        let pair_verify_secret = [0x33; 32];
+
+        let mut event_channel: Option<EventChannel> = None;
+        let mut timing_client: Option<TimingClient> = None;
+        let mut media_receiver: Option<MediaSession> = None;
+        let mut audio_receiver = None;
+        let mut stored_ekey = Some(Zeroizing::new(ekey));
+        let mut stored_eiv = Some(Zeroizing::new(eiv));
+
+        let result = handle_setup_request_with_mode(
+            &setup_body,
+            "127.0.0.1".parse().expect("loopback IP"),
+            &mut event_channel,
+            &mut timing_client,
+            &mut media_receiver,
+            &mut audio_receiver,
+            &mut stored_ekey,
+            &mut stored_eiv,
+            Some(&authenticated_exchange),
+            Some(&pair_verify_secret),
+            true,
+            Some(&RejectingSetupProvider),
+        );
+
+        let (status, _) = result.expect_err("invalid ekey MAC must reject stream SETUP");
+        assert_eq!(status, fairplay_provider_error_status(
+            &FairPlayProviderError::AuthenticationFailed
+        ));
+        assert!(media_receiver.is_none(), "media listener must not be created");
+        assert!(audio_receiver.is_none(), "audio receiver must remain untouched");
+        assert!(event_channel.is_none(), "stream SETUP must not create event channel");
+        assert!(timing_client.is_none(), "stream SETUP must not create timing client");
+    }
+}
+
+#[cfg(test)]
 mod fairplay_provider_status_tests {
     use super::super::fairplay::FairPlayProviderError;
 
