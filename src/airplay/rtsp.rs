@@ -2653,7 +2653,7 @@ mod fairplay_setup_fail_closed_tests {
     };
     use super::super::fairplay::{
         FairPlayChallenge, FairPlayKeyUnwrapper, FairPlayKeys, FairPlayMessage,
-        FairPlayProviderError, FairPlaySapProvider, FairPlayStreamKeys,
+        FairPlayProviderError, FairPlaySapProvider,
     };
     use ::plist::{Dictionary, Value};
     use std::sync::Arc;
@@ -2711,7 +2711,7 @@ mod fairplay_setup_fail_closed_tests {
         ekey[4..8].copy_from_slice(&[1, 2, 1, 0]);
         ekey[8..12].copy_from_slice(&0x3cu32.to_be_bytes());
         ekey[32..36].copy_from_slice(&16u32.to_be_bytes());
-        let mut eiv = [0x44u8; 16];
+        let eiv = [0x44u8; 16];
 
         let mut m3 = [0u8; 164];
         m3[..4].copy_from_slice(b"FPLY");
