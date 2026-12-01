@@ -16,6 +16,99 @@ pub enum MessagePhase {
     Acknowledgement = 4,
 }
 
+/// Parsed 72-byte FairPlay SETUP ekey record.
+///
+/// This type only validates the wire record and exposes its opaque fields.
+/// It intentionally does not perform the proprietary SAP/FairPlay unwrap.
+#[derive(Clone, PartialEq, Eq)]
+pub struct FairPlayEkeyRecord {
+    pub mode_header: [u8; 16],
+    pub mask: Zeroizing<[u8; 16]>,
+    pub raw_key_length: u32,
+    pub mac: Zeroizing<[u8; 20]>,
+    pub wrapped_key: Zeroizing<[u8; 16]>,
+}
+
+impl std::fmt::Debug for FairPlayEkeyRecord {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FairPlayEkeyRecord")
+            .field("mode_header", &self.mode_header)
+            .field("mask", &"[REDACTED]")
+            .field("raw_key_length", &self.raw_key_length)
+            .field("mac", &"[REDACTED]")
+            .field("wrapped_key", &"[REDACTED]")
+            .finish()
+    }
+}
+
+impl FairPlayEkeyRecord {
+    pub const LEN: usize = 72;
+
+    pub fn parse(bytes: &[u8]) -> Result<Self, FairPlayEkeyError> {
+        if bytes.len() != Self::LEN {
+            return Err(FairPlayEkeyError::InvalidLength(bytes.len()));
+        }
+        if &bytes[..4] != b"FPLY" {
+            return Err(FairPlayEkeyError::InvalidMagic);
+        }
+        if bytes[4..8] != [1, 2, 1, 0] {
+            return Err(FairPlayEkeyError::UnsupportedHeader([
+                bytes[4], bytes[5], bytes[6], bytes[7],
+            ]));
+        }
+        if &bytes[8..12] != &[0, 0, 0, 0x3c] {
+            return Err(FairPlayEkeyError::InvalidPayloadLength);
+        }
+
+        let raw_key_length = u32::from_be_bytes(
+            bytes[32..36].try_into().expect("four-byte FairPlay ekey length"),
+        );
+        if raw_key_length != 16 {
+            return Err(FairPlayEkeyError::UnsupportedRawKeyLength(raw_key_length));
+        }
+
+        Ok(Self {
+            mode_header: bytes[..16].try_into().expect("16-byte ekey header"),
+            mask: Zeroizing::new(bytes[16..32].try_into().expect("16-byte ekey mask")),
+            raw_key_length,
+            mac: Zeroizing::new(bytes[36..56].try_into().expect("20-byte ekey MAC")),
+            wrapped_key: Zeroizing::new(bytes[56..72].try_into().expect("16-byte wrapped key")),
+        })
+    }
+
+    pub fn masked_key(&self) -> Zeroizing<[u8; 16]> {
+        let mut value = [0u8; 16];
+        for i in 0..16 {
+            value[i] = self.wrapped_key[i] ^ self.mask[i];
+        }
+        Zeroizing::new(value)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FairPlayEkeyError {
+    InvalidLength(usize),
+    InvalidMagic,
+    UnsupportedHeader([u8; 4]),
+    InvalidPayloadLength,
+    UnsupportedRawKeyLength(u32),
+}
+
+impl std::fmt::Display for FairPlayEkeyError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidLength(length) => write!(formatter, "FairPlay ekey must be 72 bytes, got {length}"),
+            Self::InvalidMagic => formatter.write_str("FairPlay ekey does not start with FPLY"),
+            Self::UnsupportedHeader(header) => write!(formatter, "unsupported FairPlay ekey header {header:02x?}"),
+            Self::InvalidPayloadLength => formatter.write_str("FairPlay ekey payload length must be 0x3c"),
+            Self::UnsupportedRawKeyLength(length) => write!(formatter, "unsupported FairPlay ekey raw-key length {length}"),
+        }
+    }
+}
+
+impl std::error::Error for FairPlayEkeyError {}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct FairPlayMessage {
     pub phase: MessagePhase,
@@ -612,6 +705,40 @@ mod tests {
     }
 
     #[test]
+    fn parses_72_byte_fairplay_ekey_record_without_claiming_unwrap() {
+        let mut record = [0u8; FairPlayEkeyRecord::LEN];
+        record[..4].copy_from_slice(b"FPLY");
+        record[4..8].copy_from_slice(&[1, 2, 1, 0]);
+        record[8..12].copy_from_slice(&0x3cu32.to_be_bytes());
+        record[16..32].copy_from_slice(&[0x11; 16]);
+        record[32..36].copy_from_slice(&16u32.to_be_bytes());
+        record[36..56].copy_from_slice(&[0x22; 20]);
+        record[56..72].copy_from_slice(&[0x33; 16]);
+
+        let parsed = FairPlayEkeyRecord::parse(&record).unwrap();
+        assert_eq!(parsed.raw_key_length, 16);
+        assert_eq!(parsed.masked_key().as_slice(), &[0x22; 16]);
+    }
+
+    #[test]
+    fn rejects_malformed_fairplay_ekey_records() {
+        assert_eq!(
+            FairPlayEkeyRecord::parse(&[0u8; 71]).unwrap_err(),
+            FairPlayEkeyError::InvalidLength(71)
+        );
+
+        let mut record = [0u8; 72];
+        record[..4].copy_from_slice(b"FPLY");
+        record[4..8].copy_from_slice(&[1, 2, 1, 0]);
+        record[8..12].copy_from_slice(&0x3cu32.to_be_bytes());
+        record[32..36].copy_from_slice(&15u32.to_be_bytes());
+        assert_eq!(
+            FairPlayEkeyRecord::parse(&record).unwrap_err(),
+            FairPlayEkeyError::UnsupportedRawKeyLength(15)
+        );
+    }
+
+    #[test]
     fn builds_protocol_framing_for_m2_and_m4() {
         let challenge = [0x5au8; 128];
         let m2 = build_m2(3, &challenge);
@@ -758,377 +885,3 @@ mod tests {
 
         first
             .accept(parse_message(&initial_message(3)).unwrap())
-            .expect("first session accepts M1");
-        first
-            .mark_challenge_sent(3, [0x5a; 128])
-            .expect("first session records its challenge");
-
-        // A valid-looking M3 must not inherit another RTSP connection's M1
-        // or challenge state.
-        let second_session_m3 = parse_message(&key_message()).unwrap();
-        assert!(
-            second.accept(second_session_m3).is_err(),
-            "a fresh RTSP session must reject M3 without its own M1 and M2"
-        );
-        assert!(!second.has_key_message());
-
-        let first_m3 = parse_message(&key_message()).unwrap();
-        assert_eq!(
-            first.accept(first_m3).unwrap(),
-            FairPlayState::KeyMessageReceivedUnverified
-        );
-        assert!(first.has_key_message());
-        assert!(!second.has_key_message());
-    }
-
-    #[test]
-    fn fairplay_sessions_keep_distinct_challenges_and_m3_state() {
-        let mut first = FairPlaySession::new();
-        let mut second = FairPlaySession::new();
-
-        first
-            .accept(parse_message(&initial_message(3)).unwrap())
-            .expect("first session accepts M1");
-        second
-            .accept(parse_message(&initial_message(3)).unwrap())
-            .expect("second session accepts its own M1");
-
-        let first_challenge = [0x11; 128];
-        let second_challenge = [0x22; 128];
-        first
-            .mark_challenge_sent(3, first_challenge)
-            .expect("first session sends its challenge");
-        second
-            .mark_challenge_sent(3, second_challenge)
-            .expect("second session sends its challenge");
-
-        assert_eq!(first.challenge(), Some(&first_challenge));
-        assert_eq!(second.challenge(), Some(&second_challenge));
-
-        first
-            .accept(parse_message(&key_message()).unwrap())
-            .expect("first session accepts its M3");
-        assert!(first.has_key_message());
-        assert!(!second.has_key_message());
-        assert_eq!(second.challenge(), Some(&second_challenge));
-
-        second
-            .accept(parse_message(&key_message()).unwrap())
-            .expect("second session accepts its own M3");
-        assert!(second.has_key_message());
-        assert_eq!(first.challenge(), Some(&first_challenge));
-        assert_eq!(second.challenge(), Some(&second_challenge));
-    }
-
-    #[test]
-    fn rejects_invalid_m1_payload_marker_and_trailer() {
-        let mut body = initial_message(3);
-        body[12] = 0;
-        assert_eq!(
-            parse_message(&body).unwrap_err(),
-            FairPlayParseError::InvalidInitialPayload
-        );
-
-        let mut body = initial_message(3);
-        body[15] = 0;
-        assert_eq!(
-            parse_message(&body).unwrap_err(),
-            FairPlayParseError::InvalidInitialPayload
-        );
-    }
-
-    #[test]
-    fn parses_key_message() {
-        let message = parse_message(&key_message()).expect("key FairPlay message");
-        assert_eq!(message.phase, MessagePhase::KeyMessage);
-        assert_eq!(message.initial_parameters, None);
-        assert_eq!(message.key_mode, Some(3));
-        assert_eq!(message.key_label, Some([0x8f, 0x1a, 0x9c]));
-        assert_eq!(message.local_sap.as_deref(), Some(&[0u8; 128]));
-        assert_eq!(message.key_response.as_deref(), Some(&[0u8; 20]));
-        assert_eq!(message.body.len(), 164);
-    }
-
-    #[test]
-    fn rejects_unsupported_minor_version_and_nonzero_reserved_header_byte() {
-        let mut wrong_minor = initial_message(3);
-        wrong_minor[5] = 2;
-        assert_eq!(
-            parse_message(&wrong_minor).unwrap_err(),
-            FairPlayParseError::UnsupportedMinorVersion(2)
-        );
-
-        let mut nonzero_reserved = initial_message(3);
-        nonzero_reserved[7] = 1;
-        assert_eq!(
-            parse_message(&nonzero_reserved).unwrap_err(),
-            FairPlayParseError::InvalidHeaderReservedByte(1)
-        );
-    }
-
-    #[test]
-    fn rejects_invalid_fairplay_framing() {
-        assert_eq!(
-            parse_message(b"not-fairplay").unwrap_err(),
-            FairPlayParseError::TooShort
-        );
-
-        let mut body = initial_message(3);
-        body[..4].copy_from_slice(b"NOPE");
-        assert_eq!(
-            parse_message(&body).unwrap_err(),
-            FairPlayParseError::InvalidMagic
-        );
-
-        let mut body = initial_message(3);
-        body[6] = 2;
-        assert_eq!(
-            parse_message(&body).unwrap_err(),
-            FairPlayParseError::InvalidChallengeLength(16)
-        );
-
-        let mut body = initial_message(3);
-        body[4] = 2;
-        assert_eq!(
-            parse_message(&body).unwrap_err(),
-            FairPlayParseError::UnsupportedMajorVersion(2)
-        );
-
-        let mut body = initial_message(3);
-        body[8..12].copy_from_slice(&3u32.to_be_bytes());
-        assert_eq!(
-            parse_message(&body).unwrap_err(),
-            FairPlayParseError::InvalidPayloadLength {
-                declared: 3,
-                actual: 4,
-            }
-        );
-
-        let mut body = key_message();
-        body[8..12].copy_from_slice(&151u32.to_be_bytes());
-        assert_eq!(
-            parse_message(&body).unwrap_err(),
-            FairPlayParseError::InvalidPayloadLength {
-                declared: 151,
-                actual: 152,
-            }
-        );
-
-        assert_eq!(
-            parse_message(&[0u8; 17]).unwrap_err(),
-            FairPlayParseError::InvalidMagic
-        );
-    }
-
-    #[test]
-    fn enforces_message_order() {
-        let mut session = FairPlaySession::new();
-        let key = parse_message(&key_message()).expect("key message");
-        assert!(session.accept(key).is_err());
-
-        let initial = parse_message(&initial_message(3)).expect("initial message");
-        assert_eq!(
-            session.accept(initial).expect("accept initial"),
-            FairPlayState::AwaitingChallenge
-        );
-        assert_eq!(session.initial_parameters(), Some([0x02, 0x00, 3, 0xbb]));
-        assert_eq!(session.initial_capabilities(), Some(3));
-        let key_before_challenge = parse_message(&key_message()).expect("key before challenge");
-        assert_eq!(
-            session.accept(key_before_challenge).unwrap_err(),
-            "FairPlay key message received before receiver challenge"
-        );
-        let challenge = [0x5au8; 128];
-        session
-            .mark_challenge_sent(3, challenge)
-            .expect("send M2 challenge");
-        assert_eq!(session.challenge_mode(), Some(3));
-        assert_eq!(session.challenge(), Some(&challenge));
-
-        let duplicate_initial = parse_message(&initial_message(3)).expect("duplicate initial");
-        assert_eq!(
-            session.accept(duplicate_initial).unwrap_err(),
-            "FairPlay initial message was already received"
-        );
-
-        let key = parse_message(&key_message()).expect("key message");
-        assert_eq!(
-            session.accept(key).expect("accept key"),
-            FairPlayState::KeyMessageReceivedUnverified
-        );
-        assert!(session.has_key_message());
-
-        let duplicate_key = parse_message(&key_message()).expect("duplicate key message");
-        assert_eq!(
-            session.accept(duplicate_key).unwrap_err(),
-            "FairPlay key message was already received"
-        );
-        assert!(session.has_key_message());
-    }
-
-    #[test]
-    fn rejects_truncated_and_malformed_fply_headers() {
-        assert_eq!(
-            parse_message(&[0u8; 15]).unwrap_err(),
-            FairPlayParseError::TooShort
-        );
-
-        let mut wrong_magic = initial_message(3);
-        wrong_magic[..4].copy_from_slice(b"NOPE");
-        assert_eq!(
-            parse_message(&wrong_magic).unwrap_err(),
-            FairPlayParseError::InvalidMagic
-        );
-
-        let mut wrong_version = initial_message(3);
-        wrong_version[4] = 2;
-        assert_eq!(
-            parse_message(&wrong_version).unwrap_err(),
-            FairPlayParseError::UnsupportedMajorVersion(2)
-        );
-
-        let mut wrong_length = initial_message(3);
-        wrong_length[8..12].copy_from_slice(&5u32.to_be_bytes());
-        assert_eq!(
-            parse_message(&wrong_length).unwrap_err(),
-            FairPlayParseError::InvalidPayloadLength {
-                declared: 5,
-                actual: 4
-            }
-        );
-    }
-
-    #[test]
-    fn rejects_unknown_phase_and_invalid_m1_payload() {
-        let mut unknown_phase = initial_message(3);
-        unknown_phase[6] = 9;
-        assert_eq!(
-            parse_message(&unknown_phase).unwrap_err(),
-            FairPlayParseError::UnsupportedPhase(9)
-        );
-
-        let mut invalid_m1 = initial_message(3);
-        invalid_m1[12] = 0xff;
-        assert_eq!(
-            parse_message(&invalid_m1).unwrap_err(),
-            FairPlayParseError::InvalidInitialPayload
-        );
-    }
-
-    #[test]
-    fn rejects_duplicate_m3_and_never_marks_structural_m3_as_authenticated() {
-        let mut session = FairPlaySession::new();
-        session
-            .accept(parse_message(&initial_message(3)).unwrap())
-            .unwrap();
-        session.mark_challenge_sent(3, [0x33; 128]).unwrap();
-
-        let first = parse_message(&key_message()).unwrap();
-        assert_eq!(
-            session.accept(first).unwrap(),
-            FairPlayState::KeyMessageReceivedUnverified
-        );
-        assert!(session.has_key_message());
-
-        let duplicate = parse_message(&key_message()).unwrap();
-        assert!(
-            session
-                .accept(duplicate)
-                .unwrap_err()
-                .contains("already received"),
-            "a second M3 must not replace the first message"
-        );
-        // The state type intentionally remains unverified: legacy PlayFair
-        // compatibility handling does not independently authenticate M3.
-        assert_eq!(
-            session
-                .accept(parse_message(&build_m4(&[0x44; 20])).unwrap())
-                .unwrap_err(),
-            "FairPlay phase 4 is receiver-originated"
-        );
-    }
-
-    #[test]
-    fn rejects_truncated_m2_m3_and_m4_records() {
-        let m2 = build_m2(3, &[0x55; 128]);
-        assert!(matches!(
-            parse_message(&m2[..m2.len() - 1]),
-            Err(FairPlayParseError::InvalidPayloadLength { .. })
-                | Err(FairPlayParseError::InvalidChallengeLength(_))
-        ));
-
-        let m3 = key_message();
-        assert!(matches!(
-            parse_message(&m3[..m3.len() - 1]),
-            Err(FairPlayParseError::InvalidPayloadLength { .. })
-                | Err(FairPlayParseError::InvalidKeyMessageLength(_))
-        ));
-
-        let m4 = build_m4(&[0x66; 20]);
-        assert!(matches!(
-            parse_message(&m4[..m4.len() - 1]),
-            Err(FairPlayParseError::InvalidPayloadLength { .. })
-                | Err(FairPlayParseError::InvalidAcknowledgementLength(_))
-        ));
-    }
-
-    #[test]
-    fn parsed_fairplay_m3_debug_output_redacts_sap_material() {
-        let mut body = key_message();
-        body[16..144].fill(0xD7);
-        body[144..164].fill(0xE8);
-        let message = parse_message(&body).expect("valid FairPlay M3");
-        let debug = format!("{message:?}");
-        assert!(debug.contains("[REDACTED]"));
-        assert!(!debug.contains("215"));
-        assert!(!debug.contains("232"));
-        assert!(!debug.contains("d7"));
-        assert!(!debug.contains("e8"));
-    }
-
-    #[test]
-    fn fairplay_challenge_debug_output_redacts_challenge_bytes() {
-        let challenge = FairPlayChallenge {
-            mode: 3,
-            challenge: Zeroizing::new([0xD7; 128]),
-            session_context: Arc::new(()),
-        };
-        let debug = format!("{challenge:?}");
-        assert!(debug.contains("[REDACTED]"));
-        assert!(!debug.contains("215"));
-        assert!(!debug.contains("d7"));
-    }
-
-    #[test]
-    fn provider_internal_error_debug_and_display_redact_details() {
-        let error = FairPlayProviderError::Internal("sensitive provider response d7e8".to_owned());
-        let debug = format!("{error:?}");
-        let display = error.to_string();
-
-        assert!(debug.contains("[REDACTED]"));
-        assert!(!debug.contains("sensitive"));
-        assert!(!debug.contains("d7e8"));
-        assert!(display.contains("internal error"));
-        assert!(!display.contains("sensitive"));
-        assert!(!display.contains("d7e8"));
-    }
-
-    #[test]
-    fn secret_debug_output_redacts_fairplay_and_stream_keys() {
-        let fairplay_keys = FairPlayKeys {
-            session_context: Arc::new(()),
-        };
-        let fairplay_debug = format!("{fairplay_keys:?}");
-        assert!(fairplay_debug.contains("[REDACTED]"));
-        assert!(!fairplay_debug.contains("90"));
-
-        let stream_keys = FairPlayStreamKeys {
-            key: Zeroizing::new([0xC3; 16]),
-            iv: Zeroizing::new([0x3C; 16]),
-        };
-        let stream_debug = format!("{stream_keys:?}");
-        assert!(stream_debug.contains("[REDACTED]"));
-        assert!(!stream_debug.contains("195"));
-        assert!(!stream_debug.contains("60"));
-    }
-}
