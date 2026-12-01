@@ -3305,6 +3305,13 @@ mod tests {
                     crate::airplay::fairplay::MessagePhase::Initial
                 );
                 assert_eq!(challenge.challenge.as_ref(), &[0x31; 128]);
+                // The opaque provider context created for this M1 must reach
+                // M3 verification unchanged; it must never be replaced by a
+                // process-global or another RTSP connection's context.
+                assert_eq!(
+                    challenge.session_context.downcast_ref::<u8>(),
+                    Some(&0x5Au8)
+                );
                 assert_eq!(
                     key_message.phase,
                     crate::airplay::fairplay::MessagePhase::KeyMessage
