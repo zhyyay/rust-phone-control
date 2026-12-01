@@ -2697,7 +2697,7 @@ mod fairplay_setup_fail_closed_tests {
     }
 
     #[test]
-    fn ekey_authentication_failure_does_not_start_media_listener_or_decoder() {
+    fn ekey_authentication_failure_does_not_create_media_session() {
         let mut stream = Dictionary::new();
         stream.insert("type".into(), Value::Integer(110.into()));
         stream.insert("streamConnectionID".into(), Value::Integer(7.into()));
