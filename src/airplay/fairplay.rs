@@ -48,15 +48,40 @@ impl std::fmt::Debug for FairPlayEkeyRecord {
 /// Construct this only after the SAP provider has authenticated the exact M3
 /// exchange. The opaque session context must belong to that same RTSP session.
 pub struct FairPlayKeyUnwrapRequest<'a> {
-    pub key_message: &'a [u8; 164],
-    pub ekey: &'a FairPlayEkeyRecord,
-    pub session_context: &'a (dyn Any + Send + Sync),
-    pub pair_verify_shared_secret: Option<&'a [u8; 32]>,
-    pub mix_pair_verify_shared_secret: bool,
+    key_message: &'a [u8; 164],
+    ekey: &'a FairPlayEkeyRecord,
+    session_context: &'a (dyn Any + Send + Sync),
+    pair_verify_shared_secret: Option<&'a [u8; 32]>,
+    mix_pair_verify_shared_secret: bool,
 }
 
 impl<'a> FairPlayKeyUnwrapRequest<'a> {
-    pub fn new(
+    /// Read the exact M3 record that the SAP provider authenticated.
+    pub fn key_message(&self) -> &'a [u8; 164] {
+        self.key_message
+    }
+
+    /// Read the parsed, still-opaque SETUP ekey record.
+    pub fn ekey(&self) -> &'a FairPlayEkeyRecord {
+        self.ekey
+    }
+
+    /// Read provider-owned state bound to the authenticated RTSP exchange.
+    pub fn session_context(&self) -> &'a (dyn Any + Send + Sync) {
+        self.session_context
+    }
+
+    /// Read the Pair-Verify ECDH secret when the negotiated mode requires it.
+    pub fn pair_verify_shared_secret(&self) -> Option<&'a [u8; 32]> {
+        self.pair_verify_shared_secret
+    }
+
+    /// Whether the negotiated stream KDF mixes the Pair-Verify secret.
+    pub fn mix_pair_verify_shared_secret(&self) -> bool {
+        self.mix_pair_verify_shared_secret
+    }
+
+    fn new(
         key_message: &'a [u8; 164],
         ekey: &'a FairPlayEkeyRecord,
         session_context: &'a (dyn Any + Send + Sync),
@@ -98,7 +123,7 @@ pub trait FairPlayKeyUnwrapper: Send + Sync {
 /// ekey bytes to an unwrapped key. It validates the record and authenticated
 /// M3 context first, then delegates all proprietary cryptography to the
 /// caller-provided unwrapper.
-pub fn unwrap_fairplay_ekey(
+fn unwrap_fairplay_ekey(
     unwrapper: &dyn FairPlayKeyUnwrapper,
     key_message: &[u8; 164],
     session_context: &(dyn Any + Send + Sync),
@@ -905,8 +930,8 @@ mod tests {
             &self,
             request: &FairPlayKeyUnwrapRequest<'_>,
         ) -> Result<Zeroizing<[u8; 16]>, FairPlayProviderError> {
-            assert_eq!(request.ekey.raw_key_length, 16);
-            assert_eq!(request.key_message[12], 3);
+            assert_eq!(request.ekey().raw_key_length, 16);
+            assert_eq!(request.key_message()[12], 3);
             Ok(Zeroizing::new([0x5a; 16]))
         }
     }
