@@ -1159,6 +1159,85 @@ mod tests {
     }
 
     #[test]
+    fn rejects_m3_mode_mismatch_without_poisoning_the_active_exchange() {
+        let mut session = FairPlaySession::new();
+        session
+            .accept(parse_message(&initial_message(3)).unwrap())
+            .expect("M1 accepted");
+        session
+            .mark_challenge_sent(3, [0x6b; 128])
+            .expect("mode-3 challenge recorded");
+
+        let mut wrong_mode = key_message();
+        wrong_mode[12] = 1;
+        let error = session
+            .accept(parse_message(&wrong_mode).unwrap())
+            .expect_err("M3 must use the negotiated M2 mode");
+        assert!(error.contains("does not match negotiated mode"));
+        assert!(!session.has_key_message());
+
+        let valid_mode = key_message();
+        assert_eq!(
+            session
+                .accept(parse_message(&valid_mode).unwrap())
+                .expect("valid M3 remains acceptable after a rejected mismatch"),
+            FairPlayState::KeyMessageReceivedUnverified
+        );
+        assert!(session.has_key_message());
+    }
+
+    #[test]
+    fn rejects_m3_before_m2_and_duplicate_m3_records() {
+        let mut without_challenge = FairPlaySession::new();
+        without_challenge
+            .accept(parse_message(&initial_message(3)).unwrap())
+            .expect("M1 accepted");
+        assert!(
+            without_challenge
+                .accept(parse_message(&key_message()).unwrap())
+                .unwrap_err()
+                .contains("before receiver challenge")
+        );
+
+        let mut complete_prefix = FairPlaySession::new();
+        complete_prefix
+            .accept(parse_message(&initial_message(3)).unwrap())
+            .expect("M1 accepted");
+        complete_prefix
+            .mark_challenge_sent(3, [0x7c; 128])
+            .expect("M2 recorded");
+        complete_prefix
+            .accept(parse_message(&key_message()).unwrap())
+            .expect("first M3 accepted structurally");
+        assert!(
+            complete_prefix
+                .accept(parse_message(&key_message()).unwrap())
+                .unwrap_err()
+                .contains("already received")
+        );
+    }
+
+    #[test]
+    fn rejects_truncated_and_extended_fairplay_records() {
+        let m1 = initial_message(3);
+        let m2 = build_m2(3, &[0x5a; 128]);
+        let m3 = key_message();
+        let m4 = build_m4(&[0xa5; 20]);
+
+        for (record, expected_len) in [
+            (m1.as_slice(), 16usize),
+            (m2.as_slice(), 142usize),
+            (m3.as_slice(), 164usize),
+            (m4.as_slice(), 32usize),
+        ] {
+            assert!(parse_message(&record[..expected_len - 1]).is_err());
+            let mut extended = record.to_vec();
+            extended.push(0);
+            assert!(parse_message(&extended).is_err());
+        }
+    }
+
+    #[test]
     fn accepts_structural_m3_without_claiming_sap_authentication() {
         let mut session = FairPlaySession::new();
         session
