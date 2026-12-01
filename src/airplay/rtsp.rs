@@ -2562,11 +2562,9 @@ fn handle_setup_request_with_mode(
                 );
 
             // Stream-level SETUP may be repeated within one RTSP session.
-            // Join the previous media workers before creating another decoder
-            // pipeline against the shared frame mailbox; otherwise the old
-            // worker could clear or publish frames after the replacement starts.
-            *media_receiver = None;
-
+            // Build the replacement completely before publishing it into the
+            // session. If listener/worker creation fails, the previously
+            // negotiated media session remains alive instead of being lost.
             let (media_foundation, frames) =
                 super::media_pipeline_context().unwrap_or_else(|error| {
                     tracing::warn!(%error, "Could not obtain AirPlay decoder presentation context");
@@ -2597,6 +2595,10 @@ fn handle_setup_request_with_mode(
                 "streams".into(),
                 Value::Array(vec![Value::Dictionary(stream_response)]),
             );
+            // Publish only after the complete replacement listener has
+            // been created successfully. Assignment then drops the old
+            // session synchronously, so two negotiated media listeners cannot
+            // remain active after this SETUP returns.
             *media_receiver = Some(receiver);
             tracing::info!(
                 data_port,
