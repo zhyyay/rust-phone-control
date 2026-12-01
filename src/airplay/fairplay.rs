@@ -91,6 +91,33 @@ pub trait FairPlayKeyUnwrapper: Send + Sync {
     ) -> Result<Zeroizing<[u8; 16]>, FairPlayProviderError>;
 }
 
+
+/// Parse and unwrap a SETUP ekey through an explicitly supplied implementation.
+///
+/// This function is deliberately the only convenience path from the RTSP
+/// ekey bytes to an unwrapped key. It validates the record and authenticated
+/// M3 context first, then delegates all proprietary cryptography to the
+/// caller-provided unwrapper.
+pub fn unwrap_fairplay_ekey(
+    unwrapper: &dyn FairPlayKeyUnwrapper,
+    key_message: &[u8; 164],
+    session_context: &(dyn Any + Send + Sync),
+    ekey_bytes: &[u8; 72],
+    pair_verify_shared_secret: Option<&[u8; 32]>,
+    mix_pair_verify_shared_secret: bool,
+) -> Result<Zeroizing<[u8; 16]>, FairPlayProviderError> {
+    let ekey = FairPlayEkeyRecord::parse(ekey_bytes)
+        .map_err(|_| FairPlayProviderError::InvalidMessage)?;
+    let request = FairPlayKeyUnwrapRequest::new(
+        key_message,
+        &ekey,
+        session_context,
+        pair_verify_shared_secret,
+        mix_pair_verify_shared_secret,
+    )?;
+    unwrapper.unwrap_key(&request)
+}
+
 impl FairPlayEkeyRecord {
     pub const LEN: usize = 72;
 
@@ -785,6 +812,44 @@ mod tests {
             FairPlayEkeyRecord::parse(&record).unwrap_err(),
             FairPlayEkeyError::UnsupportedRawKeyLength(15)
         );
+    }
+
+    struct TestKeyUnwrapper;
+
+    impl FairPlayKeyUnwrapper for TestKeyUnwrapper {
+        fn unwrap_key(
+            &self,
+            request: &FairPlayKeyUnwrapRequest<'_>,
+        ) -> Result<Zeroizing<[u8; 16]>, FairPlayProviderError> {
+            assert_eq!(request.ekey.raw_key_length, 16);
+            assert_eq!(request.key_message[12], 3);
+            Ok(Zeroizing::new([0x5a; 16]))
+        }
+    }
+
+    #[test]
+    fn ekey_helper_validates_record_then_delegates_to_unwrapper() {
+        let mut ekey = [0u8; 72];
+        ekey[..4].copy_from_slice(b"FPLY");
+        ekey[4..8].copy_from_slice(&[1, 2, 1, 0]);
+        ekey[8..12].copy_from_slice(&0x3cu32.to_be_bytes());
+        ekey[32..36].copy_from_slice(&16u32.to_be_bytes());
+
+        let mut m3 = [0u8; 164];
+        m3[..4].copy_from_slice(b"FPLY");
+        m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+        m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        m3[12] = 3;
+
+        let key = unwrap_fairplay_ekey(&TestKeyUnwrapper, &m3, &(), &ekey, None, false)
+            .expect("test unwrapper receives validated request");
+        assert_eq!(key.as_slice(), &[0x5a; 16]);
+
+        ekey[0] = b'X';
+        assert!(matches!(
+            unwrap_fairplay_ekey(&TestKeyUnwrapper, &m3, &(), &ekey, None, false),
+            Err(FairPlayProviderError::InvalidMessage)
+        ));
     }
 
     #[test]
