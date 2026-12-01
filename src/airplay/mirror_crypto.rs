@@ -366,6 +366,41 @@ mod tests {
     }
 
     #[test]
+    fn aes_ctr_keystream_continues_across_partial_packet_boundaries() {
+        let material = MirrorStreamKeyMaterial::from_provider_output(
+            Zeroizing::new(hex("2b7e151628aed2a6abf7158809cf4f3c")),
+            Zeroizing::new(hex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff")),
+        );
+
+        // Decrypt the same 32-byte ciphertext as one payload and as 7+25
+        // bytes. A stream cipher must produce identical plaintext regardless
+        // of how the TCP receiver partitions the encrypted byte stream.
+        let ciphertext = hex::<32>(
+            "874d6191b620e3261bef6864990db6ceae1e5f7b7d5a2d2c5e5f4c8d9a0b1c2d",
+        );
+
+        let mut whole = ciphertext;
+        let mut whole_cipher = MirrorStreamCipher::new(&material);
+        whole_cipher
+            .decrypt_packet(&mut whole)
+            .expect("decrypt complete payload");
+
+        let mut split_cipher = MirrorStreamCipher::new(&material);
+        let mut first = ciphertext[..7].to_vec();
+        let mut second = ciphertext[7..].to_vec();
+        split_cipher
+            .decrypt_packet(&mut first)
+            .expect("decrypt first partial packet");
+        split_cipher
+            .decrypt_packet(&mut second)
+            .expect("decrypt second packet");
+
+        let mut split = first;
+        split.extend_from_slice(&second);
+        assert_eq!(split, whole);
+    }
+
+    #[test]
     fn separate_provider_sessions_do_not_share_cipher_state_or_keys() {
         let first_material = MirrorStreamKeyMaterial::from_provider_output(
             Zeroizing::new([0xA5; AES_BLOCK_BYTES]),
