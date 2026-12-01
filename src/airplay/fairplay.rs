@@ -461,7 +461,9 @@ pub trait FairPlaySapProvider: Send + Sync {
         // SETUP's eiv is required by the negotiated request contract, but the
         // type-110 stream KDF derives its own CTR IV from the FairPlay key.
         let _setup_eiv = eiv.ok_or(FairPlayProviderError::InvalidMessage)?;
-        let unwrapper = self.key_unwrapper().ok_or(FairPlayProviderError::Unavailable)?;
+        let unwrapper = self
+            .key_unwrapper()
+            .ok_or(FairPlayProviderError::KeyUnwrapUnavailable)?;
         derive_fairplay_stream_keys(
             unwrapper,
             key_message,
@@ -477,6 +479,7 @@ pub trait FairPlaySapProvider: Send + Sync {
 #[derive(Clone, PartialEq, Eq)]
 pub enum FairPlayProviderError {
     Unavailable,
+    KeyUnwrapUnavailable,
     UnsupportedMode(u8),
     InvalidMessage,
     AuthenticationFailed,
@@ -487,6 +490,7 @@ impl std::fmt::Display for FairPlayProviderError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unavailable => write!(formatter, "no FairPlay SAP provider is configured"),
+            Self::KeyUnwrapUnavailable => write!(formatter, "FairPlay SAP provider has no authorized ekey unwrapper configured"),
             Self::UnsupportedMode(mode) => {
                 write!(formatter, "FairPlay SAP mode {mode} is unsupported")
             }
@@ -501,6 +505,7 @@ impl std::fmt::Debug for FairPlayProviderError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unavailable => formatter.write_str("Unavailable"),
+            Self::KeyUnwrapUnavailable => formatter.write_str("KeyUnwrapUnavailable"),
             Self::UnsupportedMode(mode) => formatter
                 .debug_tuple("UnsupportedMode")
                 .field(mode)
@@ -821,8 +826,16 @@ mod tests {
 
     #[test]
     fn stream_key_resolution_fails_closed_by_default() {
-        let result = NoStreamKeyProvider.resolve_stream_keys(&[0; 164], &(), None, None, None, false, 1);
-        assert!(matches!(result, Err(FairPlayProviderError::Unavailable)));
+        let mut ekey = [0u8; 72];
+        ekey[..4].copy_from_slice(b"FPLY");
+        ekey[4..8].copy_from_slice(&[1, 2, 1, 0]);
+        ekey[8..12].copy_from_slice(&0x3cu32.to_be_bytes());
+        ekey[32..36].copy_from_slice(&16u32.to_be_bytes());
+        let eiv = [0u8; 16];
+        let result = NoStreamKeyProvider.resolve_stream_keys(
+            &[0; 164], &(), Some(&ekey), Some(&eiv), None, false, 1,
+        );
+        assert!(matches!(result, Err(FairPlayProviderError::KeyUnwrapUnavailable)));
     }
 
     fn initial_message(capabilities: u8) -> Vec<u8> {
