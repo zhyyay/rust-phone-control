@@ -371,6 +371,52 @@ impl std::fmt::Debug for FairPlayStreamKeys {
     }
 }
 
+/// Derive the type-110 stream key/IV after an authorized implementation has
+/// authenticated M3 and unwrapped SETUP's 72-byte ekey.
+///
+/// Pair-Verify mixing is selected only by the already-negotiated session flag:
+/// mixed sessions require the ECDH secret; legacy sessions never consume it.
+/// This helper does not interpret the SETUP eiv (that field is not an input to
+/// the documented type-110 SHA-512 stream KDF).
+pub fn derive_fairplay_stream_keys(
+    unwrapper: &dyn FairPlayKeyUnwrapper,
+    key_message: &[u8; 164],
+    session_context: &(dyn Any + Send + Sync),
+    ekey_bytes: &[u8; 72],
+    pair_verify_shared_secret: Option<&[u8; 32]>,
+    mix_pair_verify_shared_secret: bool,
+    stream_connection_id: u64,
+) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
+    let unwrapped = unwrap_fairplay_ekey(
+        unwrapper,
+        key_message,
+        session_context,
+        ekey_bytes,
+        pair_verify_shared_secret,
+        mix_pair_verify_shared_secret,
+    )?;
+
+    let material = if mix_pair_verify_shared_secret {
+        let shared_secret = pair_verify_shared_secret
+            .ok_or(FairPlayProviderError::InvalidMessage)?;
+        super::mirror_crypto::derive_mirror_stream_key_material(
+            &unwrapped,
+            shared_secret,
+            stream_connection_id,
+        )
+    } else {
+        super::mirror_crypto::derive_legacy_mirror_stream_key_material(
+            &unwrapped,
+            stream_connection_id,
+        )
+    };
+
+    Ok(FairPlayStreamKeys {
+        key: Zeroizing::new(*material.key()),
+        iv: Zeroizing::new(*material.iv()),
+    })
+}
+
 /// Integration boundary for a FairPlay SAP receiver implementation.
 /// Implementations must cryptographically authenticate M3 before returning
 /// keys. Unauthenticated compatibility behavior is not supported.
@@ -392,17 +438,40 @@ pub trait FairPlaySapProvider: Send + Sync {
     /// the Pair-Verify ECDH secret, and the opaque stream connection ID.
     /// Providers must perform the protocol-appropriate stream-key derivation;
     /// the SETUP eiv is supplied as opaque protocol input.
+    /// Return the independently authorized implementation of the proprietary
+    /// SAP ekey unwrap. The default stream resolver below composes this with
+    /// the repository's independently implemented type-110 SHA-512 KDF.
+    fn key_unwrapper(&self) -> Option<&dyn FairPlayKeyUnwrapper> {
+        None
+    }
+
+    /// Resolve stream-specific AES key/IV. Providers that supply a key
+    /// unwrapper get the standard type-110 KDF automatically; they still own
+    /// M1/M2/M3 authentication and must not return a masked ekey as a key.
     fn resolve_stream_keys(
         &self,
-        _key_message: &[u8; 164],
-        _session_context: &(dyn Any + Send + Sync),
-        _ekey: Option<&[u8; 72]>,
-        _eiv: Option<&[u8; 16]>,
-        _pair_verify_shared_secret: Option<&[u8; 32]>,
-        _mix_pair_verify_shared_secret: bool,
-        _stream_connection_id: u64,
+        key_message: &[u8; 164],
+        session_context: &(dyn Any + Send + Sync),
+        ekey: Option<&[u8; 72]>,
+        eiv: Option<&[u8; 16]>,
+        pair_verify_shared_secret: Option<&[u8; 32]>,
+        mix_pair_verify_shared_secret: bool,
+        stream_connection_id: u64,
     ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
-        Err(FairPlayProviderError::Unavailable)
+        let ekey = ekey.ok_or(FairPlayProviderError::InvalidMessage)?;
+        // SETUP's eiv is required by the negotiated request contract, but the
+        // type-110 stream KDF derives its own CTR IV from the FairPlay key.
+        let _setup_eiv = eiv.ok_or(FairPlayProviderError::InvalidMessage)?;
+        let unwrapper = self.key_unwrapper().ok_or(FairPlayProviderError::Unavailable)?;
+        derive_fairplay_stream_keys(
+            unwrapper,
+            key_message,
+            session_context,
+            ekey,
+            pair_verify_shared_secret,
+            mix_pair_verify_shared_secret,
+            stream_connection_id,
+        )
     }
 }
 
@@ -848,6 +917,42 @@ mod tests {
         ekey[0] = b'X';
         assert!(matches!(
             unwrap_fairplay_ekey(&TestKeyUnwrapper, &m3, &(), &ekey, None, false),
+            Err(FairPlayProviderError::InvalidMessage)
+        ));
+    }
+
+    #[test]
+    fn fairplay_stream_resolver_derives_legacy_and_mixed_material() {
+        let mut ekey = [0u8; 72];
+        ekey[..4].copy_from_slice(b"FPLY");
+        ekey[4..8].copy_from_slice(&[1, 2, 1, 0]);
+        ekey[8..12].copy_from_slice(&0x3cu32.to_be_bytes());
+        ekey[32..36].copy_from_slice(&16u32.to_be_bytes());
+        let mut m3 = [0u8; 164];
+        m3[..4].copy_from_slice(b"FPLY");
+        m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+        m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        m3[12] = 3;
+
+        let legacy = derive_fairplay_stream_keys(
+            &TestKeyUnwrapper, &m3, &(), &ekey, None, false, 7,
+        ).expect("legacy key resolution");
+        let expected_legacy =
+            super::super::mirror_crypto::derive_legacy_mirror_stream_key_material(&[0x5a; 16], 7);
+        assert_eq!(legacy.key.as_slice(), expected_legacy.key());
+        assert_eq!(legacy.iv.as_slice(), expected_legacy.iv());
+
+        let secret = [0x33; 32];
+        let mixed = derive_fairplay_stream_keys(
+            &TestKeyUnwrapper, &m3, &(), &ekey, Some(&secret), true, 7,
+        ).expect("Pair-Verify mixed key resolution");
+        let expected_mixed =
+            super::super::mirror_crypto::derive_mirror_stream_key_material(&[0x5a; 16], &secret, 7);
+        assert_eq!(mixed.key.as_slice(), expected_mixed.key());
+        assert_eq!(mixed.iv.as_slice(), expected_mixed.iv());
+
+        assert!(matches!(
+            derive_fairplay_stream_keys(&TestKeyUnwrapper, &m3, &(), &ekey, None, true, 7),
             Err(FairPlayProviderError::InvalidMessage)
         ));
     }
