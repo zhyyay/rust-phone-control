@@ -24,6 +24,54 @@ static GPUI_FALLBACK_PUBLISHED: AtomicU64 = AtomicU64::new(0);
 static GPUI_FALLBACK_FAILURES: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(windows)]
+#[derive(Clone)]
+struct PreviewLatencyHistogram {
+    buckets: [u64; 64],
+    count: u64,
+    total_nanos: u128,
+    max_nanos: u64,
+}
+
+#[cfg(windows)]
+impl Default for PreviewLatencyHistogram {
+    fn default() -> Self {
+        Self { buckets: [0; 64], count: 0, total_nanos: 0, max_nanos: 0 }
+    }
+}
+
+#[cfg(windows)]
+impl PreviewLatencyHistogram {
+    fn record(&mut self, duration: Duration) {
+        let nanos = duration.as_nanos().min(u64::MAX as u128) as u64;
+        let index = if nanos <= 1 { 0 } else {
+            (u64::BITS - nanos.leading_zeros() - 1) as usize
+        };
+        self.buckets[index] = self.buckets[index].saturating_add(1);
+        self.count = self.count.saturating_add(1);
+        self.total_nanos = self.total_nanos.saturating_add(nanos as u128);
+        self.max_nanos = self.max_nanos.max(nanos);
+    }
+
+    fn percentile_ms(&self, percentile: u32) -> Option<f64> {
+        if self.count == 0 || !(1..=100).contains(&percentile) { return None; }
+        let rank = (self.count as u128 * percentile as u128 + 99) / 100;
+        let mut cumulative = 0u128;
+        for (index, count) in self.buckets.iter().enumerate() {
+            cumulative += *count as u128;
+            if cumulative >= rank {
+                let upper = if index == 63 { u64::MAX } else { (1u64 << (index + 1)).saturating_sub(1) };
+                return Some(upper as f64 / 1_000_000.0);
+            }
+        }
+        Some(self.max_nanos as f64 / 1_000_000.0)
+    }
+
+    fn average_ms(&self) -> Option<f64> {
+        (self.count > 0).then(|| self.total_nanos as f64 / self.count as f64 / 1_000_000.0)
+    }
+}
+
+#[cfg(windows)]
 struct FallbackConversionInFlightGuard(Option<Arc<AtomicBool>>);
 
 #[cfg(windows)]
@@ -312,6 +360,10 @@ impl Render for PhoneControlApp {
                 let mut last_metrics_mailbox_cleared = 0u64;
                 let mut last_presented_frames = 0u64;
                 let mut last_metrics_at = Instant::now();
+                let mut preview_latency_window_started_at = Instant::now();
+                let mut mailbox_age_latency = PreviewLatencyHistogram::default();
+                let mut d3d11_upload_latency = PreviewLatencyHistogram::default();
+                let mut fallback_conversion_latency = PreviewLatencyHistogram::default();
                 let mut mailbox_age_total_ms = 0.0f64;
                 let mut mailbox_age_max_ms = 0.0f64;
                 let mut mailbox_age_samples = 0u64;
@@ -834,6 +886,50 @@ impl Render for PhoneControlApp {
                                         }
                                     }
                                 };
+                            mailbox_age_latency.record(mailbox_age);
+                            d3d11_upload_latency.record(upload_elapsed);
+                            if used_fallback && !conversion_elapsed.is_zero() {
+                                fallback_conversion_latency.record(conversion_elapsed);
+                            }
+                            if preview_latency_window_started_at.elapsed() >= Duration::from_secs(1) {
+                                if let Some(average_ms) = mailbox_age_latency.average_ms() {
+                                    tracing::info!(
+                                        samples = mailbox_age_latency.count,
+                                        average_ms,
+                                        p50_ms = mailbox_age_latency.percentile_ms(50).unwrap_or_default(),
+                                        p95_ms = mailbox_age_latency.percentile_ms(95).unwrap_or_default(),
+                                        p99_ms = mailbox_age_latency.percentile_ms(99).unwrap_or_default(),
+                                        max_ms = mailbox_age_latency.max_nanos as f64 / 1_000_000.0,
+                                        "AirPlay preview mailbox-age latency (1s window; histogram upper-bound percentiles)"
+                                    );
+                                }
+                                if let Some(average_ms) = d3d11_upload_latency.average_ms() {
+                                    tracing::info!(
+                                        samples = d3d11_upload_latency.count,
+                                        average_ms,
+                                        p50_ms = d3d11_upload_latency.percentile_ms(50).unwrap_or_default(),
+                                        p95_ms = d3d11_upload_latency.percentile_ms(95).unwrap_or_default(),
+                                        p99_ms = d3d11_upload_latency.percentile_ms(99).unwrap_or_default(),
+                                        max_ms = d3d11_upload_latency.max_nanos as f64 / 1_000_000.0,
+                                        "AirPlay D3D11 upload latency (1s window; histogram upper-bound percentiles)"
+                                    );
+                                }
+                                if let Some(average_ms) = fallback_conversion_latency.average_ms() {
+                                    tracing::info!(
+                                        samples = fallback_conversion_latency.count,
+                                        average_ms,
+                                        p50_ms = fallback_conversion_latency.percentile_ms(50).unwrap_or_default(),
+                                        p95_ms = fallback_conversion_latency.percentile_ms(95).unwrap_or_default(),
+                                        p99_ms = fallback_conversion_latency.percentile_ms(99).unwrap_or_default(),
+                                        max_ms = fallback_conversion_latency.max_nanos as f64 / 1_000_000.0,
+                                        "AirPlay GPUI fallback conversion latency (1s window; histogram upper-bound percentiles)"
+                                    );
+                                }
+                                mailbox_age_latency = PreviewLatencyHistogram::default();
+                                d3d11_upload_latency = PreviewLatencyHistogram::default();
+                                fallback_conversion_latency = PreviewLatencyHistogram::default();
+                                preview_latency_window_started_at = Instant::now();
+                            }
                             tracing::trace!(
                                 sequence,
                                 presentation_time_100ns,
