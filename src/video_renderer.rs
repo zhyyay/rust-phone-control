@@ -36,7 +36,7 @@ use windows_062::Win32::{
                 DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8_UNORM,
                 DXGI_FORMAT_R8G8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
             },
-            DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG,
+            DXGI_FRAME_STATISTICS, DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG,
             DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter,
             IDXGIDevice, IDXGIFactory2, IDXGISwapChain1,
         },
@@ -158,6 +158,74 @@ mod present_interval_stats_tests {
         stats.record_success(start + Duration::from_millis(120));
         assert_eq!(stats.over_50ms, 1);
         assert_eq!(stats.over_100ms, 1);
+    }
+}
+
+
+/// Windowed flip-model display statistics returned by DXGI.
+/// These counters describe display presentation/v-blank observations, not CPU Present calls.
+#[derive(Default)]
+struct DisplayFrameStats {
+    previous: Option<(u32, u32, u32)>,
+    samples: u64,
+    presented_delta: u64,
+    present_refresh_delta: u64,
+    sync_refresh_delta: u64,
+    unavailable: u64,
+    window_started_at: Option<Instant>,
+}
+
+impl DisplayFrameStats {
+    fn record(&mut self, stats: &DXGI_FRAME_STATISTICS, now: Instant) {
+        let current = (stats.PresentCount, stats.PresentRefreshCount, stats.SyncRefreshCount);
+        if let Some(previous) = self.previous.replace(current) {
+            self.presented_delta = self.presented_delta
+                .saturating_add(current.0.wrapping_sub(previous.0) as u64);
+            self.present_refresh_delta = self.present_refresh_delta
+                .saturating_add(current.1.wrapping_sub(previous.1) as u64);
+            self.sync_refresh_delta = self.sync_refresh_delta
+                .saturating_add(current.2.wrapping_sub(previous.2) as u64);
+            self.samples = self.samples.saturating_add(1);
+        }
+        let started = self.window_started_at.get_or_insert(now);
+        if now.duration_since(*started) >= Duration::from_secs(1) {
+            if self.samples > 0 {
+                tracing::info!(
+                    samples = self.samples,
+                    display_presented_delta = self.presented_delta,
+                    display_present_refresh_delta = self.present_refresh_delta,
+                    display_sync_refresh_delta = self.sync_refresh_delta,
+                    statistics_unavailable = self.unavailable,
+                    "DXGI display frame statistics"
+                );
+            }
+            self.samples = 0;
+            self.presented_delta = 0;
+            self.present_refresh_delta = 0;
+            self.sync_refresh_delta = 0;
+            self.unavailable = 0;
+            self.window_started_at = Some(now);
+        }
+    }
+
+    fn record_unavailable(&mut self, now: Instant) {
+        self.unavailable = self.unavailable.saturating_add(1);
+        self.previous = None;
+        let started = self.window_started_at.get_or_insert(now);
+        if now.duration_since(*started) >= Duration::from_secs(1) {
+            if self.unavailable > 0 {
+                tracing::debug!(
+                    statistics_unavailable = self.unavailable,
+                    "DXGI display frame statistics unavailable or reset"
+                );
+            }
+            self.samples = 0;
+            self.presented_delta = 0;
+            self.present_refresh_delta = 0;
+            self.sync_refresh_delta = 0;
+            self.unavailable = 0;
+            self.window_started_at = Some(now);
+        }
     }
 }
 
@@ -1293,6 +1361,7 @@ pub(crate) struct D3d11Device {
     stats_present_total_ms: f64,
     stats_present_max_ms: f64,
     present_interval_stats: PresentIntervalStats,
+    display_frame_stats: DisplayFrameStats,
     _thread_affinity: PhantomData<Rc<()>>,
 }
 
@@ -1390,6 +1459,7 @@ impl D3d11Device {
             stats_present_total_ms: 0.0,
             stats_present_max_ms: 0.0,
             present_interval_stats: PresentIntervalStats::default(),
+            display_frame_stats: DisplayFrameStats::default(),
             _thread_affinity: PhantomData,
         })
     }
@@ -1759,6 +1829,18 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         Ok(())
     }
 
+    /// Sample DXGI's monitor-presentation counters for this flip-model swap chain.
+    /// The first call may return DXGI_ERROR_FRAME_STATISTICS_DISJOINT; treat it as a baseline reset.
+    fn record_display_frame_statistics(&mut self) {
+        let Some(swap_chain) = self.swap_chain.as_ref() else { return; };
+        let mut stats = DXGI_FRAME_STATISTICS::default();
+        // SAFETY: the swap chain is valid and the output structure is initialized.
+        match unsafe { swap_chain.GetFrameStatistics(&mut stats) } {
+            Ok(()) => self.display_frame_stats.record(&stats, Instant::now()),
+            Err(_) => self.display_frame_stats.record_unavailable(Instant::now()),
+        }
+    }
+
     /// Sample the uploaded Y and UV planes and present the converted RGB frame.
     fn draw_nv12_frame(&mut self) -> anyhow::Result<std::time::Duration> {
         self.ensure_video_pipeline()?;
@@ -1832,6 +1914,8 @@ float4 PSMain(VertexOutput input) : SV_Target {{
             swap_chain.Present(1, DXGI_PRESENT(0)).ok()
         }
         .context("D3D11 NV12 draw or IDXGISwapChain::Present failed")?;
+        self.record_display_frame_statistics();
+        self.record_display_frame_statistics();
         self.present_interval_stats.record_success(Instant::now());
         Ok(present_started.elapsed())
     }
