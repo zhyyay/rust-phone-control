@@ -3091,6 +3091,63 @@ mod tests {
     }
 
     #[test]
+    fn mirror_stream_processor_decrypts_consecutive_avcc_packets_with_one_stream_cipher() {
+        use super::super::{
+            media::ScreenMirrorPacketType,
+            mirror_crypto::{MirrorStreamCipher, MirrorStreamKeyMaterial},
+        };
+        use super::{MirrorPacketOutcome, MirrorStreamProcessor};
+        use zeroize::Zeroizing;
+
+        let avcc = [
+            0x01, 0x64, 0xc0, 0x28, 0xff, 0xe1, 0x00, 0x04, 0x67, 0x64, 0xc0, 0x28, 0x01, 0x00,
+            0x02, 0x68, 0xee,
+        ];
+        let material = MirrorStreamKeyMaterial::from_provider_output(
+            Zeroizing::new([0x11; 16]),
+            Zeroizing::new([0x22; 16]),
+        );
+
+        let mut processor = MirrorStreamProcessor::new();
+        assert!(matches!(
+            processor.process_packet(ScreenMirrorPacketType::CodecConfiguration, &avcc),
+            MirrorPacketOutcome::CodecConfigurationUpdated { .. }
+        ));
+
+        // CTR encryption and decryption are the same XOR operation. Use one
+        // cipher to produce test ciphertext, then a fresh stream cipher to
+        // verify the receiver path against known plaintext.
+        let first_plaintext = [0x00, 0x00, 0x00, 0x02, 0x65, 0x88];
+        let second_plaintext = [0x00, 0x00, 0x00, 0x03, 0x41, 0x9a, 0x20];
+        let mut encryptor = MirrorStreamCipher::new(&material);
+        let mut first_ciphertext = first_plaintext;
+        let mut second_ciphertext = second_plaintext;
+        encryptor.decrypt_packet(&mut first_ciphertext).unwrap();
+        encryptor.decrypt_packet(&mut second_ciphertext).unwrap();
+
+        let mut receiver_cipher = MirrorStreamCipher::new(&material);
+        let first_annex_b = processor
+            .decrypt_video_packet(&mut receiver_cipher, &first_ciphertext)
+            .expect("first encrypted access unit decrypts");
+        let second_annex_b = processor
+            .decrypt_video_packet(&mut receiver_cipher, &second_ciphertext)
+            .expect("second encrypted access unit continues the same CTR stream");
+
+        assert_eq!(first_annex_b, [0, 0, 0, 1, 0x65, 0x88]);
+        assert_eq!(second_annex_b, [0, 0, 0, 1, 0x41, 0x9a, 0x20]);
+
+        // A fresh cipher over the concatenated ciphertext must produce the
+        // same plaintext stream, proving packet boundaries do not reset CTR.
+        let mut joined_ciphertext = first_ciphertext.to_vec();
+        joined_ciphertext.extend_from_slice(&second_ciphertext);
+        let mut joined_cipher = MirrorStreamCipher::new(&material);
+        joined_cipher.decrypt_packet(&mut joined_ciphertext).unwrap();
+        let mut expected_joined = first_plaintext.to_vec();
+        expected_joined.extend_from_slice(&second_plaintext);
+        assert_eq!(joined_ciphertext, expected_joined);
+    }
+
+    #[test]
     fn mirror_stream_processor_tracks_avc_configuration_and_waits_for_decryption() {
         use super::super::media::ScreenMirrorPacketType;
         use super::{MirrorPacketOutcome, MirrorStreamProcessor};
