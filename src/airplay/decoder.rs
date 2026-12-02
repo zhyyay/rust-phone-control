@@ -33,6 +33,8 @@ const MF_E_NOTACCEPTING_HR: i32 = 0xC00D_36B0u32 as i32;
 const MF_E_TRANSFORM_STREAM_CHANGE_HR: i32 = 0xC00D_6D61u32 as i32;
 #[cfg(windows)]
 const MF_E_TRANSFORM_NEED_MORE_INPUT_HR: i32 = 0xC00D_6D72u32 as i32;
+#[cfg(windows)]
+const MF_E_NO_SAMPLE_TIMESTAMP_HR: i32 = 0xC00D_36C8u32 as i32;
 
 #[cfg(windows)]
 #[link(name = "mfplat")]
@@ -191,6 +193,9 @@ pub struct DecodedNv12Frame {
     pub width: u32,
     pub height: u32,
     pub stride: usize,
+    /// Presentation timestamp copied from the Media Foundation output sample.
+    /// `None` means the transform did not provide a timestamp.
+    pub presentation_time_100ns: Option<i64>,
     pub data: Vec<u8>,
 }
 
@@ -873,6 +878,21 @@ impl<'runtime> H264Decoder<'runtime> {
                 "Media Foundation produced an output sample"
             );
 
+            // Read the timestamp from the output sample, not the input sample:
+            // an H.264 decoder may buffer/reorder frames before producing them.
+            // MF_E_NO_SAMPLE_TIMESTAMP is a valid absence, not a decode failure.
+            let presentation_time_100ns = match unsafe { sample.GetSampleTime() } {
+                Ok(value) => Some(value),
+                Err(error) if error.code().0 == MF_E_NO_SAMPLE_TIMESTAMP_HR => None,
+                Err(error) => {
+                    tracing::warn!(
+                        hresult = format_args!("0x{:08X}", error.code().0 as u32),
+                        "Media Foundation output sample timestamp could not be read"
+                    );
+                    None
+                }
+            };
+
             // Query the negotiated output layout before copying the sample. The
             // current length must cover every pitched row in both NV12 planes.
             let output_type = unsafe { self.transform.GetOutputCurrentType(self.output_stream) }
@@ -971,10 +991,15 @@ impl<'runtime> H264Decoder<'runtime> {
                 self.height = height;
             }
 
+            tracing::trace!(
+                presentation_time_100ns,
+                "Media Foundation decoded NV12 frame timestamp"
+            );
             return Ok(Some(DecodedNv12Frame {
                 width,
                 height,
                 stride,
+                presentation_time_100ns,
                 data,
             }));
         }
