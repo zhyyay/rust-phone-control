@@ -142,6 +142,37 @@ fn fallback_result_is_eligible(
         && generation_current
 }
 
+#[cfg(any(windows, test))]
+fn preview_frame_rate_is_lagging(decoded_fps: f64, presented_fps: f64) -> bool {
+    let gap = (decoded_fps - presented_fps).max(0.0);
+    decoded_fps >= 12.0 && gap >= (decoded_fps * 0.20).max(5.0)
+}
+
+#[cfg(test)]
+mod preview_lag_tests {
+    use super::preview_frame_rate_is_lagging;
+
+    #[test]
+    fn ignores_idle_or_low_rate_streams() {
+        assert!(!preview_frame_rate_is_lagging(0.0, 0.0));
+        assert!(!preview_frame_rate_is_lagging(8.0, 0.0));
+    }
+
+    #[test]
+    fn requires_both_absolute_and_relative_frame_rate_gap() {
+        assert!(!preview_frame_rate_is_lagging(30.0, 25.0));
+        assert!(!preview_frame_rate_is_lagging(20.0, 16.0));
+        assert!(preview_frame_rate_is_lagging(30.0, 20.0));
+        assert!(preview_frame_rate_is_lagging(60.0, 47.0));
+    }
+
+    #[test]
+    fn does_not_flag_when_presentation_matches_or_exceeds_decode_rate() {
+        assert!(!preview_frame_rate_is_lagging(30.0, 30.0));
+        assert!(!preview_frame_rate_is_lagging(30.0, 35.0));
+    }
+}
+
 #[cfg(test)]
 mod fallback_result_tests {
     use super::fallback_result_is_eligible;
@@ -537,8 +568,8 @@ impl Render for PhoneControlApp {
                                 })
                                 .unwrap_or((0.0, 0.0, 0.0, 0.0));
                         let frame_rate_gap = (decoded_fps - fps).max(0.0);
-                        let preview_is_lagging = decoded_fps >= 12.0
-                            && frame_rate_gap >= (decoded_fps * 0.20).max(5.0);
+                        let preview_is_lagging =
+                            preview_frame_rate_is_lagging(decoded_fps, fps);
                         if preview_is_lagging {
                             preview_lag_windows = preview_lag_windows.saturating_add(1);
                             if preview_lag_windows >= 3 && !preview_lag_active {
