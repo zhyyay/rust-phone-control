@@ -858,6 +858,16 @@ fn process_media_packets(
     let mut decrypted_access_units_discarded = 0u64;
     let mut decoded_frames_published = 0u64;
     let mut heartbeat_packets = 0u64;
+    let mut throughput_window_started_at = Instant::now();
+    let mut last_received = 0u64;
+    let mut last_video_packets = 0u64;
+    let mut last_submitted_access_units = 0u64;
+    let mut last_discarded_access_units = 0u64;
+    let mut last_decoded_frames = 0u64;
+    let mut last_decode_errors = 0u64;
+    let mut last_mailbox_published = 0u64;
+    let mut last_mailbox_consumed = 0u64;
+    let mut last_mailbox_replaced = 0u64;
     let stream_key_material = stream_context.stream_key_material;
     let media_foundation = stream_context.media_foundation;
     let frames = stream_context.frames;
@@ -1421,6 +1431,40 @@ fn process_media_packets(
                     "AirPlay mirror control metadata packet received (payload kept opaque)"
                 );
             }
+        }
+
+        if throughput_window_started_at.elapsed() >= Duration::from_secs(1) {
+            let elapsed = throughput_window_started_at.elapsed().as_secs_f64().max(0.001);
+            let mailbox = frames.stats().ok();
+            let mailbox_published = mailbox.map(|stats| stats.published).unwrap_or(last_mailbox_published);
+            let mailbox_consumed = mailbox.map(|stats| stats.consumed).unwrap_or(last_mailbox_consumed);
+            let mailbox_replaced = mailbox
+                .map(|stats| stats.replaced_before_consumption)
+                .unwrap_or(last_mailbox_replaced);
+            tracing::info!(
+                window_ms = (elapsed * 1000.0) as u64,
+                received_packets_per_sec = (received.saturating_sub(last_received) as f64 / elapsed) as u64,
+                video_packets_per_sec = (video_packets.saturating_sub(last_video_packets) as f64 / elapsed) as u64,
+                submitted_access_units_per_sec = (decrypted_access_units_submitted.saturating_sub(last_submitted_access_units) as f64 / elapsed) as u64,
+                discarded_access_units_per_sec = (decrypted_access_units_discarded.saturating_sub(last_discarded_access_units) as f64 / elapsed) as u64,
+                decoded_frames_per_sec = (decoded_frames_published.saturating_sub(last_decoded_frames) as f64 / elapsed) as u64,
+                decode_errors_per_sec = (decode_errors.saturating_sub(last_decode_errors) as f64 / elapsed) as u64,
+                mailbox_published_per_sec = (mailbox_published.saturating_sub(last_mailbox_published) as f64 / elapsed) as u64,
+                mailbox_consumed_per_sec = (mailbox_consumed.saturating_sub(last_mailbox_consumed) as f64 / elapsed) as u64,
+                mailbox_replaced_per_sec = (mailbox_replaced.saturating_sub(last_mailbox_replaced) as f64 / elapsed) as u64,
+                mailbox_pending = mailbox.map(|stats| stats.pending),
+                "AirPlay media pipeline throughput (1s window)"
+            );
+            last_received = received;
+            last_video_packets = video_packets;
+            last_submitted_access_units = decrypted_access_units_submitted;
+            last_discarded_access_units = decrypted_access_units_discarded;
+            last_decoded_frames = decoded_frames_published;
+            last_decode_errors = decode_errors;
+            last_mailbox_published = mailbox_published;
+            last_mailbox_consumed = mailbox_consumed;
+            last_mailbox_replaced = mailbox_replaced;
+            throughput_window_started_at = Instant::now();
         }
     }
     if let Err(error) = frames.clear() {
