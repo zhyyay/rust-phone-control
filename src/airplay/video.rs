@@ -740,6 +740,31 @@ pub fn decrypt_access_unit_to_annex_b(
         .map_err(EncryptedAccessUnitError::Avc)
 }
 
+/// Converts sender NTP timestamps into a stream-relative Media Foundation time base.
+///
+/// AirPlay mirror headers carry unsigned NTP 32.32 timestamps. Media Foundation
+/// sample times are signed 100-nanosecond units, so using the raw header value
+/// directly would produce incorrect timing (and overflow). The first timestamp
+/// establishes zero; wrapping subtraction handles the NTP seconds-era rollover.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MirrorPresentationClock {
+    origin: Option<u64>,
+}
+
+impl MirrorPresentationClock {
+    pub fn new() -> Self { Self::default() }
+
+    /// Convert an NTP 32.32 timestamp to 100-nanosecond units from stream start.
+    /// Returns None for a timestamp more than half an NTP era from the origin.
+    pub fn to_media_time_100ns(&mut self, timestamp: u64) -> Option<i64> {
+        let origin = *self.origin.get_or_insert(timestamp);
+        let delta = timestamp.wrapping_sub(origin);
+        if delta > i64::MAX as u64 { return None; }
+        let units = (u128::from(delta) * 10_000_000u128) >> 32;
+        i64::try_from(units).ok()
+    }
+}
+
 /// Result of processing one packet from the TCP mirror stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirrorPacketOutcome {
@@ -1748,6 +1773,26 @@ impl<'a> Nv12Frame<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mirror_presentation_clock_converts_ntp_fraction_to_100ns_units() {
+        let mut clock = MirrorPresentationClock::new();
+        let origin = (100u64 << 32) | 0x4000_0000;
+        assert_eq!(clock.to_media_time_100ns(origin), Some(0));
+        assert_eq!(clock.to_media_time_100ns(origin + 0x8000_0000), Some(2_500_000));
+        assert_eq!(clock.to_media_time_100ns(origin + (2u64 << 32)), Some(20_000_000));
+    }
+
+    #[test]
+    fn mirror_presentation_clock_handles_ntp_era_wrap_and_rejects_ambiguous_delta() {
+        let mut clock = MirrorPresentationClock::new();
+        let origin = u64::MAX - 0x7fff_ffff;
+        assert_eq!(clock.to_media_time_100ns(origin), Some(0));
+        assert_eq!(clock.to_media_time_100ns(origin.wrapping_add(0x4000_0000)), Some(2_500_000));
+        let mut ambiguous = MirrorPresentationClock::new();
+        assert_eq!(ambiguous.to_media_time_100ns(0), Some(0));
+        assert_eq!(ambiguous.to_media_time_100ns(1u64 << 63), None);
+    }
 
     #[test]
     fn nal_classifier_rejects_forbidden_header_bits_and_invalid_hevc_temporal_id() {
