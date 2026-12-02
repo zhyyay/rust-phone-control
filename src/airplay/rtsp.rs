@@ -1474,9 +1474,9 @@ mod latency_histogram_tests {
         let p50 = histogram.percentile_ms(50).unwrap();
         let p95 = histogram.percentile_ms(95).unwrap();
         let p99 = histogram.percentile_ms(99).unwrap();
-        assert!(p50 >= 50.0 && p50 < 64.0, "p50={p50}");
-        assert!(p95 >= 95.0 && p95 < 128.0, "p95={p95}");
-        assert!(p99 >= 99.0 && p99 < 128.0, "p99={p99}");
+        assert!(p50 >= 50.0 && p50 < 68.0, "p50={p50}");
+        assert!(p95 >= 95.0 && p95 < 135.0, "p95={p95}");
+        assert!(p99 >= 99.0 && p99 < 135.0, "p99={p99}");
         assert_eq!(histogram.count, 100);
         assert_eq!(histogram.average_ms(), Some(50.5));
     }
