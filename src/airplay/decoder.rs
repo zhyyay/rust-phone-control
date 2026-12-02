@@ -371,6 +371,8 @@ struct DecoderLatencyTelemetry {
     output_call: DecoderLatencyHistogram,
     output_copy: DecoderLatencyHistogram,
     frame_publish: DecoderLatencyHistogram,
+    video_decrypt: DecoderLatencyHistogram,
+    access_unit_total: DecoderLatencyHistogram,
 }
 
 impl DecoderLatencyTelemetry {
@@ -380,6 +382,8 @@ impl DecoderLatencyTelemetry {
             "process_output" => self.output_call.record(elapsed),
             "nv12_copy" => self.output_copy.record(elapsed),
             "frame_publish" => self.frame_publish.record(elapsed),
+            "video_decrypt" => self.video_decrypt.record(elapsed),
+            "access_unit_total" => self.access_unit_total.record(elapsed),
             _ => return,
         }
         let now = Instant::now();
@@ -389,6 +393,8 @@ impl DecoderLatencyTelemetry {
             self.output_call.report_and_reset("process_output");
             self.output_copy.report_and_reset("nv12_copy");
             self.frame_publish.report_and_reset("frame_publish");
+            self.video_decrypt.report_and_reset("video_decrypt");
+            self.access_unit_total.report_and_reset("access_unit_total");
             self.window_started = Some(now);
         }
     }
@@ -1374,10 +1380,20 @@ impl<'runtime> H264FramePipeline<'runtime> {
         encrypted_payload: &[u8],
         presentation_time_100ns: Option<i64>,
     ) -> Result<usize, MediaFoundationError> {
-        let annex_b = processor
-            .decrypt_video_packet(cipher, encrypted_payload)
-            .map_err(MediaFoundationError::VideoDecryption)?;
-        self.submit_access_unit_at_time(&annex_b, presentation_time_100ns)
+        let access_unit_started = Instant::now();
+        let decrypt_started = Instant::now();
+        let decrypt_result = processor.decrypt_video_packet(cipher, encrypted_payload);
+        self.latency.record("video_decrypt", decrypt_started.elapsed());
+        let annex_b = match decrypt_result {
+            Ok(annex_b) => annex_b,
+            Err(error) => {
+                self.latency.record("access_unit_total", access_unit_started.elapsed());
+                return Err(MediaFoundationError::VideoDecryption(error));
+            }
+        };
+        let result = self.submit_access_unit_at_time(&annex_b, presentation_time_100ns);
+        self.latency.record("access_unit_total", access_unit_started.elapsed());
+        result
     }
 
     /// Recreate the Media Foundation transform after a fatal decoder-state error.
