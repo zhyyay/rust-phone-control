@@ -565,6 +565,7 @@ fn read_mirror_stream(
             peer_addr,
             packet_type: parsed.packet_type,
             timestamp: parsed.timestamp,
+            received_at: Instant::now(),
             payload: parsed.payload.to_vec(),
         };
         // TCP mirror payloads must remain in receive order. In particular,
@@ -898,6 +899,15 @@ fn process_media_packets(
         let previous_configuration = is_codec_configuration
             .then(|| processor.configuration().cloned())
             .flatten();
+        let packet_queue_wait_ms = packet.received_at.elapsed().as_secs_f64() * 1000.0;
+        tracing::trace!(
+            %packet.peer_addr,
+            packet_type = ?packet.packet_type,
+            timestamp = packet.timestamp,
+            payload_bytes = packet.payload.len(),
+            packet_queue_wait_ms,
+            "AirPlay mirror packet receive-to-processing latency"
+        );
         let outcome = processor.process_packet(packet.packet_type, &packet.payload);
         let duplicate_configuration = is_codec_configuration
             && matches!(
@@ -6036,6 +6046,7 @@ mod tests {
             peer_addr: "127.0.0.1:1234".parse().expect("peer address"),
             packet_type: crate::airplay::media::ScreenMirrorPacketType::Heartbeat,
             timestamp: 1,
+            received_at: Instant::now(),
             payload: Vec::new(),
         };
         sender
@@ -6071,6 +6082,7 @@ mod tests {
             peer_addr: "127.0.0.1:1234".parse().expect("peer address"),
             packet_type: crate::airplay::media::ScreenMirrorPacketType::Heartbeat,
             timestamp: 77,
+            received_at: Instant::now(),
             payload: Vec::new(),
         };
         sender
@@ -6116,12 +6128,14 @@ mod tests {
             peer_addr: "127.0.0.1:1234".parse().expect("old peer address"),
             packet_type: crate::airplay::media::ScreenMirrorPacketType::Video,
             timestamp: 10,
+            received_at: Instant::now(),
             payload: vec![1, 2, 3],
         };
         let new_peer_packet = super::ReceivedMediaPacket {
             peer_addr: "127.0.0.1:5678".parse().expect("new peer address"),
             packet_type: crate::airplay::media::ScreenMirrorPacketType::CodecConfiguration,
             timestamp: 20,
+            received_at: Instant::now(),
             payload: vec![4, 5, 6],
         };
 
