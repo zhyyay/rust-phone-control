@@ -1247,10 +1247,20 @@ impl<'runtime> H264FramePipeline<'runtime> {
         cipher: &mut crate::airplay::mirror_crypto::MirrorStreamCipher,
         encrypted_payload: &[u8],
     ) -> Result<usize, MediaFoundationError> {
+        self.submit_encrypted_access_unit_at_time(processor, cipher, encrypted_payload, None)
+    }
+
+    pub fn submit_encrypted_access_unit_at_time(
+        &mut self,
+        processor: &crate::airplay::video::MirrorStreamProcessor,
+        cipher: &mut crate::airplay::mirror_crypto::MirrorStreamCipher,
+        encrypted_payload: &[u8],
+        presentation_time_100ns: Option<i64>,
+    ) -> Result<usize, MediaFoundationError> {
         let annex_b = processor
             .decrypt_video_packet(cipher, encrypted_payload)
             .map_err(MediaFoundationError::VideoDecryption)?;
-        self.submit_access_unit(&annex_b)
+        self.submit_access_unit_at_time(&annex_b, presentation_time_100ns)
     }
 
     /// Recreate the Media Foundation transform after a fatal decoder-state error.
