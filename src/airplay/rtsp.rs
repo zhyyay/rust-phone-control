@@ -4240,6 +4240,42 @@ mod tests {
     }
 
     #[test]
+    fn mirror_tcp_reader_rejects_oversized_payload_before_allocating_or_waiting() {
+        use std::io::Write;
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, mpsc};
+        use std::thread;
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("TCP listener binds");
+        let mut client = TcpStream::connect(listener.local_addr().expect("listener address"))
+            .expect("TCP client connects");
+        let (server, peer_addr) = listener.accept().expect("accept TCP client");
+        server
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .expect("set read timeout");
+
+        let running = Arc::new(AtomicBool::new(true));
+        let worker_running = Arc::clone(&running);
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let worker = thread::spawn(move || {
+            super::read_mirror_stream(server, peer_addr, &sender, &worker_running);
+        });
+
+        let mut header = [0u8; SCREEN_MIRROR_HEADER_SIZE];
+        header[..4].copy_from_slice(&((16 * 1024 * 1024u32) + 1).to_le_bytes());
+        header[4..6].copy_from_slice(&0u16.to_le_bytes());
+        client.write_all(&header).expect("send oversized header");
+
+        worker
+            .join()
+            .expect("mirror reader exits after rejecting oversized frame");
+        running.store(false, Ordering::Release);
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
     fn mirror_tcp_stream_reads_128_byte_header_and_payload() {
         use std::io::Write;
         use std::net::TcpListener;
