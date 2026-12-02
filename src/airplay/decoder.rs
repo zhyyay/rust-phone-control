@@ -1416,6 +1416,11 @@ impl fmt::Display for MediaFoundationError {
                 "Media Foundation sample operation failed (HRESULT 0x{:08X})",
                 *hr as u32
             ),
+            Self::SampleTimeFailed(hr) => write!(
+                f,
+                "Media Foundation sample timestamp operation failed (HRESULT 0x{:08X})",
+                *hr as u32
+            ),
             Self::NullBuffer => f.write_str("Media Foundation returned a null buffer pointer"),
             Self::ProcessInputFailed(hr) => write!(
                 f,
