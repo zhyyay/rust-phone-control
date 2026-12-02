@@ -193,13 +193,12 @@ impl DisplayFrameStats {
         self.last_displayed_present_id = Some(current.0);
         if let Some(submitted_id) = submitted_present_id {
             self.last_submitted_present_id = Some(submitted_id);
+            let lag = submitted_id.wrapping_sub(current.0);
+            self.present_id_lag_last = (lag < (1u32 << 31)).then_some(lag);
         } else {
             self.submission_id_unavailable = self.submission_id_unavailable.saturating_add(1);
+            self.present_id_lag_last = None;
         }
-        self.present_id_lag_last = self.last_submitted_present_id.map(|submitted| {
-            let lag = submitted.wrapping_sub(current.0);
-            if lag < (1u32 << 31) { lag } else { 0 }
-        });
         if let Some(lag) = self.present_id_lag_last {
             self.present_id_lag_samples = self.present_id_lag_samples.saturating_add(1);
             self.present_id_lag_total = self.present_id_lag_total.saturating_add(lag as u64);
@@ -336,7 +335,7 @@ mod display_frame_stats_tests {
         let mut telemetry = DisplayFrameStats::default();
         telemetry.record(&stats(100, 20, 22), Some(100), now);
         telemetry.record(&stats(110, 23, 24), Some(90), now + Duration::from_millis(16));
-        assert_eq!(telemetry.present_id_lag_last, Some(0));
+        assert_eq!(telemetry.present_id_lag_last, None);
     }
 }
 
