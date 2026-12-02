@@ -229,6 +229,48 @@ impl DisplayFrameStats {
     }
 }
 
+
+#[cfg(test)]
+mod display_frame_stats_tests {
+    use super::{DisplayFrameStats, DXGI_FRAME_STATISTICS};
+    use std::time::{Duration, Instant};
+
+    fn stats(present: u32, presented_refresh: u32, sync_refresh: u32) -> DXGI_FRAME_STATISTICS {
+        DXGI_FRAME_STATISTICS {
+            PresentCount: present,
+            PresentRefreshCount: presented_refresh,
+            SyncRefreshCount: sync_refresh,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn accumulates_display_and_vblank_counter_deltas() {
+        let now = Instant::now();
+        let mut telemetry = DisplayFrameStats::default();
+        telemetry.record(&stats(10, 20, 22), now);
+        telemetry.record(&stats(12, 23, 24), now + Duration::from_millis(16));
+        assert_eq!(telemetry.samples, 1);
+        assert_eq!(telemetry.presented_delta, 2);
+        assert_eq!(telemetry.present_refresh_delta, 3);
+        assert_eq!(telemetry.sync_refresh_delta, 2);
+    }
+
+    #[test]
+    fn resets_baseline_after_unavailable_statistics() {
+        let now = Instant::now();
+        let mut telemetry = DisplayFrameStats::default();
+        telemetry.record(&stats(10, 20, 22), now);
+        telemetry.record_unavailable(now + Duration::from_millis(8));
+        telemetry.record(&stats(100, 200, 202), now + Duration::from_millis(16));
+        assert_eq!(telemetry.samples, 0);
+        assert_eq!(telemetry.presented_delta, 0);
+        telemetry.record(&stats(101, 201, 203), now + Duration::from_millis(32));
+        assert_eq!(telemetry.samples, 1);
+        assert_eq!(telemetry.presented_delta, 1);
+    }
+}
+
 static FIRST_NV12_PRESENT_LOGGED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
