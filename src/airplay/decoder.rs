@@ -1242,6 +1242,7 @@ impl<'runtime> H264FramePipeline<'runtime> {
                             // for decoder backends that can provide distinct pitches.
                             y_stride: frame.stride,
                             uv_stride: frame.stride,
+                            presentation_time_100ns: frame.presentation_time_100ns,
                             color_matrix,
                             data: frame.data,
                         },
@@ -1625,12 +1626,14 @@ mod tests {
                 width: 2,
                 height: 2,
                 stride: 2,
+                presentation_time_100ns: None,
                 data: vec![0; 6],
             },
             DecodedNv12Frame {
                 width: 2,
                 height: 2,
                 stride: 2,
+                presentation_time_100ns: None,
                 data: vec![0; 10],
             },
         ];
