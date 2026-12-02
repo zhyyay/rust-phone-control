@@ -315,6 +315,10 @@ impl Render for PhoneControlApp {
                 let mut mailbox_age_total_ms = 0.0f64;
                 let mut mailbox_age_max_ms = 0.0f64;
                 let mut mailbox_age_samples = 0u64;
+                // Track source PTS only for successfully dequeued video frames.
+                // PTS can legitimately move backwards when a decoder reorders frames,
+                // so this is telemetry rather than a frame-rejection rule.
+                let mut last_observed_presentation_time_100ns: Option<i64> = None;
                 let mut stale_frames_dropped = 0u64;
                 // Mailbox sequence numbers are monotonic for this receiver
                 // lifetime. Keep the newest observed value even when its
@@ -627,14 +631,21 @@ impl Render for PhoneControlApp {
                                     .unwrap_or(false)
                             })
                         {
-                            let (width, height) = match frame.as_ref() {
+                            let (width, height, presentation_time_100ns) = match frame.as_ref() {
                                 crate::airplay::DecodedVideoFrame::Bgra(frame) => {
-                                    (frame.width, frame.height)
+                                    (frame.width, frame.height, None)
                                 }
                                 crate::airplay::DecodedVideoFrame::Nv12(frame) => {
-                                    (frame.width, frame.height)
+                                    (frame.width, frame.height, frame.presentation_time_100ns)
                                 }
                             };
+                            let pts_delta_ms = presentation_time_100ns
+                                .zip(last_observed_presentation_time_100ns)
+                                .and_then(|(current, previous)| current.checked_sub(previous))
+                                .map(|delta| delta as f64 / 10_000.0);
+                            if let Some(pts) = presentation_time_100ns {
+                                last_observed_presentation_time_100ns = Some(pts);
+                            }
                             let upload_started = Instant::now();
 
                             // Entity::update runs on GPUI's foreground executor.
@@ -825,12 +836,22 @@ impl Render for PhoneControlApp {
                                 };
                             tracing::trace!(
                                 sequence,
+                                presentation_time_100ns,
+                                pts_delta_ms,
                                 mailbox_age_ms = mailbox_age.as_secs_f64() * 1000.0,
                                 fallback_conversion_ms = conversion_elapsed.as_secs_f64() * 1000.0,
                                 d3d11_upload_ms = upload_elapsed.as_secs_f64() * 1000.0,
                                 fallback_frame = used_fallback,
-                                "Video frame pipeline latency"
+                                "Video frame pipeline latency and source PTS"
                             );
+                            if pts_delta_ms.is_some_and(|delta| delta.abs() > 250.0) {
+                                tracing::warn!(
+                                    sequence,
+                                    presentation_time_100ns,
+                                    pts_delta_ms,
+                                    "Large AirPlay video PTS discontinuity observed; frame retained for presentation"
+                                );
+                            }
 
                             this.preview_status = format!(
                                 "{display_path} · {width} × {height} · sequence {sequence}"
