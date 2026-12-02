@@ -2845,7 +2845,7 @@ mod tests {
             height: 4,
             y_stride: 6,
             uv_stride: 8,
-                presentation_time_100ns: None,
+            presentation_time_100ns: Some(12_345_678),
             color_matrix: AvcColorMatrix::Unspecified,
             data: vec![0; 36],
         };
@@ -2854,6 +2854,7 @@ mod tests {
         match snapshot.frame.as_ref() {
             DecodedVideoFrame::Nv12(frame) => {
                 assert_eq!((frame.y_stride, frame.uv_stride), (6, 8));
+                assert_eq!(frame.presentation_time_100ns, Some(12_345_678));
             }
             DecodedVideoFrame::Bgra(_) => panic!("expected native NV12 frame"),
         }
