@@ -86,8 +86,8 @@ impl PresentIntervalStats {
             self.count = self.count.saturating_add(1);
             self.total_nanos = self.total_nanos.saturating_add(nanos as u128);
             self.max_nanos = self.max_nanos.max(nanos);
-            self.over_50ms = self.over_50ms.saturating_add(u64::from(nanos > 50_000_000));
-            self.over_100ms = self.over_100ms.saturating_add(u64::from(nanos > 100_000_000));
+            self.over_50ms = self.over_50ms.saturating_add(if nanos > 50_000_000 { 1 } else { 0 });
+            self.over_100ms = self.over_100ms.saturating_add(if nanos > 100_000_000 { 1 } else { 0 });
         }
         let started = self.window_started_at.get_or_insert(now);
         if now.duration_since(*started) >= Duration::from_secs(1) {
