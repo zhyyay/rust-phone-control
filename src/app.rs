@@ -360,6 +360,8 @@ impl Render for PhoneControlApp {
                 let mut last_metrics_mailbox_cleared = 0u64;
                 let mut last_presented_frames = 0u64;
                 let mut last_metrics_at = Instant::now();
+                let mut preview_lag_windows = 0u8;
+                let mut preview_lag_active = false;
                 let mut preview_latency_window_started_at = Instant::now();
                 let mut mailbox_age_latency = PreviewLatencyHistogram::default();
                 let mut d3d11_upload_latency = PreviewLatencyHistogram::default();
@@ -534,6 +536,34 @@ impl Render for PhoneControlApp {
                                     )
                                 })
                                 .unwrap_or((0.0, 0.0, 0.0, 0.0));
+                        let frame_rate_gap = (decoded_fps - fps).max(0.0);
+                        let preview_is_lagging = decoded_fps >= 12.0
+                            && frame_rate_gap >= (decoded_fps * 0.20).max(5.0);
+                        if preview_is_lagging {
+                            preview_lag_windows = preview_lag_windows.saturating_add(1);
+                            if preview_lag_windows >= 3 && !preview_lag_active {
+                                tracing::warn!(
+                                    decoded_fps,
+                                    presented_fps = fps,
+                                    frame_rate_gap,
+                                    consumed_fps,
+                                    replaced_fps,
+                                    "AirPlay preview is persistently falling behind decoded video"
+                                );
+                                preview_lag_active = true;
+                            }
+                        } else {
+                            preview_lag_windows = 0;
+                            if preview_lag_active {
+                                tracing::info!(
+                                    decoded_fps,
+                                    presented_fps = fps,
+                                    frame_rate_gap,
+                                    "AirPlay preview frame-rate lag recovered"
+                                );
+                                preview_lag_active = false;
+                            }
+                        }
                         let mailbox_age_avg_ms = if mailbox_age_samples == 0 {
                             0.0
                         } else {
@@ -548,8 +578,8 @@ impl Render for PhoneControlApp {
                         last_presented_frames = presented;
                         last_metrics_at = Instant::now();
                         Some(format!(
-                            "预览 · D3D11 {:.1} FPS · 解码 {:.1}/s · 消费 {:.1}/s · 覆盖 {:.1}/s · 清空 {:.1}/s · 等帧 {:.1}/{:.1}ms · 过期丢弃 {:.1}/s · Present {} · 上传 {} · GPUI 回退累计成功 {} · 累计失败 {} · 重建 {}/{} · 渲染错误 {}",
-                            fps, decoded_fps, consumed_fps, replaced_fps, cleared_fps, mailbox_age_avg_ms, mailbox_age_peak_ms, stale_drops_per_sec, presented, uploaded, GPUI_FALLBACK_PUBLISHED.load(Ordering::Relaxed), GPUI_FALLBACK_FAILURES.load(Ordering::Relaxed), recoveries, recovery_failures, render_errors
+                            "预览 · D3D11 {:.1} FPS · 解码 {:.1}/s · 差值 {:.1} FPS · 消费 {:.1}/s · 覆盖 {:.1}/s · 清空 {:.1}/s · 等帧 {:.1}/{:.1}ms · 过期丢弃 {:.1}/s · Present {} · 上传 {} · GPUI 回退累计成功 {} · 累计失败 {} · 重建 {}/{} · 渲染错误 {}",
+                            fps, decoded_fps, frame_rate_gap, consumed_fps, replaced_fps, cleared_fps, mailbox_age_avg_ms, mailbox_age_peak_ms, stale_drops_per_sec, presented, uploaded, GPUI_FALLBACK_PUBLISHED.load(Ordering::Relaxed), GPUI_FALLBACK_FAILURES.load(Ordering::Relaxed), recoveries, recovery_failures, render_errors
                         ))
                     } else {
                         None
