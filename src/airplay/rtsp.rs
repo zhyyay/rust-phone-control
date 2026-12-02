@@ -51,6 +51,71 @@ const IDR_WAIT_WARNING_INTERVAL: Duration = Duration::from_secs(10);
 // after this interval; recovery remains bounded by DecoderRecoveryPolicy.
 const IDR_FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// Fixed-size logarithmic latency histogram. Each bucket covers a power-of-two
+/// nanosecond range; percentile values report the bucket upper bound, so they
+/// are bounded approximations and never understate the observed bucket.
+#[derive(Clone)]
+struct LatencyHistogram {
+    buckets: [u64; 64],
+    count: u64,
+    total_nanos: u128,
+    max_nanos: u64,
+}
+
+impl Default for LatencyHistogram {
+    fn default() -> Self {
+        Self {
+            buckets: [0; 64],
+            count: 0,
+            total_nanos: 0,
+            max_nanos: 0,
+        }
+    }
+}
+
+impl LatencyHistogram {
+    fn record(&mut self, duration: Duration) {
+        let nanos = duration.as_nanos().min(u64::MAX as u128) as u64;
+        let index = if nanos <= 1 {
+            0
+        } else {
+            (u64::BITS - nanos.leading_zeros() - 1) as usize
+        };
+        self.buckets[index] = self.buckets[index].saturating_add(1);
+        self.count = self.count.saturating_add(1);
+        self.total_nanos = self.total_nanos.saturating_add(nanos as u128);
+        self.max_nanos = self.max_nanos.max(nanos);
+    }
+
+    fn percentile_upper_bound_nanos(&self, percentile: u32) -> Option<u64> {
+        if self.count == 0 || !(1..=100).contains(&percentile) {
+            return None;
+        }
+        let rank = ((self.count as u128 * percentile as u128) + 99) / 100;
+        let mut cumulative = 0u128;
+        for (index, bucket_count) in self.buckets.iter().enumerate() {
+            cumulative += *bucket_count as u128;
+            if cumulative >= rank {
+                return Some(if index == 63 {
+                    u64::MAX
+                } else {
+                    (1u64 << (index + 1)).saturating_sub(1)
+                });
+            }
+        }
+        Some(self.max_nanos)
+    }
+
+    fn average_ms(&self) -> Option<f64> {
+        (self.count > 0).then(|| self.total_nanos as f64 / self.count as f64 / 1_000_000.0)
+    }
+
+    fn percentile_ms(&self, percentile: u32) -> Option<f64> {
+        self.percentile_upper_bound_nanos(percentile)
+            .map(|nanos| nanos as f64 / 1_000_000.0)
+    }
+}
+
 /// Keep the timeout decision deterministic and safe when a timer is absent
 /// or an unexpected future instant is supplied.
 fn first_frame_wait_timed_out(started_at: Option<Instant>, now: Instant) -> bool {
@@ -776,6 +841,8 @@ fn process_media_packets(
         "AirPlay media worker initialized with provider-resolved stream context"
     );
     let processing_started_at = Instant::now();
+    let mut queue_wait_histogram = LatencyHistogram::default();
+    let mut queue_wait_window_started_at = Instant::now();
     let mut received = 0u64;
     let mut received_payload_bytes = 0u64;
     let mut codec_configuration_bytes = 0u64;
@@ -899,7 +966,24 @@ fn process_media_packets(
         let previous_configuration = is_codec_configuration
             .then(|| processor.configuration().cloned())
             .flatten();
-        let packet_queue_wait_ms = packet.received_at.elapsed().as_secs_f64() * 1000.0;
+        let packet_queue_wait = packet.received_at.elapsed();
+        queue_wait_histogram.record(packet_queue_wait);
+        let packet_queue_wait_ms = packet_queue_wait.as_secs_f64() * 1000.0;
+        if queue_wait_window_started_at.elapsed() >= Duration::from_secs(1) {
+            if let Some(average_ms) = queue_wait_histogram.average_ms() {
+                tracing::info!(
+                    samples = queue_wait_histogram.count,
+                    average_ms,
+                    p50_ms = queue_wait_histogram.percentile_ms(50).unwrap_or_default(),
+                    p95_ms = queue_wait_histogram.percentile_ms(95).unwrap_or_default(),
+                    p99_ms = queue_wait_histogram.percentile_ms(99).unwrap_or_default(),
+                    max_ms = queue_wait_histogram.max_nanos as f64 / 1_000_000.0,
+                    "AirPlay mirror packet queue-wait latency (1s window; histogram upper-bound percentiles)"
+                );
+            }
+            queue_wait_histogram = LatencyHistogram::default();
+            queue_wait_window_started_at = Instant::now();
+        }
         tracing::trace!(
             %packet.peer_addr,
             packet_type = ?packet.packet_type,
@@ -1372,6 +1456,37 @@ fn process_media_packets(
         mailbox_replaced = mailbox_stats.map(|stats| stats.replaced_before_consumption),
         "AirPlay media processing worker stopped with pipeline summary"
     );
+}
+
+
+#[cfg(test)]
+mod latency_histogram_tests {
+    use super::LatencyHistogram;
+    use std::time::Duration;
+
+    #[test]
+    fn logarithmic_latency_histogram_reports_bounded_percentiles() {
+        let mut histogram = LatencyHistogram::default();
+        for millis in 1..=100 {
+            histogram.record(Duration::from_millis(millis));
+        }
+
+        let p50 = histogram.percentile_ms(50).unwrap();
+        let p95 = histogram.percentile_ms(95).unwrap();
+        let p99 = histogram.percentile_ms(99).unwrap();
+        assert!(p50 >= 50.0 && p50 < 64.0, "p50={p50}");
+        assert!(p95 >= 95.0 && p95 < 128.0, "p95={p95}");
+        assert!(p99 >= 99.0 && p99 < 128.0, "p99={p99}");
+        assert_eq!(histogram.count, 100);
+        assert_eq!(histogram.average_ms(), Some(50.5));
+    }
+
+    #[test]
+    fn empty_latency_histogram_has_no_percentiles() {
+        let histogram = LatencyHistogram::default();
+        assert_eq!(histogram.percentile_ms(50), None);
+        assert_eq!(histogram.average_ms(), None);
+    }
 }
 
 #[derive(Debug)]
