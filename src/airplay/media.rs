@@ -330,6 +330,8 @@ pub struct ReceivedMediaPacket {
     pub peer_addr: SocketAddr,
     pub packet_type: ScreenMirrorPacketType,
     pub timestamp: u64,
+    /// Monotonic instant when the complete packet was parsed by the TCP reader.
+    pub received_at: std::time::Instant,
     pub payload: Vec<u8>,
 }
 
