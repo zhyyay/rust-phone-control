@@ -1270,6 +1270,9 @@ pub struct OwnedNv12Frame {
     pub y_stride: usize,
     /// Byte distance between consecutive interleaved chroma rows.
     pub uv_stride: usize,
+    /// Presentation timestamp in the stream-relative Media Foundation 100ns time base.
+    /// `None` means the decoder did not provide an output timestamp.
+    pub presentation_time_100ns: Option<i64>,
     /// Matrix signaled by the stream SPS VUI, or Unspecified when absent.
     pub color_matrix: AvcColorMatrix,
     pub data: Vec<u8>,
@@ -2841,6 +2844,7 @@ mod tests {
             height: 4,
             y_stride: 6,
             uv_stride: 8,
+                presentation_time_100ns: None,
             color_matrix: AvcColorMatrix::Unspecified,
             data: vec![0; 36],
         };
@@ -2863,6 +2867,7 @@ mod tests {
                 height: 4,
                 y_stride: 6,
                 uv_stride: 6,
+                presentation_time_100ns: None,
                 color_matrix: AvcColorMatrix::Unspecified,
                 data: vec![0; 33],
             }),
@@ -3318,6 +3323,7 @@ mod latest_frame_diagnostics_tests {
                 height: 2,
                 y_stride: 2,
                 uv_stride: 2,
+                presentation_time_100ns: None,
                 color_matrix: AvcColorMatrix::Unspecified,
                 data: vec![16, 16, 16, 16, 128, 128],
             },
@@ -3351,6 +3357,7 @@ mod latest_frame_diagnostics_tests {
                     height: 2,
                     y_stride: 2,
                     uv_stride: 2,
+                presentation_time_100ns: None,
                     color_matrix: AvcColorMatrix::Unspecified,
                     data: vec![16, 16, 16, 16, 128, 128],
                 },
