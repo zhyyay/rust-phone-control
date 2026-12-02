@@ -811,6 +811,7 @@ fn process_media_packets(
     let mut last_idr_wait_warning: Option<Instant> = None;
     let mut decoder_init_policy = super::video::DecoderInitializationPolicy::default();
     let mut processor = super::video::MirrorStreamProcessor::new();
+    let mut presentation_clock = super::video::MirrorPresentationClock::new();
     loop {
         // Stop promptly instead of draining stale encrypted packets during
         // teardown. Decoder/MFT resources still drop on this owning worker.
@@ -1055,6 +1056,8 @@ fn process_media_packets(
                 payload_bytes,
                 has_configuration,
             } => {
+                let presentation_time_100ns =
+                    presentation_clock.to_media_time_100ns(packet.timestamp);
                 video_packets = video_packets.saturating_add(1);
                 video_payload_bytes = video_payload_bytes.saturating_add(packet_payload_bytes);
                 if let Some(cipher) = mirror_cipher.as_mut() {
@@ -1093,7 +1096,7 @@ fn process_media_packets(
                                         // decoder actually accepts the IDR. Clearing it before
                                         // submission would let following delta frames through
                                         // when this first keyframe is rejected by the MFT.
-                                        let published = pipeline.submit_access_unit(&access_unit)?;
+                                        let published = pipeline.submit_access_unit_at_time(&access_unit, presentation_time_100ns)?;
                                         idr_recovery_gate.record_idr_submitted();
                                         idr_wait_started_at = None;
                                         first_frame_wait_started_at = Some(Instant::now());
@@ -1111,7 +1114,12 @@ fn process_media_packets(
                                 })
                         } else {
                             pipeline
-                                .submit_encrypted_access_unit(&processor, cipher, &packet.payload)
+                                .submit_encrypted_access_unit_at_time(
+                                    &processor,
+                                    cipher,
+                                    &packet.payload,
+                                    presentation_time_100ns,
+                                )
                                 .map(Some)
                         };
                         match submit_result {
