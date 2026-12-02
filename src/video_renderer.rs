@@ -172,12 +172,39 @@ struct DisplayFrameStats {
     present_refresh_delta: u64,
     sync_refresh_delta: u64,
     unavailable: u64,
+    last_submitted_present_id: Option<u32>,
+    last_displayed_present_id: Option<u32>,
+    present_id_lag_samples: u64,
+    present_id_lag_total: u64,
+    present_id_lag_max: u32,
+    present_id_lag_last: Option<u32>,
+    submission_id_unavailable: u64,
     window_started_at: Option<Instant>,
 }
 
 impl DisplayFrameStats {
-    fn record(&mut self, stats: &DXGI_FRAME_STATISTICS, now: Instant) {
+    fn record(
+        &mut self,
+        stats: &DXGI_FRAME_STATISTICS,
+        submitted_present_id: Option<u32>,
+        now: Instant,
+    ) {
         let current = (stats.PresentCount, stats.PresentRefreshCount, stats.SyncRefreshCount);
+        self.last_displayed_present_id = Some(current.0);
+        if let Some(submitted_id) = submitted_present_id {
+            self.last_submitted_present_id = Some(submitted_id);
+        } else {
+            self.submission_id_unavailable = self.submission_id_unavailable.saturating_add(1);
+        }
+        self.present_id_lag_last = self.last_submitted_present_id.map(|submitted| {
+            let lag = submitted.wrapping_sub(current.0);
+            if lag < (1u32 << 31) { lag } else { 0 }
+        });
+        if let Some(lag) = self.present_id_lag_last {
+            self.present_id_lag_samples = self.present_id_lag_samples.saturating_add(1);
+            self.present_id_lag_total = self.present_id_lag_total.saturating_add(lag as u64);
+            self.present_id_lag_max = self.present_id_lag_max.max(lag);
+        }
         if let Some(previous) = self.previous.replace(current) {
             self.presented_delta = self.presented_delta
                 .saturating_add(current.0.wrapping_sub(previous.0) as u64);
@@ -196,7 +223,15 @@ impl DisplayFrameStats {
                     display_present_refresh_delta = self.present_refresh_delta,
                     display_sync_refresh_delta = self.sync_refresh_delta,
                     statistics_unavailable = self.unavailable,
-                    "DXGI display frame statistics"
+                    last_submitted_present_id = self.last_submitted_present_id,
+                    last_displayed_present_id = self.last_displayed_present_id,
+                    present_id_lag_last = self.present_id_lag_last,
+                    present_id_lag_avg = if self.present_id_lag_samples > 0 {
+                        self.present_id_lag_total as f64 / self.present_id_lag_samples as f64
+                    } else { 0.0 },
+                    present_id_lag_max = self.present_id_lag_max,
+                    submission_id_unavailable = self.submission_id_unavailable,
+                    "DXGI display frame statistics and submitted/displayed Present ID lag"
                 );
             }
             self.samples = 0;
@@ -204,6 +239,11 @@ impl DisplayFrameStats {
             self.present_refresh_delta = 0;
             self.sync_refresh_delta = 0;
             self.unavailable = 0;
+            self.present_id_lag_samples = 0;
+            self.present_id_lag_total = 0;
+            self.present_id_lag_max = 0;
+            self.present_id_lag_last = None;
+            self.submission_id_unavailable = 0;
             self.window_started_at = Some(now);
         }
     }
@@ -224,6 +264,11 @@ impl DisplayFrameStats {
             self.present_refresh_delta = 0;
             self.sync_refresh_delta = 0;
             self.unavailable = 0;
+            self.present_id_lag_samples = 0;
+            self.present_id_lag_total = 0;
+            self.present_id_lag_max = 0;
+            self.present_id_lag_last = None;
+            self.submission_id_unavailable = 0;
             self.window_started_at = Some(now);
         }
     }
@@ -248,26 +293,50 @@ mod display_frame_stats_tests {
     fn accumulates_display_and_vblank_counter_deltas() {
         let now = Instant::now();
         let mut telemetry = DisplayFrameStats::default();
-        telemetry.record(&stats(10, 20, 22), now);
-        telemetry.record(&stats(12, 23, 24), now + Duration::from_millis(16));
+        telemetry.record(&stats(10, 20, 22), Some(10), now);
+        telemetry.record(&stats(12, 23, 24), Some(14), now + Duration::from_millis(16));
         assert_eq!(telemetry.samples, 1);
         assert_eq!(telemetry.presented_delta, 2);
         assert_eq!(telemetry.present_refresh_delta, 3);
         assert_eq!(telemetry.sync_refresh_delta, 2);
+        assert_eq!(telemetry.last_submitted_present_id, Some(14));
+        assert_eq!(telemetry.last_displayed_present_id, Some(12));
+        assert_eq!(telemetry.present_id_lag_last, Some(2));
+        assert_eq!(telemetry.present_id_lag_max, 2);
     }
 
     #[test]
     fn resets_baseline_after_unavailable_statistics() {
         let now = Instant::now();
         let mut telemetry = DisplayFrameStats::default();
-        telemetry.record(&stats(10, 20, 22), now);
+        telemetry.record(&stats(10, 20, 22), Some(10), now);
         telemetry.record_unavailable(now + Duration::from_millis(8));
-        telemetry.record(&stats(100, 200, 202), now + Duration::from_millis(16));
+        telemetry.record(&stats(100, 200, 202), Some(100), now + Duration::from_millis(16));
         assert_eq!(telemetry.samples, 0);
         assert_eq!(telemetry.presented_delta, 0);
-        telemetry.record(&stats(101, 201, 203), now + Duration::from_millis(32));
+        telemetry.record(&stats(101, 201, 203), Some(102), now + Duration::from_millis(32));
         assert_eq!(telemetry.samples, 1);
         assert_eq!(telemetry.presented_delta, 1);
+        assert_eq!(telemetry.present_id_lag_last, Some(1));
+    }
+
+    #[test]
+    fn handles_present_id_counter_wraparound() {
+        let now = Instant::now();
+        let mut telemetry = DisplayFrameStats::default();
+        telemetry.record(&stats(u32::MAX - 1, 20, 22), Some(u32::MAX - 1), now);
+        telemetry.record(&stats(1, 23, 24), Some(3), now + Duration::from_millis(16));
+        assert_eq!(telemetry.present_id_lag_last, Some(2));
+        assert_eq!(telemetry.present_id_lag_max, 2);
+    }
+
+    #[test]
+    fn ignores_ambiguous_backward_present_id_distance() {
+        let now = Instant::now();
+        let mut telemetry = DisplayFrameStats::default();
+        telemetry.record(&stats(100, 20, 22), Some(100), now);
+        telemetry.record(&stats(110, 23, 24), Some(90), now + Duration::from_millis(16));
+        assert_eq!(telemetry.present_id_lag_last, Some(0));
     }
 }
 
@@ -1875,10 +1944,17 @@ float4 PSMain(VertexOutput input) : SV_Target {{
     /// The first call may return DXGI_ERROR_FRAME_STATISTICS_DISJOINT; treat it as a baseline reset.
     fn record_display_frame_statistics(&mut self) {
         let Some(swap_chain) = self.swap_chain.as_ref() else { return; };
+        // GetLastPresentCount returns the ID of the most recently successful Present.
+        // SAFETY: the swap chain is valid and the method only reads its presentation counter.
+        let submitted_present_id = unsafe { swap_chain.GetLastPresentCount().ok() };
         let mut stats = DXGI_FRAME_STATISTICS::default();
         // SAFETY: the swap chain is valid and the output structure is initialized.
         match unsafe { swap_chain.GetFrameStatistics(&mut stats) } {
-            Ok(()) => self.display_frame_stats.record(&stats, Instant::now()),
+            Ok(()) => self.display_frame_stats.record(
+                &stats,
+                submitted_present_id,
+                Instant::now(),
+            ),
             Err(_) => self.display_frame_stats.record_unavailable(Instant::now()),
         }
     }
@@ -1957,7 +2033,6 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         }
         .context("D3D11 NV12 draw or IDXGISwapChain::Present failed")?;
         self.record_display_frame_statistics();
-        self.record_display_frame_statistics();
         self.present_interval_stats.record_success(Instant::now());
         Ok(present_started.elapsed())
     }
@@ -2027,6 +2102,7 @@ float4 PSMain(VertexOutput input) : SV_Target {{
             swap_chain.Present(1, DXGI_PRESENT(0)).ok()
         }
         .context("D3D11 video draw or IDXGISwapChain::Present failed")?;
+        self.record_display_frame_statistics();
         self.present_interval_stats.record_success(Instant::now());
         Ok(present_started.elapsed())
     }
