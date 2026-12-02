@@ -61,6 +61,106 @@ static UPLOADED_FRAMES: AtomicU64 = AtomicU64::new(0);
 static DEVICE_RECOVERIES: AtomicU64 = AtomicU64::new(0);
 static DEVICE_RECOVERY_FAILURES: AtomicU64 = AtomicU64::new(0);
 static RENDER_ERRORS: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Default)]
+struct PresentIntervalStats {
+    buckets: [u64; 64],
+    count: u64,
+    total_nanos: u128,
+    max_nanos: u64,
+    over_50ms: u64,
+    over_100ms: u64,
+    last_present_returned_at: Option<Instant>,
+    window_started_at: Option<Instant>,
+}
+
+impl PresentIntervalStats {
+    fn record_success(&mut self, now: Instant) {
+        if let Some(previous) = self.last_present_returned_at.replace(now) {
+            let elapsed = now.saturating_duration_since(previous);
+            let nanos = elapsed.as_nanos().min(u64::MAX as u128) as u64;
+            let bucket = if nanos <= 1 { 0 } else {
+                (u64::BITS - nanos.leading_zeros() - 1) as usize
+            };
+            self.buckets[bucket] = self.buckets[bucket].saturating_add(1);
+            self.count = self.count.saturating_add(1);
+            self.total_nanos = self.total_nanos.saturating_add(nanos as u128);
+            self.max_nanos = self.max_nanos.max(nanos);
+            self.over_50ms = self.over_50ms.saturating_add(u64::from(nanos > 50_000_000));
+            self.over_100ms = self.over_100ms.saturating_add(u64::from(nanos > 100_000_000));
+        }
+        let started = self.window_started_at.get_or_insert(now);
+        if now.duration_since(*started) >= Duration::from_secs(1) {
+            if self.count > 0 {
+                tracing::info!(
+                    samples = self.count,
+                    avg_ms = self.total_nanos as f64 / self.count as f64 / 1_000_000.0,
+                    p50_upper_ms = self.percentile_upper_ms(50),
+                    p95_upper_ms = self.percentile_upper_ms(95),
+                    p99_upper_ms = self.percentile_upper_ms(99),
+                    max_ms = self.max_nanos as f64 / 1_000_000.0,
+                    intervals_over_50ms = self.over_50ms,
+                    intervals_over_100ms = self.over_100ms,
+                    "D3D11 successful Present-call interval telemetry"
+                );
+            }
+            self.buckets = [0; 64];
+            self.count = 0;
+            self.total_nanos = 0;
+            self.max_nanos = 0;
+            self.over_50ms = 0;
+            self.over_100ms = 0;
+            self.window_started_at = Some(now);
+        }
+    }
+
+    fn percentile_upper_ms(&self, percentile: u32) -> f64 {
+        if self.count == 0 { return 0.0; }
+        let rank = (self.count as u128 * percentile as u128 + 99) / 100;
+        let mut cumulative = 0u128;
+        for (index, count) in self.buckets.iter().enumerate() {
+            cumulative += *count as u128;
+            if cumulative >= rank {
+                let upper = if index == 63 { u64::MAX } else {
+                    (1u64 << (index + 1)).saturating_sub(1)
+                };
+                return upper as f64 / 1_000_000.0;
+            }
+        }
+        self.max_nanos as f64 / 1_000_000.0
+    }
+}
+
+#[cfg(test)]
+mod present_interval_stats_tests {
+    use super::PresentIntervalStats;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn records_long_intervals_and_percentile_bucket_bounds() {
+        let start = Instant::now();
+        let mut stats = PresentIntervalStats::default();
+        stats.record_success(start);
+        stats.record_success(start + Duration::from_millis(16));
+        stats.record_success(start + Duration::from_millis(80));
+        assert_eq!(stats.count, 2);
+        assert_eq!(stats.over_50ms, 1);
+        assert_eq!(stats.over_100ms, 0);
+        assert!(stats.percentile_upper_ms(50) >= 16.0);
+        assert!(stats.percentile_upper_ms(99) >= 64.0);
+    }
+
+    #[test]
+    fn counts_intervals_over_one_hundred_milliseconds() {
+        let start = Instant::now();
+        let mut stats = PresentIntervalStats::default();
+        stats.record_success(start);
+        stats.record_success(start + Duration::from_millis(120));
+        assert_eq!(stats.over_50ms, 1);
+        assert_eq!(stats.over_100ms, 1);
+    }
+}
+
 static FIRST_NV12_PRESENT_LOGGED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
@@ -1192,6 +1292,7 @@ pub(crate) struct D3d11Device {
     stats_upload_max_ms: f64,
     stats_present_total_ms: f64,
     stats_present_max_ms: f64,
+    present_interval_stats: PresentIntervalStats,
     _thread_affinity: PhantomData<Rc<()>>,
 }
 
@@ -1288,6 +1389,7 @@ impl D3d11Device {
             stats_upload_max_ms: 0.0,
             stats_present_total_ms: 0.0,
             stats_present_max_ms: 0.0,
+            present_interval_stats: PresentIntervalStats::default(),
             _thread_affinity: PhantomData,
         })
     }
@@ -1730,6 +1832,7 @@ float4 PSMain(VertexOutput input) : SV_Target {{
             swap_chain.Present(1, DXGI_PRESENT(0)).ok()
         }
         .context("D3D11 NV12 draw or IDXGISwapChain::Present failed")?;
+        self.present_interval_stats.record_success(Instant::now());
         Ok(present_started.elapsed())
     }
 
@@ -1798,6 +1901,7 @@ float4 PSMain(VertexOutput input) : SV_Target {{
             swap_chain.Present(1, DXGI_PRESENT(0)).ok()
         }
         .context("D3D11 video draw or IDXGISwapChain::Present failed")?;
+        self.present_interval_stats.record_success(Instant::now());
         Ok(present_started.elapsed())
     }
 
