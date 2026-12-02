@@ -4,7 +4,7 @@
 //! input/output adapter. AirPlay packet decryption, depacketization, access-unit
 //! reconstruction, and delivery to the GPUI renderer remain separate stages.
 
-use std::fmt;
+use std::{fmt, time::Instant};
 
 #[cfg(windows)]
 use std::mem::ManuallyDrop;
@@ -314,6 +314,86 @@ impl Drop for ProcessOutputBufferGuard {
     }
 }
 
+
+/// Fixed-memory latency histogram used by the synchronous Media Foundation path.
+#[derive(Default)]
+struct DecoderLatencyHistogram {
+    buckets: [u64; 64],
+    samples: u64,
+    total_us: u64,
+    max_us: u64,
+}
+
+impl DecoderLatencyHistogram {
+    fn record(&mut self, elapsed: std::time::Duration) {
+        let micros = elapsed.as_micros().min(u64::MAX as u128) as u64;
+        let value = micros.max(1);
+        let bucket = (u64::BITS - value.leading_zeros() - 1) as usize;
+        self.buckets[bucket.min(63)] = self.buckets[bucket.min(63)].saturating_add(1);
+        self.samples = self.samples.saturating_add(1);
+        self.total_us = self.total_us.saturating_add(micros);
+        self.max_us = self.max_us.max(micros);
+    }
+
+    fn report_and_reset(&mut self, stage: &'static str) {
+        if self.samples == 0 {
+            return;
+        }
+        let percentile = |histogram: &[u64; 64], samples: u64, numerator: u64| {
+            let target = samples.saturating_mul(numerator).div_ceil(100).max(1);
+            let mut cumulative = 0u64;
+            for (index, count) in histogram.iter().enumerate() {
+                cumulative = cumulative.saturating_add(*count);
+                if cumulative >= target {
+                    return 1u64 << index.min(63);
+                }
+            }
+            self.max_us
+        };
+        tracing::info!(
+            stage,
+            samples = self.samples,
+            avg_us = self.total_us / self.samples,
+            p50_upper_us = percentile(&self.buckets, self.samples, 50),
+            p95_upper_us = percentile(&self.buckets, self.samples, 95),
+            p99_upper_us = percentile(&self.buckets, self.samples, 99),
+            max_us = self.max_us,
+            "Media Foundation decoder latency window (histogram upper-bound percentiles)"
+        );
+        *self = Self::default();
+    }
+}
+
+#[derive(Default)]
+struct DecoderLatencyTelemetry {
+    window_started: Option<Instant>,
+    input_submit: DecoderLatencyHistogram,
+    output_call: DecoderLatencyHistogram,
+    output_copy: DecoderLatencyHistogram,
+    frame_publish: DecoderLatencyHistogram,
+}
+
+impl DecoderLatencyTelemetry {
+    fn record(&mut self, stage: &'static str, elapsed: std::time::Duration) {
+        match stage {
+            "process_input" => self.input_submit.record(elapsed),
+            "process_output" => self.output_call.record(elapsed),
+            "nv12_copy" => self.output_copy.record(elapsed),
+            "frame_publish" => self.frame_publish.record(elapsed),
+            _ => return,
+        }
+        let now = Instant::now();
+        let started = self.window_started.get_or_insert(now);
+        if now.duration_since(*started) >= std::time::Duration::from_secs(1) {
+            self.input_submit.report_and_reset("process_input");
+            self.output_call.report_and_reset("process_output");
+            self.output_copy.report_and_reset("nv12_copy");
+            self.frame_publish.report_and_reset("frame_publish");
+            self.window_started = Some(now);
+        }
+    }
+}
+
 #[cfg(windows)]
 pub struct H264Decoder<'runtime> {
     _runtime: &'runtime MediaFoundationRuntime,
@@ -325,6 +405,7 @@ pub struct H264Decoder<'runtime> {
     first_input_logged: bool,
     first_need_more_input_logged: bool,
     first_output_sample_logged: bool,
+    latency: DecoderLatencyTelemetry,
     _com_apartment: ComApartment,
 }
 
@@ -452,6 +533,7 @@ impl<'runtime> H264Decoder<'runtime> {
             first_input_logged: false,
             first_need_more_input_logged: false,
             first_output_sample_logged: false,
+            latency: DecoderLatencyTelemetry::default(),
             _com_apartment: com_apartment,
         })
     }
@@ -559,7 +641,10 @@ impl<'runtime> H264Decoder<'runtime> {
             unsafe { sample.SetSampleTime(presentation_time) }
                 .map_err(|error| MediaFoundationError::SampleTimeFailed(error.code().0))?;
         }
-        unsafe { self.transform.ProcessInput(self.input_stream, &sample, 0) }
+        let process_input_started = Instant::now();
+        let process_input_result = unsafe { self.transform.ProcessInput(self.input_stream, &sample, 0) };
+        self.latency.record("process_input", process_input_started.elapsed());
+        process_input_result
             .map_err(|error| MediaFoundationError::ProcessInputFailed(error.code().0))?;
         if !self.first_input_logged {
             tracing::info!(
@@ -711,7 +796,9 @@ impl<'runtime> H264Decoder<'runtime> {
                     if *decoded_bytes > byte_budget {
                         return Err(MediaFoundationError::OutputMemoryBudgetExceeded);
                     }
+                    let publish_started = Instant::now();
                     publish(frame)?;
+                    self.latency.record("frame_publish", publish_started.elapsed());
                     *published = published.saturating_add(1);
                 }
                 None => break,
@@ -825,10 +912,12 @@ impl<'runtime> H264Decoder<'runtime> {
             // releases any sample/event references that were left in the buffer.
             let output_guard = ProcessOutputBufferGuard::new(&mut output);
             let mut status = 0u32;
+            let process_output_started = Instant::now();
             let result = unsafe {
                 self.transform
                     .ProcessOutput(0, std::slice::from_mut(&mut output), &mut status)
             };
+            self.latency.record("process_output", process_output_started.elapsed());
             let (sample, events) = output_guard.take();
             drop(events);
 
@@ -935,6 +1024,7 @@ impl<'runtime> H264Decoder<'runtime> {
                 return Err(MediaFoundationError::OutputBufferTooLarge);
             }
 
+            let output_copy_started = Instant::now();
             let buffer = unsafe { sample.ConvertToContiguousBuffer() }
                 .map_err(|error| MediaFoundationError::BufferFailed(error.code().0))?;
             let current_length = unsafe { buffer.GetCurrentLength() }
@@ -978,6 +1068,7 @@ impl<'runtime> H264Decoder<'runtime> {
                 crate::airplay::video::normalize_nv12_bottom_up(&mut data, width, height, stride)
                     .map_err(MediaFoundationError::FrameConversion)?;
             }
+            self.latency.record("nv12_copy", output_copy_started.elapsed());
 
             if (width, height) != (self.width, self.height) {
                 tracing::info!(
