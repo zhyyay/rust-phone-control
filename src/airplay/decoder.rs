@@ -516,8 +516,17 @@ impl<'runtime> H264Decoder<'runtime> {
         Ok(())
     }
 
-    /// Submit one complete Annex-B H.264 access unit.
+    /// Submit one complete Annex-B H.264 access unit without an explicit timestamp.
     pub fn submit_access_unit(&mut self, access_unit: &[u8]) -> Result<(), MediaFoundationError> {
+        self.submit_access_unit_at_time(access_unit, None)
+    }
+
+    /// Submit one complete Annex-B H.264 access unit with an optional stream-relative PTS.
+    pub fn submit_access_unit_at_time(
+        &mut self,
+        access_unit: &[u8],
+        presentation_time_100ns: Option<i64>,
+    ) -> Result<(), MediaFoundationError> {
         let length = checked_access_unit_length(access_unit.len())?;
         let buffer = unsafe { MFCreateMemoryBuffer(length) }
             .map_err(|error| MediaFoundationError::BufferFailed(error.code().0))?;
@@ -541,6 +550,10 @@ impl<'runtime> H264Decoder<'runtime> {
             .map_err(|error| MediaFoundationError::SampleFailed(error.code().0))?;
         unsafe { sample.AddBuffer(&buffer) }
             .map_err(|error| MediaFoundationError::SampleFailed(error.code().0))?;
+        if let Some(presentation_time) = presentation_time_100ns {
+            unsafe { sample.SetSampleTime(presentation_time) }
+                .map_err(|error| MediaFoundationError::SampleTimeFailed(error.code().0))?;
+        }
         unsafe { self.transform.ProcessInput(self.input_stream, &sample, 0) }
             .map_err(|error| MediaFoundationError::ProcessInputFailed(error.code().0))?;
         if !self.first_input_logged {
@@ -614,6 +627,18 @@ impl<'runtime> H264Decoder<'runtime> {
     pub fn submit_access_unit_and_drain_with<F>(
         &mut self,
         access_unit: &[u8],
+        publish: F,
+    ) -> Result<usize, MediaFoundationError>
+    where
+        F: FnMut(DecodedNv12Frame) -> Result<(), MediaFoundationError>,
+    {
+        self.submit_access_unit_and_drain_with_timestamp(access_unit, None, publish)
+    }
+
+    pub fn submit_access_unit_and_drain_with_timestamp<F>(
+        &mut self,
+        access_unit: &[u8],
+        presentation_time_100ns: Option<i64>,
         mut publish: F,
     ) -> Result<usize, MediaFoundationError>
     where
@@ -631,7 +656,7 @@ impl<'runtime> H264Decoder<'runtime> {
                 &mut decoded_bytes,
                 &mut publish,
             )?;
-            match self.submit_access_unit(access_unit) {
+            match self.submit_access_unit_at_time(access_unit, presentation_time_100ns) {
                 Ok(()) => {
                     self.drain_available_frames_with_budget_and(
                         MAX_FRAMES_PER_DRAIN.saturating_sub(published),
@@ -1164,6 +1189,14 @@ impl<'runtime> H264FramePipeline<'runtime> {
         &mut self,
         access_unit: &[u8],
     ) -> Result<usize, MediaFoundationError> {
+        self.submit_access_unit_at_time(access_unit, None)
+    }
+
+    pub fn submit_access_unit_at_time(
+        &mut self,
+        access_unit: &[u8],
+        presentation_time_100ns: Option<i64>,
+    ) -> Result<usize, MediaFoundationError> {
         if access_unit.len() > MAX_DECODE_ACCESS_UNIT_BYTES {
             return Err(MediaFoundationError::InputTooLarge);
         }
@@ -1173,7 +1206,7 @@ impl<'runtime> H264FramePipeline<'runtime> {
         let color_matrix = self.color_matrix;
         let published = self
             .decoder
-            .submit_access_unit_and_drain_with(access_unit, |frame| {
+            .submit_access_unit_and_drain_with_timestamp(access_unit, presentation_time_100ns, |frame| {
                 frames
                     .publish_nv12_if_running(
                         crate::airplay::video::OwnedNv12Frame {
@@ -1287,6 +1320,7 @@ pub enum MediaFoundationError {
     InputTooLarge,
     BufferFailed(i32),
     SampleFailed(i32),
+    SampleTimeFailed(i32),
     NullBuffer,
     ProcessInputFailed(i32),
     OutputInfoFailed(i32),
