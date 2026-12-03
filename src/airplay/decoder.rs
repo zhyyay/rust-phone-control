@@ -1844,6 +1844,32 @@ mod tests {
     }
 
     #[test]
+    fn timestamp_telemetry_counts_missing_input_and_output_pts() {
+        let mut telemetry = DecoderTimestampTelemetry::default();
+        telemetry.record_input(Some(10_000));
+        telemetry.record_input(None);
+        telemetry.record_output(Some(10_000));
+        telemetry.record_output(None);
+
+        assert_eq!(telemetry.input_samples, 2);
+        assert_eq!(telemetry.input_missing, 1);
+        assert_eq!(telemetry.output_samples, 2);
+        assert_eq!(telemetry.output_missing, 1);
+    }
+
+    #[test]
+    fn timestamp_telemetry_detects_duplicate_and_backwards_output_pts() {
+        let mut telemetry = DecoderTimestampTelemetry::default();
+        telemetry.record_output(Some(20_000));
+        telemetry.record_output(Some(20_000));
+        telemetry.record_output(Some(10_000));
+
+        assert_eq!(telemetry.output_duplicates, 1);
+        assert_eq!(telemetry.output_backwards, 1);
+        assert_eq!(telemetry.last_output_pts, Some(10_000));
+    }
+
+    #[test]
     fn startup_error_contains_hresult() {
         let error = MediaFoundationError::StartupFailed(0x8000_4005u32 as i32);
         assert_eq!(
