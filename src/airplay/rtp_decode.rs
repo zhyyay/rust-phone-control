@@ -408,6 +408,19 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
             }
             decoder_waiting_for_idr = true;
             let is_reinitialization = active_configuration.is_some();
+            if is_reinitialization {
+                // A new SPS/PPS pair invalidates both decoder reference state
+                // and any frame still waiting in the preview mailbox. Do not
+                // keep displaying the previous stream configuration while
+                // the replacement decoder waits for its first IDR.
+                if let Err(error) = frames.clear() {
+                    tracing::warn!(%error, "Could not clear stale frame after H.264 configuration change");
+                }
+                FIRST_FRAME_MS.store(0, Ordering::Relaxed);
+                OUTPUT_WIDTH.store(0, Ordering::Relaxed);
+                OUTPUT_HEIGHT.store(0, Ordering::Relaxed);
+                LAST_FRAME_UNIX_MS.store(0, Ordering::Relaxed);
+            }
             let avcc = match build_avcc(sps, pps)
                 .and_then(|bytes| AvcConfiguration::parse(&bytes).map_err(anyhow::Error::from))
             {
