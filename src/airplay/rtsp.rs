@@ -3723,6 +3723,19 @@ mod tests {
     }
 
     #[test]
+    fn decoder_recovery_stats_cancel_pending_latency_on_stream_boundary() {
+        use std::time::Instant;
+
+        let mut stats = super::DecoderRecoveryStats::default();
+        stats.record_attempt("no_output_during_active_input", true, Instant::now());
+        assert!(stats.pending_first_frame_since.is_some());
+        stats.cancel_pending_first_frame();
+        assert!(stats.pending_first_frame_since.is_none());
+        stats.record_first_frame(1, Instant::now());
+        assert_eq!(stats.first_frame_recovery_samples, 0);
+    }
+
+    #[test]
     fn decoder_recovery_stats_measure_each_successful_recovery_once() {
         use std::time::{Duration, Instant};
 
