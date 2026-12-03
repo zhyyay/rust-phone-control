@@ -235,3 +235,8 @@ cannot detect native faults that abort the process. Regression tests
 `session_close_stats_count_successful_and_panicking_resources` and
 `session_close_stats_record_cleanup_panic_without_skipping_resources`
 cover the reported counts and continued cleanup.
+
+
+The regression test `session_close_stats_report_deferred_executor_work_as_pending`
+verifies that a task accepted by an asynchronous executor but not yet run is
+reported as pending rather than incorrectly counted as released.
