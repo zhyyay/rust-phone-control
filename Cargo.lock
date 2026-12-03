@@ -5657,6 +5657,7 @@ dependencies = [
  "ed25519-dalek",
  "gpui-kit",
  "hkdf",
+ "libloading",
  "mdns-sd",
  "num-bigint",
  "num-traits",

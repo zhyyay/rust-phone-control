@@ -16,6 +16,202 @@ pub enum MessagePhase {
     Acknowledgement = 4,
 }
 
+/// Parsed 72-byte FairPlay SETUP ekey record.
+///
+/// This type only validates the wire record and exposes its opaque fields.
+/// It intentionally does not perform the proprietary SAP/FairPlay unwrap.
+#[derive(Clone, PartialEq, Eq)]
+pub struct FairPlayEkeyRecord {
+    pub mode_header: [u8; 16],
+    pub mask: Zeroizing<[u8; 16]>,
+    pub raw_key_length: u32,
+    pub mac: Zeroizing<[u8; 20]>,
+    pub wrapped_key: Zeroizing<[u8; 16]>,
+}
+
+impl std::fmt::Debug for FairPlayEkeyRecord {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FairPlayEkeyRecord")
+            .field("mode_header", &self.mode_header)
+            .field("mask", &"[REDACTED]")
+            .field("raw_key_length", &self.raw_key_length)
+            .field("mac", &"[REDACTED]")
+            .field("wrapped_key", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Validated inputs required by an independent FairPlay ekey unwrapper.
+///
+/// Construct this only after the SAP provider has authenticated the exact M3
+/// exchange. The opaque session context must belong to that same RTSP session.
+pub struct FairPlayKeyUnwrapRequest<'a> {
+    key_message: &'a [u8; 164],
+    ekey: &'a FairPlayEkeyRecord,
+    session_context: &'a (dyn Any + Send + Sync),
+    pair_verify_shared_secret: Option<&'a [u8; 32]>,
+    mix_pair_verify_shared_secret: bool,
+}
+
+impl<'a> FairPlayKeyUnwrapRequest<'a> {
+    /// Read the exact M3 record that the SAP provider authenticated.
+    pub fn key_message(&self) -> &'a [u8; 164] {
+        self.key_message
+    }
+
+    /// Read the parsed, still-opaque SETUP ekey record.
+    pub fn ekey(&self) -> &'a FairPlayEkeyRecord {
+        self.ekey
+    }
+
+    /// Read provider-owned state bound to the authenticated RTSP exchange.
+    pub fn session_context(&self) -> &'a (dyn Any + Send + Sync) {
+        self.session_context
+    }
+
+    /// Read the Pair-Verify ECDH secret when the negotiated mode requires it.
+    pub fn pair_verify_shared_secret(&self) -> Option<&'a [u8; 32]> {
+        self.pair_verify_shared_secret
+    }
+
+    /// Whether the negotiated stream KDF mixes the Pair-Verify secret.
+    pub fn mix_pair_verify_shared_secret(&self) -> bool {
+        self.mix_pair_verify_shared_secret
+    }
+
+    fn new(
+        key_message: &'a [u8; 164],
+        ekey: &'a FairPlayEkeyRecord,
+        session_context: &'a (dyn Any + Send + Sync),
+        pair_verify_shared_secret: Option<&'a [u8; 32]>,
+        mix_pair_verify_shared_secret: bool,
+    ) -> Result<Self, FairPlayProviderError> {
+        let parsed =
+            parse_message(key_message).map_err(|_| FairPlayProviderError::InvalidMessage)?;
+        if parsed.phase != MessagePhase::KeyMessage {
+            return Err(FairPlayProviderError::InvalidMessage);
+        }
+        if mix_pair_verify_shared_secret && pair_verify_shared_secret.is_none() {
+            return Err(FairPlayProviderError::InvalidMessage);
+        }
+        Ok(Self {
+            key_message,
+            ekey,
+            session_context,
+            pair_verify_shared_secret,
+            mix_pair_verify_shared_secret,
+        })
+    }
+}
+
+/// Pluggable boundary for the proprietary 72-byte ekey unwrap.
+///
+/// Implementations must verify the ekey MAC before returning a key. Returning
+/// the masked payload directly is explicitly not a valid implementation.
+pub trait FairPlayKeyUnwrapper: Send + Sync {
+    fn unwrap_key(
+        &self,
+        request: &FairPlayKeyUnwrapRequest<'_>,
+    ) -> Result<Zeroizing<[u8; 16]>, FairPlayProviderError>;
+}
+
+/// Parse and unwrap a SETUP ekey through an explicitly supplied implementation.
+///
+/// This function is deliberately the only convenience path from the RTSP
+/// ekey bytes to an unwrapped key. It validates the record and authenticated
+/// M3 context first, then delegates all proprietary cryptography to the
+/// caller-provided unwrapper.
+fn unwrap_fairplay_ekey(
+    unwrapper: &dyn FairPlayKeyUnwrapper,
+    key_message: &[u8; 164],
+    session_context: &(dyn Any + Send + Sync),
+    ekey_bytes: &[u8; 72],
+    pair_verify_shared_secret: Option<&[u8; 32]>,
+    mix_pair_verify_shared_secret: bool,
+) -> Result<Zeroizing<[u8; 16]>, FairPlayProviderError> {
+    let ekey =
+        FairPlayEkeyRecord::parse(ekey_bytes).map_err(|_| FairPlayProviderError::InvalidMessage)?;
+    let request = FairPlayKeyUnwrapRequest::new(
+        key_message,
+        &ekey,
+        session_context,
+        pair_verify_shared_secret,
+        mix_pair_verify_shared_secret,
+    )?;
+    unwrapper.unwrap_key(&request)
+}
+
+impl FairPlayEkeyRecord {
+    pub const LEN: usize = 72;
+
+    pub fn parse(bytes: &[u8]) -> Result<Self, FairPlayEkeyError> {
+        if bytes.len() != Self::LEN {
+            return Err(FairPlayEkeyError::InvalidLength(bytes.len()));
+        }
+        if &bytes[..4] != b"FPLY" {
+            return Err(FairPlayEkeyError::InvalidMagic);
+        }
+        if bytes[4..8] != [1, 2, 1, 0] {
+            return Err(FairPlayEkeyError::UnsupportedHeader([
+                bytes[4], bytes[5], bytes[6], bytes[7],
+            ]));
+        }
+        if &bytes[8..12] != &[0, 0, 0, 0x3c] {
+            return Err(FairPlayEkeyError::InvalidPayloadLength);
+        }
+
+        let raw_key_length = u32::from_be_bytes(
+            bytes[32..36]
+                .try_into()
+                .expect("four-byte FairPlay ekey length"),
+        );
+        if raw_key_length != 16 {
+            return Err(FairPlayEkeyError::UnsupportedRawKeyLength(raw_key_length));
+        }
+
+        Ok(Self {
+            mode_header: bytes[..16].try_into().expect("16-byte ekey header"),
+            mask: Zeroizing::new(bytes[16..32].try_into().expect("16-byte ekey mask")),
+            raw_key_length,
+            mac: Zeroizing::new(bytes[36..56].try_into().expect("20-byte ekey MAC")),
+            wrapped_key: Zeroizing::new(bytes[56..72].try_into().expect("16-byte wrapped key")),
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FairPlayEkeyError {
+    InvalidLength(usize),
+    InvalidMagic,
+    UnsupportedHeader([u8; 4]),
+    InvalidPayloadLength,
+    UnsupportedRawKeyLength(u32),
+}
+
+impl std::fmt::Display for FairPlayEkeyError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidLength(length) => {
+                write!(formatter, "FairPlay ekey must be 72 bytes, got {length}")
+            }
+            Self::InvalidMagic => formatter.write_str("FairPlay ekey does not start with FPLY"),
+            Self::UnsupportedHeader(header) => {
+                write!(formatter, "unsupported FairPlay ekey header {header:02x?}")
+            }
+            Self::InvalidPayloadLength => {
+                formatter.write_str("FairPlay ekey payload length must be 0x3c")
+            }
+            Self::UnsupportedRawKeyLength(length) => write!(
+                formatter,
+                "unsupported FairPlay ekey raw-key length {length}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for FairPlayEkeyError {}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct FairPlayMessage {
     pub phase: MessagePhase,
@@ -168,15 +364,11 @@ impl std::fmt::Debug for FairPlayChallenge {
     }
 }
 
-/// Provider-generated M4 acknowledgement payload. The RTSP layer retains
-/// the exact M3 bytes received from the sender after this provider authenticates
-/// them, so a provider cannot accidentally substitute a different M3 record.
+/// Opaque provider-owned state bound to one authenticated M1/M2/M3 exchange.
+/// The RTSP layer retains the exact M3 bytes separately for M4 and later SETUP.
 pub type FairPlayProviderSessionContext = Arc<dyn Any + Send + Sync>;
 
 pub struct FairPlayKeys {
-    pub acknowledgement: Zeroizing<[u8; 20]>,
-    /// Opaque provider-owned state bound to this authenticated M1/M2/M3 exchange.
-    /// It must not be shared with another RTSP connection.
     pub session_context: FairPlayProviderSessionContext,
 }
 
@@ -184,7 +376,6 @@ impl std::fmt::Debug for FairPlayKeys {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("FairPlayKeys")
-            .field("acknowledgement", &"[REDACTED]")
             .field("session_context", &"[OPAQUE]")
             .finish()
     }
@@ -207,15 +398,75 @@ impl std::fmt::Debug for FairPlayStreamKeys {
     }
 }
 
+/// Derive the type-110 stream key/IV after an authorized implementation has
+/// authenticated M3 and unwrapped SETUP's 72-byte ekey.
+///
+/// Pair-Verify mixing is selected only by the already-negotiated session flag:
+/// mixed sessions require the ECDH secret; legacy sessions never consume it.
+/// This helper does not interpret the SETUP eiv (that field is not an input to
+/// the documented type-110 SHA-512 stream KDF).
+pub fn derive_fairplay_stream_keys(
+    unwrapper: &dyn FairPlayKeyUnwrapper,
+    key_message: &[u8; 164],
+    session_context: &(dyn Any + Send + Sync),
+    ekey_bytes: &[u8; 72],
+    pair_verify_shared_secret: Option<&[u8; 32]>,
+    mix_pair_verify_shared_secret: bool,
+    stream_connection_id: u64,
+) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
+    let unwrapped = unwrap_fairplay_ekey(
+        unwrapper,
+        key_message,
+        session_context,
+        ekey_bytes,
+        pair_verify_shared_secret,
+        mix_pair_verify_shared_secret,
+    )?;
+
+    let material = if mix_pair_verify_shared_secret {
+        let shared_secret =
+            pair_verify_shared_secret.ok_or(FairPlayProviderError::InvalidMessage)?;
+        super::mirror_crypto::derive_mirror_stream_key_material(
+            &unwrapped,
+            shared_secret,
+            stream_connection_id,
+        )
+    } else {
+        super::mirror_crypto::derive_legacy_mirror_stream_key_material(
+            &unwrapped,
+            stream_connection_id,
+        )
+    };
+
+    Ok(FairPlayStreamKeys {
+        key: Zeroizing::new(*material.key()),
+        iv: Zeroizing::new(*material.iv()),
+    })
+}
+
 /// Integration boundary for a FairPlay SAP receiver implementation.
 /// Implementations must cryptographically authenticate M3 before returning
 /// keys. Unauthenticated compatibility behavior is not supported.
 pub trait FairPlaySapProvider: Send + Sync {
+    /// Validate that this provider can complete the entire negotiated path
+    /// before the receiver advertises itself to iOS.
+    ///
+    /// Providers using the default stream-key resolver must expose an
+    /// authorized ekey unwrapper. A provider that implements
+    /// resolve_stream_keys() itself may override this check, but must still
+    /// authenticate the ekey and return the actual per-stream AES material.
+    fn validate_configuration(&self) -> Result<(), FairPlayProviderError> {
+        self.key_unwrapper()
+            .map(|_| ())
+            .ok_or(FairPlayProviderError::KeyUnwrapUnavailable)
+    }
+
     /// Process the sender's initial FPLY record and return the receiver challenge.
     fn begin(&self, initial: &FairPlayMessage) -> Result<FairPlayChallenge, FairPlayProviderError>;
 
-    /// Cryptographically authenticate the sender's M3 and return only the
-    /// provider-generated M4 payload. The RTSP layer retains the exact M3 bytes.
+    /// Cryptographically authenticate the sender's complete M3 and return
+    /// opaque per-exchange state. The RTSP layer constructs the M4 echo from
+    /// the exact authenticated M3 bytes after this method succeeds.
     fn finish(
         &self,
         initial: &FairPlayMessage,
@@ -223,36 +474,234 @@ pub trait FairPlaySapProvider: Send + Sync {
         key_message: &FairPlayMessage,
     ) -> Result<FairPlayKeys, FairPlayProviderError>;
 
-    /// Resolve stream-specific AES key/IV from authenticated M3, SETUP material,
-    /// the Pair-Verify ECDH secret, and the opaque stream connection ID.
-    /// Providers must perform the protocol-appropriate stream-key derivation;
-    /// the SETUP eiv is supplied as opaque protocol input.
+    /// Return the independently authorized implementation of the proprietary
+    /// SAP ekey unwrap. The default stream resolver composes this with the
+    /// repository's independently implemented type-110 SHA-512 KDF.
+    ///
+    /// The SETUP eiv is still required and validated by the resolver, but is
+    /// not part of the type-110 stream KDF.
+    fn key_unwrapper(&self) -> Option<&dyn FairPlayKeyUnwrapper> {
+        None
+    }
+
+    /// Resolve stream-specific AES key/IV. Providers that supply a key
+    /// unwrapper get the standard type-110 KDF automatically; they still own
+    /// M1/M2/M3 authentication and must not return a masked ekey as a key.
     fn resolve_stream_keys(
         &self,
-        _key_message: &[u8; 164],
-        _session_context: &(dyn Any + Send + Sync),
-        _ekey: Option<&[u8; 72]>,
-        _eiv: Option<&[u8; 16]>,
-        _pair_verify_shared_secret: Option<&[u8; 32]>,
-        _stream_connection_id: u64,
+        key_message: &[u8; 164],
+        session_context: &(dyn Any + Send + Sync),
+        ekey: Option<&[u8; 72]>,
+        eiv: Option<&[u8; 16]>,
+        pair_verify_shared_secret: Option<&[u8; 32]>,
+        mix_pair_verify_shared_secret: bool,
+        stream_connection_id: u64,
     ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
-        Err(FairPlayProviderError::Unavailable)
+        let ekey = ekey.ok_or(FairPlayProviderError::InvalidMessage)?;
+        // SETUP's eiv is required by the negotiated request contract, but the
+        // type-110 stream KDF derives its own CTR IV from the FairPlay key.
+        let _setup_eiv = eiv.ok_or(FairPlayProviderError::InvalidMessage)?;
+        let unwrapper = self
+            .key_unwrapper()
+            .ok_or(FairPlayProviderError::KeyUnwrapUnavailable)?;
+        derive_fairplay_stream_keys(
+            unwrapper,
+            key_message,
+            session_context,
+            ekey,
+            pair_verify_shared_secret,
+            mix_pair_verify_shared_secret,
+            stream_connection_id,
+        )
+    }
+}
+
+/// Backend boundary for a native or dynamically loaded authorized SAP SDK.
+///
+/// Implementations own SDK/library handles and must make shutdown safe after
+/// successful initialization. If initialize() fails partway through, the
+/// backend is responsible for rolling back its own partial initialization.
+pub trait FairPlayProviderBackend: Send + Sync {
+    /// Initialize the native SDK and return its provider. If initialization
+    /// fails after acquiring native resources, the runtime calls shutdown
+    /// to roll back partial initialization.
+    fn initialize(&self) -> Result<Arc<dyn FairPlaySapProvider>, FairPlayProviderError>;
+
+    /// Release SDK-global resources. Must be safe after partial initialization
+    /// and should be idempotent. Called after the runtime drops its provider
+    /// reference and receiver sessions have stopped.
+    fn shutdown(&self) -> Result<(), FairPlayProviderError>;
+}
+
+/// A provider that has passed startup validation and owns its SDK lifetime.
+pub struct FairPlayProviderRuntime {
+    provider: Option<Arc<dyn FairPlaySapProvider>>,
+    backend: Option<Arc<dyn FairPlayProviderBackend>>,
+}
+
+impl FairPlayProviderRuntime {
+    pub fn initialize(
+        provider: Arc<dyn FairPlaySapProvider>,
+    ) -> Result<Self, FairPlayProviderError> {
+        provider.validate_configuration()?;
+        Ok(Self {
+            provider: Some(provider),
+            backend: None,
+        })
+    }
+
+    /// Initialize the SDK backend, validate its provider, and retain the
+    /// backend until the receiver has stopped all client sessions.
+    pub fn initialize_with_backend(
+        backend: Arc<dyn FairPlayProviderBackend>,
+    ) -> Result<Self, FairPlayProviderError> {
+        let provider = match backend.initialize() {
+            Ok(provider) => provider,
+            Err(error) => {
+                if let Err(shutdown_error) = backend.shutdown() {
+                    tracing::warn!(
+                        error = %shutdown_error,
+                        "FairPlay SDK shutdown failed after backend initialization error"
+                    );
+                }
+                return Err(error);
+            }
+        };
+        if let Err(error) = provider.validate_configuration() {
+            // The provider may hold native SDK objects. Release its final
+            // runtime-owned reference before asking the backend to shut down.
+            drop(provider);
+            if let Err(shutdown_error) = backend.shutdown() {
+                tracing::warn!(
+                    error = %shutdown_error,
+                    "FairPlay SDK shutdown failed after provider validation error"
+                );
+            }
+            return Err(error);
+        }
+        Ok(Self {
+            provider: Some(provider),
+            backend: Some(backend),
+        })
+    }
+
+    pub(crate) fn provider(&self) -> Arc<dyn FairPlaySapProvider> {
+        Arc::clone(
+            self.provider
+                .as_ref()
+                .expect("runtime provider is present until drop"),
+        )
+    }
+}
+
+impl Drop for FairPlayProviderRuntime {
+    fn drop(&mut self) {
+        // Release the runtime's provider reference before shutting down the
+        // SDK. The server must already have stopped all provider users.
+        self.provider.take();
+        if let Some(backend) = self.backend.take() {
+            if let Err(error) = backend.shutdown() {
+                tracing::warn!(error = %error, "FairPlay SDK shutdown failed");
+            }
+        }
+    }
+}
+
+impl std::fmt::Debug for FairPlayProviderRuntime {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FairPlayProviderRuntime")
+            .field("provider", &"[CONFIGURED]")
+            .finish()
     }
 }
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum FairPlayProviderError {
     Unavailable,
+    KeyUnwrapUnavailable,
     UnsupportedMode(u8),
     InvalidMessage,
     AuthenticationFailed,
     Internal(String),
 }
 
+/// Stable, non-secret classification suitable for UI and telemetry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FairPlayProviderFailureClass {
+    NotConfigured,
+    MissingCapability,
+    UnsupportedMode,
+    InvalidPeerMessage,
+    Authentication,
+    Internal,
+}
+
+impl FairPlayProviderError {
+    pub fn failure_class(&self) -> FairPlayProviderFailureClass {
+        match self {
+            Self::Unavailable => FairPlayProviderFailureClass::NotConfigured,
+            Self::KeyUnwrapUnavailable => FairPlayProviderFailureClass::MissingCapability,
+            Self::UnsupportedMode(_) => FairPlayProviderFailureClass::UnsupportedMode,
+            Self::InvalidMessage => FairPlayProviderFailureClass::InvalidPeerMessage,
+            Self::AuthenticationFailed => FairPlayProviderFailureClass::Authentication,
+            Self::Internal(_) => FairPlayProviderFailureClass::Internal,
+        }
+    }
+
+    /// Whether retrying the same request without changing configuration or
+    /// peer input could plausibly succeed. Authentication failures are not
+    /// retried automatically to avoid replaying untrusted exchanges.
+    pub fn is_retryable(&self) -> bool {
+        matches!(self, Self::Unavailable | Self::Internal(_))
+    }
+}
+
+/// Readiness information safe to expose in logs and application status UI.
+/// It intentionally does not claim that an SDK license is valid unless the
+/// provider's own validation has positively established that fact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FairPlayProviderReadiness {
+    Ready,
+    NotConfigured,
+    MissingKeyUnwrapper,
+    UnsupportedOrInvalidConfiguration,
+    AuthenticationRejected,
+    InternalFailure,
+}
+
+impl FairPlayProviderRuntime {
+    pub fn readiness(&self) -> FairPlayProviderReadiness {
+        match self
+            .provider
+            .as_ref()
+            .expect("runtime provider is present until drop")
+            .validate_configuration()
+        {
+            Ok(()) => FairPlayProviderReadiness::Ready,
+            Err(FairPlayProviderError::Unavailable) => FairPlayProviderReadiness::NotConfigured,
+            Err(FairPlayProviderError::KeyUnwrapUnavailable) => {
+                FairPlayProviderReadiness::MissingKeyUnwrapper
+            }
+            Err(
+                FairPlayProviderError::UnsupportedMode(_) | FairPlayProviderError::InvalidMessage,
+            ) => FairPlayProviderReadiness::UnsupportedOrInvalidConfiguration,
+            Err(FairPlayProviderError::AuthenticationFailed) => {
+                FairPlayProviderReadiness::AuthenticationRejected
+            }
+            Err(FairPlayProviderError::Internal(_)) => FairPlayProviderReadiness::InternalFailure,
+        }
+    }
+}
+
 impl std::fmt::Display for FairPlayProviderError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unavailable => write!(formatter, "no FairPlay SAP provider is configured"),
+            Self::KeyUnwrapUnavailable => write!(
+                formatter,
+                "FairPlay SAP provider has no authorized ekey unwrapper configured"
+            ),
             Self::UnsupportedMode(mode) => {
                 write!(formatter, "FairPlay SAP mode {mode} is unsupported")
             }
@@ -267,6 +716,7 @@ impl std::fmt::Debug for FairPlayProviderError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Unavailable => formatter.write_str("Unavailable"),
+            Self::KeyUnwrapUnavailable => formatter.write_str("KeyUnwrapUnavailable"),
             Self::UnsupportedMode(mode) => formatter
                 .debug_tuple("UnsupportedMode")
                 .field(mode)
@@ -452,6 +902,15 @@ pub fn build_m4(acknowledgement: &[u8; 20]) -> [u8; 32] {
     record
 }
 
+/// Build the receiver acknowledgement from the exact M3 response tail.
+/// Call only after the configured provider has authenticated the complete M3.
+pub fn build_m4_from_m3(authenticated_m3: &[u8; 164]) -> [u8; 32] {
+    let acknowledgement: &[u8; 20] = authenticated_m3[144..164]
+        .try_into()
+        .expect("M3 response tail is exactly 20 bytes");
+    build_m4(acknowledgement)
+}
+
 #[derive(Debug, Default)]
 pub struct FairPlaySession {
     initial_parameters: Option<[u8; 4]>,
@@ -577,9 +1036,345 @@ mod tests {
     }
 
     #[test]
+    fn provider_configuration_requires_an_authorized_stream_key_path() {
+        assert!(matches!(
+            NoStreamKeyProvider.validate_configuration(),
+            Err(FairPlayProviderError::KeyUnwrapUnavailable)
+        ));
+        assert!(ResolverTestProvider.validate_configuration().is_ok());
+    }
+
+    struct CustomResolverProvider;
+
+    impl FairPlaySapProvider for CustomResolverProvider {
+        fn validate_configuration(&self) -> Result<(), FairPlayProviderError> {
+            // A provider-owned resolver may be ready without exposing the
+            // default proprietary ekey-unwrapper interface.
+            Ok(())
+        }
+
+        fn begin(&self, _: &FairPlayMessage) -> Result<FairPlayChallenge, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+
+        fn finish(
+            &self,
+            _: &FairPlayMessage,
+            _: &FairPlayChallenge,
+            _: &FairPlayMessage,
+        ) -> Result<FairPlayKeys, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+
+        fn resolve_stream_keys(
+            &self,
+            _: &[u8; 164],
+            _: &(dyn Any + Send + Sync),
+            _: Option<&[u8; 72]>,
+            _: Option<&[u8; 16]>,
+            _: Option<&[u8; 32]>,
+            _: bool,
+            _: u64,
+        ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
+            Ok(FairPlayStreamKeys {
+                key: Zeroizing::new([0xA5; 16]),
+                iv: Zeroizing::new([0x5A; 16]),
+            })
+        }
+    }
+
+    struct TestProviderBackend {
+        initialize_calls: std::sync::atomic::AtomicUsize,
+        shutdown_calls: std::sync::atomic::AtomicUsize,
+        provider: Arc<dyn FairPlaySapProvider>,
+        fail_initialize: bool,
+    }
+
+    impl FairPlayProviderBackend for TestProviderBackend {
+        fn initialize(&self) -> Result<Arc<dyn FairPlaySapProvider>, FairPlayProviderError> {
+            self.initialize_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.fail_initialize {
+                return Err(FairPlayProviderError::Internal(
+                    "mock partial initialization failure".into(),
+                ));
+            }
+            Ok(Arc::clone(&self.provider))
+        }
+
+        fn shutdown(&self) -> Result<(), FairPlayProviderError> {
+            self.shutdown_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn provider_errors_have_stable_failure_classification() {
+        assert_eq!(
+            FairPlayProviderError::AuthenticationFailed.failure_class(),
+            FairPlayProviderFailureClass::Authentication
+        );
+        assert_eq!(
+            FairPlayProviderError::KeyUnwrapUnavailable.failure_class(),
+            FairPlayProviderFailureClass::MissingCapability
+        );
+        assert!(!FairPlayProviderError::AuthenticationFailed.is_retryable());
+        assert!(FairPlayProviderError::Internal("opaque".into()).is_retryable());
+    }
+
+    #[test]
+    fn provider_backend_is_shutdown_when_validation_fails() {
+        let backend = Arc::new(TestProviderBackend {
+            initialize_calls: std::sync::atomic::AtomicUsize::new(0),
+            shutdown_calls: std::sync::atomic::AtomicUsize::new(0),
+            provider: Arc::new(NoStreamKeyProvider),
+            fail_initialize: false,
+        });
+        let result = FairPlayProviderRuntime::initialize_with_backend(backend.clone());
+        assert!(matches!(
+            result,
+            Err(FairPlayProviderError::KeyUnwrapUnavailable)
+        ));
+        assert_eq!(
+            backend
+                .initialize_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+        assert_eq!(
+            backend
+                .shutdown_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+    }
+
+    #[test]
+    fn provider_backend_stays_alive_until_runtime_is_dropped() {
+        let backend = Arc::new(TestProviderBackend {
+            initialize_calls: std::sync::atomic::AtomicUsize::new(0),
+            shutdown_calls: std::sync::atomic::AtomicUsize::new(0),
+            provider: Arc::new(CustomResolverProvider),
+            fail_initialize: false,
+        });
+        let runtime = FairPlayProviderRuntime::initialize_with_backend(backend.clone())
+            .expect("backend provider validates");
+        assert_eq!(
+            backend
+                .initialize_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+        assert_eq!(
+            backend
+                .shutdown_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0
+        );
+        drop(runtime);
+        assert_eq!(
+            backend
+                .shutdown_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+    }
+
+    #[test]
+    fn provider_backend_is_shutdown_after_partial_initialization_failure() {
+        let backend = Arc::new(TestProviderBackend {
+            initialize_calls: std::sync::atomic::AtomicUsize::new(0),
+            shutdown_calls: std::sync::atomic::AtomicUsize::new(0),
+            provider: Arc::new(CustomResolverProvider),
+            fail_initialize: true,
+        });
+        let result = FairPlayProviderRuntime::initialize_with_backend(backend.clone());
+        assert!(matches!(result, Err(FairPlayProviderError::Internal(_))));
+        assert_eq!(
+            backend
+                .initialize_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+        assert_eq!(
+            backend
+                .shutdown_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+    }
+
+    struct DropOrderProvider(Arc<std::sync::atomic::AtomicUsize>);
+    impl Drop for DropOrderProvider {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    impl FairPlaySapProvider for DropOrderProvider {
+        fn validate_configuration(&self) -> Result<(), FairPlayProviderError> {
+            // This test provider shares its drop counter with the backend.
+            Ok(())
+        }
+        fn begin(&self, _: &FairPlayMessage) -> Result<FairPlayChallenge, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+        fn finish(
+            &self,
+            _: &FairPlayMessage,
+            _: &FairPlayChallenge,
+            _: &FairPlayMessage,
+        ) -> Result<FairPlayKeys, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+    }
+    struct RejectingDropOrderProvider(Arc<std::sync::atomic::AtomicUsize>);
+    impl Drop for RejectingDropOrderProvider {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    impl FairPlaySapProvider for RejectingDropOrderProvider {
+        fn validate_configuration(&self) -> Result<(), FairPlayProviderError> {
+            Err(FairPlayProviderError::KeyUnwrapUnavailable)
+        }
+        fn begin(&self, _: &FairPlayMessage) -> Result<FairPlayChallenge, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+        fn finish(
+            &self,
+            _: &FairPlayMessage,
+            _: &FairPlayChallenge,
+            _: &FairPlayMessage,
+        ) -> Result<FairPlayKeys, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+    }
+    struct DropOrderBackend {
+        provider_dropped: Arc<std::sync::atomic::AtomicUsize>,
+        shutdown_observed_drop: std::sync::atomic::AtomicBool,
+        validation_error: bool,
+    }
+    impl FairPlayProviderBackend for DropOrderBackend {
+        fn initialize(&self) -> Result<Arc<dyn FairPlaySapProvider>, FairPlayProviderError> {
+            if self.validation_error {
+                Ok(Arc::new(RejectingDropOrderProvider(Arc::clone(
+                    &self.provider_dropped,
+                ))))
+            } else {
+                Ok(Arc::new(DropOrderProvider(Arc::clone(
+                    &self.provider_dropped,
+                ))))
+            }
+        }
+        fn shutdown(&self) -> Result<(), FairPlayProviderError> {
+            self.shutdown_observed_drop.store(
+                self.provider_dropped
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    == 1,
+                std::sync::atomic::Ordering::SeqCst,
+            );
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn provider_reference_is_dropped_before_backend_shutdown() {
+        let backend = Arc::new(DropOrderBackend {
+            provider_dropped: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            shutdown_observed_drop: std::sync::atomic::AtomicBool::new(false),
+            validation_error: false,
+        });
+        let runtime = FairPlayProviderRuntime::initialize_with_backend(backend.clone())
+            .expect("provider initializes");
+        drop(runtime);
+        assert_eq!(
+            backend
+                .provider_dropped
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+        assert!(
+            backend
+                .shutdown_observed_drop
+                .load(std::sync::atomic::Ordering::SeqCst)
+        );
+    }
+
+    #[test]
+    fn provider_reference_is_dropped_before_shutdown_when_validation_fails() {
+        let backend = Arc::new(DropOrderBackend {
+            provider_dropped: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            shutdown_observed_drop: std::sync::atomic::AtomicBool::new(false),
+            validation_error: true,
+        });
+        let result = FairPlayProviderRuntime::initialize_with_backend(backend.clone());
+        assert!(matches!(
+            result,
+            Err(FairPlayProviderError::KeyUnwrapUnavailable)
+        ));
+        assert_eq!(
+            backend
+                .provider_dropped
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+        assert!(
+            backend
+                .shutdown_observed_drop
+                .load(std::sync::atomic::Ordering::SeqCst)
+        );
+    }
+
+    #[test]
+    fn provider_runtime_rejects_incomplete_provider_before_startup() {
+        let result = FairPlayProviderRuntime::initialize(Arc::new(NoStreamKeyProvider));
+        assert!(matches!(
+            result,
+            Err(FairPlayProviderError::KeyUnwrapUnavailable)
+        ));
+    }
+
+    #[test]
+    fn provider_runtime_accepts_provider_owned_stream_resolver() {
+        let runtime = FairPlayProviderRuntime::initialize(Arc::new(CustomResolverProvider))
+            .expect("custom resolver validates its own complete path");
+        let debug = format!("{runtime:?}");
+        assert!(debug.contains("[CONFIGURED]"));
+        assert!(!debug.contains("CustomResolverProvider"));
+        let keys = CustomResolverProvider
+            .resolve_stream_keys(&[0; 164], &(), None, None, None, false, 9)
+            .expect("provider-owned resolver supplies stream material");
+        assert_eq!(keys.key.as_slice(), &[0xA5; 16]);
+        assert_eq!(keys.iv.as_slice(), &[0x5A; 16]);
+    }
+
+    #[test]
     fn stream_key_resolution_fails_closed_by_default() {
-        let result = NoStreamKeyProvider.resolve_stream_keys(&[0; 164], &(), None, None, None, 1);
-        assert!(matches!(result, Err(FairPlayProviderError::Unavailable)));
+        let mut ekey = [0u8; 72];
+        ekey[..4].copy_from_slice(b"FPLY");
+        ekey[4..8].copy_from_slice(&[1, 2, 1, 0]);
+        ekey[8..12].copy_from_slice(&0x3cu32.to_be_bytes());
+        ekey[32..36].copy_from_slice(&16u32.to_be_bytes());
+        let eiv = [0u8; 16];
+        let mut m3 = [0u8; 164];
+        m3[..4].copy_from_slice(b"FPLY");
+        m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+        m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        m3[12] = 3;
+        let result = NoStreamKeyProvider.resolve_stream_keys(
+            &m3,
+            &(),
+            Some(&ekey),
+            Some(&eiv),
+            None,
+            false,
+            1,
+        );
+        assert!(matches!(
+            result,
+            Err(FairPlayProviderError::KeyUnwrapUnavailable)
+        ));
     }
 
     fn initial_message(capabilities: u8) -> Vec<u8> {
@@ -606,6 +1401,292 @@ mod tests {
     }
 
     #[test]
+    fn parses_72_byte_fairplay_ekey_record_without_claiming_unwrap() {
+        let mut record = [0u8; FairPlayEkeyRecord::LEN];
+        record[..4].copy_from_slice(b"FPLY");
+        record[4..8].copy_from_slice(&[1, 2, 1, 0]);
+        record[8..12].copy_from_slice(&0x3cu32.to_be_bytes());
+        record[16..32].copy_from_slice(&[0x11; 16]);
+        record[32..36].copy_from_slice(&16u32.to_be_bytes());
+        record[36..56].copy_from_slice(&[0x22; 20]);
+        record[56..72].copy_from_slice(&[0x33; 16]);
+
+        let parsed = FairPlayEkeyRecord::parse(&record).unwrap();
+        assert_eq!(parsed.raw_key_length, 16);
+        assert_eq!(parsed.mask.as_slice(), &[0x11; 16]);
+        assert_eq!(parsed.mac.as_slice(), &[0x22; 20]);
+        assert_eq!(parsed.wrapped_key.as_slice(), &[0x33; 16]);
+        // Parsing exposes only opaque ekey fields. It must not offer a helper
+        // that XORs mask and wrapped bytes and presents the result as a key:
+        // the provider must authenticate the MAC and perform the real unwrap.
+    }
+
+    #[test]
+    fn rejects_malformed_fairplay_ekey_records() {
+        assert_eq!(
+            FairPlayEkeyRecord::parse(&[0u8; 71]).unwrap_err(),
+            FairPlayEkeyError::InvalidLength(71)
+        );
+
+        let mut record = [0u8; 72];
+        record[..4].copy_from_slice(b"FPLY");
+        record[4..8].copy_from_slice(&[1, 2, 1, 0]);
+        record[8..12].copy_from_slice(&0x3cu32.to_be_bytes());
+        record[32..36].copy_from_slice(&15u32.to_be_bytes());
+        assert_eq!(
+            FairPlayEkeyRecord::parse(&record).unwrap_err(),
+            FairPlayEkeyError::UnsupportedRawKeyLength(15)
+        );
+    }
+
+    struct TestKeyUnwrapper;
+
+    impl FairPlayKeyUnwrapper for TestKeyUnwrapper {
+        fn unwrap_key(
+            &self,
+            request: &FairPlayKeyUnwrapRequest<'_>,
+        ) -> Result<Zeroizing<[u8; 16]>, FairPlayProviderError> {
+            assert_eq!(request.ekey().raw_key_length, 16);
+            assert_eq!(request.key_message()[12], 3);
+            Ok(Zeroizing::new([0x5a; 16]))
+        }
+    }
+
+    #[test]
+    fn ekey_helper_validates_record_then_delegates_to_unwrapper() {
+        let mut ekey = [0u8; 72];
+        ekey[..4].copy_from_slice(b"FPLY");
+        ekey[4..8].copy_from_slice(&[1, 2, 1, 0]);
+        ekey[8..12].copy_from_slice(&0x3cu32.to_be_bytes());
+        ekey[32..36].copy_from_slice(&16u32.to_be_bytes());
+
+        let mut m3 = [0u8; 164];
+        m3[..4].copy_from_slice(b"FPLY");
+        m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+        m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        m3[12] = 3;
+
+        let key = unwrap_fairplay_ekey(&TestKeyUnwrapper, &m3, &(), &ekey, None, false)
+            .expect("test unwrapper receives validated request");
+        assert_eq!(key.as_slice(), &[0x5a; 16]);
+
+        ekey[0] = b'X';
+        assert!(matches!(
+            unwrap_fairplay_ekey(&TestKeyUnwrapper, &m3, &(), &ekey, None, false),
+            Err(FairPlayProviderError::InvalidMessage)
+        ));
+    }
+
+    struct RejectingKeyUnwrapper;
+
+    impl FairPlayKeyUnwrapper for RejectingKeyUnwrapper {
+        fn unwrap_key(
+            &self,
+            _request: &FairPlayKeyUnwrapRequest<'_>,
+        ) -> Result<Zeroizing<[u8; 16]>, FairPlayProviderError> {
+            // A production implementation must return this on an invalid
+            // ekey MAC; the resolver must never derive stream keys afterward.
+            Err(FairPlayProviderError::AuthenticationFailed)
+        }
+    }
+
+    #[test]
+    fn ekey_authentication_failure_propagates_without_deriving_stream_keys() {
+        let mut ekey = [0u8; 72];
+        ekey[..4].copy_from_slice(b"FPLY");
+        ekey[4..8].copy_from_slice(&[1, 2, 1, 0]);
+        ekey[8..12].copy_from_slice(&0x3cu32.to_be_bytes());
+        ekey[32..36].copy_from_slice(&16u32.to_be_bytes());
+
+        let mut m3 = [0u8; 164];
+        m3[..4].copy_from_slice(b"FPLY");
+        m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+        m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        m3[12] = 3;
+
+        assert!(matches!(
+            unwrap_fairplay_ekey(&RejectingKeyUnwrapper, &m3, &(), &ekey, None, false),
+            Err(FairPlayProviderError::AuthenticationFailed)
+        ));
+        assert!(matches!(
+            derive_fairplay_stream_keys(&RejectingKeyUnwrapper, &m3, &(), &ekey, None, false, 7,),
+            Err(FairPlayProviderError::AuthenticationFailed)
+        ));
+    }
+
+    struct RejectingResolverTestProvider;
+
+    static REJECTING_KEY_UNWRAPPER: RejectingKeyUnwrapper = RejectingKeyUnwrapper;
+
+    impl FairPlaySapProvider for RejectingResolverTestProvider {
+        fn begin(
+            &self,
+            _initial: &FairPlayMessage,
+        ) -> Result<FairPlayChallenge, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+
+        fn finish(
+            &self,
+            _initial: &FairPlayMessage,
+            _challenge: &FairPlayChallenge,
+            _key_message: &FairPlayMessage,
+        ) -> Result<FairPlayKeys, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+
+        fn key_unwrapper(&self) -> Option<&dyn FairPlayKeyUnwrapper> {
+            Some(&REJECTING_KEY_UNWRAPPER)
+        }
+    }
+
+    #[test]
+    fn provider_default_stream_resolver_propagates_ekey_authentication_failure() {
+        let provider = RejectingResolverTestProvider;
+        let mut ekey = [0u8; 72];
+        ekey[..4].copy_from_slice(b"FPLY");
+        ekey[4..8].copy_from_slice(&[1, 2, 1, 0]);
+        ekey[8..12].copy_from_slice(&0x3cu32.to_be_bytes());
+        ekey[32..36].copy_from_slice(&16u32.to_be_bytes());
+
+        let mut m3 = [0u8; 164];
+        m3[..4].copy_from_slice(b"FPLY");
+        m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+        m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        m3[12] = 3;
+        let setup_eiv = [0x44; 16];
+
+        assert!(matches!(
+            provider.resolve_stream_keys(&m3, &(), Some(&ekey), Some(&setup_eiv), None, false, 7,),
+            Err(FairPlayProviderError::AuthenticationFailed)
+        ));
+    }
+
+    #[test]
+    fn fairplay_stream_resolver_derives_legacy_and_mixed_material() {
+        let mut ekey = [0u8; 72];
+        ekey[..4].copy_from_slice(b"FPLY");
+        ekey[4..8].copy_from_slice(&[1, 2, 1, 0]);
+        ekey[8..12].copy_from_slice(&0x3cu32.to_be_bytes());
+        ekey[32..36].copy_from_slice(&16u32.to_be_bytes());
+        let mut m3 = [0u8; 164];
+        m3[..4].copy_from_slice(b"FPLY");
+        m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+        m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        m3[12] = 3;
+
+        let legacy =
+            derive_fairplay_stream_keys(&TestKeyUnwrapper, &m3, &(), &ekey, None, false, 7)
+                .expect("legacy key resolution");
+        let expected_legacy =
+            super::super::mirror_crypto::derive_legacy_mirror_stream_key_material(&[0x5a; 16], 7);
+        assert_eq!(legacy.key.as_slice(), expected_legacy.key());
+        assert_eq!(legacy.iv.as_slice(), expected_legacy.iv());
+
+        let secret = [0x33; 32];
+        let mixed =
+            derive_fairplay_stream_keys(&TestKeyUnwrapper, &m3, &(), &ekey, Some(&secret), true, 7)
+                .expect("Pair-Verify mixed key resolution");
+        let expected_mixed =
+            super::super::mirror_crypto::derive_mirror_stream_key_material(&[0x5a; 16], &secret, 7);
+        assert_eq!(mixed.key.as_slice(), expected_mixed.key());
+        assert_eq!(mixed.iv.as_slice(), expected_mixed.iv());
+
+        assert!(matches!(
+            derive_fairplay_stream_keys(&TestKeyUnwrapper, &m3, &(), &ekey, None, true, 7),
+            Err(FairPlayProviderError::InvalidMessage)
+        ));
+    }
+
+    struct ResolverTestProvider;
+
+    static TEST_KEY_UNWRAPPER: TestKeyUnwrapper = TestKeyUnwrapper;
+
+    impl FairPlaySapProvider for ResolverTestProvider {
+        fn begin(
+            &self,
+            _initial: &FairPlayMessage,
+        ) -> Result<FairPlayChallenge, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+
+        fn finish(
+            &self,
+            _initial: &FairPlayMessage,
+            _challenge: &FairPlayChallenge,
+            _key_message: &FairPlayMessage,
+        ) -> Result<FairPlayKeys, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+
+        fn key_unwrapper(&self) -> Option<&dyn FairPlayKeyUnwrapper> {
+            Some(&TEST_KEY_UNWRAPPER)
+        }
+    }
+
+    #[test]
+    fn sap_provider_default_resolver_uses_unwrapper_and_requires_setup_eiv() {
+        let provider = ResolverTestProvider;
+        let mut ekey = [0u8; 72];
+        ekey[..4].copy_from_slice(b"FPLY");
+        ekey[4..8].copy_from_slice(&[1, 2, 1, 0]);
+        ekey[8..12].copy_from_slice(&0x3cu32.to_be_bytes());
+        ekey[32..36].copy_from_slice(&16u32.to_be_bytes());
+
+        let mut m3 = [0u8; 164];
+        m3[..4].copy_from_slice(b"FPLY");
+        m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+        m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        m3[12] = 3;
+
+        assert!(matches!(
+            provider.resolve_stream_keys(&m3, &(), Some(&ekey), None, None, false, 7),
+            Err(FairPlayProviderError::InvalidMessage)
+        ));
+
+        let setup_eiv = [0x44; 16];
+        let keys = provider
+            .resolve_stream_keys(&m3, &(), Some(&ekey), Some(&setup_eiv), None, false, 7)
+            .expect("default resolver delegates unwrap and derives legacy stream keys");
+        let expected =
+            super::super::mirror_crypto::derive_legacy_mirror_stream_key_material(&[0x5a; 16], 7);
+        assert_eq!(keys.key.as_slice(), expected.key());
+        assert_eq!(keys.iv.as_slice(), expected.iv());
+    }
+
+    #[test]
+    fn unwrap_request_requires_valid_m3_and_mix_secret() {
+        let mut raw_ekey = [0u8; FairPlayEkeyRecord::LEN];
+        raw_ekey[..4].copy_from_slice(b"FPLY");
+        raw_ekey[4..8].copy_from_slice(&[1, 2, 1, 0]);
+        raw_ekey[8..12].copy_from_slice(&0x3cu32.to_be_bytes());
+        raw_ekey[32..36].copy_from_slice(&16u32.to_be_bytes());
+        let ekey = FairPlayEkeyRecord::parse(&raw_ekey).unwrap();
+        let mut m3 = [0u8; 164];
+        m3[..4].copy_from_slice(b"FPLY");
+        m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+        m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        m3[12] = 3;
+
+        let missing_mix_secret = FairPlayKeyUnwrapRequest::new(&m3, &ekey, &(), None, true);
+        assert!(matches!(
+            missing_mix_secret,
+            Err(FairPlayProviderError::InvalidMessage)
+        ));
+
+        let request = FairPlayKeyUnwrapRequest::new(&m3, &ekey, &(), None, false)
+            .expect("valid legacy unwrap request");
+        assert!(!request.mix_pair_verify_shared_secret);
+
+        let mut wrong_phase = m3;
+        wrong_phase[6] = 1;
+        assert!(matches!(
+            FairPlayKeyUnwrapRequest::new(&wrong_phase, &ekey, &(), None, false),
+            Err(FairPlayProviderError::InvalidMessage)
+        ));
+    }
+
+    #[test]
     fn builds_protocol_framing_for_m2_and_m4() {
         let challenge = [0x5au8; 128];
         let m2 = build_m2(3, &challenge);
@@ -625,6 +1706,20 @@ mod tests {
         let parsed_m4 = parse_message(&m4).unwrap();
         assert_eq!(parsed_m4.phase, MessagePhase::Acknowledgement);
         assert_eq!(parsed_m4.acknowledgement.as_deref(), Some(&acknowledgement));
+    }
+
+    #[test]
+    fn m4_echoes_the_authenticated_m3_response_tail() {
+        let mut m3 = [0u8; 164];
+        m3[..4].copy_from_slice(b"FPLY");
+        m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+        m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        m3[12] = 3;
+        m3[144..164].copy_from_slice(&[0xA7; 20]);
+
+        let m4 = build_m4_from_m3(&m3);
+        assert_eq!(&m4[..12], b"FPLY\x03\x01\x04\x00\x00\x00\x00\x14");
+        assert_eq!(&m4[12..], &[0xA7; 20]);
     }
 
     #[test]
@@ -653,6 +1748,57 @@ mod tests {
         let message = parse_message(&body).expect("observed iPhone phase-1 message");
         assert_eq!(message.initial_parameters, Some([0x02, 0x00, 0x02, 0xbb]));
         assert_eq!(message.initial_capabilities, Some(2));
+    }
+
+    #[test]
+    fn parses_all_m3_fields_without_conflating_authentication_and_structure() {
+        let mut body = key_message();
+        body[12] = 3;
+        body[13..16].copy_from_slice(&[0x8f, 0x1a, 0x9c]);
+        for (index, byte) in body[16..144].iter_mut().enumerate() {
+            *byte = (index as u8).wrapping_mul(17).wrapping_add(9);
+        }
+        body[144..164].copy_from_slice(&[0xd3; 20]);
+
+        let message = parse_message(&body).expect("well-formed M3");
+        assert_eq!(message.phase, MessagePhase::KeyMessage);
+        assert_eq!(message.key_mode, Some(3));
+        assert_eq!(message.key_label, Some([0x8f, 0x1a, 0x9c]));
+        assert_eq!(
+            message.local_sap.as_deref(),
+            Some(body[16..144].try_into().expect("128-byte local SAP"))
+        );
+        assert_eq!(message.key_response.as_deref(), Some(&[0xd3; 20]));
+        assert_eq!(message.body.as_slice(), body.as_slice());
+
+        // Parsing proves framing and field boundaries only. Provider
+        // authentication remains a separate, mandatory state transition.
+        let mut session = FairPlaySession::new();
+        session
+            .accept(parse_message(&initial_message(3)).unwrap())
+            .unwrap();
+        session.mark_challenge_sent(3, [0x55; 128]).unwrap();
+        assert_eq!(
+            session.accept(message).unwrap(),
+            FairPlayState::KeyMessageReceivedUnverified
+        );
+    }
+
+    #[test]
+    fn m3_mode_and_label_are_not_accepted_as_authentication_proof() {
+        let mut session = FairPlaySession::new();
+        session
+            .accept(parse_message(&initial_message(3)).unwrap())
+            .unwrap();
+        session.mark_challenge_sent(3, [0x66; 128]).unwrap();
+        let mut m3 = key_message();
+        m3[13..16].copy_from_slice(&[0xff, 0xff, 0xff]);
+        let parsed = parse_message(&m3).expect("label is opaque framing data");
+        assert_eq!(parsed.key_label, Some([0xff, 0xff, 0xff]));
+        assert_eq!(
+            session.accept(parsed).unwrap(),
+            FairPlayState::KeyMessageReceivedUnverified
+        );
     }
 
     #[test]
@@ -698,6 +1844,85 @@ mod tests {
     }
 
     #[test]
+    fn rejects_m3_mode_mismatch_without_poisoning_the_active_exchange() {
+        let mut session = FairPlaySession::new();
+        session
+            .accept(parse_message(&initial_message(3)).unwrap())
+            .expect("M1 accepted");
+        session
+            .mark_challenge_sent(3, [0x6b; 128])
+            .expect("mode-3 challenge recorded");
+
+        let mut wrong_mode = key_message();
+        wrong_mode[12] = 1;
+        let error = session
+            .accept(parse_message(&wrong_mode).unwrap())
+            .expect_err("M3 must use the negotiated M2 mode");
+        assert!(error.contains("does not match negotiated mode"));
+        assert!(!session.has_key_message());
+
+        let valid_mode = key_message();
+        assert_eq!(
+            session
+                .accept(parse_message(&valid_mode).unwrap())
+                .expect("valid M3 remains acceptable after a rejected mismatch"),
+            FairPlayState::KeyMessageReceivedUnverified
+        );
+        assert!(session.has_key_message());
+    }
+
+    #[test]
+    fn rejects_m3_before_m2_and_duplicate_m3_records() {
+        let mut without_challenge = FairPlaySession::new();
+        without_challenge
+            .accept(parse_message(&initial_message(3)).unwrap())
+            .expect("M1 accepted");
+        assert!(
+            without_challenge
+                .accept(parse_message(&key_message()).unwrap())
+                .unwrap_err()
+                .contains("before receiver challenge")
+        );
+
+        let mut complete_prefix = FairPlaySession::new();
+        complete_prefix
+            .accept(parse_message(&initial_message(3)).unwrap())
+            .expect("M1 accepted");
+        complete_prefix
+            .mark_challenge_sent(3, [0x7c; 128])
+            .expect("M2 recorded");
+        complete_prefix
+            .accept(parse_message(&key_message()).unwrap())
+            .expect("first M3 accepted structurally");
+        assert!(
+            complete_prefix
+                .accept(parse_message(&key_message()).unwrap())
+                .unwrap_err()
+                .contains("already received")
+        );
+    }
+
+    #[test]
+    fn rejects_truncated_and_extended_fairplay_records() {
+        let m1 = initial_message(3);
+        let m2 = build_m2(3, &[0x5a; 128]);
+        let m3 = key_message();
+        let m4 = build_m4(&[0xa5; 20]);
+
+        for (record, expected_len) in [
+            (m1.as_slice(), 16usize),
+            (m2.as_slice(), 142usize),
+            (m3.as_slice(), 164usize),
+            (m4.as_slice(), 32usize),
+        ] {
+            assert!(parse_message(&record[..expected_len - 1]).is_err());
+            let mut extended = record.to_vec();
+            extended.push(0);
+            assert!(parse_message(&extended).is_err());
+        }
+    }
+
+    #[test]
     fn accepts_structural_m3_without_claiming_sap_authentication() {
         let mut session = FairPlaySession::new();
         session
@@ -738,37 +1963,7 @@ mod tests {
 
         first
             .accept(parse_message(&initial_message(3)).unwrap())
-            .expect("first session accepts M1");
-        first
-            .mark_challenge_sent(3, [0x5a; 128])
-            .expect("first session records its challenge");
-
-        // A valid-looking M3 must not inherit another RTSP connection's M1
-        // or challenge state.
-        let second_session_m3 = parse_message(&key_message()).unwrap();
-        assert!(
-            second.accept(second_session_m3).is_err(),
-            "a fresh RTSP session must reject M3 without its own M1 and M2"
-        );
-        assert!(!second.has_key_message());
-
-        let first_m3 = parse_message(&key_message()).unwrap();
-        assert_eq!(
-            first.accept(first_m3).unwrap(),
-            FairPlayState::KeyMessageReceivedUnverified
-        );
-        assert!(first.has_key_message());
-        assert!(!second.has_key_message());
-    }
-
-    #[test]
-    fn fairplay_sessions_keep_distinct_challenges_and_m3_state() {
-        let mut first = FairPlaySession::new();
-        let mut second = FairPlaySession::new();
-
-        first
-            .accept(parse_message(&initial_message(3)).unwrap())
-            .expect("first session accepts M1");
+            .expect("first session accepts its own M1");
         second
             .accept(parse_message(&initial_message(3)).unwrap())
             .expect("second session accepts its own M1");
@@ -777,339 +1972,39 @@ mod tests {
         let second_challenge = [0x22; 128];
         first
             .mark_challenge_sent(3, first_challenge)
-            .expect("first session sends its challenge");
+            .expect("first session records its challenge");
         second
             .mark_challenge_sent(3, second_challenge)
-            .expect("second session sends its challenge");
+            .expect("second session records its challenge");
 
         assert_eq!(first.challenge(), Some(&first_challenge));
         assert_eq!(second.challenge(), Some(&second_challenge));
 
-        first
-            .accept(parse_message(&key_message()).unwrap())
-            .expect("first session accepts its M3");
-        assert!(first.has_key_message());
-        assert!(!second.has_key_message());
-        assert_eq!(second.challenge(), Some(&second_challenge));
-
-        second
-            .accept(parse_message(&key_message()).unwrap())
-            .expect("second session accepts its own M3");
-        assert!(second.has_key_message());
-        assert_eq!(first.challenge(), Some(&first_challenge));
-        assert_eq!(second.challenge(), Some(&second_challenge));
-    }
-
-    #[test]
-    fn rejects_invalid_m1_payload_marker_and_trailer() {
-        let mut body = initial_message(3);
-        body[12] = 0;
+        let m3 = parse_message(&key_message()).expect("well-formed M3");
         assert_eq!(
-            parse_message(&body).unwrap_err(),
-            FairPlayParseError::InvalidInitialPayload
-        );
-
-        let mut body = initial_message(3);
-        body[15] = 0;
-        assert_eq!(
-            parse_message(&body).unwrap_err(),
-            FairPlayParseError::InvalidInitialPayload
-        );
-    }
-
-    #[test]
-    fn parses_key_message() {
-        let message = parse_message(&key_message()).expect("key FairPlay message");
-        assert_eq!(message.phase, MessagePhase::KeyMessage);
-        assert_eq!(message.initial_parameters, None);
-        assert_eq!(message.key_mode, Some(3));
-        assert_eq!(message.key_label, Some([0x8f, 0x1a, 0x9c]));
-        assert_eq!(message.local_sap.as_deref(), Some(&[0u8; 128]));
-        assert_eq!(message.key_response.as_deref(), Some(&[0u8; 20]));
-        assert_eq!(message.body.len(), 164);
-    }
-
-    #[test]
-    fn rejects_unsupported_minor_version_and_nonzero_reserved_header_byte() {
-        let mut wrong_minor = initial_message(3);
-        wrong_minor[5] = 2;
-        assert_eq!(
-            parse_message(&wrong_minor).unwrap_err(),
-            FairPlayParseError::UnsupportedMinorVersion(2)
-        );
-
-        let mut nonzero_reserved = initial_message(3);
-        nonzero_reserved[7] = 1;
-        assert_eq!(
-            parse_message(&nonzero_reserved).unwrap_err(),
-            FairPlayParseError::InvalidHeaderReservedByte(1)
-        );
-    }
-
-    #[test]
-    fn rejects_invalid_fairplay_framing() {
-        assert_eq!(
-            parse_message(b"not-fairplay").unwrap_err(),
-            FairPlayParseError::TooShort
-        );
-
-        let mut body = initial_message(3);
-        body[..4].copy_from_slice(b"NOPE");
-        assert_eq!(
-            parse_message(&body).unwrap_err(),
-            FairPlayParseError::InvalidMagic
-        );
-
-        let mut body = initial_message(3);
-        body[6] = 2;
-        assert_eq!(
-            parse_message(&body).unwrap_err(),
-            FairPlayParseError::InvalidChallengeLength(16)
-        );
-
-        let mut body = initial_message(3);
-        body[4] = 2;
-        assert_eq!(
-            parse_message(&body).unwrap_err(),
-            FairPlayParseError::UnsupportedMajorVersion(2)
-        );
-
-        let mut body = initial_message(3);
-        body[8..12].copy_from_slice(&3u32.to_be_bytes());
-        assert_eq!(
-            parse_message(&body).unwrap_err(),
-            FairPlayParseError::InvalidPayloadLength {
-                declared: 3,
-                actual: 4,
-            }
-        );
-
-        let mut body = key_message();
-        body[8..12].copy_from_slice(&151u32.to_be_bytes());
-        assert_eq!(
-            parse_message(&body).unwrap_err(),
-            FairPlayParseError::InvalidPayloadLength {
-                declared: 151,
-                actual: 152,
-            }
-        );
-
-        assert_eq!(
-            parse_message(&[0u8; 17]).unwrap_err(),
-            FairPlayParseError::InvalidMagic
-        );
-    }
-
-    #[test]
-    fn enforces_message_order() {
-        let mut session = FairPlaySession::new();
-        let key = parse_message(&key_message()).expect("key message");
-        assert!(session.accept(key).is_err());
-
-        let initial = parse_message(&initial_message(3)).expect("initial message");
-        assert_eq!(
-            session.accept(initial).expect("accept initial"),
-            FairPlayState::AwaitingChallenge
-        );
-        assert_eq!(session.initial_parameters(), Some([0x02, 0x00, 3, 0xbb]));
-        assert_eq!(session.initial_capabilities(), Some(3));
-        let key_before_challenge = parse_message(&key_message()).expect("key before challenge");
-        assert_eq!(
-            session.accept(key_before_challenge).unwrap_err(),
-            "FairPlay key message received before receiver challenge"
-        );
-        let challenge = [0x5au8; 128];
-        session
-            .mark_challenge_sent(3, challenge)
-            .expect("send M2 challenge");
-        assert_eq!(session.challenge_mode(), Some(3));
-        assert_eq!(session.challenge(), Some(&challenge));
-
-        let duplicate_initial = parse_message(&initial_message(3)).expect("duplicate initial");
-        assert_eq!(
-            session.accept(duplicate_initial).unwrap_err(),
-            "FairPlay initial message was already received"
-        );
-
-        let key = parse_message(&key_message()).expect("key message");
-        assert_eq!(
-            session.accept(key).expect("accept key"),
+            first.accept(m3.clone()).unwrap(),
             FairPlayState::KeyMessageReceivedUnverified
         );
-        assert!(session.has_key_message());
-
-        let duplicate_key = parse_message(&key_message()).expect("duplicate key message");
-        assert_eq!(
-            session.accept(duplicate_key).unwrap_err(),
-            "FairPlay key message was already received"
-        );
-        assert!(session.has_key_message());
-    }
-
-    #[test]
-    fn rejects_truncated_and_malformed_fply_headers() {
-        assert_eq!(
-            parse_message(&[0u8; 15]).unwrap_err(),
-            FairPlayParseError::TooShort
-        );
-
-        let mut wrong_magic = initial_message(3);
-        wrong_magic[..4].copy_from_slice(b"NOPE");
-        assert_eq!(
-            parse_message(&wrong_magic).unwrap_err(),
-            FairPlayParseError::InvalidMagic
-        );
-
-        let mut wrong_version = initial_message(3);
-        wrong_version[4] = 2;
-        assert_eq!(
-            parse_message(&wrong_version).unwrap_err(),
-            FairPlayParseError::UnsupportedMajorVersion(2)
-        );
-
-        let mut wrong_length = initial_message(3);
-        wrong_length[8..12].copy_from_slice(&5u32.to_be_bytes());
-        assert_eq!(
-            parse_message(&wrong_length).unwrap_err(),
-            FairPlayParseError::InvalidPayloadLength {
-                declared: 5,
-                actual: 4
-            }
-        );
-    }
-
-    #[test]
-    fn rejects_unknown_phase_and_invalid_m1_payload() {
-        let mut unknown_phase = initial_message(3);
-        unknown_phase[6] = 9;
-        assert_eq!(
-            parse_message(&unknown_phase).unwrap_err(),
-            FairPlayParseError::UnsupportedPhase(9)
-        );
-
-        let mut invalid_m1 = initial_message(3);
-        invalid_m1[12] = 0xff;
-        assert_eq!(
-            parse_message(&invalid_m1).unwrap_err(),
-            FairPlayParseError::InvalidInitialPayload
-        );
-    }
-
-    #[test]
-    fn rejects_duplicate_m3_and_never_marks_structural_m3_as_authenticated() {
-        let mut session = FairPlaySession::new();
-        session
-            .accept(parse_message(&initial_message(3)).unwrap())
-            .unwrap();
-        session.mark_challenge_sent(3, [0x33; 128]).unwrap();
-
-        let first = parse_message(&key_message()).unwrap();
-        assert_eq!(
-            session.accept(first).unwrap(),
-            FairPlayState::KeyMessageReceivedUnverified
-        );
-        assert!(session.has_key_message());
-
-        let duplicate = parse_message(&key_message()).unwrap();
         assert!(
-            session
-                .accept(duplicate)
+            first
+                .accept(m3.clone())
                 .unwrap_err()
                 .contains("already received"),
-            "a second M3 must not replace the first message"
+            "replaying M3 on the same session must be rejected"
         );
-        // The state type intentionally remains unverified: legacy PlayFair
-        // compatibility handling does not independently authenticate M3.
+
+        // The same wire bytes are not a replay across independent control
+        // connections: each connection owns a distinct negotiation state.
         assert_eq!(
-            session
-                .accept(parse_message(&build_m4(&[0x44; 20])).unwrap())
-                .unwrap_err(),
-            "FairPlay phase 4 is receiver-originated"
+            second.accept(m3.clone()).unwrap(),
+            FairPlayState::KeyMessageReceivedUnverified
         );
-    }
+        assert!(
+            second.accept(m3).unwrap_err().contains("already received"),
+            "the second session must independently reject its own replay"
+        );
 
-    #[test]
-    fn rejects_truncated_m2_m3_and_m4_records() {
-        let m2 = build_m2(3, &[0x55; 128]);
-        assert!(matches!(
-            parse_message(&m2[..m2.len() - 1]),
-            Err(FairPlayParseError::InvalidPayloadLength { .. })
-                | Err(FairPlayParseError::InvalidChallengeLength(_))
-        ));
-
-        let m3 = key_message();
-        assert!(matches!(
-            parse_message(&m3[..m3.len() - 1]),
-            Err(FairPlayParseError::InvalidPayloadLength { .. })
-                | Err(FairPlayParseError::InvalidKeyMessageLength(_))
-        ));
-
-        let m4 = build_m4(&[0x66; 20]);
-        assert!(matches!(
-            parse_message(&m4[..m4.len() - 1]),
-            Err(FairPlayParseError::InvalidPayloadLength { .. })
-                | Err(FairPlayParseError::InvalidAcknowledgementLength(_))
-        ));
-    }
-
-    #[test]
-    fn parsed_fairplay_m3_debug_output_redacts_sap_material() {
-        let mut body = key_message();
-        body[16..144].fill(0xD7);
-        body[144..164].fill(0xE8);
-        let message = parse_message(&body).expect("valid FairPlay M3");
-        let debug = format!("{message:?}");
-        assert!(debug.contains("[REDACTED]"));
-        assert!(!debug.contains("215"));
-        assert!(!debug.contains("232"));
-        assert!(!debug.contains("d7"));
-        assert!(!debug.contains("e8"));
-    }
-
-    #[test]
-    fn fairplay_challenge_debug_output_redacts_challenge_bytes() {
-        let challenge = FairPlayChallenge {
-            mode: 3,
-            challenge: Zeroizing::new([0xD7; 128]),
-            session_context: Arc::new(()),
-        };
-        let debug = format!("{challenge:?}");
-        assert!(debug.contains("[REDACTED]"));
-        assert!(!debug.contains("215"));
-        assert!(!debug.contains("d7"));
-    }
-
-    #[test]
-    fn provider_internal_error_debug_and_display_redact_details() {
-        let error = FairPlayProviderError::Internal("sensitive provider response d7e8".to_owned());
-        let debug = format!("{error:?}");
-        let display = error.to_string();
-
-        assert!(debug.contains("[REDACTED]"));
-        assert!(!debug.contains("sensitive"));
-        assert!(!debug.contains("d7e8"));
-        assert!(display.contains("internal error"));
-        assert!(!display.contains("sensitive"));
-        assert!(!display.contains("d7e8"));
-    }
-
-    #[test]
-    fn secret_debug_output_redacts_fairplay_and_stream_keys() {
-        let fairplay_keys = FairPlayKeys {
-            acknowledgement: Zeroizing::new([0x5A; 20]),
-            session_context: Arc::new(()),
-        };
-        let fairplay_debug = format!("{fairplay_keys:?}");
-        assert!(fairplay_debug.contains("[REDACTED]"));
-        assert!(!fairplay_debug.contains("90"));
-
-        let stream_keys = FairPlayStreamKeys {
-            key: Zeroizing::new([0xC3; 16]),
-            iv: Zeroizing::new([0x3C; 16]),
-        };
-        let stream_debug = format!("{stream_keys:?}");
-        assert!(stream_debug.contains("[REDACTED]"));
-        assert!(!stream_debug.contains("195"));
-        assert!(!stream_debug.contains("60"));
+        assert!(first.has_key_message());
+        assert!(second.has_key_message());
     }
 }

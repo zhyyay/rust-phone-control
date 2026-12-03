@@ -24,6 +24,67 @@ static GPUI_FALLBACK_PUBLISHED: AtomicU64 = AtomicU64::new(0);
 static GPUI_FALLBACK_FAILURES: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(windows)]
+#[derive(Clone)]
+struct PreviewLatencyHistogram {
+    buckets: [u64; 64],
+    count: u64,
+    total_nanos: u128,
+    max_nanos: u64,
+}
+
+#[cfg(windows)]
+impl Default for PreviewLatencyHistogram {
+    fn default() -> Self {
+        Self {
+            buckets: [0; 64],
+            count: 0,
+            total_nanos: 0,
+            max_nanos: 0,
+        }
+    }
+}
+
+#[cfg(windows)]
+impl PreviewLatencyHistogram {
+    fn record(&mut self, duration: Duration) {
+        let nanos = duration.as_nanos().min(u64::MAX as u128) as u64;
+        let index = if nanos <= 1 {
+            0
+        } else {
+            (u64::BITS - nanos.leading_zeros() - 1) as usize
+        };
+        self.buckets[index] = self.buckets[index].saturating_add(1);
+        self.count = self.count.saturating_add(1);
+        self.total_nanos = self.total_nanos.saturating_add(nanos as u128);
+        self.max_nanos = self.max_nanos.max(nanos);
+    }
+
+    fn percentile_ms(&self, percentile: u32) -> Option<f64> {
+        if self.count == 0 || !(1..=100).contains(&percentile) {
+            return None;
+        }
+        let rank = (self.count as u128 * percentile as u128 + 99) / 100;
+        let mut cumulative = 0u128;
+        for (index, count) in self.buckets.iter().enumerate() {
+            cumulative += *count as u128;
+            if cumulative >= rank {
+                let upper = if index == 63 {
+                    u64::MAX
+                } else {
+                    (1u64 << (index + 1)).saturating_sub(1)
+                };
+                return Some(upper as f64 / 1_000_000.0);
+            }
+        }
+        Some(self.max_nanos as f64 / 1_000_000.0)
+    }
+
+    fn average_ms(&self) -> Option<f64> {
+        (self.count > 0).then(|| self.total_nanos as f64 / self.count as f64 / 1_000_000.0)
+    }
+}
+
+#[cfg(windows)]
 struct FallbackConversionInFlightGuard(Option<Arc<AtomicBool>>);
 
 #[cfg(windows)]
@@ -92,6 +153,49 @@ fn fallback_result_is_eligible(
         && !newer_frame_pending
         && sequence >= latest_observed_sequence
         && generation_current
+}
+
+#[cfg(any(windows, test))]
+fn preview_output_frame_count(d3d11_presented: u64, gpui_fallback_published: u64) -> u64 {
+    d3d11_presented.saturating_add(gpui_fallback_published)
+}
+
+#[cfg(any(windows, test))]
+fn preview_frame_rate_is_lagging(decoded_fps: f64, presented_fps: f64) -> bool {
+    let gap = (decoded_fps - presented_fps).max(0.0);
+    decoded_fps >= 12.0 && gap >= (decoded_fps * 0.20).max(5.0)
+}
+
+#[cfg(test)]
+mod preview_lag_tests {
+    use super::{preview_frame_rate_is_lagging, preview_output_frame_count};
+
+    #[test]
+    fn preview_fps_includes_native_and_gpui_fallback_outputs() {
+        assert_eq!(preview_output_frame_count(120, 30), 150);
+        assert_eq!(preview_output_frame_count(0, 30), 30);
+        assert_eq!(preview_output_frame_count(u64::MAX, 1), u64::MAX);
+    }
+
+    #[test]
+    fn ignores_idle_or_low_rate_streams() {
+        assert!(!preview_frame_rate_is_lagging(0.0, 0.0));
+        assert!(!preview_frame_rate_is_lagging(8.0, 0.0));
+    }
+
+    #[test]
+    fn requires_both_absolute_and_relative_frame_rate_gap() {
+        assert!(!preview_frame_rate_is_lagging(30.0, 25.0));
+        assert!(!preview_frame_rate_is_lagging(20.0, 16.0));
+        assert!(preview_frame_rate_is_lagging(30.0, 20.0));
+        assert!(preview_frame_rate_is_lagging(60.0, 47.0));
+    }
+
+    #[test]
+    fn does_not_flag_when_presentation_matches_or_exceeds_decode_rate() {
+        assert!(!preview_frame_rate_is_lagging(30.0, 30.0));
+        assert!(!preview_frame_rate_is_lagging(30.0, 35.0));
+    }
 }
 
 #[cfg(test)]
@@ -245,7 +349,11 @@ impl Render for PhoneControlApp {
                 this.fallback_worker_cancel.store(true, Ordering::Release);
 
                 // GPUI invokes quit observers before clearing its window map,
-                crate::video_renderer::destroy_native_video_surface();
+                if !crate::video_renderer::destroy_native_video_surface() {
+                    tracing::error!(
+                        "Native preview child could not be destroyed during application quit"
+                    );
+                }
                 // but awaits their returned futures only after the windows have
                 // been cleared. Release window-backed preview resources now,
                 // synchronously in the observer, rather than in the future.
@@ -305,16 +413,27 @@ impl Render for PhoneControlApp {
                 let mut last_mailbox_replaced = 0u64;
                 let mut last_mailbox_consumed = 0u64;
                 let mut last_mailbox_cleared = 0u64;
-                let mut last_mailbox_clear_events = 0u64;
+                let mut last_mailbox_clear_events = crate::airplay::video_preview_clear_events();
                 let mut last_metrics_mailbox_published = 0u64;
                 let mut last_metrics_mailbox_consumed = 0u64;
                 let mut last_metrics_mailbox_replaced = 0u64;
                 let mut last_metrics_mailbox_cleared = 0u64;
-                let mut last_presented_frames = 0u64;
+                let mut last_preview_output_frames = 0u64;
                 let mut last_metrics_at = Instant::now();
+                let mut preview_lag_windows = 0u8;
+                let mut preview_lag_active = false;
+                let mut preview_latency_window_started_at = Instant::now();
+                let mut mailbox_age_latency = PreviewLatencyHistogram::default();
+                let mut d3d11_upload_latency = PreviewLatencyHistogram::default();
+                let mut d3d11_present_latency = PreviewLatencyHistogram::default();
+                let mut fallback_conversion_latency = PreviewLatencyHistogram::default();
                 let mut mailbox_age_total_ms = 0.0f64;
                 let mut mailbox_age_max_ms = 0.0f64;
                 let mut mailbox_age_samples = 0u64;
+                // Track source PTS only for successfully dequeued video frames.
+                // PTS can legitimately move backwards when a decoder reorders frames,
+                // so this is telemetry rather than a frame-rejection rule.
+                let mut last_observed_presentation_time_100ns: Option<i64> = None;
                 let mut stale_frames_dropped = 0u64;
                 // Mailbox sequence numbers are monotonic for this receiver
                 // lifetime. Keep the newest observed value even when its
@@ -344,26 +463,30 @@ impl Render for PhoneControlApp {
                         pairing_refresh_ticks = 0;
                     }
 
-                    // Session teardown clears the mailbox even when its last frame was
-                    // already consumed. Observe that event to remove the texture and
-                    // any asynchronous bitmap fallback left by the previous session.
-                    let mailbox_cleared = match crate::airplay::video_frame_mailbox_stats() {
-                        Ok(Some(stats)) => {
-                            let cleared = stats.clear_events != last_mailbox_clear_events;
-                            last_mailbox_clear_events = stats.clear_events;
-                            cleared
-                        }
-                        Ok(None) => false,
-                        Err(error) => {
-                            tracing::debug!(%error, "Could not observe video mailbox clear events");
-                            false
-                        }
-                    };
+                    // Observe teardown independently of the receiver runtime. stop()
+                    // detaches that runtime before joining workers, so its mailbox stats
+                    // are no longer reachable by the time the UI poll runs.
+                    let clear_events = crate::airplay::video_preview_clear_events();
+                    let mailbox_cleared = clear_events != last_mailbox_clear_events;
+                    last_mailbox_clear_events = clear_events;
+                    if mailbox_cleared {
+                        // A new receiver runtime owns a fresh mailbox whose sequence
+                        // starts over. Do not compare its frames with the previous
+                        // session's last observed sequence.
+                        latest_observed_frame_sequence = 0;
+                    }
 
                     // Keep decoder output in its native format. Do not spend CPU
                     // converting every frame into a GPUI bitmap: the bitmap is
                     // created only if native D3D11 presentation actually fails.
-                    let prepared_frame = match crate::airplay::take_latest_video_frame() {
+                    // A stop/reconnect can happen between UI polls. If a teardown
+                    // signal is observed, leave any newly published frame in the mailbox
+                    // until the old preview surface has been cleared below. Otherwise this
+                    // tick could consume the new session's first frame and then erase it.
+                    let prepared_frame = if mailbox_cleared {
+                        None
+                    } else {
+                        match crate::airplay::take_latest_video_frame() {
                         Ok(Some(snapshot)) => {
                             latest_observed_frame_sequence =
                                 latest_observed_frame_sequence.max(snapshot.sequence);
@@ -389,6 +512,7 @@ impl Render for PhoneControlApp {
                             tracing::warn!(%error, "Could not read decoded AirPlay frame");
                             None
                         }
+                    }
                     };
 
                     if mailbox_stats_log_at.elapsed() >= Duration::from_secs(1) {
@@ -445,10 +569,37 @@ impl Render for PhoneControlApp {
                     );
 
                     let metrics = if refresh_pairing {
-                        let (presented, uploaded, recoveries, recovery_failures, render_errors) =
-                            crate::video_renderer::preview_metrics();
+                        let crate::video_renderer::PreviewMetrics {
+                            presented,
+                            uploaded,
+                            recoveries,
+                            resource_recoveries,
+                            recovery_failures,
+                            render_errors,
+                            upload_failures,
+                            draw_failures,
+                            device_removals,
+                            present_failures,
+                            last_present_hresult,
+                            device_removal_hresult,
+                            recovery_attempts,
+                            recovery_state,
+                        } = crate::video_renderer::preview_metrics();
+                        let recovery_state_label = match recovery_state {
+                            1 => "恢复中",
+                            2 => "退避等待",
+                            3 => "刚刚恢复",
+                            _ => "正常",
+                        };
                         let elapsed = last_metrics_at.elapsed().as_secs_f64().max(0.001);
-                        let fps = presented.saturating_sub(last_presented_frames) as f64 / elapsed;
+                        // Preview output can use either native D3D11 or the GPUI
+                        // bitmap fallback. Count both paths to avoid false zero-FPS
+                        // lag alarms while the fallback is presenting frames.
+                        let fallback_published = GPUI_FALLBACK_PUBLISHED.load(Ordering::Relaxed);
+                        let preview_output_frames =
+                            preview_output_frame_count(presented, fallback_published);
+                        let fps = preview_output_frames
+                            .saturating_sub(last_preview_output_frames) as f64 / elapsed;
                         let (decoded_fps, consumed_fps, replaced_fps, cleared_fps) =
                             crate::airplay::video_frame_mailbox_stats()
                                 .ok()
@@ -478,6 +629,34 @@ impl Render for PhoneControlApp {
                                     )
                                 })
                                 .unwrap_or((0.0, 0.0, 0.0, 0.0));
+                        let frame_rate_gap = (decoded_fps - fps).max(0.0);
+                        let preview_is_lagging =
+                            preview_frame_rate_is_lagging(decoded_fps, fps);
+                        if preview_is_lagging {
+                            preview_lag_windows = preview_lag_windows.saturating_add(1);
+                            if preview_lag_windows >= 3 && !preview_lag_active {
+                                tracing::warn!(
+                                    decoded_fps,
+                                    preview_fps = fps,
+                                    frame_rate_gap,
+                                    consumed_fps,
+                                    replaced_fps,
+                                    "AirPlay preview is persistently falling behind decoded video"
+                                );
+                                preview_lag_active = true;
+                            }
+                        } else {
+                            preview_lag_windows = 0;
+                            if preview_lag_active {
+                                tracing::info!(
+                                    decoded_fps,
+                                    preview_fps = fps,
+                                    frame_rate_gap,
+                                    "AirPlay preview frame-rate lag recovered"
+                                );
+                                preview_lag_active = false;
+                            }
+                        }
                         let mailbox_age_avg_ms = if mailbox_age_samples == 0 {
                             0.0
                         } else {
@@ -489,11 +668,11 @@ impl Render for PhoneControlApp {
                         mailbox_age_max_ms = 0.0;
                         mailbox_age_samples = 0;
                         stale_frames_dropped = 0;
-                        last_presented_frames = presented;
+                        last_preview_output_frames = preview_output_frames;
                         last_metrics_at = Instant::now();
                         Some(format!(
-                            "预览 · D3D11 {:.1} FPS · 解码 {:.1}/s · 消费 {:.1}/s · 覆盖 {:.1}/s · 清空 {:.1}/s · 等帧 {:.1}/{:.1}ms · 过期丢弃 {:.1}/s · Present {} · 上传 {} · GPUI 回退累计成功 {} · 累计失败 {} · 重建 {}/{} · 渲染错误 {}",
-                            fps, decoded_fps, consumed_fps, replaced_fps, cleared_fps, mailbox_age_avg_ms, mailbox_age_peak_ms, stale_drops_per_sec, presented, uploaded, GPUI_FALLBACK_PUBLISHED.load(Ordering::Relaxed), GPUI_FALLBACK_FAILURES.load(Ordering::Relaxed), recoveries, recovery_failures, render_errors
+                            "预览 {:.1} FPS · 解码 {:.1}/s · 差值 {:.1} FPS · 消费 {:.1}/s · 覆盖 {:.1}/s · 清空 {:.1}/s · 等帧 {:.1}/{:.1}ms · 过期丢弃 {:.1}/s · D3D11 {} · Present {} · 上传 {} · GPUI 回退呈现累计 {} · GPUI 回退失败 {} · 设备恢复失败 {} · 首帧恢复 {} · 资源重建 {} · 渲染错误 {} · 上传/绘制失败 {}/{} · 设备移除 {} · Present 失败 {} · HRESULT 0x{:08X} · 设备移除 HRESULT 0x{:08X} · 重建尝试 {}",
+                            fps, decoded_fps, frame_rate_gap, consumed_fps, replaced_fps, cleared_fps, mailbox_age_avg_ms, mailbox_age_peak_ms, stale_drops_per_sec, recovery_state_label, presented, uploaded, fallback_published, GPUI_FALLBACK_FAILURES.load(Ordering::Relaxed), recovery_failures, recoveries, resource_recoveries, render_errors, upload_failures, draw_failures, device_removals, present_failures, last_present_hresult, device_removal_hresult, recovery_attempts
                         ))
                     } else {
                         None
@@ -538,7 +717,37 @@ impl Render for PhoneControlApp {
                             }
                         }
                         if refresh_pairing {
-                            let status = crate::airplay::pipeline_status_label().to_owned();
+                            let status = match crate::airplay::airplay_diagnostics() {
+                                Ok(snapshot) => {
+                                    let receiver = if !snapshot.running {
+                                        "接收服务：未启动"
+                                    } else if snapshot.built_in_receiver {
+                                        "接收服务：内置 AirPlay"
+                                    } else {
+                                        "接收服务：外部模式"
+                                    };
+                                    let fairplay = if !snapshot.built_in_receiver {
+                                        "FairPlay：外部模式不适用"
+                                    } else if snapshot.fairplay_provider_configured {
+                                        "FairPlay：Provider 已配置（不代表授权已验证）"
+                                    } else {
+                                        "FairPlay：未配置授权 Provider，内置安全镜像不可用"
+                                    };
+                                    let decoder = if snapshot.media_foundation_available {
+                                        "Media Foundation：可用"
+                                    } else {
+                                        "Media Foundation：不可用"
+                                    };
+                                    format!(
+                                        "{}\n{}\n{}\n{}",
+                                        snapshot.pipeline_label, receiver, fairplay, decoder
+                                    )
+                                }
+                                Err(error) => format!(
+                                    "{}\n诊断读取失败：{error:#}",
+                                    crate::airplay::pipeline_status_label()
+                                ),
+                            };
                             if this.pipeline_status != status {
                                 this.pipeline_status = status;
                                 changed = true;
@@ -627,19 +836,27 @@ impl Render for PhoneControlApp {
                                     .unwrap_or(false)
                             })
                         {
-                            let (width, height) = match frame.as_ref() {
+                            let (width, height, presentation_time_100ns) = match frame.as_ref() {
                                 crate::airplay::DecodedVideoFrame::Bgra(frame) => {
-                                    (frame.width, frame.height)
+                                    (frame.width, frame.height, None)
                                 }
                                 crate::airplay::DecodedVideoFrame::Nv12(frame) => {
-                                    (frame.width, frame.height)
+                                    (frame.width, frame.height, frame.presentation_time_100ns)
                                 }
                             };
+                            let pts_delta_ms = presentation_time_100ns
+                                .zip(last_observed_presentation_time_100ns)
+                                .and_then(|(current, previous)| current.checked_sub(previous))
+                                .map(|delta| delta as f64 / 10_000.0);
+                            if let Some(pts) = presentation_time_100ns {
+                                last_observed_presentation_time_100ns = Some(pts);
+                            }
                             let upload_started = Instant::now();
 
                             // Entity::update runs on GPUI's foreground executor.
                             // D3D11 immediate-context calls stay on the GPUI
                             // thread that initialized the native renderer.
+                            let mut render_timings = None;
                             let native_present = if crate::airplay::is_video_frame_generation_current(generation)
                                 .unwrap_or(false)
                             {
@@ -669,8 +886,9 @@ impl Render for PhoneControlApp {
                             let upload_elapsed = upload_started.elapsed();
                             let (display_path, used_fallback, conversion_elapsed) =
                                 match native_present {
-                                    Ok(()) if crate::airplay::is_video_frame_generation_current(generation)
+                                    Ok(timings) if crate::airplay::is_video_frame_generation_current(generation)
                                         .unwrap_or(false) => {
+                                        render_timings = Some(timings);
                                         crate::airplay::mark_video_preview_submitted(sequence);
                                         // The native child surface owns the visible image.
                                         // Cancel stale CPU conversion work and discard any
@@ -686,13 +904,13 @@ impl Render for PhoneControlApp {
                                         fallback_displayed_dimensions = None;
                                         ("D3D11 原生预览", false, Duration::ZERO)
                                     }
-                                    Ok(()) | Err(_) if !crate::airplay::is_video_frame_generation_current(generation)
+                                    Ok(_) | Err(_) if !crate::airplay::is_video_frame_generation_current(generation)
                                         .unwrap_or(false) => {
                                         crate::video_renderer::hide_native_video_surface();
                                         this.preview_image = None;
                                         ("等待当前投屏会话的视频帧", false, Duration::ZERO)
                                     }
-                                    Ok(()) => {
+                                    Ok(_) => {
                                         crate::video_renderer::hide_native_video_surface();
                                         this.preview_image = None;
                                         ("等待当前投屏会话的视频帧", false, Duration::ZERO)
@@ -823,14 +1041,87 @@ impl Render for PhoneControlApp {
                                         }
                                     }
                                 };
+                            mailbox_age_latency.record(mailbox_age);
+                            d3d11_upload_latency.record(
+                                render_timings.map(|timings| timings.upload).unwrap_or(upload_elapsed),
+                            );
+                            if let Some(timings) = render_timings {
+                                d3d11_present_latency.record(timings.present);
+                            }
+                            if used_fallback && !conversion_elapsed.is_zero() {
+                                fallback_conversion_latency.record(conversion_elapsed);
+                            }
+                            if preview_latency_window_started_at.elapsed() >= Duration::from_secs(1) {
+                                if let Some(average_ms) = mailbox_age_latency.average_ms() {
+                                    tracing::info!(
+                                        samples = mailbox_age_latency.count,
+                                        average_ms,
+                                        p50_ms = mailbox_age_latency.percentile_ms(50).unwrap_or_default(),
+                                        p95_ms = mailbox_age_latency.percentile_ms(95).unwrap_or_default(),
+                                        p99_ms = mailbox_age_latency.percentile_ms(99).unwrap_or_default(),
+                                        max_ms = mailbox_age_latency.max_nanos as f64 / 1_000_000.0,
+                                        "AirPlay preview mailbox-age latency (1s window; histogram upper-bound percentiles)"
+                                    );
+                                }
+                                if let Some(average_ms) = d3d11_upload_latency.average_ms() {
+                                    tracing::info!(
+                                        samples = d3d11_upload_latency.count,
+                                        average_ms,
+                                        p50_ms = d3d11_upload_latency.percentile_ms(50).unwrap_or_default(),
+                                        p95_ms = d3d11_upload_latency.percentile_ms(95).unwrap_or_default(),
+                                        p99_ms = d3d11_upload_latency.percentile_ms(99).unwrap_or_default(),
+                                        max_ms = d3d11_upload_latency.max_nanos as f64 / 1_000_000.0,
+                                        "AirPlay D3D11 upload latency (1s window; histogram upper-bound percentiles)"
+                                    );
+                                }
+                                if let Some(average_ms) = d3d11_present_latency.average_ms() {
+                                    tracing::info!(
+                                        samples = d3d11_present_latency.count,
+                                        average_ms,
+                                        p50_ms = d3d11_present_latency.percentile_ms(50).unwrap_or_default(),
+                                        p95_ms = d3d11_present_latency.percentile_ms(95).unwrap_or_default(),
+                                        p99_ms = d3d11_present_latency.percentile_ms(99).unwrap_or_default(),
+                                        max_ms = d3d11_present_latency.max_nanos as f64 / 1_000_000.0,
+                                        "AirPlay D3D11 Present-call latency (1s window; histogram upper-bound percentiles)"
+                                    );
+                                }
+                                if let Some(average_ms) = fallback_conversion_latency.average_ms() {
+                                    tracing::info!(
+                                        samples = fallback_conversion_latency.count,
+                                        average_ms,
+                                        p50_ms = fallback_conversion_latency.percentile_ms(50).unwrap_or_default(),
+                                        p95_ms = fallback_conversion_latency.percentile_ms(95).unwrap_or_default(),
+                                        p99_ms = fallback_conversion_latency.percentile_ms(99).unwrap_or_default(),
+                                        max_ms = fallback_conversion_latency.max_nanos as f64 / 1_000_000.0,
+                                        "AirPlay GPUI fallback conversion latency (1s window; histogram upper-bound percentiles)"
+                                    );
+                                }
+                                mailbox_age_latency = PreviewLatencyHistogram::default();
+                                d3d11_upload_latency = PreviewLatencyHistogram::default();
+                                d3d11_present_latency = PreviewLatencyHistogram::default();
+                                fallback_conversion_latency = PreviewLatencyHistogram::default();
+                                preview_latency_window_started_at = Instant::now();
+                            }
                             tracing::trace!(
                                 sequence,
+                                presentation_time_100ns,
+                                pts_delta_ms,
                                 mailbox_age_ms = mailbox_age.as_secs_f64() * 1000.0,
                                 fallback_conversion_ms = conversion_elapsed.as_secs_f64() * 1000.0,
-                                d3d11_upload_ms = upload_elapsed.as_secs_f64() * 1000.0,
+                                d3d11_upload_ms = render_timings.map(|timings| timings.upload.as_secs_f64() * 1000.0),
+                                d3d11_present_ms = render_timings.map(|timings| timings.present.as_secs_f64() * 1000.0),
+                                d3d11_total_ms = upload_elapsed.as_secs_f64() * 1000.0,
                                 fallback_frame = used_fallback,
-                                "Video frame pipeline latency"
+                                "Video frame pipeline latency and source PTS"
                             );
+                            if pts_delta_ms.is_some_and(|delta| delta.abs() > 250.0) {
+                                tracing::warn!(
+                                    sequence,
+                                    presentation_time_100ns,
+                                    pts_delta_ms,
+                                    "Large AirPlay video PTS discontinuity observed; frame retained for presentation"
+                                );
+                            }
 
                             this.preview_status = format!(
                                 "{display_path} · {width} × {height} · sequence {sequence}"
@@ -1135,7 +1426,11 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                 tracing::warn!(error = %format!("{error:#}"), "Native video child surface synchronization failed");
                             }
                         }
-                        None => crate::video_renderer::destroy_native_video_surface(),
+                        None => {
+                            if !crate::video_renderer::destroy_native_video_surface() {
+                                tracing::warn!("Native preview child cleanup failed after preview bounds disappeared");
+                            }
+                        },
                     }
                 })
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| {
@@ -1608,7 +1903,7 @@ fn decoded_frame_to_bmp(
             uv_stride: frame.uv_stride,
             data: &frame.data,
         }
-        .to_bgra_cancellable(is_cancelled)
+        .to_bgra_cancellable_with_color_matrix(frame.color_matrix, is_cancelled)
         .map_err(|_| "NV12 fallback conversion failed")
         .and_then(|bgra| bgra_frame_to_bmp(&bgra, is_cancelled)),
     }
@@ -1877,7 +2172,7 @@ fn refresh_external_receiver_status() -> String {
         format!("{} ms 前", now_ms.saturating_sub(decode.last_frame_unix_ms))
     };
     let decode_label = format!(
-        "解码 AU {} / {} 字节 · SPS/PPS/IDR {}/{}/{} · 等待 IDR 丢弃 {} AU · 提交解码器 {} AU · 初始化 {} 次（重建 {} 次，失败 {} 次） · 输出 {} 帧 · {} 错误 · {} × {} · 首帧 {} ms · 最后一帧 {}",
+        "解码 AU {} / {} 字节 · SPS/PPS/IDR {}/{}/{} · 等待 IDR 丢弃 {} AU · 提交解码器 {} AU（暂无输出 {} AU，连续 {} AU） · 初始化 {} 次（重建 {} 次，失败 {} 次） · MFT 输入/输入失败/需更多/输出/空输出/输出失败/流变更 {}/{}/{}/{}/{}/{}/{} · 输出 {} 帧 · {} 错误 · {} × {} · 首帧 {} ms · 最后一帧 {}",
         decode.access_units_received,
         decode.bytes_received,
         decode.sps_nals_seen,
@@ -1885,6 +2180,15 @@ fn refresh_external_receiver_status() -> String {
         decode.idr_access_units_seen,
         decode.access_units_waiting_for_idr,
         decode.decoder_input_access_units,
+        decode.decoder_access_units_without_output,
+        decode.decoder_consecutive_access_units_without_output,
+        decode.mft_input_accepted,
+        decode.mft_need_more_input,
+        decode.mft_output_samples,
+        decode.mft_output_without_sample,
+        decode.mft_input_failures,
+        decode.mft_output_failures,
+        decode.mft_stream_changes,
         decode.decoder_initializations,
         decode.decoder_reinitializations,
         decode.decoder_initialization_failures,

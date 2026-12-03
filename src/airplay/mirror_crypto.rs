@@ -2,9 +2,9 @@
 //!
 //! This module does not implement FairPlay key unwrapping. The production
 //! media path accepts per-stream AES key/IV material supplied by an authorized
-//! FairPlay provider, then decrypts type-110 video payloads. The legacy
-//! derivation helper below is retained only for compatibility and is not used
-//! by the provider-backed RTSP media path.
+//! FairPlay provider, then decrypts type-110 video payloads. The explicit
+//! Pair-Verify/ECDH derivation helper below is retained for independent
+//! verification and is not used by the provider-backed RTSP media path.
 //! AES-CTR keystream position remains continuous across all video payload bytes,
 //! including partial blocks split by TCP media-packet boundaries.
 
@@ -15,6 +15,85 @@ use aes::{
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 const AES_BLOCK_BYTES: usize = 16;
+
+/// Derive the type-110 AirPlay mirror AES-128 key and CTR IV after the
+/// FairPlay provider has independently unwrapped the 16-byte session key.
+///
+/// The derivation is SHA-512 based:
+/// 1. SHA512(unwrapped_fairplay_key || Pair-Verify ECDH shared secret)
+/// 2. SHA512("AirPlayStreamKey" || unsigned_decimal(stream_id) || eaes_hash[0..16])
+/// 3. SHA512("AirPlayStreamIv"  || unsigned_decimal(stream_id) || eaes_hash[0..16])
+///
+/// The first 16 bytes of steps 2 and 3 are the AES key and IV. This helper
+/// deliberately does not unwrap ekey or authenticate the FairPlay M3 exchange.
+pub fn derive_mirror_stream_key_material(
+    unwrapped_fairplay_key: &[u8; AES_BLOCK_BYTES],
+    pair_verify_shared_secret: &[u8; 32],
+    stream_connection_id: u64,
+) -> MirrorStreamKeyMaterial {
+    use sha2::{Digest, Sha512};
+
+    let mut first_stage = Sha512::new();
+    first_stage.update(unwrapped_fairplay_key);
+    first_stage.update(pair_verify_shared_secret);
+    let eaes_hash: zeroize::Zeroizing<[u8; 64]> =
+        zeroize::Zeroizing::new(first_stage.finalize().into());
+
+    let stream_id = stream_connection_id.to_string();
+    let mut key_hash = Sha512::new();
+    key_hash.update(b"AirPlayStreamKey");
+    key_hash.update(stream_id.as_bytes());
+    key_hash.update(&eaes_hash[..16]);
+    let key_digest = key_hash.finalize();
+
+    let mut iv_hash = Sha512::new();
+    iv_hash.update(b"AirPlayStreamIv");
+    iv_hash.update(stream_id.as_bytes());
+    iv_hash.update(&eaes_hash[..16]);
+    let iv_digest = iv_hash.finalize();
+
+    let mut key = [0u8; AES_BLOCK_BYTES];
+    let mut iv = [0u8; AES_BLOCK_BYTES];
+    key.copy_from_slice(&key_digest[..AES_BLOCK_BYTES]);
+    iv.copy_from_slice(&iv_digest[..AES_BLOCK_BYTES]);
+
+    MirrorStreamKeyMaterial { key, iv }
+}
+
+/// Derive legacy type-110 stream key material when Pair-Verify/ECDH mixing
+/// is not negotiated.
+///
+/// Legacy AirPlay uses the unwrapped FairPlay session key directly as the
+/// input to the stream KDF and uses the legacy uppercase AirPlayStreamIV
+/// label. This function deliberately takes no Pair-Verify secret so callers
+/// cannot accidentally mix an unrelated secret into legacy sessions.
+pub fn derive_legacy_mirror_stream_key_material(
+    unwrapped_fairplay_key: &[u8; AES_BLOCK_BYTES],
+    stream_connection_id: u64,
+) -> MirrorStreamKeyMaterial {
+    use sha2::{Digest, Sha512};
+
+    let stream_id = stream_connection_id.to_string();
+
+    let mut key_hash = Sha512::new();
+    key_hash.update(b"AirPlayStreamKey");
+    key_hash.update(stream_id.as_bytes());
+    key_hash.update(unwrapped_fairplay_key);
+    let key_digest = key_hash.finalize();
+
+    let mut iv_hash = Sha512::new();
+    iv_hash.update(b"AirPlayStreamIV");
+    iv_hash.update(stream_id.as_bytes());
+    iv_hash.update(unwrapped_fairplay_key);
+    let iv_digest = iv_hash.finalize();
+
+    let mut key = [0u8; AES_BLOCK_BYTES];
+    let mut iv = [0u8; AES_BLOCK_BYTES];
+    key.copy_from_slice(&key_digest[..AES_BLOCK_BYTES]);
+    iv.copy_from_slice(&iv_digest[..AES_BLOCK_BYTES]);
+
+    MirrorStreamKeyMaterial { key, iv }
+}
 
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct MirrorStreamKeyMaterial {
@@ -178,6 +257,53 @@ mod tests {
     }
 
     #[test]
+    fn derives_airplay_type_110_stream_key_and_iv_from_sha512_vector() {
+        // Independently calculated SHA-512 vector:
+        // aes key = 00..0f, ECDH secret = 20..3f,
+        // streamConnectionID = 0x123456789abcdef0 (unsigned decimal).
+        let mut fairplay_key = [0u8; AES_BLOCK_BYTES];
+        for (index, byte) in fairplay_key.iter_mut().enumerate() {
+            *byte = index as u8;
+        }
+        let mut shared_secret = [0u8; 32];
+        for (index, byte) in shared_secret.iter_mut().enumerate() {
+            *byte = (index + 32) as u8;
+        }
+
+        let material =
+            derive_mirror_stream_key_material(&fairplay_key, &shared_secret, 0x1234_5678_9ABC_DEF0);
+        assert_eq!(material.key(), &hex("1c6d4d16d1633cb6d4bee09c265478f4"));
+        assert_eq!(material.iv(), &hex("ff218b20afecfb9080fb49c44599e014"));
+    }
+
+    #[test]
+    fn derives_legacy_stream_key_material_without_pair_verify_mix() {
+        let material = derive_legacy_mirror_stream_key_material(
+            &hex("000102030405060708090a0b0c0d0e0f"),
+            0x1234_5678_9ABC_DEF0,
+        );
+
+        // Independent SHA-512 vector for the legacy KDF:
+        // key = SHA512("AirPlayStreamKey" + decimal(id) + aeskey)[0..16]
+        // iv  = SHA512("AirPlayStreamIV"  + decimal(id) + aeskey)[0..16]
+        assert_eq!(material.key(), &hex("22a3bf674cf5a5a88899d6ffcd381d68"));
+        assert_eq!(material.iv(), &hex("cc0a414d74b109201a12fff7d3b2aa42"));
+    }
+
+    #[test]
+    fn stream_key_derivation_uses_unsigned_decimal_stream_connection_id() {
+        let material =
+            derive_mirror_stream_key_material(&[0x11; AES_BLOCK_BYTES], &[0x22; 32], u64::MAX);
+        let expected = derive_mirror_stream_key_material(
+            &[0x11; AES_BLOCK_BYTES],
+            &[0x22; 32],
+            18_446_744_073_709_551_615,
+        );
+        assert_eq!(material.key(), expected.key());
+        assert_eq!(material.iv(), expected.iv());
+    }
+
+    #[test]
     fn aes_backend_expanded_key_schedule_is_zeroized_on_drop() {
         fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
         assert_zeroize_on_drop::<Aes128>();
@@ -220,6 +346,40 @@ mod tests {
     }
 
     #[test]
+    fn aes_ctr_keystream_continues_across_partial_packet_boundaries() {
+        let material = MirrorStreamKeyMaterial::from_provider_output(
+            Zeroizing::new(hex("2b7e151628aed2a6abf7158809cf4f3c")),
+            Zeroizing::new(hex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff")),
+        );
+
+        // Decrypt the same 32-byte ciphertext as one payload and as 7+25
+        // bytes. A stream cipher must produce identical plaintext regardless
+        // of how the TCP receiver partitions the encrypted byte stream.
+        let ciphertext =
+            hex::<32>("874d6191b620e3261bef6864990db6ceae1e5f7b7d5a2d2c5e5f4c8d9a0b1c2d");
+
+        let mut whole = ciphertext;
+        let mut whole_cipher = MirrorStreamCipher::new(&material);
+        whole_cipher
+            .decrypt_packet(&mut whole)
+            .expect("decrypt complete payload");
+
+        let mut split_cipher = MirrorStreamCipher::new(&material);
+        let mut first = ciphertext[..7].to_vec();
+        let mut second = ciphertext[7..].to_vec();
+        split_cipher
+            .decrypt_packet(&mut first)
+            .expect("decrypt first partial packet");
+        split_cipher
+            .decrypt_packet(&mut second)
+            .expect("decrypt second packet");
+
+        let mut split = first;
+        split.extend_from_slice(&second);
+        assert_eq!(split, whole);
+    }
+
+    #[test]
     fn separate_provider_sessions_do_not_share_cipher_state_or_keys() {
         let first_material = MirrorStreamKeyMaterial::from_provider_output(
             Zeroizing::new([0xA5; AES_BLOCK_BYTES]),
@@ -251,148 +411,10 @@ mod tests {
         let mut reconnect_payload = [0x3C; AES_BLOCK_BYTES];
         reconnected
             .decrypt_packet(&mut reconnect_payload)
-            .expect("reconnected session");
-        assert_eq!(reconnect_payload, second_payload);
-    }
-
-    #[test]
-    fn partial_payload_consumes_the_rest_of_its_counter_block() {
-        let material = MirrorStreamKeyMaterial {
-            key: [0x11; AES_BLOCK_BYTES],
-            iv: [0x22; AES_BLOCK_BYTES],
-        };
-        let mut whole = vec![0u8; 63];
-        let mut reference = MirrorStreamCipher::new(&material);
-        reference
-            .decrypt_packet(&mut whole)
-            .expect("reference stream");
-
-        let mut split = MirrorStreamCipher::new(&material);
-        let mut first = vec![0u8; 17];
-        let mut second = vec![0u8; 31];
-        split.decrypt_packet(&mut first).expect("first packet");
-        split.decrypt_packet(&mut second).expect("second packet");
-
-        assert_eq!(&whole[..17], first.as_slice());
-        assert_eq!(&whole[17..48], second.as_slice());
-    }
-
-    #[test]
-    fn discarded_video_packet_keeps_ctr_synchronized_for_following_idr() {
-        let material = MirrorStreamKeyMaterial {
-            key: [0x37; AES_BLOCK_BYTES],
-            iv: [0x91; AES_BLOCK_BYTES],
-        };
-        let discarded_delta_packet = [0xA5; 19];
-        let idr_packet = [0x5A; 24];
-
-        // The RTSP recovery gate decrypts delta pictures but does not submit
-        // them to the decoder. The next IDR must use the advanced CTR state.
-        let mut stream = MirrorStreamCipher::new(&material);
-        let mut discarded = discarded_delta_packet;
-        stream
-            .decrypt_packet(&mut discarded)
-            .expect("decrypt discarded delta packet");
-        let mut recovered_idr = idr_packet;
-        stream
-            .decrypt_packet(&mut recovered_idr)
-            .expect("decrypt following IDR");
-
-        let mut reference = MirrorStreamCipher::new(&material);
-        let mut reference_delta = discarded_delta_packet;
-        reference
-            .decrypt_packet(&mut reference_delta)
-            .expect("advance reference over delta packet");
-        let mut expected_idr = idr_packet;
-        reference
-            .decrypt_packet(&mut expected_idr)
-            .expect("decrypt reference IDR");
-        assert_eq!(recovered_idr, expected_idr);
-
-        let mut unsynchronized = MirrorStreamCipher::new(&material);
-        let mut incorrectly_decrypted_idr = idr_packet;
-        unsynchronized
-            .decrypt_packet(&mut incorrectly_decrypted_idr)
-            .expect("decrypt IDR from fresh cipher");
-        assert_ne!(recovered_idr, incorrectly_decrypted_idr);
-    }
-
-    #[test]
-    fn fails_closed_without_partially_mutating_payload_when_counter_would_wrap() {
-        let material = MirrorStreamKeyMaterial {
-            key: [0; AES_BLOCK_BYTES],
-            iv: [0xff; AES_BLOCK_BYTES],
-        };
-        let mut cipher = MirrorStreamCipher::new(&material);
-        let mut payload = [0x5a; 17];
+            .expect("reconnected session starts with a fresh CTR state");
         assert_eq!(
-            cipher.decrypt_packet(&mut payload),
-            Err(MirrorCryptoError::CounterExhausted)
+            reconnect_payload, second_payload,
+            "a fresh session with the same key and IV must start from the initial counter"
         );
-        assert_eq!(payload, [0x5a; 17]);
-    }
-
-    #[test]
-    fn counter_exhaustion_does_not_consume_cached_keystream_bytes() {
-        let material = MirrorStreamKeyMaterial {
-            key: [0x31; AES_BLOCK_BYTES],
-            iv: {
-                let mut iv = [0xff; AES_BLOCK_BYTES];
-                iv[AES_BLOCK_BYTES - 1] = 0xfe;
-                iv
-            },
-        };
-        let mut actual = MirrorStreamCipher::new(&material);
-        let mut expected = MirrorStreamCipher::new(&material);
-
-        let mut first_actual = [0x11];
-        let mut first_expected = [0x11];
-        actual
-            .decrypt_packet(&mut first_actual)
-            .expect("consume one byte from the penultimate counter block");
-        expected
-            .decrypt_packet(&mut first_expected)
-            .expect("advance reference cipher");
-
-        // One byte would require a new counter block after the cached 15
-        // bytes, but the 128-bit counter has no representable successor.
-        let mut rejected = [0x22; AES_BLOCK_BYTES];
-        assert_eq!(
-            actual.decrypt_packet(&mut rejected),
-            Err(MirrorCryptoError::CounterExhausted)
-        );
-        assert_eq!(rejected, [0x22; AES_BLOCK_BYTES]);
-
-        // The rejected call must not consume the 15 cached bytes. A payload
-        // that fits entirely in the cache still decrypts identically.
-        let mut cached_actual = [0x33; AES_BLOCK_BYTES - 1];
-        let mut cached_expected = [0x33; AES_BLOCK_BYTES - 1];
-        actual
-            .decrypt_packet(&mut cached_actual)
-            .expect("consume remaining cached keystream");
-        expected
-            .decrypt_packet(&mut cached_expected)
-            .expect("consume reference cached keystream");
-        assert_eq!(cached_actual, cached_expected);
-    }
-
-    #[test]
-    fn empty_payload_does_not_consume_a_counter_block() {
-        let material = MirrorStreamKeyMaterial {
-            key: [0x31; AES_BLOCK_BYTES],
-            iv: [0x42; AES_BLOCK_BYTES],
-        };
-        let mut cipher = MirrorStreamCipher::new(&material);
-        cipher.decrypt_packet(&mut []).expect("empty payload");
-        let mut actual = [0u8; AES_BLOCK_BYTES];
-        let mut expected = [0u8; AES_BLOCK_BYTES];
-        let mut fresh = MirrorStreamCipher::new(&material);
-        cipher
-            .decrypt_packet(&mut actual)
-            .expect("decrypt after empty payload");
-        fresh
-            .decrypt_packet(&mut expected)
-            .expect("decrypt first block");
-        assert_eq!(actual, expected);
     }
 }

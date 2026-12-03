@@ -7,6 +7,7 @@ use anyhow::{Context as _, anyhow, bail};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     cell::{Cell, RefCell},
+    collections::VecDeque,
     ffi::c_void,
     marker::PhantomData,
     rc::Rc,
@@ -36,21 +37,22 @@ use windows_062::Win32::{
                 DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8_UNORM,
                 DXGI_FORMAT_R8G8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
             },
-            DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG,
-            DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter,
-            IDXGIDevice, IDXGIFactory2, IDXGISwapChain1,
+            DXGI_FRAME_STATISTICS, DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
+            DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+            DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter, IDXGIDevice, IDXGIFactory2,
+            IDXGISwapChain1,
         },
     },
     UI::{
-        Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus},
+        Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture, SetFocus},
         WindowsAndMessaging::{
-            CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_WNDPROC, SW_HIDE,
-            SW_SHOW, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOZORDER,
-            SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_CAPTURECHANGED,
-            WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN,
-            WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
-            WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN,
-            WM_XBUTTONUP, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+            CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_WNDPROC,
+            IsWindow, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW,
+            SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_EX_STYLE,
+            WM_CAPTURECHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK,
+            WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+            WM_NCDESTROY, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDBLCLK,
+            WM_XBUTTONDOWN, WM_XBUTTONUP, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
         },
     },
 };
@@ -59,8 +61,516 @@ use windows_062::core::{BOOL, Interface, PCSTR, PCWSTR};
 static PRESENTED_FRAMES: AtomicU64 = AtomicU64::new(0);
 static UPLOADED_FRAMES: AtomicU64 = AtomicU64::new(0);
 static DEVICE_RECOVERIES: AtomicU64 = AtomicU64::new(0);
+/// Device and swap-chain replacements completed during surface synchronization.
+static DEVICE_RESOURCE_RECOVERIES: AtomicU64 = AtomicU64::new(0);
 static DEVICE_RECOVERY_FAILURES: AtomicU64 = AtomicU64::new(0);
 static RENDER_ERRORS: AtomicU64 = AtomicU64::new(0);
+static RENDER_UPLOAD_FAILURES: AtomicU64 = AtomicU64::new(0);
+static RENDER_DRAW_FAILURES: AtomicU64 = AtomicU64::new(0);
+static RENDER_DEVICE_REMOVALS: AtomicU64 = AtomicU64::new(0);
+static PRESENT_FAILURES: AtomicU64 = AtomicU64::new(0);
+static LAST_PRESENT_HRESULT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static DEVICE_REMOVAL_HRESULT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static DEVICE_RECOVERY_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
+/// Generation-tagged recovery phase. Packing both values into one atomic
+/// prevents an older frame from clearing the state of a newer recovery.
+static DEVICE_RECOVERY_STATE: AtomicU64 =
+    AtomicU64::new(pack_recovery_state(0, RECOVERY_STATE_READY));
+const RECOVERY_STATE_READY: u8 = 0;
+const RECOVERY_STATE_IN_PROGRESS: u8 = 1;
+const RECOVERY_STATE_BACKOFF: u8 = 2;
+const RECOVERY_STATE_RECOVERED: u8 = 3;
+
+/// Per-frame CPU-side D3D11 upload and swap-chain Present durations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RenderFrameTimings {
+    pub upload: Duration,
+    pub present: Duration,
+}
+
+struct RenderStageHistogram {
+    buckets: [u64; 64],
+    count: u64,
+}
+
+impl Default for RenderStageHistogram {
+    fn default() -> Self {
+        Self {
+            buckets: [0; 64],
+            count: 0,
+        }
+    }
+}
+
+impl RenderStageHistogram {
+    fn record(&mut self, duration: Duration) {
+        let nanos = duration.as_nanos().min(u64::MAX as u128) as u64;
+        let bucket = if nanos <= 1 {
+            0
+        } else {
+            (u64::BITS - nanos.leading_zeros() - 1) as usize
+        };
+        self.buckets[bucket] = self.buckets[bucket].saturating_add(1);
+        self.count = self.count.saturating_add(1);
+    }
+
+    fn percentile_upper_ms(&self, percentile: u32) -> f64 {
+        if self.count == 0 {
+            return 0.0;
+        }
+        let rank = (self.count as u128 * percentile as u128 + 99) / 100;
+        let mut cumulative = 0u128;
+        for (index, count) in self.buckets.iter().enumerate() {
+            cumulative += *count as u128;
+            if cumulative >= rank {
+                let upper = if index == 63 {
+                    u64::MAX
+                } else {
+                    (1u64 << (index + 1)).saturating_sub(1)
+                };
+                return upper as f64 / 1_000_000.0;
+            }
+        }
+        0.0
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
+#[cfg(test)]
+mod render_stage_histogram_tests {
+    use super::RenderStageHistogram;
+    use std::time::Duration;
+
+    #[test]
+    fn reports_upper_bound_percentiles_for_upload_and_present_stages() {
+        let mut histogram = RenderStageHistogram::default();
+        for millis in [1, 2, 3, 8, 16, 32, 80] {
+            histogram.record(Duration::from_millis(millis));
+        }
+        assert_eq!(histogram.count, 7);
+        assert!(histogram.percentile_upper_ms(50) >= 8.0);
+        assert!(histogram.percentile_upper_ms(95) >= 64.0);
+        assert!(histogram.percentile_upper_ms(99) >= 64.0);
+    }
+
+    #[test]
+    fn empty_histogram_has_zero_percentiles() {
+        let histogram = RenderStageHistogram::default();
+        assert_eq!(histogram.percentile_upper_ms(95), 0.0);
+    }
+}
+
+struct PresentIntervalStats {
+    buckets: [u64; 64],
+    count: u64,
+    total_nanos: u128,
+    max_nanos: u64,
+    over_50ms: u64,
+    over_100ms: u64,
+    last_present_returned_at: Option<Instant>,
+    window_started_at: Option<Instant>,
+}
+
+impl Default for PresentIntervalStats {
+    fn default() -> Self {
+        Self {
+            buckets: [0; 64],
+            count: 0,
+            total_nanos: 0,
+            max_nanos: 0,
+            over_50ms: 0,
+            over_100ms: 0,
+            last_present_returned_at: None,
+            window_started_at: None,
+        }
+    }
+}
+
+impl PresentIntervalStats {
+    fn record_success(&mut self, now: Instant) {
+        if let Some(previous) = self.last_present_returned_at.replace(now) {
+            let elapsed = now.saturating_duration_since(previous);
+            let nanos = elapsed.as_nanos().min(u64::MAX as u128) as u64;
+            let bucket = if nanos <= 1 {
+                0
+            } else {
+                (u64::BITS - nanos.leading_zeros() - 1) as usize
+            };
+            self.buckets[bucket] = self.buckets[bucket].saturating_add(1);
+            self.count = self.count.saturating_add(1);
+            self.total_nanos = self.total_nanos.saturating_add(nanos as u128);
+            self.max_nanos = self.max_nanos.max(nanos);
+            self.over_50ms = self
+                .over_50ms
+                .saturating_add(if nanos > 50_000_000 { 1 } else { 0 });
+            self.over_100ms =
+                self.over_100ms
+                    .saturating_add(if nanos > 100_000_000 { 1 } else { 0 });
+        }
+        let started = self.window_started_at.get_or_insert(now);
+        if now.duration_since(*started) >= Duration::from_secs(1) {
+            if self.count > 0 {
+                tracing::info!(
+                    samples = self.count,
+                    avg_ms = self.total_nanos as f64 / self.count as f64 / 1_000_000.0,
+                    p50_upper_ms = self.percentile_upper_ms(50),
+                    p95_upper_ms = self.percentile_upper_ms(95),
+                    p99_upper_ms = self.percentile_upper_ms(99),
+                    max_ms = self.max_nanos as f64 / 1_000_000.0,
+                    intervals_over_50ms = self.over_50ms,
+                    intervals_over_100ms = self.over_100ms,
+                    "D3D11 successful Present-call interval telemetry"
+                );
+            }
+            self.buckets = [0; 64];
+            self.count = 0;
+            self.total_nanos = 0;
+            self.max_nanos = 0;
+            self.over_50ms = 0;
+            self.over_100ms = 0;
+            self.window_started_at = Some(now);
+        }
+    }
+
+    fn percentile_upper_ms(&self, percentile: u32) -> f64 {
+        if self.count == 0 {
+            return 0.0;
+        }
+        let rank = (self.count as u128 * percentile as u128 + 99) / 100;
+        let mut cumulative = 0u128;
+        for (index, count) in self.buckets.iter().enumerate() {
+            cumulative += *count as u128;
+            if cumulative >= rank {
+                let upper = if index == 63 {
+                    u64::MAX
+                } else {
+                    (1u64 << (index + 1)).saturating_sub(1)
+                };
+                return upper as f64 / 1_000_000.0;
+            }
+        }
+        self.max_nanos as f64 / 1_000_000.0
+    }
+}
+
+#[cfg(test)]
+mod present_interval_stats_tests {
+    use super::PresentIntervalStats;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn records_long_intervals_and_percentile_bucket_bounds() {
+        let start = Instant::now();
+        let mut stats = PresentIntervalStats::default();
+        stats.record_success(start);
+        stats.record_success(start + Duration::from_millis(16));
+        stats.record_success(start + Duration::from_millis(80));
+        assert_eq!(stats.count, 2);
+        assert_eq!(stats.over_50ms, 1);
+        assert_eq!(stats.over_100ms, 0);
+        assert!(stats.percentile_upper_ms(50) >= 16.0);
+        assert!(stats.percentile_upper_ms(99) >= 64.0);
+    }
+
+    #[test]
+    fn counts_intervals_over_one_hundred_milliseconds() {
+        let start = Instant::now();
+        let mut stats = PresentIntervalStats::default();
+        stats.record_success(start);
+        stats.record_success(start + Duration::from_millis(120));
+        assert_eq!(stats.over_50ms, 1);
+        assert_eq!(stats.over_100ms, 1);
+    }
+}
+
+/// Windowed flip-model display statistics returned by DXGI.
+/// These counters describe display presentation/v-blank observations, not CPU Present calls.
+#[derive(Default)]
+struct DisplayFrameStats {
+    previous: Option<(u32, u32, u32)>,
+    samples: u64,
+    presented_delta: u64,
+    present_refresh_delta: u64,
+    sync_refresh_delta: u64,
+    unavailable: u64,
+    last_submitted_present_id: Option<u32>,
+    last_displayed_present_id: Option<u32>,
+    present_id_lag_samples: u64,
+    present_id_lag_total: u64,
+    present_id_lag_max: u32,
+    present_id_lag_last: Option<u32>,
+    submission_id_unavailable: u64,
+    expected_presents: VecDeque<(u32, u32)>,
+    matched_expected_presents: u64,
+    missed_refresh_samples: u64,
+    missed_refresh_total: u64,
+    missed_refresh_max: u32,
+    window_started_at: Option<Instant>,
+}
+
+impl DisplayFrameStats {
+    fn record_submission(&mut self, present_id: Option<u32>, expected_refresh: Option<u32>) {
+        let (Some(present_id), Some(expected_refresh)) = (present_id, expected_refresh) else {
+            return;
+        };
+        const MAX_PENDING_EXPECTATIONS: usize = 64;
+        if self.expected_presents.len() == MAX_PENDING_EXPECTATIONS {
+            self.expected_presents.pop_front();
+        }
+        self.expected_presents
+            .push_back((present_id, expected_refresh));
+    }
+
+    fn record(
+        &mut self,
+        stats: &DXGI_FRAME_STATISTICS,
+        submitted_present_id: Option<u32>,
+        now: Instant,
+    ) {
+        let current = (
+            stats.PresentCount,
+            stats.PresentRefreshCount,
+            stats.SyncRefreshCount,
+        );
+        self.last_displayed_present_id = Some(current.0);
+        while let Some((expected_id, expected_refresh)) = self.expected_presents.front().copied() {
+            if expected_id == current.0 {
+                let delay = current.1.wrapping_sub(expected_refresh);
+                if delay > 0 && delay < (1u32 << 31) {
+                    self.missed_refresh_samples = self.missed_refresh_samples.saturating_add(1);
+                    self.missed_refresh_total =
+                        self.missed_refresh_total.saturating_add(delay as u64);
+                    self.missed_refresh_max = self.missed_refresh_max.max(delay);
+                }
+                self.matched_expected_presents = self.matched_expected_presents.saturating_add(1);
+                self.expected_presents.pop_front();
+                break;
+            }
+            let passed = current.0.wrapping_sub(expected_id);
+            if passed > 0 && passed < (1u32 << 31) {
+                // DXGI advanced past this ID; it was not independently observed.
+                self.expected_presents.pop_front();
+            } else {
+                break;
+            }
+        }
+        if let Some(submitted_id) = submitted_present_id {
+            self.last_submitted_present_id = Some(submitted_id);
+            let lag = submitted_id.wrapping_sub(current.0);
+            self.present_id_lag_last = (lag < (1u32 << 31)).then_some(lag);
+        } else {
+            self.submission_id_unavailable = self.submission_id_unavailable.saturating_add(1);
+            self.present_id_lag_last = None;
+        }
+        if let Some(lag) = self.present_id_lag_last {
+            self.present_id_lag_samples = self.present_id_lag_samples.saturating_add(1);
+            self.present_id_lag_total = self.present_id_lag_total.saturating_add(lag as u64);
+            self.present_id_lag_max = self.present_id_lag_max.max(lag);
+        }
+        if let Some(previous) = self.previous.replace(current) {
+            self.presented_delta = self
+                .presented_delta
+                .saturating_add(current.0.wrapping_sub(previous.0) as u64);
+            self.present_refresh_delta = self
+                .present_refresh_delta
+                .saturating_add(current.1.wrapping_sub(previous.1) as u64);
+            self.sync_refresh_delta = self
+                .sync_refresh_delta
+                .saturating_add(current.2.wrapping_sub(previous.2) as u64);
+            self.samples = self.samples.saturating_add(1);
+        }
+        let started = self.window_started_at.get_or_insert(now);
+        if now.duration_since(*started) >= Duration::from_secs(1) {
+            if self.samples > 0 {
+                tracing::info!(
+                    samples = self.samples,
+                    display_presented_delta = self.presented_delta,
+                    display_present_refresh_delta = self.present_refresh_delta,
+                    display_sync_refresh_delta = self.sync_refresh_delta,
+                    statistics_unavailable = self.unavailable,
+                    last_submitted_present_id = self.last_submitted_present_id,
+                    last_displayed_present_id = self.last_displayed_present_id,
+                    present_id_lag_last = self.present_id_lag_last,
+                    present_id_lag_avg = if self.present_id_lag_samples > 0 {
+                        self.present_id_lag_total as f64 / self.present_id_lag_samples as f64
+                    } else {
+                        0.0
+                    },
+                    present_id_lag_max = self.present_id_lag_max,
+                    submission_id_unavailable = self.submission_id_unavailable,
+                    matched_expected_presents = self.matched_expected_presents,
+                    missed_refresh_samples = self.missed_refresh_samples,
+                    missed_refresh_total = self.missed_refresh_total,
+                    missed_refresh_max = self.missed_refresh_max,
+                    "DXGI display frame statistics, Present ID lag, and expected-refresh misses"
+                );
+            }
+            self.samples = 0;
+            self.presented_delta = 0;
+            self.present_refresh_delta = 0;
+            self.sync_refresh_delta = 0;
+            self.unavailable = 0;
+            self.present_id_lag_samples = 0;
+            self.present_id_lag_total = 0;
+            self.present_id_lag_max = 0;
+            self.present_id_lag_last = None;
+            self.submission_id_unavailable = 0;
+            self.matched_expected_presents = 0;
+            self.missed_refresh_samples = 0;
+            self.missed_refresh_total = 0;
+            self.missed_refresh_max = 0;
+            self.window_started_at = Some(now);
+        }
+    }
+
+    fn record_unavailable(&mut self, now: Instant) {
+        self.unavailable = self.unavailable.saturating_add(1);
+        self.previous = None;
+        let started = self.window_started_at.get_or_insert(now);
+        if now.duration_since(*started) >= Duration::from_secs(1) {
+            if self.unavailable > 0 {
+                tracing::debug!(
+                    statistics_unavailable = self.unavailable,
+                    "DXGI display frame statistics unavailable or reset"
+                );
+            }
+            self.samples = 0;
+            self.presented_delta = 0;
+            self.present_refresh_delta = 0;
+            self.sync_refresh_delta = 0;
+            self.unavailable = 0;
+            self.present_id_lag_samples = 0;
+            self.present_id_lag_total = 0;
+            self.present_id_lag_max = 0;
+            self.present_id_lag_last = None;
+            self.submission_id_unavailable = 0;
+            self.expected_presents.clear();
+            self.matched_expected_presents = 0;
+            self.missed_refresh_samples = 0;
+            self.missed_refresh_total = 0;
+            self.missed_refresh_max = 0;
+            self.window_started_at = Some(now);
+        }
+    }
+}
+
+#[cfg(test)]
+mod display_frame_stats_tests {
+    use super::{DXGI_FRAME_STATISTICS, DisplayFrameStats};
+    use std::time::{Duration, Instant};
+
+    fn stats(present: u32, presented_refresh: u32, sync_refresh: u32) -> DXGI_FRAME_STATISTICS {
+        DXGI_FRAME_STATISTICS {
+            PresentCount: present,
+            PresentRefreshCount: presented_refresh,
+            SyncRefreshCount: sync_refresh,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn accumulates_display_and_vblank_counter_deltas() {
+        let now = Instant::now();
+        let mut telemetry = DisplayFrameStats::default();
+        telemetry.record(&stats(10, 20, 22), Some(10), now);
+        telemetry.record(
+            &stats(12, 23, 24),
+            Some(14),
+            now + Duration::from_millis(16),
+        );
+        assert_eq!(telemetry.samples, 1);
+        assert_eq!(telemetry.presented_delta, 2);
+        assert_eq!(telemetry.present_refresh_delta, 3);
+        assert_eq!(telemetry.sync_refresh_delta, 2);
+        assert_eq!(telemetry.last_submitted_present_id, Some(14));
+        assert_eq!(telemetry.last_displayed_present_id, Some(12));
+        assert_eq!(telemetry.present_id_lag_last, Some(2));
+        assert_eq!(telemetry.present_id_lag_max, 2);
+    }
+
+    #[test]
+    fn resets_baseline_after_unavailable_statistics() {
+        let now = Instant::now();
+        let mut telemetry = DisplayFrameStats::default();
+        telemetry.record(&stats(10, 20, 22), Some(10), now);
+        telemetry.record_unavailable(now + Duration::from_millis(8));
+        telemetry.record(
+            &stats(100, 200, 202),
+            Some(100),
+            now + Duration::from_millis(16),
+        );
+        assert_eq!(telemetry.samples, 0);
+        assert_eq!(telemetry.presented_delta, 0);
+        telemetry.record(
+            &stats(101, 201, 203),
+            Some(102),
+            now + Duration::from_millis(32),
+        );
+        assert_eq!(telemetry.samples, 1);
+        assert_eq!(telemetry.presented_delta, 1);
+        assert_eq!(telemetry.present_id_lag_last, Some(1));
+    }
+
+    #[test]
+    fn matches_present_id_to_expected_refresh_and_counts_late_presentation() {
+        let now = Instant::now();
+        let mut telemetry = DisplayFrameStats::default();
+        telemetry.record_submission(Some(41), Some(100));
+        telemetry.record(&stats(41, 103, 104), Some(42), now);
+        assert_eq!(telemetry.matched_expected_presents, 1);
+        assert_eq!(telemetry.missed_refresh_samples, 1);
+        assert_eq!(telemetry.missed_refresh_total, 3);
+        assert_eq!(telemetry.missed_refresh_max, 3);
+    }
+
+    #[test]
+    fn ignores_expected_present_ids_that_were_skipped_by_dxgi() {
+        let now = Instant::now();
+        let mut telemetry = DisplayFrameStats::default();
+        telemetry.record_submission(Some(41), Some(100));
+        telemetry.record(&stats(42, 102, 103), Some(43), now);
+        assert_eq!(telemetry.matched_expected_presents, 0);
+        assert_eq!(telemetry.missed_refresh_samples, 0);
+        assert!(telemetry.expected_presents.is_empty());
+    }
+
+    #[test]
+    fn bounds_pending_expected_present_queue() {
+        let mut telemetry = DisplayFrameStats::default();
+        for id in 0..80 {
+            telemetry.record_submission(Some(id), Some(id + 100));
+        }
+        assert_eq!(telemetry.expected_presents.len(), 64);
+        assert_eq!(telemetry.expected_presents.front(), Some(&(16, 116)));
+    }
+
+    #[test]
+    fn handles_present_id_counter_wraparound() {
+        let now = Instant::now();
+        let mut telemetry = DisplayFrameStats::default();
+        telemetry.record(&stats(u32::MAX - 1, 20, 22), Some(u32::MAX - 1), now);
+        telemetry.record(&stats(1, 23, 24), Some(3), now + Duration::from_millis(16));
+        assert_eq!(telemetry.present_id_lag_last, Some(2));
+        assert_eq!(telemetry.present_id_lag_max, 2);
+    }
+
+    #[test]
+    fn ignores_ambiguous_backward_present_id_distance() {
+        let now = Instant::now();
+        let mut telemetry = DisplayFrameStats::default();
+        telemetry.record(&stats(100, 20, 22), Some(100), now);
+        telemetry.record(
+            &stats(110, 23, 24),
+            Some(90),
+            now + Duration::from_millis(16),
+        );
+        assert_eq!(telemetry.present_id_lag_last, None);
+    }
+}
+
 static FIRST_NV12_PRESENT_LOGGED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
@@ -99,6 +609,11 @@ fn mouse_buttons_match_wparam(held: crate::input::MouseButtons, flags: u32) -> b
         && (!held.contains(MouseButtons::MIDDLE) || flags & 0x0010 != 0)
         && (!held.contains(MouseButtons::BACK) || flags & 0x0020 != 0)
         && (!held.contains(MouseButtons::FORWARD) || flags & 0x0040 != 0)
+}
+
+/// Detect a lost mouse-button transition from the flags on a captured move.
+fn mouse_capture_state_lost(held: crate::input::MouseButtons, flags: u32) -> bool {
+    held != crate::input::MouseButtons::NONE && !mouse_buttons_match_wparam(held, flags)
 }
 
 /// Map Windows virtual-key codes to USB HID keyboard usages (US physical layout).
@@ -159,6 +674,26 @@ fn virtual_key_to_hid_usage(vk: u32) -> Option<u8> {
     Some(usage)
 }
 
+/// Track one non-modifier HID key. Returns None when a new press cannot
+/// fit in the six-key boot-keyboard report; duplicate transitions are ignored.
+fn update_held_key_state(keys: &mut [u8; 6], usage: u8, pressed: bool) -> Option<bool> {
+    if pressed {
+        if keys.contains(&usage) {
+            return Some(false);
+        }
+        let Some(slot) = keys.iter_mut().find(|key| **key == 0) else {
+            return None;
+        };
+        *slot = usage;
+        Some(true)
+    } else if let Some(slot) = keys.iter_mut().find(|key| **key == usage) {
+        *slot = 0;
+        Some(true)
+    } else {
+        Some(false)
+    }
+}
+
 fn update_key_modifier(
     current: crate::input::KeyModifiers,
     modifier: crate::input::KeyModifiers,
@@ -200,6 +735,137 @@ fn recovery_cooldown_active(now: Instant, retry_after: Option<Instant>) -> bool 
     retry_after.is_some_and(|deadline| now < deadline)
 }
 
+/// Exponential retry delay for repeated D3D11 device-recovery failures.
+/// Starts at two seconds and caps at thirty seconds.
+fn recovery_backoff_delay(failure_streak: u32) -> Duration {
+    Duration::from_secs(2_u64.saturating_mul(1_u64 << failure_streak.min(4)).min(30))
+}
+
+const RECOVERY_STATE_BITS: u32 = 8;
+const RECOVERY_STATE_MASK: u64 = (1 << RECOVERY_STATE_BITS) - 1;
+
+const fn pack_recovery_state(generation: u64, state: u8) -> u64 {
+    (generation << RECOVERY_STATE_BITS) | state as u64
+}
+
+fn recovery_state_value(snapshot: u64) -> u8 {
+    (snapshot & RECOVERY_STATE_MASK) as u8
+}
+
+/// Update a phase only if the caller still owns the current recovery generation.
+fn store_recovery_state_for_generation(state: &AtomicU64, generation: u64, next_state: u8) -> bool {
+    let current = state.load(Ordering::Acquire);
+    if current >> RECOVERY_STATE_BITS != generation {
+        return false;
+    }
+    state
+        .compare_exchange(
+            current,
+            pack_recovery_state(generation, next_state),
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .is_ok()
+}
+
+/// Start a new recovery epoch and return its generation token.
+fn start_recovery_attempt(state: &AtomicU64) -> u64 {
+    let mut current = state.load(Ordering::Acquire);
+    loop {
+        let generation = (current >> RECOVERY_STATE_BITS).wrapping_add(1);
+        let next = pack_recovery_state(generation, RECOVERY_STATE_IN_PROGRESS);
+        match state.compare_exchange_weak(current, next, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return generation,
+            Err(observed) => current = observed,
+        }
+    }
+}
+
+fn mark_recovery_normal_after_followup_frame(state: &AtomicU64, generation: u64) -> bool {
+    state
+        .compare_exchange(
+            pack_recovery_state(generation, RECOVERY_STATE_RECOVERED),
+            pack_recovery_state(generation, RECOVERY_STATE_READY),
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .is_ok()
+}
+
+/// Complete the follow-up-frame transition only after every frame stage succeeds.
+/// The generation token prevents an older in-flight frame from clearing a newer recovery.
+fn finish_recovery_followup_frame<T, E>(
+    state: &AtomicU64,
+    recovery_generation_before_frame: Option<u64>,
+    frame_result: Result<T, E>,
+) -> Result<T, E> {
+    if frame_result.is_ok() {
+        if let Some(generation) = recovery_generation_before_frame {
+            mark_recovery_normal_after_followup_frame(state, generation);
+        }
+    }
+    frame_result
+}
+
+/// Count one failed recovery operation at its outer boundary.
+/// Inner helpers return errors without touching global recovery counters.
+fn count_recovery_failure<T, E>(counter: &AtomicU64, result: Result<T, E>) -> Result<T, E> {
+    if result.is_err() {
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
+    result
+}
+
+fn reset_recovery_lifecycle_state() {
+    let mut current = DEVICE_RECOVERY_STATE.load(Ordering::Acquire);
+    loop {
+        let generation = (current >> RECOVERY_STATE_BITS).wrapping_add(1);
+        let next = pack_recovery_state(generation, RECOVERY_STATE_READY);
+        match DEVICE_RECOVERY_STATE.compare_exchange_weak(
+            current,
+            next,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => break,
+            Err(observed) => current = observed,
+        }
+    }
+    DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
+    DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| streak.set(0));
+}
+
+fn record_recovery_failure(
+    error: anyhow::Error,
+    stage: &'static str,
+    generation: u64,
+) -> anyhow::Error {
+    // A late failure from an older attempt must not overwrite a newer recovery's
+    // backoff state or retry deadline.
+    if !store_recovery_state_for_generation(
+        &DEVICE_RECOVERY_STATE,
+        generation,
+        RECOVERY_STATE_BACKOFF,
+    ) {
+        return error.context(stage);
+    }
+
+    DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| {
+        let next = streak.get().saturating_add(1);
+        streak.set(next);
+        let delay = recovery_backoff_delay(next);
+        DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| {
+            retry_after.set(Some(Instant::now() + delay));
+        });
+        tracing::warn!(
+            failure_streak = next,
+            retry_delay_secs = delay.as_secs(),
+            "D3D11 recovery failed; backing off before the next attempt"
+        );
+    });
+    error.context(stage)
+}
+
 /// Calculate a centered aspect-fit viewport in surface pixel coordinates.
 fn fit_video_viewport(
     surface_width: u32,
@@ -229,15 +895,44 @@ fn fit_video_viewport(
     ])
 }
 
-/// Process-wide D3D11 counters; safe to read from the GPUI diagnostics poll.
-pub(crate) fn preview_metrics() -> (u64, u64, u64, u64, u64) {
-    (
-        PRESENTED_FRAMES.load(Ordering::Relaxed),
-        UPLOADED_FRAMES.load(Ordering::Relaxed),
-        DEVICE_RECOVERIES.load(Ordering::Relaxed),
-        DEVICE_RECOVERY_FAILURES.load(Ordering::Relaxed),
-        RENDER_ERRORS.load(Ordering::Relaxed),
-    )
+/// Named process-wide D3D11 counters; safe to read from the GPUI diagnostics poll.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PreviewMetrics {
+    pub presented: u64,
+    pub uploaded: u64,
+    /// Frames successfully presented after device recreation.
+    pub recoveries: u64,
+    /// Device and swap-chain resource rebuilds completed during surface synchronization.
+    pub resource_recoveries: u64,
+    pub recovery_failures: u64,
+    pub render_errors: u64,
+    pub upload_failures: u64,
+    pub draw_failures: u64,
+    pub device_removals: u64,
+    pub present_failures: u64,
+    pub last_present_hresult: u32,
+    pub device_removal_hresult: u32,
+    pub recovery_attempts: u64,
+    pub recovery_state: u8,
+}
+
+pub(crate) fn preview_metrics() -> PreviewMetrics {
+    PreviewMetrics {
+        presented: PRESENTED_FRAMES.load(Ordering::Relaxed),
+        uploaded: UPLOADED_FRAMES.load(Ordering::Relaxed),
+        recoveries: DEVICE_RECOVERIES.load(Ordering::Relaxed),
+        resource_recoveries: DEVICE_RESOURCE_RECOVERIES.load(Ordering::Relaxed),
+        recovery_failures: DEVICE_RECOVERY_FAILURES.load(Ordering::Relaxed),
+        render_errors: RENDER_ERRORS.load(Ordering::Relaxed),
+        upload_failures: RENDER_UPLOAD_FAILURES.load(Ordering::Relaxed),
+        draw_failures: RENDER_DRAW_FAILURES.load(Ordering::Relaxed),
+        device_removals: RENDER_DEVICE_REMOVALS.load(Ordering::Relaxed),
+        present_failures: PRESENT_FAILURES.load(Ordering::Relaxed),
+        last_present_hresult: LAST_PRESENT_HRESULT.load(Ordering::Relaxed),
+        device_removal_hresult: DEVICE_REMOVAL_HRESULT.load(Ordering::Relaxed),
+        recovery_attempts: DEVICE_RECOVERY_ATTEMPTS.load(Ordering::Relaxed),
+        recovery_state: recovery_state_value(DEVICE_RECOVERY_STATE.load(Ordering::Acquire)),
+    }
 }
 
 thread_local! {
@@ -259,6 +954,8 @@ thread_local! {
     static NATIVE_PREVIEW_INPUT_GENERATION: Cell<u64> = const { Cell::new(0) };
     /// Original STATIC window procedure, restored before the child HWND is destroyed.
     static NATIVE_PREVIEW_ORIGINAL_WNDPROC: Cell<isize> = const { Cell::new(0) };
+    /// HWND currently associated with the thread-local subclass procedure.
+    static NATIVE_PREVIEW_SUBCLASS_HWND: Cell<isize> = const { Cell::new(0) };
     /// D3D11 immediate contexts remain on the GPUI thread that first initializes them.
     static THREAD_RENDERER: RefCell<Option<D3d11Device>> = const { RefCell::new(None) };
     /// Borrowed GPUI parent HWND; never destroyed or re-parented by this module.
@@ -274,6 +971,8 @@ thread_local! {
         const { Cell::new(None) };
     /// Prevent a removed device from triggering a rebuild attempt on every frame.
     static DEVICE_RECOVERY_RETRY_AFTER: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// Consecutive failed recovery attempts; reset only after a successful first Present.
+    static DEVICE_RECOVERY_FAILURE_STREAK: Cell<u32> = const { Cell::new(0) };
 }
 
 unsafe extern "system" fn native_preview_wndproc(
@@ -284,17 +983,28 @@ unsafe extern "system" fn native_preview_wndproc(
 ) -> windows_062::Win32::Foundation::LRESULT {
     use crate::input::{InputEvent, MouseButtons};
 
+    let hwnd_raw = hwnd.0 as isize;
+    let subclass_owner = NATIVE_PREVIEW_SUBCLASS_HWND.with(Cell::get);
+    if !subclass_owner_matches(subclass_owner, hwnd_raw) {
+        tracing::error!(
+            hwnd = format!("{hwnd_raw:#x}"),
+            owner = format!("{subclass_owner:#x}"),
+            "Native preview WndProc received a message for an unowned HWND"
+        );
+        return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+    }
     let previous_proc = NATIVE_PREVIEW_ORIGINAL_WNDPROC.with(Cell::get);
     let generation = crate::input::ble::desktop::subscription_generation();
     let generation_changed =
         NATIVE_PREVIEW_INPUT_GENERATION.with(|observed| observed.replace(generation) != generation);
     if generation_changed {
-        // A new GATT subscription starts from neutral HID state. Do not carry
-        // a partial wheel detent or a stale drag into the new phone session.
-        NATIVE_PREVIEW_HELD_BUTTONS.with(|held| held.set(MouseButtons::NONE));
-        NATIVE_PREVIEW_HELD_MODIFIERS.with(|held| held.set(crate::input::KeyModifiers::NONE));
-        NATIVE_PREVIEW_HELD_KEYS.with(|held| held.set([0; 6]));
-        NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
+        // A new GATT subscription starts from neutral HID state. Release any
+        // state held by the previous subscription before resetting local tracking.
+        if take_native_preview_held_input() {
+            if let Err(error) = crate::input::ble::desktop::dispatch_event(InputEvent::ReleaseAll) {
+                tracing::warn!(error = %error, "Could not release preview input after BLE subscription change");
+            }
+        }
         NATIVE_PREVIEW_WHEEL_REMAINDER.with(|remainder| remainder.set(0));
         NATIVE_PREVIEW_PAN_REMAINDER.with(|remainder| remainder.set(0));
     }
@@ -349,6 +1059,24 @@ unsafe extern "system" fn native_preview_wndproc(
                     {
                         tracing::warn!(error = %error, "Could not dispatch native preview pointer movement");
                     }
+                }
+            }
+        }
+        WM_MOUSEMOVE => {
+            // A captured move that no longer reports every locally held button
+            // means a button-up transition was missed. Clear the remote mouse
+            // state instead of leaving a drag/button stuck indefinitely.
+            let held = NATIVE_PREVIEW_HELD_BUTTONS.with(Cell::get);
+            if mouse_capture_state_lost(held, wparam.0 as u32) {
+                NATIVE_PREVIEW_HELD_BUTTONS.with(|buttons| buttons.set(MouseButtons::NONE));
+                NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
+                if let Err(error) = crate::input::ble::desktop::dispatch_event(
+                    InputEvent::PointerButtons(MouseButtons::NONE),
+                ) {
+                    tracing::warn!(error = %error, "Could not clear native preview buttons after lost mouse transition");
+                }
+                if unsafe { GetCapture() } == hwnd {
+                    let _ = unsafe { ReleaseCapture() };
                 }
             }
         }
@@ -429,56 +1157,68 @@ unsafe extern "system" fn native_preview_wndproc(
                     tracing::warn!(error = %error, "Could not dispatch native preview modifier state");
                 }
             } else if let Some(usage) = virtual_key_to_hid_usage(vk) {
-                NATIVE_PREVIEW_HELD_KEYS.with(|held| {
+                let state_changed = NATIVE_PREVIEW_HELD_KEYS.with(|held| {
                     let mut keys = held.get();
-                    if pressed {
-                        if !keys.contains(&usage)
-                            && let Some(slot) = keys.iter_mut().find(|key| **key == 0)
-                        {
-                            *slot = usage;
-                        }
-                    } else if let Some(slot) = keys.iter_mut().find(|key| **key == usage) {
-                        *slot = 0;
-                    }
+                    let changed = update_held_key_state(&mut keys, usage, pressed);
                     held.set(keys);
+                    changed
                 });
-                if let Err(error) =
-                    crate::input::ble::desktop::dispatch_event(InputEvent::KeyState {
-                        usage,
-                        pressed,
-                    })
-                {
-                    tracing::warn!(error = %error, usage, pressed, "Could not dispatch native preview key state");
+                match state_changed {
+                    Some(true) => {
+                        if let Err(error) =
+                            crate::input::ble::desktop::dispatch_event(InputEvent::KeyState {
+                                usage,
+                                pressed,
+                            })
+                        {
+                            tracing::warn!(error = %error, usage, pressed, "Could not dispatch native preview key state");
+                        }
+                    }
+                    Some(false) => {
+                        // Ignore Windows auto-repeat and unmatched key-up messages:
+                        // HID reports describe current state, not key-repeat text input.
+                    }
+                    None => {
+                        tracing::warn!(
+                            usage,
+                            "Native preview keyboard rollover limit reached; key press was not forwarded"
+                        );
+                    }
                 }
             }
         }
         0x0008 => {
-            // WM_KILLFOCUS: do not leave any mouse button, modifier, or ordinary key held.
-            NATIVE_PREVIEW_HELD_BUTTONS.with(|held| held.set(MouseButtons::NONE));
-            NATIVE_PREVIEW_HELD_MODIFIERS.with(|held| held.set(crate::input::KeyModifiers::NONE));
-            NATIVE_PREVIEW_HELD_KEYS.with(|held| held.set([0; 6]));
-            NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
-            let _ = crate::input::ble::desktop::dispatch_event(InputEvent::ReleaseAll);
+            // WM_KILLFOCUS: clear local state before releasing capture because
+            // ReleaseCapture may synchronously deliver WM_CAPTURECHANGED.
+            if take_native_preview_held_input() {
+                if let Err(error) =
+                    crate::input::ble::desktop::dispatch_event(InputEvent::ReleaseAll)
+                {
+                    tracing::warn!(error = %error, "Could not release native preview input on focus loss");
+                }
+            }
+            if unsafe { GetCapture() } == hwnd {
+                let _ = unsafe { ReleaseCapture() };
+            }
+            NATIVE_PREVIEW_WHEEL_REMAINDER.with(|remainder| remainder.set(0));
+            NATIVE_PREVIEW_PAN_REMAINDER.with(|remainder| remainder.set(0));
         }
         WM_CAPTURECHANGED | WM_NCDESTROY => {
-            let had_held_buttons = NATIVE_PREVIEW_HELD_BUTTONS
-                .with(|held| held.replace(MouseButtons::NONE) != MouseButtons::NONE);
-            let had_held_modifiers = NATIVE_PREVIEW_HELD_MODIFIERS.with(|held| {
-                held.replace(crate::input::KeyModifiers::NONE) != crate::input::KeyModifiers::NONE
-            });
-            let had_held_key_usages = NATIVE_PREVIEW_HELD_KEYS
-                .with(|held| held.replace([0; 6]).iter().any(|key| *key != 0));
-            let had_held_keys = had_held_modifiers || had_held_key_usages;
-            NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
+            let had_held_input = take_native_preview_held_input();
             if message == WM_NCDESTROY {
                 NATIVE_PREVIEW_WHEEL_REMAINDER.with(|remainder| remainder.set(0));
                 NATIVE_PREVIEW_PAN_REMAINDER.with(|remainder| remainder.set(0));
-                NATIVE_PREVIEW_ORIGINAL_WNDPROC.with(|original| original.set(0));
-                if previous_proc != 0 {
-                    unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, previous_proc) };
+                // Clear only the subclass state belonging to this HWND.
+                // A stale WM_NCDESTROY must never reset a newer window's procedure.
+                if NATIVE_PREVIEW_SUBCLASS_HWND.with(Cell::get) == hwnd.0 as isize {
+                    NATIVE_PREVIEW_SUBCLASS_HWND.with(|owner| owner.set(0));
+                    NATIVE_PREVIEW_ORIGINAL_WNDPROC.with(|original| original.set(0));
+                    if previous_proc != 0 {
+                        unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, previous_proc) };
+                    }
                 }
             }
-            if had_held_buttons || had_held_keys {
+            if had_held_input {
                 if let Err(error) =
                     crate::input::ble::desktop::dispatch_event(InputEvent::ReleaseAll)
                 {
@@ -499,6 +1239,15 @@ unsafe extern "system" fn native_preview_wndproc(
 
 /// Attach mouse and physical-key forwarding to the owned native child while preserving its STATIC procedure.
 fn install_native_preview_input(hwnd: HWND) -> anyhow::Result<()> {
+    let hwnd_raw = hwnd.0 as isize;
+    let existing_owner = NATIVE_PREVIEW_SUBCLASS_HWND.with(Cell::get);
+    if existing_owner != 0 {
+        if existing_owner == hwnd_raw && NATIVE_PREVIEW_ORIGINAL_WNDPROC.with(Cell::get) != 0 {
+            return Ok(());
+        }
+        bail!("native preview input subclass is already owned by HWND {existing_owner:#x}");
+    }
+
     let previous = unsafe {
         SetWindowLongPtrW(
             hwnd,
@@ -510,7 +1259,30 @@ fn install_native_preview_input(hwnd: HWND) -> anyhow::Result<()> {
         bail!("SetWindowLongPtrW failed for native preview input");
     }
     NATIVE_PREVIEW_ORIGINAL_WNDPROC.with(|original| original.set(previous));
+    NATIVE_PREVIEW_SUBCLASS_HWND.with(|owner| owner.set(hwnd_raw));
     Ok(())
+}
+
+/// Clear every locally tracked input state and report whether a remote release is needed.
+fn take_native_preview_held_input() -> bool {
+    let had_buttons = NATIVE_PREVIEW_HELD_BUTTONS.with(|held| {
+        held.replace(crate::input::MouseButtons::NONE) != crate::input::MouseButtons::NONE
+    });
+    let had_modifiers = NATIVE_PREVIEW_HELD_MODIFIERS.with(|held| {
+        held.replace(crate::input::KeyModifiers::NONE) != crate::input::KeyModifiers::NONE
+    });
+    let had_keys =
+        NATIVE_PREVIEW_HELD_KEYS.with(|held| held.replace([0; 6]).iter().any(|key| *key != 0));
+    NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
+    had_buttons || had_modifiers || had_keys
+}
+
+fn subclass_owner_matches(owner: isize, hwnd: isize) -> bool {
+    owner != 0 && hwnd != 0 && owner == hwnd
+}
+
+fn gpui_parent_changed(previous_parent: isize, new_parent: isize) -> bool {
+    previous_parent != 0 && previous_parent != new_parent
 }
 
 /// Resolve GPUI's current Windows window handle and initialize the thread-local D3D11 device.
@@ -524,7 +1296,22 @@ pub(crate) fn initialize_for_window(window: &gpui_kit::Window) -> anyhow::Result
         other => return Err(anyhow!("expected a Win32 window handle, got {other:?}")),
     };
 
-    GPUI_PARENT_HWND.with(|parent| parent.set(hwnd as isize));
+    let new_parent = hwnd as isize;
+    let previous_parent = GPUI_PARENT_HWND.with(Cell::get);
+    if gpui_parent_changed(previous_parent, new_parent) {
+        // The GPUI top-level HWND was recreated. Tear down the child and its
+        // HWND-bound swap chain while the old parent is still the recorded
+        // owner; the D3D11 device itself can remain on this render thread.
+        tracing::info!(
+            previous_parent = format!("{previous_parent:#x}"),
+            new_parent = format!("{new_parent:#x}"),
+            "GPUI parent HWND changed; rebuilding native preview surface"
+        );
+        if !destroy_native_video_surface() {
+            bail!("could not release the native preview child before changing GPUI parent HWND");
+        }
+    }
+    GPUI_PARENT_HWND.with(|parent| parent.set(new_parent));
 
     THREAD_RENDERER.with(|renderer| {
         let mut renderer = renderer.borrow_mut();
@@ -567,7 +1354,12 @@ pub(crate) fn sync_native_video_surface(
             // lifecycle transition). Never keep a child attached to a stale
             // parent; destroy it on this owning UI thread and recreate below.
             destroy_native_video_surface();
-            child_raw = 0;
+            child_raw = child_cell.get();
+            if child_raw != 0 {
+                bail!(
+                    "could not destroy the native video child attached to the previous GPUI window"
+                );
+            }
         }
         if child_raw == 0 {
             const STATIC_CLASS: &[u16] = &[83, 84, 65, 84, 73, 67, 0];
@@ -701,8 +1493,14 @@ fn ensure_swap_chain_with_recovery(hwnd: HWND, width: u32, height: u32) -> anyho
     if cooling_down {
         return Err(original_error);
     }
+
+    // A resize-triggered rebuild is a full recovery attempt too: assign it a
+    // generation so stale frames and late failures cannot mutate its state.
+    let recovery_generation = start_recovery_attempt(&DEVICE_RECOVERY_STATE);
+    let retry_delay =
+        DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| recovery_backoff_delay(streak.get()));
     DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| {
-        retry_after.set(Some(now + Duration::from_secs(2)));
+        retry_after.set(Some(now + retry_delay));
     });
 
     // Do not leave an old image visible while its device is being replaced.
@@ -717,33 +1515,48 @@ fn ensure_swap_chain_with_recovery(hwnd: HWND, width: u32, height: u32) -> anyho
         "D3D11 device was removed while ensuring the swap chain; rebuilding device"
     );
 
-    let mut replacement = match D3d11Device::create_hardware()
-        .context("could not recreate D3D11 device after swap-chain device removal")
-    {
-        Ok(device) => device,
-        Err(error) => {
-            DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
-            tracing::error!(error = %format!("{error:#}"), "D3D11 device recovery failed");
-            return Err(error);
-        }
-    };
-    if let Err(error) = replacement.ensure_swap_chain(hwnd, width, height) {
+    // Build and validate the replacement off to the side. It is published to
+    // THREAD_RENDERER only after every required resource is ready; a partial
+    // replacement is dropped automatically on any error.
+    let rebuild_result = (|| -> anyhow::Result<()> {
+        let mut replacement = D3d11Device::create_hardware()
+            .context("could not recreate D3D11 device after swap-chain device removal")?;
+        replacement
+            .ensure_swap_chain(hwnd, width, height)
+            .context("could not recreate the native video swap chain after device removal")?;
+        replacement
+            .validate_swap_chain_resources(hwnd, width, height)
+            .context("replacement D3D11 swap-chain resource validation failed")?;
+
+        THREAD_RENDERER.with(|renderer| {
+            *renderer.borrow_mut() = Some(replacement);
+        });
+        Ok(())
+    })();
+
+    if let Err(error) = rebuild_result {
         DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
-        tracing::error!(error = %format!("{error:#}"), "D3D11 swap-chain recovery failed");
-        return Err(
-            error.context("could not recreate the native video swap chain after device removal")
+        let error = record_recovery_failure(
+            error,
+            "D3D11 device recovery failed during surface synchronization",
+            recovery_generation,
         );
+        tracing::error!(error = %format!("{error:#}"), "D3D11 device recovery failed");
+        return Err(error);
     }
 
-    THREAD_RENDERER.with(|renderer| {
-        *renderer.borrow_mut() = Some(replacement);
-    });
     DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
-    DEVICE_RECOVERIES.fetch_add(1, Ordering::Relaxed);
+    DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| streak.set(0));
+    store_recovery_state_for_generation(
+        &DEVICE_RECOVERY_STATE,
+        recovery_generation,
+        RECOVERY_STATE_RECOVERED,
+    );
+    DEVICE_RESOURCE_RECOVERIES.fetch_add(1, Ordering::Relaxed);
     tracing::info!(
         width,
         height,
-        "D3D11 device and swap chain recovered during surface synchronization"
+        "D3D11 device and swap chain resources recovered during surface synchronization"
     );
     Ok(())
 }
@@ -797,11 +1610,10 @@ pub(crate) fn hide_native_video_surface() {
 }
 
 /// Destroy only the native child owned by this module; the GPUI parent is borrowed.
-pub(crate) fn destroy_native_video_surface() {
+pub(crate) fn destroy_native_video_surface() -> bool {
+    reset_recovery_lifecycle_state();
     NATIVE_VIDEO_CHILD_HWND.with(|child_cell| {
-        let child_raw = child_cell.replace(0);
-        NATIVE_VIDEO_CHILD_PARENT_HWND.with(|stored_parent| stored_parent.set(0));
-        NATIVE_VIDEO_CHILD_BOUNDS.with(|bounds| bounds.set(None));
+        let child_raw = child_cell.get();
 
         // Release the HWND-bound DXGI chain before destroying its window.
         // The immediate context retains bound RTV references, so unbind first.
@@ -824,16 +1636,39 @@ pub(crate) fn destroy_native_video_surface() {
         });
 
         if child_raw == 0 {
-            return;
+            NATIVE_VIDEO_CHILD_PARENT_HWND.with(|stored_parent| stored_parent.set(0));
+            NATIVE_VIDEO_CHILD_BOUNDS.with(|bounds| bounds.set(None));
+            return true;
         }
+
         let child_hwnd = HWND(child_raw as *mut c_void);
-        // SAFETY: this is the child HWND created and owned by this module.
-        if let Err(error) = unsafe { DestroyWindow(child_hwnd) } {
-            tracing::warn!(error = %error, "Could not destroy native video child window");
+        // If the parent already destroyed its child, the HWND is no longer
+        // valid and ownership can be cleared without calling DestroyWindow.
+        let destroyed = if unsafe { IsWindow(Some(child_hwnd)) }.as_bool() {
+            // SAFETY: this is the child HWND created and owned by this module.
+            match unsafe { DestroyWindow(child_hwnd) } {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::warn!(
+                        hwnd = format!("{child_raw:#x}"),
+                        error = %error,
+                        "Could not destroy native video child window; retaining ownership for retry"
+                    );
+                    false
+                }
+            }
         } else {
-            tracing::info!("Destroyed native video child window");
+            true
+        };
+
+        if destroyed {
+            child_cell.set(0);
+            NATIVE_VIDEO_CHILD_PARENT_HWND.with(|stored_parent| stored_parent.set(0));
+            NATIVE_VIDEO_CHILD_BOUNDS.with(|bounds| bounds.set(None));
+            tracing::info!("Destroyed or confirmed absent native video child window");
         }
-    });
+        destroyed
+    })
 }
 
 /// Recreate the D3D11 device and its HWND-bound swap chain after device removal.
@@ -858,18 +1693,19 @@ fn recreate_device_after_removal(
     {
         Ok(device) => device,
         Err(error) => {
-            DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
             tracing::error!(error = %format!("{error:#}"), "D3D11 device recovery failed");
             return Err(error);
         }
     };
     if let Err(error) = replacement.ensure_swap_chain(hwnd, surface_width, surface_height) {
-        DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
         tracing::error!(error = %format!("{error:#}"), "D3D11 swap-chain recovery failed");
         return Err(
             error.context("could not recreate the native video swap chain after device removal")
         );
     }
+    replacement
+        .validate_swap_chain_resources(hwnd, surface_width, surface_height)
+        .context("replacement D3D11 swap-chain resource validation failed")?;
 
     THREAD_RENDERER.with(|renderer| {
         *renderer.borrow_mut() = Some(replacement);
@@ -886,24 +1722,46 @@ pub(crate) fn upload_nv12_frame(
     uv_stride: usize,
     data: &[u8],
     color_matrix: crate::airplay::AvcColorMatrix,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<RenderFrameTimings> {
+    let recovery_snapshot = DEVICE_RECOVERY_STATE.load(Ordering::Acquire);
+    let frame_recovery_generation = recovery_snapshot >> RECOVERY_STATE_BITS;
+    let recovery_generation_before_frame = (recovery_state_value(recovery_snapshot)
+        == RECOVERY_STATE_RECOVERED)
+        .then_some(frame_recovery_generation);
     let initial_result = THREAD_RENDERER.with(|renderer| {
         let mut renderer = renderer.borrow_mut();
         let device = renderer
             .as_mut()
             .ok_or_else(|| anyhow!("D3D11 renderer has not been initialized for a GPUI window"))?;
         let upload_started = Instant::now();
-        device.upload_nv12(width, height, y_stride, uv_stride, data, color_matrix)?;
+        device
+            .upload_nv12(width, height, y_stride, uv_stride, data, color_matrix)
+            .map_err(|error| {
+                RENDER_UPLOAD_FAILURES.fetch_add(1, Ordering::Relaxed);
+                error.context("D3D11 frame upload stage failed")
+            })?;
+        device
+            .validate_uploaded_frame_resources(width, height, true)
+            .context("NV12 GPU resource validation failed")?;
         let upload_time = upload_started.elapsed();
         UPLOADED_FRAMES.fetch_add(1, Ordering::Relaxed);
         device
             .draw_nv12_frame()
             .map(|present_time| (upload_time, present_time))
+            .map_err(|error| {
+                RENDER_DRAW_FAILURES.fetch_add(1, Ordering::Relaxed);
+                error.context("D3D11 draw/Present stage failed")
+            })
     });
     let (upload_time, present_time) = match initial_result {
         Ok(timings) => timings,
         Err(original_error) => {
             RENDER_ERRORS.fetch_add(1, Ordering::Relaxed);
+            tracing::error!(error = %format!("{original_error:#}"), "D3D11 preview frame failed");
+            // Any failed upload/draw/Present invalidates the visible native
+            // preview. Hide it before recovery checks so cooldown or ordinary
+            // errors cannot leave an old frame masquerading as current output.
+            hide_native_video_surface();
             // Treat device removal/reset the same way as the BGRA path. Do not
             // recreate resources for ordinary validation, shader, or resize errors.
             let removed = THREAD_RENDERER.with(|renderer| {
@@ -917,14 +1775,30 @@ pub(crate) fn upload_nv12_frame(
             let Some((reason, Some((surface_width, surface_height)))) = removed else {
                 return Err(original_error);
             };
+            RENDER_DEVICE_REMOVALS.fetch_add(1, Ordering::Relaxed);
+            let removal_hresult = reason.code().0 as u32;
+            DEVICE_REMOVAL_HRESULT.store(removal_hresult, Ordering::Relaxed);
+            tracing::warn!(
+                error = %reason,
+                hresult = format!("0x{removal_hresult:08X}"),
+                "D3D11 device removal detected during NV12 preview"
+            );
             let now = Instant::now();
             let cooling_down = DEVICE_RECOVERY_RETRY_AFTER
                 .with(|retry_after| recovery_cooldown_active(now, retry_after.get()));
             if cooling_down {
+                store_recovery_state_for_generation(
+                    &DEVICE_RECOVERY_STATE,
+                    frame_recovery_generation,
+                    RECOVERY_STATE_BACKOFF,
+                );
                 return Err(original_error);
             }
+            let recovery_generation = start_recovery_attempt(&DEVICE_RECOVERY_STATE);
+            let retry_delay =
+                DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| recovery_backoff_delay(streak.get()));
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| {
-                retry_after.set(Some(now + Duration::from_secs(2)));
+                retry_after.set(Some(now + retry_delay));
             });
             let child_raw = NATIVE_VIDEO_CHILD_HWND.with(Cell::get);
             if child_raw == 0 {
@@ -935,36 +1809,81 @@ pub(crate) fn upload_nv12_frame(
             // a live preview; a later successful Present reveals the child again.
             unsafe { ShowWindow(HWND(child_raw as *mut c_void), SW_HIDE) };
 
-            recreate_device_after_removal(
+            DEVICE_RECOVERY_ATTEMPTS.fetch_add(1, Ordering::Relaxed);
+            tracing::info!(
+                surface_width,
+                surface_height,
+                removal_hresult = format!("0x{removal_hresult:08X}"),
+                "Starting D3D11 device recreation"
+            );
+            let recreate_result = recreate_device_after_removal(
                 HWND(child_raw as *mut c_void),
                 surface_width,
                 surface_height,
                 &reason,
+            );
+            count_recovery_failure(&DEVICE_RECOVERY_FAILURES, recreate_result).map_err(
+                |error| {
+                    record_recovery_failure(
+                        error,
+                        "D3D11 device recreation failed after device removal",
+                        recovery_generation,
+                    )
+                },
             )?;
-            let retry_result = THREAD_RENDERER
+            let (upload_time, present_time) = THREAD_RENDERER
                 .with(|renderer| {
                     let mut renderer = renderer.borrow_mut();
                     let device = renderer
                         .as_mut()
                         .ok_or_else(|| anyhow!("replacement D3D11 device is unavailable"))?;
                     let upload_started = Instant::now();
-                    device.upload_nv12(width, height, y_stride, uv_stride, data, color_matrix)?;
+                    device
+                        .upload_nv12(width, height, y_stride, uv_stride, data, color_matrix)
+                        .map_err(|error| {
+                            RENDER_UPLOAD_FAILURES.fetch_add(1, Ordering::Relaxed);
+                            error.context("D3D11 frame upload stage failed")
+                        })?;
+                    device
+                        .validate_uploaded_frame_resources(width, height, true)
+                        .context("NV12 GPU resource validation failed")?;
                     let upload_time = upload_started.elapsed();
                     UPLOADED_FRAMES.fetch_add(1, Ordering::Relaxed);
                     device
                         .draw_nv12_frame()
                         .map(|present_time| (upload_time, present_time))
+                        .map_err(|error| {
+                            RENDER_DRAW_FAILURES.fetch_add(1, Ordering::Relaxed);
+                            error.context("D3D11 recovery draw/Present stage failed")
+                        })
                 })
                 .map_err(|error| {
                     DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
-                    error.context("D3D11 NV12 preview retry failed after device recreation")
+                    record_recovery_failure(
+                        error,
+                        "D3D11 NV12 preview retry failed after device recreation",
+                        recovery_generation,
+                    )
                 })?;
             // Keep the cooldown active if the first frame on the replacement
             // device also fails; otherwise a broken driver can trigger rebuilds
             // on every incoming frame.
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
+            DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| streak.set(0));
+            store_recovery_state_for_generation(
+                &DEVICE_RECOVERY_STATE,
+                recovery_generation,
+                RECOVERY_STATE_RECOVERED,
+            );
             DEVICE_RECOVERIES.fetch_add(1, Ordering::Relaxed);
-            retry_result
+            tracing::info!(
+                width,
+                height,
+                upload_ms = upload_time.as_secs_f64() * 1000.0,
+                present_ms = present_time.as_secs_f64() * 1000.0,
+                "First NV12 frame presented successfully after device recreation"
+            );
+            (upload_time, present_time)
         }
     };
     PRESENTED_FRAMES.fetch_add(1, Ordering::Relaxed);
@@ -991,6 +1910,8 @@ pub(crate) fn upload_nv12_frame(
         device.stats_upload_max_ms = device.stats_upload_max_ms.max(upload_ms);
         device.stats_present_total_ms += present_ms;
         device.stats_present_max_ms = device.stats_present_max_ms.max(present_ms);
+        device.stats_upload_latency.record(upload_time);
+        device.stats_present_latency.record(present_time);
         let elapsed = device.stats_window_started.elapsed();
         if elapsed >= Duration::from_secs(1) {
             let frames = device.stats_frames as f64;
@@ -1000,6 +1921,12 @@ pub(crate) fn upload_nv12_frame(
                 upload_max_ms = device.stats_upload_max_ms,
                 present_avg_ms = device.stats_present_total_ms / frames,
                 present_max_ms = device.stats_present_max_ms,
+                upload_p50_upper_ms = device.stats_upload_latency.percentile_upper_ms(50),
+                upload_p95_upper_ms = device.stats_upload_latency.percentile_upper_ms(95),
+                upload_p99_upper_ms = device.stats_upload_latency.percentile_upper_ms(99),
+                present_p50_upper_ms = device.stats_present_latency.percentile_upper_ms(50),
+                present_p95_upper_ms = device.stats_present_latency.percentile_upper_ms(95),
+                present_p99_upper_ms = device.stats_present_latency.percentile_upper_ms(99),
                 frames = device.stats_frames,
                 "D3D11 NV12 preview performance"
             );
@@ -1008,11 +1935,19 @@ pub(crate) fn upload_nv12_frame(
             device.stats_upload_max_ms = 0.0;
             device.stats_present_total_ms = 0.0;
             device.stats_present_max_ms = 0.0;
+            device.stats_upload_latency.reset();
+            device.stats_present_latency.reset();
             device.stats_window_started = Instant::now();
         }
         Ok(())
     });
-    stats_result?;
+    // A recovery frame remains visibly marked as recovered. The follow-up
+    // transition occurs only after upload, draw, Present, and stats all succeed.
+    finish_recovery_followup_frame(
+        &DEVICE_RECOVERY_STATE,
+        recovery_generation_before_frame,
+        stats_result,
+    )?;
 
     let child_raw = NATIVE_VIDEO_CHILD_HWND.with(Cell::get);
     if child_raw != 0 {
@@ -1020,7 +1955,10 @@ pub(crate) fn upload_nv12_frame(
         // only after its NV12 frame has been successfully presented.
         unsafe { ShowWindow(HWND(child_raw as *mut c_void), SW_SHOW) };
     }
-    Ok(())
+    Ok(RenderFrameTimings {
+        upload: upload_time,
+        present: present_time,
+    })
 }
 
 /// Upload one decoded BGRA frame into a shader-readable D3D11 texture.
@@ -1033,25 +1971,45 @@ pub(crate) fn upload_bgra_frame(
     height: u32,
     stride: usize,
     data: &[u8],
-) -> anyhow::Result<()> {
+) -> anyhow::Result<RenderFrameTimings> {
+    let recovery_snapshot = DEVICE_RECOVERY_STATE.load(Ordering::Acquire);
+    let frame_recovery_generation = recovery_snapshot >> RECOVERY_STATE_BITS;
+    let recovery_generation_before_frame = (recovery_state_value(recovery_snapshot)
+        == RECOVERY_STATE_RECOVERED)
+        .then_some(frame_recovery_generation);
     let initial_result = THREAD_RENDERER.with(|renderer| {
         let mut renderer = renderer.borrow_mut();
         let device = renderer
             .as_mut()
             .ok_or_else(|| anyhow!("D3D11 renderer has not been initialized for a GPUI window"))?;
         let upload_started = Instant::now();
-        device.upload_bgra(width, height, stride, data)?;
+        device
+            .upload_bgra(width, height, stride, data)
+            .map_err(|error| {
+                RENDER_UPLOAD_FAILURES.fetch_add(1, Ordering::Relaxed);
+                error.context("D3D11 frame upload stage failed")
+            })?;
+        device
+            .validate_uploaded_frame_resources(width, height, false)
+            .context("BGRA GPU resource validation failed")?;
         let upload_time = upload_started.elapsed();
         UPLOADED_FRAMES.fetch_add(1, Ordering::Relaxed);
         device
             .draw_video_frame()
             .map(|present_time| (upload_time, present_time))
+            .map_err(|error| {
+                RENDER_DRAW_FAILURES.fetch_add(1, Ordering::Relaxed);
+                error.context("D3D11 draw/Present stage failed")
+            })
     });
 
     let (upload_time, present_time) = match initial_result {
         Ok(timings) => timings,
         Err(original_error) => {
             RENDER_ERRORS.fetch_add(1, Ordering::Relaxed);
+            // Keep the native child from presenting a stale frame after any
+            // failed upload, draw, or Present, including recovery cooldowns.
+            hide_native_video_surface();
             // Rebuild only when the driver reports device removal/reset. Shader,
             // validation, and ordinary resize errors remain visible to the caller.
             let removed = THREAD_RENDERER.with(|renderer| {
@@ -1065,14 +2023,30 @@ pub(crate) fn upload_bgra_frame(
             let Some((reason, Some((surface_width, surface_height)))) = removed else {
                 return Err(original_error);
             };
+            RENDER_DEVICE_REMOVALS.fetch_add(1, Ordering::Relaxed);
+            let removal_hresult = reason.code().0 as u32;
+            DEVICE_REMOVAL_HRESULT.store(removal_hresult, Ordering::Relaxed);
+            tracing::warn!(
+                error = %reason,
+                hresult = format!("0x{removal_hresult:08X}"),
+                "D3D11 device removal detected during BGRA preview"
+            );
             let now = Instant::now();
             let cooling_down = DEVICE_RECOVERY_RETRY_AFTER
                 .with(|retry_after| recovery_cooldown_active(now, retry_after.get()));
             if cooling_down {
+                store_recovery_state_for_generation(
+                    &DEVICE_RECOVERY_STATE,
+                    frame_recovery_generation,
+                    RECOVERY_STATE_BACKOFF,
+                );
                 return Err(original_error);
             }
+            let recovery_generation = start_recovery_attempt(&DEVICE_RECOVERY_STATE);
+            let retry_delay =
+                DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| recovery_backoff_delay(streak.get()));
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| {
-                retry_after.set(Some(now + Duration::from_secs(2)));
+                retry_after.set(Some(now + retry_delay));
             });
             let child_raw = NATIVE_VIDEO_CHILD_HWND.with(Cell::get);
             if child_raw == 0 {
@@ -1083,35 +2057,80 @@ pub(crate) fn upload_bgra_frame(
             // a live preview; a later successful Present reveals the child again.
             unsafe { ShowWindow(HWND(child_raw as *mut c_void), SW_HIDE) };
 
-            recreate_device_after_removal(
+            DEVICE_RECOVERY_ATTEMPTS.fetch_add(1, Ordering::Relaxed);
+            tracing::info!(
+                surface_width,
+                surface_height,
+                removal_hresult = format!("0x{removal_hresult:08X}"),
+                "Starting D3D11 device recreation"
+            );
+            let recreate_result = recreate_device_after_removal(
                 HWND(child_raw as *mut c_void),
                 surface_width,
                 surface_height,
                 &reason,
+            );
+            count_recovery_failure(&DEVICE_RECOVERY_FAILURES, recreate_result).map_err(
+                |error| {
+                    record_recovery_failure(
+                        error,
+                        "D3D11 device recreation failed after device removal",
+                        recovery_generation,
+                    )
+                },
             )?;
-            let retry_result = THREAD_RENDERER
+            let (upload_time, present_time) = THREAD_RENDERER
                 .with(|renderer| {
                     let mut renderer = renderer.borrow_mut();
                     let device = renderer
                         .as_mut()
                         .ok_or_else(|| anyhow!("replacement D3D11 device is unavailable"))?;
                     let upload_started = Instant::now();
-                    device.upload_bgra(width, height, stride, data)?;
+                    device
+                        .upload_bgra(width, height, stride, data)
+                        .map_err(|error| {
+                            RENDER_UPLOAD_FAILURES.fetch_add(1, Ordering::Relaxed);
+                            error.context("D3D11 frame upload stage failed")
+                        })?;
+                    device
+                        .validate_uploaded_frame_resources(width, height, false)
+                        .context("BGRA GPU resource validation failed")?;
                     let upload_time = upload_started.elapsed();
                     UPLOADED_FRAMES.fetch_add(1, Ordering::Relaxed);
                     device
                         .draw_video_frame()
                         .map(|present_time| (upload_time, present_time))
+                        .map_err(|error| {
+                            RENDER_DRAW_FAILURES.fetch_add(1, Ordering::Relaxed);
+                            error.context("D3D11 recovery draw/Present stage failed")
+                        })
                 })
                 .map_err(|error| {
                     DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
-                    error.context("D3D11 preview retry failed after device recreation")
+                    record_recovery_failure(
+                        error,
+                        "D3D11 BGRA preview retry failed after device recreation",
+                        recovery_generation,
+                    )
                 })?;
             // Do not clear the cooldown until the replacement has presented
             // a frame successfully; a failed retry must not cause rebuild churn.
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
+            DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| streak.set(0));
+            store_recovery_state_for_generation(
+                &DEVICE_RECOVERY_STATE,
+                recovery_generation,
+                RECOVERY_STATE_RECOVERED,
+            );
             DEVICE_RECOVERIES.fetch_add(1, Ordering::Relaxed);
-            retry_result
+            tracing::info!(
+                width,
+                height,
+                upload_ms = upload_time.as_secs_f64() * 1000.0,
+                present_ms = present_time.as_secs_f64() * 1000.0,
+                "First BGRA frame presented successfully after device recreation"
+            );
+            (upload_time, present_time)
         }
     };
 
@@ -1150,7 +2169,13 @@ pub(crate) fn upload_bgra_frame(
         }
         Ok(())
     });
-    stats_result?;
+    // A recovery frame remains visibly marked as recovered. The follow-up
+    // transition occurs only after upload, draw, Present, and stats all succeed.
+    finish_recovery_followup_frame(
+        &DEVICE_RECOVERY_STATE,
+        recovery_generation_before_frame,
+        stats_result,
+    )?;
 
     let child_raw = NATIVE_VIDEO_CHILD_HWND.with(Cell::get);
     if child_raw != 0 {
@@ -1158,7 +2183,10 @@ pub(crate) fn upload_bgra_frame(
         // a successful draw and Present on the same UI thread.
         unsafe { ShowWindow(HWND(child_raw as *mut c_void), SW_SHOW) };
     }
-    Ok(())
+    Ok(RenderFrameTimings {
+        upload: upload_time,
+        present: present_time,
+    })
 }
 
 /// Owns D3D11 objects on the thread that created them.
@@ -1184,7 +2212,9 @@ pub(crate) struct D3d11Device {
     pixel_shader: Option<ID3D11PixelShader>,
     nv12_pixel_shader: Option<ID3D11PixelShader>,
     nv12_shader_uses_bt709: Option<bool>,
+    nv12_shader_uses_full_range: Option<bool>,
     nv12_color_matrix_override: Option<bool>,
+    nv12_full_range_override: bool,
     sampler: Option<ID3D11SamplerState>,
     stats_window_started: Instant,
     stats_frames: u64,
@@ -1192,6 +2222,10 @@ pub(crate) struct D3d11Device {
     stats_upload_max_ms: f64,
     stats_present_total_ms: f64,
     stats_present_max_ms: f64,
+    stats_upload_latency: RenderStageHistogram,
+    stats_present_latency: RenderStageHistogram,
+    present_interval_stats: PresentIntervalStats,
+    display_frame_stats: DisplayFrameStats,
     _thread_affinity: PhantomData<Rc<()>>,
 }
 
@@ -1280,7 +2314,9 @@ impl D3d11Device {
             pixel_shader: None,
             nv12_pixel_shader: None,
             nv12_shader_uses_bt709: None,
+            nv12_shader_uses_full_range: None,
             nv12_color_matrix_override: None,
+            nv12_full_range_override: false,
             sampler: None,
             stats_window_started: Instant::now(),
             stats_frames: 0,
@@ -1288,6 +2324,10 @@ impl D3d11Device {
             stats_upload_max_ms: 0.0,
             stats_present_total_ms: 0.0,
             stats_present_max_ms: 0.0,
+            stats_upload_latency: RenderStageHistogram::default(),
+            stats_present_latency: RenderStageHistogram::default(),
+            present_interval_stats: PresentIntervalStats::default(),
+            display_frame_stats: DisplayFrameStats::default(),
             _thread_affinity: PhantomData,
         })
     }
@@ -1400,7 +2440,7 @@ impl D3d11Device {
                     .ok_or_else(|| anyhow!("DXGI swap chain unexpectedly absent"))?;
                 // SAFETY: swap chain belongs to this renderer and all old RTV refs
                 // have been dropped before resizing its buffers.
-                unsafe {
+                let resize_result = unsafe {
                     swap_chain.ResizeBuffers(
                         0,
                         width,
@@ -1408,8 +2448,21 @@ impl D3d11Device {
                         DXGI_FORMAT_UNKNOWN,
                         DXGI_SWAP_CHAIN_FLAG(0),
                     )
+                };
+                if let Err(error) = resize_result {
+                    // ResizeBuffers can leave this HWND-bound chain unusable
+                    // for the requested dimensions (for example, a driver or
+                    // compositor rejects the resize). We already unbound the
+                    // back buffer and released our RTV above, so discard the
+                    // chain and let the next frame create a fresh one rather
+                    // than retrying the same broken chain on every frame.
+                    self.swap_chain = None;
+                    self.swap_chain_size = None;
+                    self.swap_chain_hwnd = 0;
+                    return Err(error).context(
+                        "IDXGISwapChain::ResizeBuffers failed; discarded the old swap chain",
+                    );
                 }
-                .context("IDXGISwapChain::ResizeBuffers failed")?;
                 // Record the successful buffer resize before RTV creation. If
                 // GetBuffer/CreateRenderTargetView fails, the next sync retries
                 // RTV creation without issuing ResizeBuffers a second time.
@@ -1424,6 +2477,53 @@ impl D3d11Device {
             }
         }
 
+        Ok(())
+    }
+
+    /// Verify that the replacement device owns a complete HWND-bound swap chain.
+    fn validate_swap_chain_resources(
+        &self,
+        hwnd: HWND,
+        width: u32,
+        height: u32,
+    ) -> anyhow::Result<()> {
+        if self.swap_chain.is_none() {
+            bail!("recovery validation: swap chain is missing");
+        }
+        if self.render_target_view.is_none() {
+            bail!("recovery validation: swap-chain render target is missing");
+        }
+        if self.swap_chain_hwnd != hwnd.0 as isize {
+            bail!("recovery validation: swap chain is bound to a different native surface");
+        }
+        if self.swap_chain_size != Some((width, height)) {
+            bail!("recovery validation: swap-chain dimensions do not match the requested surface");
+        }
+        Ok(())
+    }
+
+    /// Verify that the current decoded frame has a complete texture/SRV pair.
+    fn validate_uploaded_frame_resources(
+        &self,
+        width: u32,
+        height: u32,
+        is_nv12: bool,
+    ) -> anyhow::Result<()> {
+        if is_nv12 {
+            if self.nv12_y_texture.is_none()
+                || self.nv12_uv_texture.is_none()
+                || self._nv12_y_view.is_none()
+                || self._nv12_uv_view.is_none()
+                || self.nv12_texture_size != Some((width, height))
+            {
+                bail!("recovery validation: NV12 plane textures or shader views are incomplete");
+            }
+        } else if self.video_texture.is_none()
+            || self._video_shader_view.is_none()
+            || self.video_texture_size != Some((width, height))
+        {
+            bail!("recovery validation: BGRA texture or shader view is incomplete");
+        }
         Ok(())
     }
 
@@ -1449,7 +2549,7 @@ impl D3d11Device {
     }
 
     /// Clear and Present once to validate the swap chain without showing it.
-    fn present_diagnostic_clear(&self) -> anyhow::Result<()> {
+    fn present_diagnostic_clear(&mut self) -> anyhow::Result<()> {
         let target = self
             .render_target_view
             .as_ref()
@@ -1459,6 +2559,7 @@ impl D3d11Device {
             .as_ref()
             .ok_or_else(|| anyhow!("swap chain is not initialized"))?;
 
+        let expected_refresh = self.expected_refresh_before_present();
         // SAFETY: target belongs to this device; the immediate context is
         // confined to the current GPUI thread.
         unsafe {
@@ -1467,6 +2568,7 @@ impl D3d11Device {
             swap_chain.Present(1, DXGI_PRESENT(0)).ok()
         }
         .context("IDXGISwapChain::Present failed during renderer bootstrap")?;
+        self.record_submitted_present(expected_refresh);
         Ok(())
     }
 
@@ -1476,25 +2578,7 @@ impl D3d11Device {
             return Ok(());
         }
 
-        const SOURCE: &[u8] = br#"
-struct VertexOutput {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-};
-VertexOutput VSMain(uint vertex_id : SV_VertexID) {
-    VertexOutput output;
-    float2 position = float2((vertex_id == 2) ? 3.0 : -1.0,
-                             (vertex_id == 1) ? 3.0 : -1.0);
-    output.position = float4(position, 0.0, 1.0);
-    output.uv = float2((position.x + 1.0) * 0.5, (1.0 - position.y) * 0.5);
-    return output;
-}
-Texture2D<float4> video_frame : register(t0);
-SamplerState video_sampler : register(s0);
-float4 PSMain(VertexOutput input) : SV_Target {
-    return video_frame.Sample(video_sampler, input.uv);
-}
-"#;
+        const SOURCE: &[u8] = VIDEO_VERTEX_PIXEL_SHADER_SOURCE;
 
         let compile = |entry: &'static std::ffi::CStr,
                        target: &'static std::ffi::CStr|
@@ -1573,22 +2657,31 @@ float4 PSMain(VertexOutput input) : SV_Target {
         Ok(())
     }
 
-    /// Compile a limited-range BT.601 NV12 conversion shader.
+    /// Compile an NV12 conversion shader for the selected matrix and range.
     fn ensure_nv12_pixel_shader(&mut self, width: u32, height: u32) -> anyhow::Result<()> {
         // Prefer SPS VUI colorimetry; retain resolution heuristic only when the stream omits it.
-        let use_bt709 = self
-            .nv12_color_matrix_override
-            .unwrap_or(width >= 1280 || height >= 720);
-        if self.nv12_pixel_shader.is_some() && self.nv12_shader_uses_bt709 == Some(use_bt709) {
+        let matrix_source = if self.nv12_color_matrix_override.is_some() {
+            "SPS VUI"
+        } else {
+            "resolution fallback"
+        };
+        let use_bt709 = select_nv12_color_matrix(self.nv12_color_matrix_override, width, height);
+        let full_range = self.nv12_full_range_override;
+        let range_source = if full_range {
+            "SPS VUI full-range"
+        } else {
+            "limited-range"
+        };
+        if self.nv12_pixel_shader.is_some()
+            && self.nv12_shader_uses_bt709 == Some(use_bt709)
+            && self.nv12_shader_uses_full_range == Some(full_range)
+        {
             return Ok(());
         }
         self.nv12_pixel_shader = None;
         self.nv12_shader_uses_bt709 = None;
-        let coefficients = if use_bt709 {
-            (1.792741_f32, -0.213249_f32, -0.532909_f32, 2.112402_f32)
-        } else {
-            (1.596027_f32, -0.391762_f32, -0.812968_f32, 2.017232_f32)
-        };
+        self.nv12_shader_uses_full_range = None;
+        let parameters = nv12_color_conversion_parameters(use_bt709, full_range);
         let source = format!(
             r#"
 struct VertexOutput {{
@@ -1599,19 +2692,20 @@ Texture2D<float> luma_plane : register(t0);
 Texture2D<float2> chroma_plane : register(t1);
 SamplerState video_sampler : register(s0);
 float4 PSMain(VertexOutput input) : SV_Target {{
-    float y = max(luma_plane.Sample(video_sampler, input.uv).r * 255.0 - 16.0, 0.0);
+    float y_sample = luma_plane.Sample(video_sampler, input.uv).r * 255.0;
+    float y = max(y_sample - {4}, 0.0);
     float2 chroma = chroma_plane.Sample(video_sampler, input.uv).rg * 255.0 - 128.0;
     float cb = chroma.x;
     float cr = chroma.y;
     float3 rgb = float3(
-        (1.164383 * y + {0} * cr) / 255.0,
-        (1.164383 * y + {1} * cb + {2} * cr) / 255.0,
-        (1.164383 * y + {3} * cb) / 255.0
+        ({5} * y + {0} * cr) / 255.0,
+        ({5} * y + {1} * cb + {2} * cr) / 255.0,
+        ({5} * y + {3} * cb) / 255.0
     );
     return float4(saturate(rgb), 1.0);
 }}
 "#,
-            coefficients.0, coefficients.1, coefficients.2, coefficients.3
+            parameters.0, parameters.1, parameters.2, parameters.3, parameters.4, parameters.5
         );
         let source = source.as_bytes();
         let mut bytecode: Option<ID3DBlob> = None;
@@ -1648,13 +2742,56 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         self.nv12_pixel_shader =
             Some(shader.ok_or_else(|| anyhow!("D3D11 returned no NV12 pixel shader"))?);
         self.nv12_shader_uses_bt709 = Some(use_bt709);
+        self.nv12_shader_uses_full_range = Some(full_range);
         tracing::info!(
             matrix = if use_bt709 { "BT.709" } else { "BT.601" },
+            matrix_source,
+            range_source,
             width,
             height,
             "D3D11 NV12 color-conversion shader created"
         );
         Ok(())
+    }
+
+    /// Estimate the next refresh target immediately before a sync-interval-1 Present.
+    /// This is a diagnostic estimate, not a guarantee of the compositor's scheduling decision.
+    fn expected_refresh_before_present(&self) -> Option<u32> {
+        let swap_chain = self.swap_chain.as_ref()?;
+        let mut stats = DXGI_FRAME_STATISTICS::default();
+        // SAFETY: the swap chain is valid and the output structure is initialized.
+        unsafe {
+            swap_chain.GetFrameStatistics(&mut stats).ok()?;
+        }
+        Some(stats.SyncRefreshCount.wrapping_add(1))
+    }
+
+    /// Associate a successful Present ID with its pre-submit expected refresh.
+    fn record_submitted_present(&mut self, expected_refresh: Option<u32>) {
+        let Some(swap_chain) = self.swap_chain.as_ref() else {
+            return;
+        };
+        // SAFETY: the swap chain is valid and the method reads its presentation counter.
+        let present_id = unsafe { swap_chain.GetLastPresentCount().ok() };
+        self.display_frame_stats
+            .record_submission(present_id, expected_refresh);
+    }
+
+    /// Sample actual monitor-presentation statistics and match any observed Present ID.
+    fn record_display_frame_statistics(&mut self) {
+        let Some(swap_chain) = self.swap_chain.as_ref() else {
+            return;
+        };
+        let mut stats = DXGI_FRAME_STATISTICS::default();
+        // SAFETY: the swap chain is valid and the output structure is initialized.
+        match unsafe { swap_chain.GetFrameStatistics(&mut stats) } {
+            Ok(()) => {
+                let submitted_present_id = unsafe { swap_chain.GetLastPresentCount().ok() };
+                self.display_frame_stats
+                    .record(&stats, submitted_present_id, Instant::now());
+            }
+            Err(_) => self.display_frame_stats.record_unavailable(Instant::now()),
+        }
     }
 
     /// Sample the uploaded Y and UV planes and present the converted RGB frame.
@@ -1706,6 +2843,7 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         let targets = [Some(target.clone())];
         let resources = [Some(y_view.clone()), Some(uv_view.clone())];
         let samplers = [Some(sampler.clone())];
+        let expected_refresh = self.expected_refresh_before_present();
         let present_started = Instant::now();
         // SAFETY: resources belong to this D3D11 device and its immediate
         // context is confined to the GPUI thread that created the device.
@@ -1727,9 +2865,24 @@ float4 PSMain(VertexOutput input) : SV_Target {{
             self.immediate_context.Draw(3, 0);
             self.immediate_context
                 .PSSetShaderResources(0, Some(&[None, None]));
-            swap_chain.Present(1, DXGI_PRESENT(0)).ok()
+            swap_chain
+                .Present(1, DXGI_PRESENT(0))
+                .ok()
+                .map_err(|error| {
+                    let hresult = error.code().0 as u32;
+                    PRESENT_FAILURES.fetch_add(1, Ordering::Relaxed);
+                    LAST_PRESENT_HRESULT.store(hresult, Ordering::Relaxed);
+                    tracing::error!(
+                        hresult = format!("0x{hresult:08X}"),
+                        "IDXGISwapChain::Present failed for NV12 frame"
+                    );
+                    error
+                })
         }
-        .context("D3D11 NV12 draw or IDXGISwapChain::Present failed")?;
+        .context("D3D11 NV12 draw completed but Present failed")?;
+        self.record_submitted_present(expected_refresh);
+        self.record_display_frame_statistics();
+        self.present_interval_stats.record_success(Instant::now());
         Ok(present_started.elapsed())
     }
 
@@ -1776,6 +2929,7 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         let samplers = [Some(sampler.clone())];
         // SAFETY: all resources belong to this D3D11 device and the immediate
         // context is confined to its creating GPUI thread.
+        let expected_refresh = self.expected_refresh_before_present();
         let present_started = Instant::now();
         unsafe {
             self.immediate_context
@@ -1795,9 +2949,24 @@ float4 PSMain(VertexOutput input) : SV_Target {{
             self.immediate_context.Draw(3, 0);
             self.immediate_context
                 .PSSetShaderResources(0, Some(&[None]));
-            swap_chain.Present(1, DXGI_PRESENT(0)).ok()
+            swap_chain
+                .Present(1, DXGI_PRESENT(0))
+                .ok()
+                .map_err(|error| {
+                    let hresult = error.code().0 as u32;
+                    PRESENT_FAILURES.fetch_add(1, Ordering::Relaxed);
+                    LAST_PRESENT_HRESULT.store(hresult, Ordering::Relaxed);
+                    tracing::error!(
+                        hresult = format!("0x{hresult:08X}"),
+                        "IDXGISwapChain::Present failed for BGRA frame"
+                    );
+                    error
+                })
         }
-        .context("D3D11 video draw or IDXGISwapChain::Present failed")?;
+        .context("D3D11 BGRA draw completed but Present failed")?;
+        self.record_submitted_present(expected_refresh);
+        self.record_display_frame_statistics();
+        self.present_interval_stats.record_success(Instant::now());
         Ok(present_started.elapsed())
     }
 
@@ -1843,9 +3012,14 @@ float4 PSMain(VertexOutput input) : SV_Target {{
             bail!("BGRA upload exceeds the 128 MiB limit: {upload_bytes} bytes");
         }
 
-        // The immediate context unbinds the previous frame's SRVs after each
-        // draw. Release the inactive pixel format so format switches do not
-        // retain an entire second set of GPU textures and views.
+        // Explicitly unbind both pixel-shader slots before releasing or
+        // replacing textures. A failed Present or future early-return path
+        // must not leave the immediate context retaining an old SRV.
+        unsafe {
+            self.immediate_context
+                .PSSetShaderResources(0, Some(&[None, None]));
+        }
+        // Keep only the active frame format resident.
         self.nv12_y_texture = None;
         self.nv12_uv_texture = None;
         self._nv12_y_view = None;
@@ -1856,41 +3030,58 @@ float4 PSMain(VertexOutput input) : SV_Target {{
             || self.video_texture.is_none()
             || self._video_shader_view.is_none()
         {
-            let desc = D3D11_TEXTURE2D_DESC {
-                Width: width,
-                Height: height,
-                MipLevels: 1,
-                ArraySize: 1,
-                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                SampleDesc: windows_062::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC {
-                    Count: 1,
-                    Quality: 0,
-                },
-                Usage: D3D11_USAGE_DEFAULT,
-                BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
-                CPUAccessFlags: 0,
-                MiscFlags: 0,
-            };
-            let mut texture = None;
-            // SAFETY: desc is fully initialized and the output slot is valid.
-            unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut texture)) }
-                .context("could not create the D3D11 BGRA video texture")?;
-            let texture = texture.ok_or_else(|| anyhow!("D3D11 returned no video texture"))?;
+            // Build the replacement off to the side. Publish texture, SRV,
+            // and dimensions together only after every D3D11 allocation succeeds.
+            let allocation = (|| -> anyhow::Result<_> {
+                let desc = D3D11_TEXTURE2D_DESC {
+                    Width: width,
+                    Height: height,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
+                    Usage: D3D11_USAGE_DEFAULT,
+                    BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                    CPUAccessFlags: 0,
+                    MiscFlags: 0,
+                };
+                let mut texture = None;
+                // SAFETY: desc is fully initialized and the output slot is valid.
+                unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut texture)) }
+                    .context("could not create the D3D11 BGRA video texture")?;
+                let texture = texture.ok_or_else(|| anyhow!("D3D11 returned no video texture"))?;
 
-            let mut shader_view = None;
-            // SAFETY: texture is a valid shader-resource texture created above.
-            unsafe {
-                self.device
-                    .CreateShaderResourceView(&texture, None, Some(&mut shader_view))
+                let mut shader_view = None;
+                // SAFETY: texture is a valid shader-resource texture created above.
+                unsafe {
+                    self.device
+                        .CreateShaderResourceView(&texture, None, Some(&mut shader_view))
+                }
+                .context("could not create the D3D11 video shader-resource view")?;
+                let shader_view = shader_view
+                    .ok_or_else(|| anyhow!("D3D11 returned no BGRA shader-resource view"))?;
+                Ok((texture, shader_view))
+            })();
+
+            match allocation {
+                Ok((texture, shader_view)) => {
+                    self.video_texture = Some(texture);
+                    self._video_shader_view = Some(shader_view);
+                    self.video_texture_size = Some((width, height));
+                    tracing::info!(width, height, "D3D11 BGRA video texture allocated");
+                }
+                Err(error) => {
+                    // Never leave an old-size frame drawable after a failed
+                    // replacement. The immediate context was unbound above.
+                    self.video_texture = None;
+                    self._video_shader_view = None;
+                    self.video_texture_size = None;
+                    return Err(error).context("BGRA texture allocation transaction failed");
+                }
             }
-            .context("could not create the D3D11 video shader-resource view")?;
-
-            let shader_view = shader_view
-                .ok_or_else(|| anyhow!("D3D11 returned no BGRA shader-resource view"))?;
-            self.video_texture = Some(texture);
-            self._video_shader_view = Some(shader_view);
-            self.video_texture_size = Some((width, height));
-            tracing::info!(width, height, "D3D11 video texture allocated");
         }
 
         let texture = self
@@ -1925,59 +3116,40 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         data: &[u8],
         color_matrix: crate::airplay::AvcColorMatrix,
     ) -> anyhow::Result<()> {
-        self.nv12_color_matrix_override = match color_matrix {
-            crate::airplay::AvcColorMatrix::Bt601 => Some(false),
-            crate::airplay::AvcColorMatrix::Bt709 => Some(true),
-            crate::airplay::AvcColorMatrix::Unspecified => None,
+        let (matrix_override, full_range) = match color_matrix {
+            crate::airplay::AvcColorMatrix::Bt601 => (Some(false), false),
+            crate::airplay::AvcColorMatrix::Bt709 => (Some(true), false),
+            crate::airplay::AvcColorMatrix::Bt601Full => (Some(false), true),
+            crate::airplay::AvcColorMatrix::Bt709Full => (Some(true), true),
+            crate::airplay::AvcColorMatrix::Unspecified => (None, false),
+            crate::airplay::AvcColorMatrix::UnspecifiedFull => (None, true),
         };
-        if width == 0
-            || height == 0
-            || width % 2 != 0
-            || height % 2 != 0
-            || width > 8192
-            || height > 8192
-        {
-            bail!("invalid D3D11 NV12 texture dimensions: {width}x{height}");
-        }
-        if y_stride < width as usize || uv_stride < width as usize {
+        self.nv12_color_matrix_override = matrix_override;
+        self.nv12_full_range_override = full_range;
+        let layout = nv12_upload_layout(width, height, y_stride, uv_stride)?;
+        let y_bytes = layout.y_bytes;
+        let uv_required = layout.uv_required;
+        let uv_full_len = layout.uv_full_len;
+        if data.len() < layout.required_bytes {
             bail!(
-                "NV12 plane strides are smaller than frame width {width}: Y={y_stride}, UV={uv_stride}"
+                "NV12 frame buffer is truncated: {} bytes available, {} required",
+                data.len(),
+                layout.required_bytes
             );
-        }
-        let y_bytes = y_stride
-            .checked_mul(height as usize)
-            .ok_or_else(|| anyhow!("NV12 Y-plane size overflow"))?;
-        let uv_rows_before_last = height as usize / 2 - 1;
-        let uv_required = uv_stride
-            .checked_mul(uv_rows_before_last)
-            .and_then(|bytes| bytes.checked_add(width as usize))
-            .ok_or_else(|| anyhow!("NV12 UV-plane size overflow"))?;
-        let required = y_bytes
-            .checked_add(uv_required)
-            .ok_or_else(|| anyhow!("NV12 frame size overflow"))?;
-        if data.len() < required {
-            bail!(
-                "NV12 frame buffer is truncated: {} bytes available, {required} required",
-                data.len()
-            );
-        }
-        let uv_full_len = uv_stride
-            .checked_mul(height as usize / 2)
-            .ok_or_else(|| anyhow!("NV12 UV upload size overflow"))?;
-        let full_frame_bytes = y_bytes
-            .checked_add(uv_full_len)
-            .ok_or_else(|| anyhow!("NV12 full upload size overflow"))?;
-        const MAX_NV12_UPLOAD_BYTES: usize = 128 * 1024 * 1024;
-        if full_frame_bytes > MAX_NV12_UPLOAD_BYTES {
-            bail!("NV12 padded upload exceeds the 128 MiB limit: {full_frame_bytes} bytes");
         }
         let y_row_pitch =
             u32::try_from(y_stride).context("NV12 Y row pitch exceeds the D3D11 limit")?;
         let uv_row_pitch =
             u32::try_from(uv_stride).context("NV12 UV row pitch exceeds the D3D11 limit")?;
 
-        // Drop the inactive BGRA resources after its SRV was unbound by the
-        // previous successful draw. Keep only the active frame format resident.
+        // Unbind both shader-resource slots before dropping the BGRA texture
+        // or replacing either NV12 plane. The immediate context owns references
+        // to bound SRVs independently of the renderer's Option fields.
+        unsafe {
+            self.immediate_context
+                .PSSetShaderResources(0, Some(&[None, None]));
+        }
+        // Keep only the active frame format resident.
         self.video_texture = None;
         self._video_shader_view = None;
         self.video_texture_size = None;
@@ -1997,64 +3169,86 @@ float4 PSMain(VertexOutput input) : SV_Target {{
             || self._nv12_y_view.is_none()
             || self._nv12_uv_view.is_none()
         {
-            let make_desc = |texture_width, texture_height, format| D3D11_TEXTURE2D_DESC {
-                Width: texture_width,
-                Height: texture_height,
-                MipLevels: 1,
-                ArraySize: 1,
-                Format: format,
-                SampleDesc: DXGI_SAMPLE_DESC {
-                    Count: 1,
-                    Quality: 0,
-                },
-                Usage: D3D11_USAGE_DEFAULT,
-                BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
-                CPUAccessFlags: 0,
-                MiscFlags: 0,
-            };
-            let y_desc = make_desc(width, height, DXGI_FORMAT_R8_UNORM);
-            let uv_desc = make_desc(width / 2, height / 2, DXGI_FORMAT_R8G8_UNORM);
-            let mut y_texture = None;
-            let mut uv_texture = None;
-            // SAFETY: descriptors are fully initialized and output slots are valid.
-            unsafe {
-                self.device
-                    .CreateTexture2D(&y_desc, None, Some(&mut y_texture))
-                    .context("could not create the D3D11 NV12 Y texture")?;
-                self.device
-                    .CreateTexture2D(&uv_desc, None, Some(&mut uv_texture))
-                    .context("could not create the D3D11 NV12 UV texture")?;
+            // Allocate both planes and both SRVs as one transaction. None of
+            // the new resources become visible to draw_nv12_frame until all
+            // four COM objects have been created successfully.
+            let allocation = (|| -> anyhow::Result<_> {
+                let make_desc = |texture_width, texture_height, format| D3D11_TEXTURE2D_DESC {
+                    Width: texture_width,
+                    Height: texture_height,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: format,
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
+                    Usage: D3D11_USAGE_DEFAULT,
+                    BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                    CPUAccessFlags: 0,
+                    MiscFlags: 0,
+                };
+                let y_desc = make_desc(width, height, DXGI_FORMAT_R8_UNORM);
+                let uv_desc = make_desc(width / 2, height / 2, DXGI_FORMAT_R8G8_UNORM);
+                let mut y_texture = None;
+                let mut uv_texture = None;
+                // SAFETY: descriptors are fully initialized and output slots are valid.
+                unsafe {
+                    self.device
+                        .CreateTexture2D(&y_desc, None, Some(&mut y_texture))
+                        .context("could not create the D3D11 NV12 Y texture")?;
+                    self.device
+                        .CreateTexture2D(&uv_desc, None, Some(&mut uv_texture))
+                        .context("could not create the D3D11 NV12 UV texture")?;
+                }
+                let y_texture =
+                    y_texture.ok_or_else(|| anyhow!("D3D11 returned no NV12 Y texture"))?;
+                let uv_texture =
+                    uv_texture.ok_or_else(|| anyhow!("D3D11 returned no NV12 UV texture"))?;
+                let mut y_view = None;
+                let mut uv_view = None;
+                // SAFETY: both textures were created with D3D11_BIND_SHADER_RESOURCE.
+                unsafe {
+                    self.device
+                        .CreateShaderResourceView(&y_texture, None, Some(&mut y_view))
+                        .context("could not create the D3D11 NV12 Y shader view")?;
+                    self.device
+                        .CreateShaderResourceView(&uv_texture, None, Some(&mut uv_view))
+                        .context("could not create the D3D11 NV12 UV shader view")?;
+                }
+                let y_view = y_view
+                    .ok_or_else(|| anyhow!("D3D11 returned no NV12 Y shader-resource view"))?;
+                let uv_view = uv_view
+                    .ok_or_else(|| anyhow!("D3D11 returned no NV12 UV shader-resource view"))?;
+                Ok((y_texture, uv_texture, y_view, uv_view))
+            })();
+
+            match allocation {
+                Ok((y_texture, uv_texture, y_view, uv_view)) => {
+                    self.nv12_y_texture = Some(y_texture);
+                    self.nv12_uv_texture = Some(uv_texture);
+                    self._nv12_y_view = Some(y_view);
+                    self._nv12_uv_view = Some(uv_view);
+                    self.nv12_texture_size = Some((width, height));
+                    tracing::info!(
+                        width,
+                        height,
+                        y_stride,
+                        uv_stride,
+                        "D3D11 NV12 plane textures allocated"
+                    );
+                }
+                Err(error) => {
+                    // A partially allocated plane pair is never retained, and
+                    // stale dimensions cannot make an old frame drawable.
+                    self.nv12_y_texture = None;
+                    self.nv12_uv_texture = None;
+                    self._nv12_y_view = None;
+                    self._nv12_uv_view = None;
+                    self.nv12_texture_size = None;
+                    return Err(error).context("NV12 texture allocation transaction failed");
+                }
             }
-            let y_texture = y_texture.ok_or_else(|| anyhow!("D3D11 returned no NV12 Y texture"))?;
-            let uv_texture =
-                uv_texture.ok_or_else(|| anyhow!("D3D11 returned no NV12 UV texture"))?;
-            let mut y_view = None;
-            let mut uv_view = None;
-            // SAFETY: both textures were created with D3D11_BIND_SHADER_RESOURCE.
-            unsafe {
-                self.device
-                    .CreateShaderResourceView(&y_texture, None, Some(&mut y_view))
-                    .context("could not create the D3D11 NV12 Y shader view")?;
-                self.device
-                    .CreateShaderResourceView(&uv_texture, None, Some(&mut uv_view))
-                    .context("could not create the D3D11 NV12 UV shader view")?;
-            }
-            let y_view =
-                y_view.ok_or_else(|| anyhow!("D3D11 returned no NV12 Y shader-resource view"))?;
-            let uv_view =
-                uv_view.ok_or_else(|| anyhow!("D3D11 returned no NV12 UV shader-resource view"))?;
-            self.nv12_y_texture = Some(y_texture);
-            self.nv12_uv_texture = Some(uv_texture);
-            self._nv12_y_view = Some(y_view);
-            self._nv12_uv_view = Some(uv_view);
-            self.nv12_texture_size = Some((width, height));
-            tracing::info!(
-                width,
-                height,
-                y_stride,
-                uv_stride,
-                "D3D11 NV12 plane textures allocated"
-            );
         }
 
         let y_texture = self
@@ -2100,6 +3294,105 @@ float4 PSMain(VertexOutput input) : SV_Target {{
     }
 }
 
+/// Shared full-screen triangle shader. Texture V is inverted because D3D's
+/// clip-space Y axis points upward while decoded video rows are top-down.
+const VIDEO_VERTEX_PIXEL_SHADER_SOURCE: &[u8] = br#"
+struct VertexOutput {
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+};
+VertexOutput VSMain(uint vertex_id : SV_VertexID) {
+    VertexOutput output;
+    float2 position = float2((vertex_id == 2) ? 3.0 : -1.0,
+                             (vertex_id == 1) ? 3.0 : -1.0);
+    output.position = float4(position, 0.0, 1.0);
+    output.uv = float2((position.x + 1.0) * 0.5, (1.0 - position.y) * 0.5);
+    return output;
+}
+Texture2D<float4> video_frame : register(t0);
+SamplerState video_sampler : register(s0);
+float4 PSMain(VertexOutput input) : SV_Target {
+    return video_frame.Sample(video_sampler, input.uv);
+}
+"#;
+
+/// Honor an SPS VUI matrix when signaled; use resolution only when absent.
+fn select_nv12_color_matrix(override_bt709: Option<bool>, width: u32, height: u32) -> bool {
+    override_bt709.unwrap_or(width >= 1280 || height >= 720)
+}
+
+/// Return Y'CbCr coefficients, luma offset, and luma scale for NV12 conversion.
+fn nv12_color_conversion_parameters(
+    use_bt709: bool,
+    full_range: bool,
+) -> (f32, f32, f32, f32, f32, f32) {
+    match (use_bt709, full_range) {
+        (false, false) => (1.596027, -0.391762, -0.812968, 2.017232, 16.0, 1.164383),
+        (true, false) => (1.792741, -0.213249, -0.532909, 2.112402, 16.0, 1.164383),
+        (false, true) => (1.402000, -0.344136, -0.714136, 1.772000, 0.0, 1.0),
+        (true, true) => (1.574800, -0.187324, -0.468124, 1.855600, 0.0, 1.0),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Nv12UploadLayout {
+    y_bytes: usize,
+    uv_required: usize,
+    uv_full_len: usize,
+    required_bytes: usize,
+}
+
+/// Validate the CPU-side NV12 layout before allocating or updating D3D11 resources.
+fn nv12_upload_layout(
+    width: u32,
+    height: u32,
+    y_stride: usize,
+    uv_stride: usize,
+) -> anyhow::Result<Nv12UploadLayout> {
+    if width == 0
+        || height == 0
+        || width % 2 != 0
+        || height % 2 != 0
+        || width > 8192
+        || height > 8192
+    {
+        bail!("invalid D3D11 NV12 texture dimensions: {width}x{height}");
+    }
+    let width = width as usize;
+    let height = height as usize;
+    if y_stride < width || uv_stride < width {
+        bail!(
+            "NV12 plane strides are smaller than frame width {width}: Y={y_stride}, UV={uv_stride}"
+        );
+    }
+    let y_bytes = y_stride
+        .checked_mul(height)
+        .ok_or_else(|| anyhow!("NV12 Y-plane size overflow"))?;
+    let uv_required = uv_stride
+        .checked_mul(height / 2 - 1)
+        .and_then(|bytes| bytes.checked_add(width))
+        .ok_or_else(|| anyhow!("NV12 UV-plane size overflow"))?;
+    let required_bytes = y_bytes
+        .checked_add(uv_required)
+        .ok_or_else(|| anyhow!("NV12 frame size overflow"))?;
+    let uv_full_len = uv_stride
+        .checked_mul(height / 2)
+        .ok_or_else(|| anyhow!("NV12 UV upload size overflow"))?;
+    let full_frame_bytes = y_bytes
+        .checked_add(uv_full_len)
+        .ok_or_else(|| anyhow!("NV12 full upload size overflow"))?;
+    const MAX_NV12_UPLOAD_BYTES: usize = 128 * 1024 * 1024;
+    if full_frame_bytes > MAX_NV12_UPLOAD_BYTES {
+        bail!("NV12 padded upload exceeds the 128 MiB limit: {full_frame_bytes} bytes");
+    }
+    Ok(Nv12UploadLayout {
+        y_bytes,
+        uv_required,
+        uv_full_len,
+        required_bytes,
+    })
+}
+
 #[cfg(test)]
 mod viewport_tests {
     use super::{
@@ -2110,6 +3403,126 @@ mod viewport_tests {
 
     fn assert_close(actual: f32, expected: f32) {
         assert!((actual - expected).abs() < 0.01, "{actual} != {expected}");
+    }
+
+    #[test]
+    fn nv12_texture_formats_and_shader_registers_match_plane_layout() {
+        let source = include_str!("video_renderer.rs");
+        assert!(source.contains("make_desc(width, height, DXGI_FORMAT_R8_UNORM)"));
+        assert!(source.contains("make_desc(width / 2, height / 2, DXGI_FORMAT_R8G8_UNORM)"));
+        assert!(source.contains("Texture2D<float> luma_plane : register(t0);"));
+        assert!(source.contains("Texture2D<float2> chroma_plane : register(t1);"));
+    }
+
+    #[test]
+    fn nv12_upload_uses_each_plane_row_pitch_and_binds_two_shader_views() {
+        let source = include_str!("video_renderer.rs");
+        assert!(source.contains("y_row_pitch,"));
+        assert!(source.contains("uv_row_pitch,"));
+        assert!(source.contains("let resources = [Some(y_view.clone()), Some(uv_view.clone())];"));
+        assert!(source.contains(".PSSetShaderResources(0, Some(&resources));"));
+        assert!(source.contains(".PSSetShaderResources(0, Some(&[None, None]));"));
+    }
+
+    #[test]
+    fn fullscreen_video_shader_maps_top_down_frame_rows_without_vertical_flip() {
+        let source = std::str::from_utf8(super::VIDEO_VERTEX_PIXEL_SHADER_SOURCE).unwrap();
+        assert!(
+            source.contains(
+                "output.uv = float2((position.x + 1.0) * 0.5, (1.0 - position.y) * 0.5);"
+            )
+        );
+    }
+
+    #[test]
+    fn fullscreen_video_shader_uses_single_fullscreen_triangle() {
+        let source = std::str::from_utf8(super::VIDEO_VERTEX_PIXEL_SHADER_SOURCE).unwrap();
+        assert!(source.contains("float2 position = float2((vertex_id == 2) ? 3.0 : -1.0,"));
+        assert!(source.contains("(vertex_id == 1) ? 3.0 : -1.0);"));
+        assert!(source.contains("video_frame.Sample(video_sampler, input.uv)"));
+    }
+
+    #[test]
+    fn sps_vui_bt601_overrides_hd_resolution_fallback() {
+        assert!(!super::select_nv12_color_matrix(Some(false), 1920, 1080));
+    }
+
+    #[test]
+    fn sps_vui_bt709_overrides_sd_resolution_fallback() {
+        assert!(super::select_nv12_color_matrix(Some(true), 640, 480));
+    }
+
+    #[test]
+    fn unspecified_sps_matrix_uses_resolution_fallback() {
+        assert!(!super::select_nv12_color_matrix(None, 640, 480));
+        assert!(super::select_nv12_color_matrix(None, 1920, 1080));
+        assert!(super::select_nv12_color_matrix(None, 640, 720));
+    }
+
+    #[test]
+    fn nv12_color_coefficients_match_limited_range_bt601() {
+        let parameters = super::nv12_color_conversion_parameters(false, false);
+        assert!((parameters.0 - 1.596027).abs() < 0.000001);
+        assert!((parameters.1 - -0.391762).abs() < 0.000001);
+        assert!((parameters.2 - -0.812968).abs() < 0.000001);
+        assert!((parameters.3 - 2.017232).abs() < 0.000001);
+        assert_eq!((parameters.4, parameters.5), (16.0, 1.164383));
+    }
+
+    #[test]
+    fn nv12_color_coefficients_match_limited_range_bt709() {
+        let parameters = super::nv12_color_conversion_parameters(true, false);
+        assert!((parameters.0 - 1.792741).abs() < 0.000001);
+        assert!((parameters.1 - -0.213249).abs() < 0.000001);
+        assert!((parameters.2 - -0.532909).abs() < 0.000001);
+        assert!((parameters.3 - 2.112402).abs() < 0.000001);
+        assert_eq!((parameters.4, parameters.5), (16.0, 1.164383));
+    }
+
+    #[test]
+    fn nv12_color_coefficients_match_full_range_bt601() {
+        let parameters = super::nv12_color_conversion_parameters(false, true);
+        assert!((parameters.0 - 1.402000).abs() < 0.000001);
+        assert!((parameters.1 - -0.344136).abs() < 0.000001);
+        assert!((parameters.2 - -0.714136).abs() < 0.000001);
+        assert!((parameters.3 - 1.772000).abs() < 0.000001);
+        assert_eq!((parameters.4, parameters.5), (0.0, 1.0));
+    }
+
+    #[test]
+    fn nv12_color_coefficients_match_full_range_bt709() {
+        let parameters = super::nv12_color_conversion_parameters(true, true);
+        assert!((parameters.0 - 1.574800).abs() < 0.000001);
+        assert!((parameters.1 - -0.187324).abs() < 0.000001);
+        assert!((parameters.2 - -0.468124).abs() < 0.000001);
+        assert!((parameters.3 - 1.855600).abs() < 0.000001);
+        assert_eq!((parameters.4, parameters.5), (0.0, 1.0));
+    }
+
+    #[test]
+    fn nv12_upload_layout_accounts_for_distinct_plane_strides_and_final_row() {
+        let layout = super::nv12_upload_layout(4, 4, 6, 8).unwrap();
+        assert_eq!(layout.y_bytes, 24);
+        assert_eq!(layout.uv_required, 12);
+        assert_eq!(layout.uv_full_len, 16);
+        assert_eq!(layout.required_bytes, 36);
+    }
+
+    #[test]
+    fn nv12_upload_layout_accepts_tightly_packed_planes() {
+        let layout = super::nv12_upload_layout(4, 4, 4, 4).unwrap();
+        assert_eq!(layout.y_bytes, 16);
+        assert_eq!(layout.uv_required, 8);
+        assert_eq!(layout.uv_full_len, 8);
+        assert_eq!(layout.required_bytes, 24);
+    }
+
+    #[test]
+    fn nv12_upload_layout_rejects_odd_dimensions_and_short_strides() {
+        assert!(super::nv12_upload_layout(3, 4, 4, 4).is_err());
+        assert!(super::nv12_upload_layout(4, 3, 4, 4).is_err());
+        assert!(super::nv12_upload_layout(4, 4, 3, 4).is_err());
+        assert!(super::nv12_upload_layout(4, 4, 4, 3).is_err());
     }
 
     #[test]
@@ -2127,6 +3540,45 @@ mod viewport_tests {
         assert_eq!(virtual_key_to_hid_usage(0x25), Some(0x50)); // Left
         assert_eq!(virtual_key_to_hid_usage(0x6B), Some(0x57)); // Numpad +
         assert_eq!(virtual_key_to_hid_usage(0xFF), None); // Unsupported
+    }
+
+    #[test]
+    fn held_key_tracking_ignores_auto_repeat_and_unmatched_release() {
+        let mut keys = [0; 6];
+        assert_eq!(
+            super::update_held_key_state(&mut keys, 0x04, true),
+            Some(true)
+        );
+        assert_eq!(
+            super::update_held_key_state(&mut keys, 0x04, true),
+            Some(false)
+        );
+        assert_eq!(keys, [0x04, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            super::update_held_key_state(&mut keys, 0x05, false),
+            Some(false)
+        );
+        assert_eq!(
+            super::update_held_key_state(&mut keys, 0x04, false),
+            Some(true)
+        );
+        assert_eq!(keys, [0; 6]);
+    }
+
+    #[test]
+    fn held_key_tracking_rejects_seventh_simultaneous_key() {
+        let mut keys = [0x04, 0x05, 0x06, 0x07, 0x08, 0x09];
+        assert_eq!(super::update_held_key_state(&mut keys, 0x0A, true), None);
+        assert_eq!(keys, [0x04, 0x05, 0x06, 0x07, 0x08, 0x09]);
+        assert_eq!(
+            super::update_held_key_state(&mut keys, 0x07, false),
+            Some(true)
+        );
+        assert_eq!(
+            super::update_held_key_state(&mut keys, 0x0A, true),
+            Some(true)
+        );
+        assert!(keys.contains(&0x0A));
     }
 
     #[test]
@@ -2159,6 +3611,15 @@ mod viewport_tests {
         assert_eq!(left_only, MouseButtons::LEFT);
         let none = update_mouse_button_state(left_only, MouseButtons::LEFT, false);
         assert_eq!(none, MouseButtons::NONE);
+    }
+
+    #[test]
+    fn lost_mouse_transition_is_detected_only_for_inconsistent_held_buttons() {
+        let held = MouseButtons::LEFT | MouseButtons::RIGHT;
+        assert!(!super::mouse_capture_state_lost(held, 0x0003));
+        assert!(super::mouse_capture_state_lost(held, 0x0001));
+        assert!(super::mouse_capture_state_lost(held, 0));
+        assert!(!super::mouse_capture_state_lost(MouseButtons::NONE, 0));
     }
 
     #[test]
@@ -2204,6 +3665,178 @@ mod viewport_tests {
         let mut remainder = 0;
         assert_eq!(super::accumulate_wheel_delta(&mut remainder, 360), -3);
         assert_eq!(remainder, 0);
+    }
+
+    #[test]
+    fn recovered_state_returns_to_ready_on_followup_frame() {
+        let generation = 7;
+        let state = std::sync::atomic::AtomicU64::new(super::pack_recovery_state(
+            generation,
+            super::RECOVERY_STATE_RECOVERED,
+        ));
+        assert!(super::mark_recovery_normal_after_followup_frame(
+            &state, generation
+        ));
+        let snapshot = state.load(std::sync::atomic::Ordering::Acquire);
+        assert_eq!(
+            super::recovery_state_value(snapshot),
+            super::RECOVERY_STATE_READY
+        );
+        assert_eq!(snapshot >> super::RECOVERY_STATE_BITS, generation);
+        assert!(!super::mark_recovery_normal_after_followup_frame(
+            &state, generation
+        ));
+    }
+
+    #[test]
+    fn failed_followup_frame_keeps_recovered_state() {
+        let generation = 3;
+        let state = std::sync::atomic::AtomicU64::new(super::pack_recovery_state(
+            generation,
+            super::RECOVERY_STATE_RECOVERED,
+        ));
+        let result: Result<(), &'static str> =
+            super::finish_recovery_followup_frame(&state, Some(generation), Err("present failed"));
+        assert_eq!(result, Err("present failed"));
+        assert_eq!(
+            super::recovery_state_value(state.load(std::sync::atomic::Ordering::Acquire)),
+            super::RECOVERY_STATE_RECOVERED,
+        );
+    }
+
+    #[test]
+    fn successful_followup_frame_clears_recovered_state() {
+        let generation = 5;
+        let state = std::sync::atomic::AtomicU64::new(super::pack_recovery_state(
+            generation,
+            super::RECOVERY_STATE_RECOVERED,
+        ));
+        let result = super::finish_recovery_followup_frame(
+            &state,
+            Some(generation),
+            Ok::<_, &'static str>(()),
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            super::recovery_state_value(state.load(std::sync::atomic::Ordering::Acquire)),
+            super::RECOVERY_STATE_READY,
+        );
+    }
+
+    #[test]
+    fn frame_before_recovery_does_not_change_recovery_state() {
+        let generation = 5;
+        let state = std::sync::atomic::AtomicU64::new(super::pack_recovery_state(
+            generation,
+            super::RECOVERY_STATE_RECOVERED,
+        ));
+        let result = super::finish_recovery_followup_frame(&state, None, Ok::<_, &'static str>(()));
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            super::recovery_state_value(state.load(std::sync::atomic::Ordering::Acquire)),
+            super::RECOVERY_STATE_RECOVERED,
+        );
+    }
+
+    #[test]
+    fn stale_followup_frame_cannot_clear_a_new_recovery_generation() {
+        let old_generation = 10;
+        let new_generation = 11;
+        let state = std::sync::atomic::AtomicU64::new(super::pack_recovery_state(
+            new_generation,
+            super::RECOVERY_STATE_RECOVERED,
+        ));
+        let result = super::finish_recovery_followup_frame(
+            &state,
+            Some(old_generation),
+            Ok::<_, &'static str>(()),
+        );
+        assert_eq!(result, Ok(()));
+        let snapshot = state.load(std::sync::atomic::Ordering::Acquire);
+        assert_eq!(snapshot >> super::RECOVERY_STATE_BITS, new_generation);
+        assert_eq!(
+            super::recovery_state_value(snapshot),
+            super::RECOVERY_STATE_RECOVERED
+        );
+    }
+
+    #[test]
+    fn stale_recovery_cannot_overwrite_a_new_generation_phase() {
+        let state = std::sync::atomic::AtomicU64::new(super::pack_recovery_state(
+            12,
+            super::RECOVERY_STATE_IN_PROGRESS,
+        ));
+        assert!(!super::store_recovery_state_for_generation(
+            &state,
+            11,
+            super::RECOVERY_STATE_BACKOFF,
+        ));
+        let snapshot = state.load(std::sync::atomic::Ordering::Acquire);
+        assert_eq!(snapshot >> super::RECOVERY_STATE_BITS, 12);
+        assert_eq!(
+            super::recovery_state_value(snapshot),
+            super::RECOVERY_STATE_IN_PROGRESS
+        );
+    }
+
+    #[test]
+    fn starting_recovery_advances_generation_and_marks_in_progress() {
+        let state = std::sync::atomic::AtomicU64::new(super::pack_recovery_state(
+            2,
+            super::RECOVERY_STATE_RECOVERED,
+        ));
+        assert_eq!(super::start_recovery_attempt(&state), 3);
+        let snapshot = state.load(std::sync::atomic::Ordering::Acquire);
+        assert_eq!(snapshot >> super::RECOVERY_STATE_BITS, 3);
+        assert_eq!(
+            super::recovery_state_value(snapshot),
+            super::RECOVERY_STATE_IN_PROGRESS
+        );
+    }
+
+    #[test]
+    fn recovery_failure_counter_increments_once_for_an_error() {
+        let failures = std::sync::atomic::AtomicU64::new(0);
+        let result: Result<(), &'static str> =
+            super::count_recovery_failure(&failures, Err("device recreation failed"));
+        assert_eq!(result, Err("device recreation failed"));
+        assert_eq!(failures.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn recovery_failure_counter_does_not_increment_for_success() {
+        let failures = std::sync::atomic::AtomicU64::new(0);
+        let result = super::count_recovery_failure(&failures, Ok::<_, &'static str>(()));
+        assert_eq!(result, Ok(()));
+        assert_eq!(failures.load(std::sync::atomic::Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn recovery_backoff_grows_exponentially_and_is_capped() {
+        assert_eq!(
+            super::recovery_backoff_delay(0),
+            std::time::Duration::from_secs(2)
+        );
+        assert_eq!(
+            super::recovery_backoff_delay(1),
+            std::time::Duration::from_secs(4)
+        );
+        assert_eq!(
+            super::recovery_backoff_delay(2),
+            std::time::Duration::from_secs(8)
+        );
+        assert_eq!(
+            super::recovery_backoff_delay(3),
+            std::time::Duration::from_secs(16)
+        );
+        assert_eq!(
+            super::recovery_backoff_delay(4),
+            std::time::Duration::from_secs(30)
+        );
+        assert_eq!(
+            super::recovery_backoff_delay(20),
+            std::time::Duration::from_secs(30)
+        );
     }
 
     #[test]
@@ -2257,6 +3890,49 @@ mod viewport_tests {
         assert_close(viewport[1], 0.0);
         assert_close(viewport[2], 1080.0);
         assert_close(viewport[3], 1080.0);
+    }
+
+    #[test]
+    fn subclass_messages_are_scoped_to_the_owning_hwnd() {
+        assert!(!super::subclass_owner_matches(0, 100));
+        assert!(!super::subclass_owner_matches(100, 0));
+        assert!(super::subclass_owner_matches(100, 100));
+        assert!(!super::subclass_owner_matches(100, 200));
+    }
+    #[test]
+    fn taking_native_preview_held_input_clears_all_state_once() {
+        super::NATIVE_PREVIEW_HELD_BUTTONS
+            .with(|held| held.set(MouseButtons::LEFT | MouseButtons::RIGHT));
+        super::NATIVE_PREVIEW_HELD_MODIFIERS
+            .with(|held| held.set(crate::input::KeyModifiers::LEFT_SHIFT));
+        super::NATIVE_PREVIEW_HELD_KEYS.with(|held| held.set([0x04, 0, 0, 0, 0, 0]));
+        super::NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(Some((12, 34))));
+
+        assert!(super::take_native_preview_held_input());
+        assert!(!super::take_native_preview_held_input());
+        assert_eq!(
+            super::NATIVE_PREVIEW_HELD_BUTTONS.with(|held| held.get()),
+            MouseButtons::NONE
+        );
+        assert_eq!(
+            super::NATIVE_PREVIEW_HELD_MODIFIERS.with(|held| held.get()),
+            crate::input::KeyModifiers::NONE
+        );
+        assert_eq!(
+            super::NATIVE_PREVIEW_HELD_KEYS.with(|held| held.get()),
+            [0; 6]
+        );
+        assert_eq!(
+            super::NATIVE_PREVIEW_LAST_POINTER.with(|last| last.get()),
+            None
+        );
+    }
+
+    #[test]
+    fn parent_window_change_requires_native_surface_recreation() {
+        assert!(!super::gpui_parent_changed(0, 100));
+        assert!(!super::gpui_parent_changed(100, 100));
+        assert!(super::gpui_parent_changed(100, 200));
     }
 
     #[test]

@@ -51,12 +51,210 @@ const IDR_WAIT_WARNING_INTERVAL: Duration = Duration::from_secs(10);
 // after this interval; recovery remains bounded by DecoderRecoveryPolicy.
 const IDR_FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// Fixed-size logarithmic latency histogram. Each bucket covers a power-of-two
+/// nanosecond range; percentile values report the bucket upper bound, so they
+/// are bounded approximations and never understate the observed bucket.
+#[derive(Clone)]
+struct LatencyHistogram {
+    buckets: [u64; 64],
+    count: u64,
+    total_nanos: u128,
+    max_nanos: u64,
+}
+
+impl Default for LatencyHistogram {
+    fn default() -> Self {
+        Self {
+            buckets: [0; 64],
+            count: 0,
+            total_nanos: 0,
+            max_nanos: 0,
+        }
+    }
+}
+
+impl LatencyHistogram {
+    fn record(&mut self, duration: Duration) {
+        let nanos = duration.as_nanos().min(u64::MAX as u128) as u64;
+        let index = if nanos <= 1 {
+            0
+        } else {
+            (u64::BITS - nanos.leading_zeros() - 1) as usize
+        };
+        self.buckets[index] = self.buckets[index].saturating_add(1);
+        self.count = self.count.saturating_add(1);
+        self.total_nanos = self.total_nanos.saturating_add(nanos as u128);
+        self.max_nanos = self.max_nanos.max(nanos);
+    }
+
+    fn percentile_upper_bound_nanos(&self, percentile: u32) -> Option<u64> {
+        if self.count == 0 || !(1..=100).contains(&percentile) {
+            return None;
+        }
+        let rank = ((self.count as u128 * percentile as u128) + 99) / 100;
+        let mut cumulative = 0u128;
+        for (index, bucket_count) in self.buckets.iter().enumerate() {
+            cumulative += *bucket_count as u128;
+            if cumulative >= rank {
+                return Some(if index == 63 {
+                    u64::MAX
+                } else {
+                    (1u64 << (index + 1)).saturating_sub(1)
+                });
+            }
+        }
+        Some(self.max_nanos)
+    }
+
+    fn average_ms(&self) -> Option<f64> {
+        (self.count > 0).then(|| self.total_nanos as f64 / self.count as f64 / 1_000_000.0)
+    }
+
+    fn percentile_ms(&self, percentile: u32) -> Option<f64> {
+        self.percentile_upper_bound_nanos(percentile)
+            .map(|nanos| nanos as f64 / 1_000_000.0)
+    }
+}
+
 /// Keep the timeout decision deterministic and safe when a timer is absent
 /// or an unexpected future instant is supplied.
 fn first_frame_wait_timed_out(started_at: Option<Instant>, now: Instant) -> bool {
     started_at
         .and_then(|started_at| now.checked_duration_since(started_at))
         .is_some_and(|elapsed| elapsed >= IDR_FIRST_FRAME_TIMEOUT)
+}
+
+const DECODER_OUTPUT_STALL_MIN_SUBMISSIONS: u64 = 30;
+const DECODER_OUTPUT_STALL_ACTIVE_INPUT_WINDOW: Duration = Duration::from_secs(2);
+
+/// Detects a decoder that has already produced frames, then stops producing
+/// output while fresh access units continue to be accepted.
+#[derive(Default)]
+struct DecoderOutputProgressWatchdog {
+    armed: bool,
+    last_frame_at: Option<Instant>,
+    last_input_at: Option<Instant>,
+    submissions_since_frame: u64,
+}
+
+#[derive(Default)]
+struct DecoderRecoveryStats {
+    attempts: u64,
+    successes: u64,
+    failures: u64,
+    output_stall_attempts: u64,
+    first_frame_timeout_attempts: u64,
+    pending_first_frame_since: Option<Instant>,
+    first_frame_recovery_samples: u64,
+    first_frame_recovery_total_nanos: u128,
+    first_frame_recovery_max_nanos: u128,
+}
+
+impl DecoderRecoveryStats {
+    fn record_attempt(&mut self, reason: &'static str, succeeded: bool, now: Instant) {
+        self.attempts = self.attempts.saturating_add(1);
+        if succeeded {
+            self.successes = self.successes.saturating_add(1);
+            self.pending_first_frame_since = Some(now);
+        } else {
+            self.failures = self.failures.saturating_add(1);
+            self.pending_first_frame_since = None;
+        }
+        match reason {
+            "no_output_during_active_input" => {
+                self.output_stall_attempts = self.output_stall_attempts.saturating_add(1)
+            }
+            "first_frame_timeout_after_idr" => {
+                self.first_frame_timeout_attempts =
+                    self.first_frame_timeout_attempts.saturating_add(1)
+            }
+            _ => {}
+        }
+        let success_rate_percent = if self.attempts == 0 {
+            0.0
+        } else {
+            self.successes as f64 * 100.0 / self.attempts as f64
+        };
+        tracing::info!(
+            recovery_reason = reason,
+            succeeded,
+            success_rate_percent,
+            attempts = self.attempts,
+            successes = self.successes,
+            failures = self.failures,
+            output_stall_attempts = self.output_stall_attempts,
+            first_frame_timeout_attempts = self.first_frame_timeout_attempts,
+            "AirPlay decoder recovery attempt recorded"
+        );
+    }
+
+    fn cancel_pending_first_frame(&mut self) {
+        self.pending_first_frame_since = None;
+    }
+
+    fn record_first_frame(&mut self, published_frames: usize, now: Instant) {
+        if published_frames == 0 {
+            return;
+        }
+        let Some(started) = self.pending_first_frame_since.take() else {
+            return;
+        };
+        let Some(elapsed) = now.checked_duration_since(started) else {
+            return;
+        };
+        let nanos = elapsed.as_nanos();
+        self.first_frame_recovery_samples = self.first_frame_recovery_samples.saturating_add(1);
+        self.first_frame_recovery_total_nanos =
+            self.first_frame_recovery_total_nanos.saturating_add(nanos);
+        self.first_frame_recovery_max_nanos = self.first_frame_recovery_max_nanos.max(nanos);
+        let average_ms = self.first_frame_recovery_total_nanos as f64
+            / self.first_frame_recovery_samples as f64
+            / 1_000_000.0;
+        tracing::info!(
+            published_frames,
+            recovery_to_first_frame_ms = elapsed.as_secs_f64() * 1000.0,
+            recovery_to_first_frame_avg_ms = average_ms,
+            recovery_to_first_frame_max_ms =
+                self.first_frame_recovery_max_nanos as f64 / 1_000_000.0,
+            recovery_to_first_frame_samples = self.first_frame_recovery_samples,
+            "AirPlay decoder recovery produced its first published frame"
+        );
+    }
+}
+
+impl DecoderOutputProgressWatchdog {
+    fn record_submission(&mut self, now: Instant) {
+        if self.armed {
+            self.last_input_at = Some(now);
+            self.submissions_since_frame = self.submissions_since_frame.saturating_add(1);
+        }
+    }
+
+    fn record_published_frames(&mut self, frames: usize, now: Instant) {
+        if frames > 0 {
+            self.armed = true;
+            self.last_frame_at = Some(now);
+            self.last_input_at = Some(now);
+            self.submissions_since_frame = 0;
+        }
+    }
+
+    fn should_recover(&self, now: Instant) -> bool {
+        self.armed
+            && self.submissions_since_frame >= DECODER_OUTPUT_STALL_MIN_SUBMISSIONS
+            && self
+                .last_frame_at
+                .and_then(|started| now.checked_duration_since(started))
+                .is_some_and(|elapsed| elapsed >= IDR_FIRST_FRAME_TIMEOUT)
+            && self
+                .last_input_at
+                .and_then(|last_input| now.checked_duration_since(last_input))
+                .is_some_and(|idle| idle <= DECODER_OUTPUT_STALL_ACTIVE_INPUT_WINDOW)
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
 }
 
 fn mirror_packet_read_timed_out(
@@ -565,6 +763,7 @@ fn read_mirror_stream(
             peer_addr,
             packet_type: parsed.packet_type,
             timestamp: parsed.timestamp,
+            received_at: Instant::now(),
             payload: parsed.payload.to_vec(),
         };
         // TCP mirror payloads must remain in receive order. In particular,
@@ -723,15 +922,17 @@ fn recover_stalled_decoder(
     processor: &super::video::MirrorStreamProcessor,
     frames: &super::video::LatestFrameMailbox,
     now: Instant,
-) -> bool {
-    if !idr_recovery_gate.is_awaiting_first_frame()
-        || !first_frame_wait_timed_out(*first_frame_wait_started_at, now)
-    {
-        return false;
+    output_stalled: bool,
+) -> Option<(&'static str, bool)> {
+    let first_frame_stalled = idr_recovery_gate.is_awaiting_first_frame()
+        && first_frame_wait_timed_out(*first_frame_wait_started_at, now);
+    if !first_frame_stalled && !output_stalled {
+        return None;
     }
 
-    // The decoder accepted an IDR but failed to publish any output. Rebuild
-    // with the existing bounded retry budget, then require a fresh IDR.
+    // The decoder either accepted an IDR but produced no first frame, or
+    // stopped producing output despite continued successful input submissions.
+    // Rebuild within the existing retry budget and require a fresh IDR.
     idr_recovery_gate.begin_wait();
     *idr_wait_started_at = Some(now);
     *first_frame_wait_started_at = None;
@@ -746,10 +947,17 @@ fn recover_stalled_decoder(
         _ => Err(super::decoder::MediaFoundationError::MissingSps),
     };
 
+    let recovery_reason = if output_stalled {
+        "no_output_during_active_input"
+    } else {
+        "first_frame_timeout_after_idr"
+    };
+    let succeeded = recovery.as_ref().is_ok();
     match recovery {
         Ok(()) => tracing::warn!(
             timeout_ms = IDR_FIRST_FRAME_TIMEOUT.as_millis() as u64,
-            "AirPlay decoder produced no frame after IDR; rebuilt pipeline and waiting for another IDR"
+            recovery_reason,
+            "AirPlay decoder stalled; rebuilt pipeline and waiting for another IDR"
         ),
         Err(recovery_error) => {
             *frame_pipeline = None;
@@ -758,11 +966,12 @@ fn recover_stalled_decoder(
             }
             tracing::warn!(
                 %recovery_error,
-                "AirPlay decoder first-frame recovery exhausted; waiting for a new codec configuration"
+                recovery_reason,
+                "AirPlay decoder recovery exhausted; waiting for a new codec configuration"
             );
         }
     }
-    true
+    Some((recovery_reason, succeeded))
 }
 
 fn process_media_packets(
@@ -775,6 +984,8 @@ fn process_media_packets(
         "AirPlay media worker initialized with provider-resolved stream context"
     );
     let processing_started_at = Instant::now();
+    let mut queue_wait_histogram = LatencyHistogram::default();
+    let mut queue_wait_window_started_at = Instant::now();
     let mut received = 0u64;
     let mut received_payload_bytes = 0u64;
     let mut codec_configuration_bytes = 0u64;
@@ -790,6 +1001,16 @@ fn process_media_packets(
     let mut decrypted_access_units_discarded = 0u64;
     let mut decoded_frames_published = 0u64;
     let mut heartbeat_packets = 0u64;
+    let mut throughput_window_started_at = Instant::now();
+    let mut last_received = 0u64;
+    let mut last_video_packets = 0u64;
+    let mut last_submitted_access_units = 0u64;
+    let mut last_discarded_access_units = 0u64;
+    let mut last_decoded_frames = 0u64;
+    let mut last_decode_errors = 0u64;
+    let mut last_mailbox_published = 0u64;
+    let mut last_mailbox_consumed = 0u64;
+    let mut last_mailbox_replaced = 0u64;
     let stream_key_material = stream_context.stream_key_material;
     let media_foundation = stream_context.media_foundation;
     let frames = stream_context.frames;
@@ -809,8 +1030,12 @@ fn process_media_packets(
     let mut idr_wait_started_at: Option<Instant> = None;
     let mut first_frame_wait_started_at: Option<Instant> = None;
     let mut last_idr_wait_warning: Option<Instant> = None;
+    let mut output_progress_watchdog = DecoderOutputProgressWatchdog::default();
+    let mut decoder_recovery_stats = DecoderRecoveryStats::default();
     let mut decoder_init_policy = super::video::DecoderInitializationPolicy::default();
     let mut processor = super::video::MirrorStreamProcessor::new();
+    let mut presentation_clock = super::video::MirrorPresentationClock::new();
+    let mut last_presentation_timestamp_report = Instant::now();
     loop {
         // Stop promptly instead of draining stale encrypted packets during
         // teardown. Decoder/MFT resources still drop on this owning worker.
@@ -820,7 +1045,10 @@ fn process_media_packets(
         let message = match packets.recv_timeout(Duration::from_millis(250)) {
             Ok(message) => message,
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                recover_stalled_decoder(
+                let now = Instant::now();
+                let output_stalled =
+                    !idr_recovery_gate.is_waiting() && output_progress_watchdog.should_recover(now);
+                if let Some((reason, succeeded)) = recover_stalled_decoder(
                     &mut idr_recovery_gate,
                     &mut idr_wait_started_at,
                     &mut first_frame_wait_started_at,
@@ -828,8 +1056,12 @@ fn process_media_packets(
                     &mut frame_pipeline,
                     &processor,
                     &frames,
-                    Instant::now(),
-                );
+                    now,
+                    output_stalled,
+                ) {
+                    decoder_recovery_stats.record_attempt(reason, succeeded, now);
+                    output_progress_watchdog.reset();
+                }
                 continue;
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -844,6 +1076,8 @@ fn process_media_packets(
                 // Keep the negotiated cipher/configuration continuous across a
                 // TCP reconnect, but invalidate decoder references and all
                 // presentation state from the previous TCP peer.
+                output_progress_watchdog.reset();
+                decoder_recovery_stats.cancel_pending_first_frame();
                 reset_after_mirror_stream_reset(
                     &frames,
                     &mut idr_recovery_gate,
@@ -897,6 +1131,32 @@ fn process_media_packets(
         let previous_configuration = is_codec_configuration
             .then(|| processor.configuration().cloned())
             .flatten();
+        let packet_queue_wait = packet.received_at.elapsed();
+        queue_wait_histogram.record(packet_queue_wait);
+        let packet_queue_wait_ms = packet_queue_wait.as_secs_f64() * 1000.0;
+        if queue_wait_window_started_at.elapsed() >= Duration::from_secs(1) {
+            if let Some(average_ms) = queue_wait_histogram.average_ms() {
+                tracing::info!(
+                    samples = queue_wait_histogram.count,
+                    average_ms,
+                    p50_ms = queue_wait_histogram.percentile_ms(50).unwrap_or_default(),
+                    p95_ms = queue_wait_histogram.percentile_ms(95).unwrap_or_default(),
+                    p99_ms = queue_wait_histogram.percentile_ms(99).unwrap_or_default(),
+                    max_ms = queue_wait_histogram.max_nanos as f64 / 1_000_000.0,
+                    "AirPlay mirror packet queue-wait latency (1s window; histogram upper-bound percentiles)"
+                );
+            }
+            queue_wait_histogram = LatencyHistogram::default();
+            queue_wait_window_started_at = Instant::now();
+        }
+        tracing::trace!(
+            %packet.peer_addr,
+            packet_type = ?packet.packet_type,
+            timestamp = packet.timestamp,
+            payload_bytes = packet.payload.len(),
+            packet_queue_wait_ms,
+            "AirPlay mirror packet receive-to-processing latency"
+        );
         let outcome = processor.process_packet(packet.packet_type, &packet.payload);
         let duplicate_configuration = is_codec_configuration
             && matches!(
@@ -947,6 +1207,8 @@ fn process_media_packets(
                 // successfully below, the next usable picture must be an IDR;
                 // otherwise a delta frame would be submitted against an empty
                 // reference state and the preview could remain blank.
+                output_progress_watchdog.reset();
+                decoder_recovery_stats.cancel_pending_first_frame();
                 idr_recovery_gate.begin_wait();
                 idr_wait_started_at = Some(Instant::now());
                 first_frame_wait_started_at = None;
@@ -1055,10 +1317,27 @@ fn process_media_packets(
                 payload_bytes,
                 has_configuration,
             } => {
+                let presentation_time_100ns =
+                    presentation_clock.to_media_time_100ns(packet.timestamp);
+                if last_presentation_timestamp_report.elapsed() >= Duration::from_secs(1) {
+                    let diagnostics = presentation_clock.diagnostics();
+                    tracing::info!(
+                        samples = diagnostics.samples,
+                        duplicate_timestamps = diagnostics.duplicate_timestamps,
+                        backwards_or_ambiguous_steps = diagnostics.backwards_or_ambiguous_steps,
+                        forward_gaps_over_one_second = diagnostics.forward_gaps_over_one_second,
+                        invalid_origin_deltas = diagnostics.invalid_origin_deltas,
+                        "AirPlay sender presentation timestamp diagnostics"
+                    );
+                    last_presentation_timestamp_report = Instant::now();
+                }
                 video_packets = video_packets.saturating_add(1);
                 video_payload_bytes = video_payload_bytes.saturating_add(packet_payload_bytes);
                 if let Some(cipher) = mirror_cipher.as_mut() {
-                    recover_stalled_decoder(
+                    let now = Instant::now();
+                    let output_stalled = !idr_recovery_gate.is_waiting()
+                        && output_progress_watchdog.should_recover(now);
+                    if let Some((reason, succeeded)) = recover_stalled_decoder(
                         &mut idr_recovery_gate,
                         &mut idr_wait_started_at,
                         &mut first_frame_wait_started_at,
@@ -1066,8 +1345,12 @@ fn process_media_packets(
                         &mut frame_pipeline,
                         &processor,
                         &frames,
-                        Instant::now(),
-                    );
+                        now,
+                        output_stalled,
+                    ) {
+                        decoder_recovery_stats.record_attempt(reason, succeeded, now);
+                        output_progress_watchdog.reset();
+                    }
                     if let Some(pipeline) = frame_pipeline.as_mut() {
                         let submit_result = if idr_recovery_gate.is_waiting() {
                             if let Some(started_at) = idr_wait_started_at {
@@ -1093,7 +1376,7 @@ fn process_media_packets(
                                         // decoder actually accepts the IDR. Clearing it before
                                         // submission would let following delta frames through
                                         // when this first keyframe is rejected by the MFT.
-                                        let published = pipeline.submit_access_unit(&access_unit)?;
+                                        let published = pipeline.submit_access_unit_at_time(&access_unit, presentation_time_100ns)?;
                                         idr_recovery_gate.record_idr_submitted();
                                         idr_wait_started_at = None;
                                         first_frame_wait_started_at = Some(Instant::now());
@@ -1111,7 +1394,12 @@ fn process_media_packets(
                                 })
                         } else {
                             pipeline
-                                .submit_encrypted_access_unit(&processor, cipher, &packet.payload)
+                                .submit_encrypted_access_unit_at_time(
+                                    &processor,
+                                    cipher,
+                                    &packet.payload,
+                                    presentation_time_100ns,
+                                )
                                 .map(Some)
                         };
                         match submit_result {
@@ -1127,6 +1415,12 @@ fn process_media_packets(
                                 );
                             }
                             Ok(Some(published_frames)) => {
+                                let progress_now = Instant::now();
+                                output_progress_watchdog.record_submission(progress_now);
+                                output_progress_watchdog
+                                    .record_published_frames(published_frames, progress_now);
+                                decoder_recovery_stats
+                                    .record_first_frame(published_frames, progress_now);
                                 if published_frames > 0
                                     && idr_recovery_gate.is_awaiting_first_frame()
                                 {
@@ -1201,6 +1495,7 @@ fn process_media_packets(
 
                                 match recovery {
                                     Ok(()) => {
+                                        output_progress_watchdog.reset();
                                         idr_recovery_gate.begin_wait();
                                         idr_wait_started_at = Some(Instant::now());
                                         first_frame_wait_started_at = None;
@@ -1213,6 +1508,7 @@ fn process_media_packets(
                                         )
                                     }
                                     Err(recovery_error) => {
+                                        output_progress_watchdog.reset();
                                         // A replacement decoder has no reference pictures.
                                         // If it is initialized again after this failure, require
                                         // a fresh IDR before submitting any delta access units.
@@ -1257,6 +1553,8 @@ fn process_media_packets(
                             // wait for a newly negotiated stream key/configuration.
                             mirror_cipher = None;
                             frame_pipeline = None;
+                            output_progress_watchdog.reset();
+                            decoder_recovery_stats.cancel_pending_first_frame();
                             reset_after_mirror_stream_reset(
                                 &frames,
                                 &mut idr_recovery_gate,
@@ -1320,6 +1618,64 @@ fn process_media_packets(
                 );
             }
         }
+
+        if throughput_window_started_at.elapsed() >= Duration::from_secs(1) {
+            let elapsed = throughput_window_started_at
+                .elapsed()
+                .as_secs_f64()
+                .max(0.001);
+            let mailbox = frames.stats().ok();
+            let mailbox_published = mailbox
+                .map(|stats| stats.published)
+                .unwrap_or(last_mailbox_published);
+            let mailbox_consumed = mailbox
+                .map(|stats| stats.consumed)
+                .unwrap_or(last_mailbox_consumed);
+            let mailbox_replaced = mailbox
+                .map(|stats| stats.replaced_before_consumption)
+                .unwrap_or(last_mailbox_replaced);
+            tracing::info!(
+                window_ms = (elapsed * 1000.0) as u64,
+                received_packets_per_sec =
+                    (received.saturating_sub(last_received) as f64 / elapsed) as u64,
+                video_packets_per_sec =
+                    (video_packets.saturating_sub(last_video_packets) as f64 / elapsed) as u64,
+                submitted_access_units_per_sec = (decrypted_access_units_submitted
+                    .saturating_sub(last_submitted_access_units)
+                    as f64
+                    / elapsed) as u64,
+                discarded_access_units_per_sec = (decrypted_access_units_discarded
+                    .saturating_sub(last_discarded_access_units)
+                    as f64
+                    / elapsed) as u64,
+                decoded_frames_per_sec =
+                    (decoded_frames_published.saturating_sub(last_decoded_frames) as f64 / elapsed)
+                        as u64,
+                decode_errors_per_sec =
+                    (decode_errors.saturating_sub(last_decode_errors) as f64 / elapsed) as u64,
+                mailbox_published_per_sec =
+                    (mailbox_published.saturating_sub(last_mailbox_published) as f64 / elapsed)
+                        as u64,
+                mailbox_consumed_per_sec = (mailbox_consumed.saturating_sub(last_mailbox_consumed)
+                    as f64
+                    / elapsed) as u64,
+                mailbox_replaced_per_sec = (mailbox_replaced.saturating_sub(last_mailbox_replaced)
+                    as f64
+                    / elapsed) as u64,
+                mailbox_pending = mailbox.map(|stats| stats.pending),
+                "AirPlay media pipeline throughput (1s window)"
+            );
+            last_received = received;
+            last_video_packets = video_packets;
+            last_submitted_access_units = decrypted_access_units_submitted;
+            last_discarded_access_units = decrypted_access_units_discarded;
+            last_decoded_frames = decoded_frames_published;
+            last_decode_errors = decode_errors;
+            last_mailbox_published = mailbox_published;
+            last_mailbox_consumed = mailbox_consumed;
+            last_mailbox_replaced = mailbox_replaced;
+            throughput_window_started_at = Instant::now();
+        }
     }
     if let Err(error) = frames.clear() {
         tracing::warn!(%error, "Could not clear final AirPlay preview frame");
@@ -1354,6 +1710,36 @@ fn process_media_packets(
         mailbox_replaced = mailbox_stats.map(|stats| stats.replaced_before_consumption),
         "AirPlay media processing worker stopped with pipeline summary"
     );
+}
+
+#[cfg(test)]
+mod latency_histogram_tests {
+    use super::LatencyHistogram;
+    use std::time::Duration;
+
+    #[test]
+    fn logarithmic_latency_histogram_reports_bounded_percentiles() {
+        let mut histogram = LatencyHistogram::default();
+        for millis in 1..=100 {
+            histogram.record(Duration::from_millis(millis));
+        }
+
+        let p50 = histogram.percentile_ms(50).unwrap();
+        let p95 = histogram.percentile_ms(95).unwrap();
+        let p99 = histogram.percentile_ms(99).unwrap();
+        assert!(p50 >= 50.0 && p50 < 68.0, "p50={p50}");
+        assert!(p95 >= 95.0 && p95 < 135.0, "p95={p95}");
+        assert!(p99 >= 99.0 && p99 < 135.0, "p99={p99}");
+        assert_eq!(histogram.count, 100);
+        assert_eq!(histogram.average_ms(), Some(50.5));
+    }
+
+    #[test]
+    fn empty_latency_histogram_has_no_percentiles() {
+        let histogram = LatencyHistogram::default();
+        assert_eq!(histogram.percentile_ms(50), None);
+        assert_eq!(histogram.average_ms(), None);
+    }
 }
 
 #[derive(Debug)]
@@ -1427,6 +1813,7 @@ pub fn serve_with_fairplay_provider(
     let mut pair_setup_session_key: Option<Zeroizing<[u8; 64]>> = None;
     let mut pair_verify_session: Option<PairVerifySession> = None;
     let mut pair_verify_shared_secret: Option<Zeroizing<[u8; 32]>> = None;
+    let mut mix_pair_verify_shared_secret = false;
     let mut fairplay_ekey: Option<Zeroizing<[u8; 72]>> = None;
     let mut fairplay_eiv: Option<Zeroizing<[u8; 16]>> = None;
     let mut fairplay_key_message: Option<AuthenticatedFairPlayExchange> = None;
@@ -1694,26 +2081,35 @@ pub fn serve_with_fairplay_provider(
                             continue;
                         }
 
-                        match provider.finish(initial, challenge, &message) {
+                        // End the temporary M1/M2 negotiation borrow before
+                        // consuming its challenge state on successful M3.
+                        let finish_result = provider.finish(initial, challenge, &message);
+                        match finish_result {
                             Ok(keys) => {
-                                let response_body =
-                                    super::fairplay::build_m4(&keys.acknowledgement);
                                 // Retain the exact sender-supplied M3 record that the
-                                // provider just authenticated; never accept a replacement
-                                // byte array from the provider as the SETUP derivation input.
+                                // provider just authenticated. M4 echoes M3[144..164].
                                 let mut authenticated_m3 = [0u8; 164];
                                 authenticated_m3.copy_from_slice(message.body.as_slice());
+                                let response_body =
+                                    super::fairplay::build_m4_from_m3(&authenticated_m3);
                                 fairplay_key_message = Some(AuthenticatedFairPlayExchange {
                                     message: Zeroizing::new(authenticated_m3),
                                     session_context: Arc::clone(&keys.session_context),
                                 });
+                                // M3 has consumed the pending challenge. Keep only
+                                // the authenticated exchange context needed by SETUP;
+                                // dropping these objects releases provider-side
+                                // challenge material and prevents accidental reuse.
+                                fairplay_initial = None;
+                                fairplay_challenge = None;
+                                fairplay_session = None;
                                 #[cfg(windows)]
                                 super::set_pipeline_stage(6);
                                 write_binary_response(&mut stream, &request.cseq, &response_body)?;
                                 tracing::info!(
                                     has_fairplay_ekey = fairplay_ekey.is_some(),
                                     has_fairplay_eiv = fairplay_eiv.is_some(),
-                                    "Configured FairPlay SAP provider authenticated M3 and returned its M4 acknowledgement"
+                                    "Configured FairPlay SAP provider authenticated M3; M4 echoes the M3 response tail"
                                 );
                             }
                             Err(error) => {
@@ -1778,6 +2174,41 @@ pub fn serve_with_fairplay_provider(
                 }
             }
             ("POST", "/pair-verify", "RTSP/1.0") => {
+                let request_mix_mode =
+                    match parse_pair_verify_mix_header(request.header("X-Apple-PD")) {
+                        Ok(value) => value,
+                        Err(reason) => {
+                            tracing::warn!(%reason, "Invalid X-Apple-PD Pair-Verify header");
+                            reset_pair_verify_authentication(
+                                &mut pair_verify_session,
+                                &mut pair_verify_shared_secret,
+                            );
+                            mix_pair_verify_shared_secret = false;
+                            let response = pair_verify::error_response();
+                            write_binary_error_response(
+                                &mut stream,
+                                &request.cseq,
+                                &response,
+                                400,
+                            )?;
+                            continue;
+                        }
+                    };
+                if pair_verify_session.is_none() {
+                    mix_pair_verify_shared_secret = request_mix_mode.unwrap_or(false);
+                } else if request_mix_mode
+                    .is_some_and(|value| value != mix_pair_verify_shared_secret)
+                {
+                    tracing::warn!("X-Apple-PD changed during Pair-Verify exchange");
+                    reset_pair_verify_authentication(
+                        &mut pair_verify_session,
+                        &mut pair_verify_shared_secret,
+                    );
+                    mix_pair_verify_shared_secret = false;
+                    let response = pair_verify::error_response();
+                    write_binary_error_response(&mut stream, &request.cseq, &response, 400)?;
+                    continue;
+                }
                 // A new Pair-Verify M1 starts a fresh authenticated transport
                 // context. Do not tear it down again when the matching M3 arrives.
                 if pair_verify_session.is_none() {
@@ -1827,6 +2258,7 @@ pub fn serve_with_fairplay_provider(
                                 &mut pair_verify_session,
                                 &mut pair_verify_shared_secret,
                             );
+                            mix_pair_verify_shared_secret = false;
                             reset_rtsp_control_session_state(
                                 &mut rtsp_session_id,
                                 &mut record_received,
@@ -1873,7 +2305,7 @@ pub fn serve_with_fairplay_provider(
                 }
             }
             ("SETUP", _, "RTSP/1.0") => {
-                match handle_setup_request(
+                match handle_setup_request_with_mode(
                     &request.body,
                     peer_ip,
                     &mut event_channel,
@@ -1884,6 +2316,7 @@ pub fn serve_with_fairplay_provider(
                     &mut fairplay_eiv,
                     fairplay_key_message.as_ref(),
                     pair_verify_shared_secret.as_deref(),
+                    mix_pair_verify_shared_secret,
                     fairplay_provider.as_deref(),
                 ) {
                     Ok(body) => {
@@ -2029,6 +2462,15 @@ pub fn serve_with_fairplay_provider(
             );
             return Ok(());
         }
+    }
+}
+
+fn parse_pair_verify_mix_header(value: Option<&str>) -> Result<Option<bool>, String> {
+    match value.map(str::trim) {
+        None => Ok(None),
+        Some("0") => Ok(Some(false)),
+        Some("1") => Ok(Some(true)),
+        Some(_) => Err("X-Apple-PD must be 0 or 1".to_owned()),
     }
 }
 
@@ -2298,6 +2740,36 @@ fn handle_setup_request(
     pair_verify_shared_secret: Option<&[u8; 32]>,
     fairplay_provider: Option<&dyn super::fairplay::FairPlaySapProvider>,
 ) -> Result<Vec<u8>, (u16, String)> {
+    handle_setup_request_with_mode(
+        body,
+        peer_ip,
+        event_channel,
+        timing_client,
+        media_receiver,
+        audio_receiver,
+        fairplay_ekey,
+        fairplay_eiv,
+        fairplay_key_message,
+        pair_verify_shared_secret,
+        false,
+        fairplay_provider,
+    )
+}
+
+fn handle_setup_request_with_mode(
+    body: &[u8],
+    peer_ip: std::net::IpAddr,
+    event_channel: &mut Option<EventChannel>,
+    timing_client: &mut Option<TimingClient>,
+    media_receiver: &mut Option<MediaSession>,
+    audio_receiver: &mut Option<AudioSession>,
+    fairplay_ekey: &mut Option<Zeroizing<[u8; 72]>>,
+    fairplay_eiv: &mut Option<Zeroizing<[u8; 16]>>,
+    fairplay_key_message: Option<&AuthenticatedFairPlayExchange>,
+    pair_verify_shared_secret: Option<&[u8; 32]>,
+    mix_pair_verify_shared_secret: bool,
+    fairplay_provider: Option<&dyn super::fairplay::FairPlaySapProvider>,
+) -> Result<Vec<u8>, (u16, String)> {
     let setup = setup::parse_setup_request(body).map_err(|reason| (400, reason))?;
     match setup {
         SetupRequest::Session(session) => {
@@ -2457,6 +2929,12 @@ fn handle_setup_request(
                 ));
             };
 
+            validate_fairplay_stream_inputs(
+                fairplay_ekey.is_some(),
+                fairplay_eiv.is_some(),
+                pair_verify_shared_secret.is_some(),
+            )?;
+
             let Some(provider) = fairplay_provider else {
                 return Err((
                     503,
@@ -2476,6 +2954,7 @@ fn handle_setup_request(
                     fairplay_ekey.as_ref().map(|value| &**value),
                     fairplay_eiv.as_ref().map(|value| &**value),
                     pair_verify_shared_secret,
+                    mix_pair_verify_shared_secret,
                     connection_id,
                 )
                 .map_err(|error| {
@@ -2492,11 +2971,9 @@ fn handle_setup_request(
                 );
 
             // Stream-level SETUP may be repeated within one RTSP session.
-            // Join the previous media workers before creating another decoder
-            // pipeline against the shared frame mailbox; otherwise the old
-            // worker could clear or publish frames after the replacement starts.
-            *media_receiver = None;
-
+            // Build the replacement completely before publishing it into the
+            // session. If listener/worker creation fails, the previously
+            // negotiated media session remains alive instead of being lost.
             let (media_foundation, frames) =
                 super::media_pipeline_context().unwrap_or_else(|error| {
                     tracing::warn!(%error, "Could not obtain AirPlay decoder presentation context");
@@ -2527,6 +3004,10 @@ fn handle_setup_request(
                 "streams".into(),
                 Value::Array(vec![Value::Dictionary(stream_response)]),
             );
+            // Publish only after the complete replacement listener has
+            // been created successfully. Assignment then drops the old
+            // session synchronously, so two negotiated media listeners cannot
+            // remain active after this SETUP returns.
             *media_receiver = Some(receiver);
             tracing::info!(
                 data_port,
@@ -2555,9 +3036,202 @@ fn write_binary_response(stream: &mut TcpStream, cseq: &str, body: &[u8]) -> std
     stream.flush()
 }
 
+/// Reject incomplete screen-mirroring key negotiation before calling a provider.
+/// The session SETUP carries ekey/eiv and Pair-Verify supplies the ECDH secret;
+/// silently passing missing inputs makes provider implementations guess at defaults.
+fn validate_fairplay_stream_inputs(
+    has_ekey: bool,
+    has_eiv: bool,
+    has_pair_verify_secret: bool,
+) -> Result<(), (u16, String)> {
+    if !has_ekey {
+        return Err((
+            400,
+            "screen mirroring session SETUP is missing the 72-byte ekey".into(),
+        ));
+    }
+    if !has_eiv {
+        return Err((
+            400,
+            "screen mirroring session SETUP is missing the 16-byte eiv".into(),
+        ));
+    }
+    if !has_pair_verify_secret {
+        return Err((
+            403,
+            "screen mirroring requires a completed Pair-Verify exchange".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod fairplay_setup_fail_closed_tests {
+    use super::super::fairplay::{
+        FairPlayChallenge, FairPlayKeyUnwrapper, FairPlayKeys, FairPlayMessage,
+        FairPlayProviderError, FairPlaySapProvider,
+    };
+    use super::{
+        AuthenticatedFairPlayExchange, EventChannel, MediaSession, TimingClient,
+        fairplay_provider_error_status, handle_setup_request_with_mode,
+    };
+    use ::plist::{Dictionary, Value};
+    use std::sync::Arc;
+    use zeroize::Zeroizing;
+
+    struct RejectingKeyUnwrapper;
+
+    impl FairPlayKeyUnwrapper for RejectingKeyUnwrapper {
+        fn unwrap_key(
+            &self,
+            _request: &super::super::fairplay::FairPlayKeyUnwrapRequest<'_>,
+        ) -> Result<Zeroizing<[u8; 16]>, FairPlayProviderError> {
+            Err(FairPlayProviderError::AuthenticationFailed)
+        }
+    }
+
+    struct RejectingSetupProvider;
+
+    static REJECTING_UNWRAPPER: RejectingKeyUnwrapper = RejectingKeyUnwrapper;
+
+    impl FairPlaySapProvider for RejectingSetupProvider {
+        fn begin(
+            &self,
+            _initial: &FairPlayMessage,
+        ) -> Result<FairPlayChallenge, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+
+        fn finish(
+            &self,
+            _initial: &FairPlayMessage,
+            _challenge: &FairPlayChallenge,
+            _key_message: &FairPlayMessage,
+        ) -> Result<FairPlayKeys, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+
+        fn key_unwrapper(&self) -> Option<&dyn FairPlayKeyUnwrapper> {
+            Some(&REJECTING_UNWRAPPER)
+        }
+    }
+
+    #[test]
+    fn ekey_authentication_failure_does_not_create_media_session() {
+        let mut stream = Dictionary::new();
+        stream.insert("type".into(), Value::Integer(110.into()));
+        stream.insert("streamConnectionID".into(), Value::Integer(7.into()));
+        let mut root = Dictionary::new();
+        root.insert(
+            "streams".into(),
+            Value::Array(vec![Value::Dictionary(stream)]),
+        );
+        let setup_body = super::super::plist::encode_binary(&Value::Dictionary(root))
+            .expect("encode stream SETUP");
+
+        let mut ekey = [0u8; 72];
+        ekey[..4].copy_from_slice(b"FPLY");
+        ekey[4..8].copy_from_slice(&[1, 2, 1, 0]);
+        ekey[8..12].copy_from_slice(&0x3cu32.to_be_bytes());
+        ekey[32..36].copy_from_slice(&16u32.to_be_bytes());
+        let eiv = [0x44u8; 16];
+
+        let mut m3 = [0u8; 164];
+        m3[..4].copy_from_slice(b"FPLY");
+        m3[4..8].copy_from_slice(&[3, 1, 3, 0]);
+        m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        m3[12] = 3;
+        let authenticated_exchange = AuthenticatedFairPlayExchange {
+            message: Zeroizing::new(m3),
+            session_context: Arc::new(()),
+        };
+        let pair_verify_secret = [0x33; 32];
+
+        let peer_ip = "127.0.0.1".parse().expect("loopback IP");
+        let mut event_channel: Option<EventChannel> =
+            Some(EventChannel::bind(peer_ip).expect("event channel"));
+        let mut timing_client: Option<TimingClient> = None;
+        let mut media_receiver: Option<MediaSession> = None;
+        let mut audio_receiver = None;
+        let mut stored_ekey = Some(Zeroizing::new(ekey));
+        let mut stored_eiv = Some(Zeroizing::new(eiv));
+
+        let result = handle_setup_request_with_mode(
+            &setup_body,
+            "127.0.0.1".parse().expect("loopback IP"),
+            &mut event_channel,
+            &mut timing_client,
+            &mut media_receiver,
+            &mut audio_receiver,
+            &mut stored_ekey,
+            &mut stored_eiv,
+            Some(&authenticated_exchange),
+            Some(&pair_verify_secret),
+            true,
+            Some(&RejectingSetupProvider),
+        );
+
+        let (status, _) = result.expect_err("invalid ekey MAC must reject stream SETUP");
+        assert_eq!(
+            status,
+            fairplay_provider_error_status(&FairPlayProviderError::AuthenticationFailed)
+        );
+        assert!(
+            media_receiver.is_none(),
+            "media listener must not be created"
+        );
+        assert!(
+            audio_receiver.is_none(),
+            "audio receiver must remain untouched"
+        );
+        assert!(
+            event_channel.is_some(),
+            "failed stream SETUP must preserve the existing session event channel"
+        );
+        assert!(
+            timing_client.is_none(),
+            "stream SETUP must not create timing client"
+        );
+    }
+}
+
+#[cfg(test)]
+mod fairplay_provider_status_tests {
+    use super::super::fairplay::FairPlayProviderError;
+
+    #[test]
+    fn missing_sap_provider_and_missing_ekey_unwrapper_are_service_unavailable() {
+        assert_eq!(
+            super::fairplay_provider_error_status(&FairPlayProviderError::Unavailable),
+            503
+        );
+        assert_eq!(
+            super::fairplay_provider_error_status(&FairPlayProviderError::KeyUnwrapUnavailable),
+            503
+        );
+    }
+
+    #[test]
+    fn authentication_and_protocol_failures_keep_distinct_statuses() {
+        assert_eq!(
+            super::fairplay_provider_error_status(&FairPlayProviderError::AuthenticationFailed),
+            403
+        );
+        assert_eq!(
+            super::fairplay_provider_error_status(&FairPlayProviderError::InvalidMessage),
+            400
+        );
+        assert_eq!(
+            super::fairplay_provider_error_status(&FairPlayProviderError::UnsupportedMode(9)),
+            501
+        );
+    }
+}
+
 fn fairplay_provider_error_status(error: &super::fairplay::FairPlayProviderError) -> u16 {
     match error {
-        super::fairplay::FairPlayProviderError::Unavailable => 503,
+        super::fairplay::FairPlayProviderError::Unavailable
+        | super::fairplay::FairPlayProviderError::KeyUnwrapUnavailable => 503,
         super::fairplay::FairPlayProviderError::UnsupportedMode(_) => 501,
         super::fairplay::FairPlayProviderError::InvalidMessage => 400,
         super::fairplay::FairPlayProviderError::AuthenticationFailed => 403,
@@ -2589,6 +3263,28 @@ fn write_response(stream: &mut TcpStream, response: &str, status: u16) -> std::i
         status,
         response_bytes = response.len(),
         "AirPlay RTSP response sent"
+    );
+    Ok(())
+}
+
+fn write_binary_error_response(
+    stream: &mut TcpStream,
+    cseq: &str,
+    body: &[u8],
+    status: u16,
+) -> std::io::Result<()> {
+    let header = format!(
+        "RTSP/1.0 {status} {}\r\nCSeq: {cseq}\r\nServer: RustPhoneControl/0.1\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
+        reason_phrase(status),
+        body.len()
+    );
+    stream.write_all(header.as_bytes())?;
+    stream.write_all(body)?;
+    stream.flush()?;
+    tracing::info!(
+        status,
+        response_bytes = header.len() + body.len(),
+        "AirPlay binary RTSP error response sent"
     );
     Ok(())
 }
@@ -2999,6 +3695,128 @@ fn txt_airplay_dictionary() -> Dictionary {
 
 #[cfg(test)]
 mod tests {
+    use super::parse_pair_verify_mix_header;
+    use std::time::Instant;
+
+    fn complete_pair_verify<F>(
+        reader: &mut std::io::BufReader<std::net::TcpStream>,
+        writer: &mut std::net::TcpStream,
+        first_cseq: u32,
+        mut exchange: F,
+    ) where
+        F: FnMut(
+            &mut std::io::BufReader<std::net::TcpStream>,
+            &mut std::net::TcpStream,
+            &str,
+            &str,
+            u32,
+            &[u8],
+        ) -> (String, Vec<u8>),
+    {
+        use chacha20poly1305::aead::{Aead, KeyInit};
+        use chacha20poly1305::{ChaCha20Poly1305, Nonce};
+        use ed25519_dalek::{Signer, SigningKey};
+        use hkdf::Hkdf;
+        use sha2::Sha512;
+        use x25519_dalek::{PublicKey, StaticSecret};
+
+        let controller_identity = SigningKey::generate(&mut rand::rngs::OsRng);
+        let controller_identifier = controller_identity.verifying_key().to_bytes();
+        crate::airplay::pair_setup::test_register_controller(
+            &controller_identifier,
+            controller_identity.verifying_key().to_bytes(),
+        );
+
+        let controller_ephemeral = StaticSecret::random_from_rng(rand::rngs::OsRng);
+        let controller_public = PublicKey::from(&controller_ephemeral);
+        let m1 = super::tlv8::encode(&[
+            super::Tlv {
+                kind: 0x06,
+                value: vec![0x01],
+            },
+            super::Tlv {
+                kind: 0x03,
+                value: controller_public.as_bytes().to_vec(),
+            },
+        ]);
+        let (m2_status, m2) = exchange(reader, writer, "POST", "/pair-verify", first_cseq, &m1);
+        assert!(
+            m2_status.starts_with("RTSP/1.0 200"),
+            "Pair-Verify M1: {m2_status}"
+        );
+
+        let fields = super::tlv8::decode(&m2).expect("decode Pair-Verify M2");
+        let accessory_public: [u8; 32] = fields
+            .iter()
+            .find(|field| field.kind == 0x03)
+            .expect("accessory ephemeral public key")
+            .value
+            .as_slice()
+            .try_into()
+            .expect("32-byte accessory ephemeral key");
+        // Derive the shared secret from the accessory ephemeral public key.
+        // M3 is the client message that must be encrypted for this exchange.
+        let shared = controller_ephemeral.diffie_hellman(&PublicKey::from(accessory_public));
+
+        let mut controller_signing_key = [0u8; 32];
+        Hkdf::<Sha512>::new(Some(b"Pair-Verify-Controller-Sign-Salt"), shared.as_bytes())
+            .expand(
+                b"Pair-Verify-Controller-Sign-Info",
+                &mut controller_signing_key,
+            )
+            .expect("derive controller signing key");
+        let mut signed = controller_signing_key.to_vec();
+        signed.extend_from_slice(controller_public.as_bytes());
+        signed.extend_from_slice(&controller_identifier);
+        signed.extend_from_slice(&accessory_public);
+        let signature = controller_identity.sign(&signed);
+        let m3_inner = super::tlv8::encode(&[
+            super::Tlv {
+                kind: 0x01,
+                value: controller_identifier.to_vec(),
+            },
+            super::Tlv {
+                kind: 0x0a,
+                value: signature.to_bytes().to_vec(),
+            },
+        ]);
+        let m3_key = {
+            let mut key = [0u8; 32];
+            Hkdf::<Sha512>::new(Some(b"Pair-Verify-Encrypt-Salt"), shared.as_bytes())
+                .expand(b"Pair-Verify-Encrypt-Info", &mut key)
+                .expect("derive Pair-Verify M3 key");
+            key
+        };
+        let m3_cipher = ChaCha20Poly1305::new_from_slice(&m3_key).expect("Pair-Verify M3 cipher");
+        let encrypted_m3 = m3_cipher
+            .encrypt(Nonce::from_slice(b"PV-Msg03\0\0\0\0"), m3_inner.as_ref())
+            .expect("encrypt Pair-Verify M3");
+        let m3 = super::tlv8::encode(&[
+            super::Tlv {
+                kind: 0x06,
+                value: vec![0x03],
+            },
+            super::Tlv {
+                kind: 0x05,
+                value: encrypted_m3,
+            },
+        ]);
+        let (m4_status, m4) = exchange(reader, writer, "POST", "/pair-verify", first_cseq + 1, &m3);
+        assert!(
+            m4_status.starts_with("RTSP/1.0 200"),
+            "Pair-Verify M3: {m4_status}"
+        );
+        let m4_fields = super::tlv8::decode(&m4).expect("decode Pair-Verify M4");
+        assert!(
+            m4_fields
+                .iter()
+                .any(|field| field.kind == 0x06 && field.value == [0x04]),
+            "Pair-Verify must complete with M4"
+        );
+
+        crate::airplay::pair_setup::test_unregister_controller(&controller_identifier);
+    }
+
     #[test]
     fn session_header_is_echoed_only_after_session_setup() {
         assert_eq!(super::optional_session_header(None), "");
@@ -3108,6 +3926,113 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn decoder_recovery_stats_track_attempt_outcomes_and_first_frame_latency() {
+        use std::time::{Duration, Instant};
+
+        let started = Instant::now();
+        let mut stats = super::DecoderRecoveryStats::default();
+        stats.record_attempt("no_output_during_active_input", true, started);
+        stats.record_first_frame(0, started + Duration::from_millis(20));
+        assert_eq!(stats.first_frame_recovery_samples, 0);
+        stats.record_first_frame(1, started + Duration::from_millis(120));
+        assert_eq!(stats.attempts, 1);
+        assert_eq!(stats.successes, 1);
+        assert_eq!(stats.failures, 0);
+        assert_eq!(stats.output_stall_attempts, 1);
+        assert_eq!(stats.first_frame_recovery_samples, 1);
+        assert_eq!(stats.first_frame_recovery_total_nanos, 120_000_000);
+        assert_eq!(stats.first_frame_recovery_max_nanos, 120_000_000);
+        assert!(stats.pending_first_frame_since.is_none());
+
+        stats.record_attempt("first_frame_timeout_after_idr", false, started);
+        assert_eq!(stats.attempts, 2);
+        assert_eq!(stats.successes, 1);
+        assert_eq!(stats.failures, 1);
+        assert_eq!(stats.first_frame_timeout_attempts, 1);
+        assert!(stats.pending_first_frame_since.is_none());
+    }
+
+    #[test]
+    fn decoder_recovery_stats_cancel_pending_latency_on_stream_boundary() {
+        use std::time::Instant;
+
+        let mut stats = super::DecoderRecoveryStats::default();
+        stats.record_attempt("no_output_during_active_input", true, Instant::now());
+        assert!(stats.pending_first_frame_since.is_some());
+        stats.cancel_pending_first_frame();
+        assert!(stats.pending_first_frame_since.is_none());
+        stats.record_first_frame(1, Instant::now());
+        assert_eq!(stats.first_frame_recovery_samples, 0);
+    }
+
+    #[test]
+    fn decoder_recovery_stats_measure_each_successful_recovery_once() {
+        use std::time::{Duration, Instant};
+
+        let started = Instant::now();
+        let mut stats = super::DecoderRecoveryStats::default();
+        stats.record_attempt("no_output_during_active_input", true, started);
+        stats.record_first_frame(1, started + Duration::from_millis(100));
+        stats.record_first_frame(1, started + Duration::from_millis(200));
+        stats.record_attempt(
+            "no_output_during_active_input",
+            true,
+            started + Duration::from_secs(1),
+        );
+        stats.record_first_frame(1, started + Duration::from_millis(1_300));
+
+        assert_eq!(stats.attempts, 2);
+        assert_eq!(stats.successes, 2);
+        assert_eq!(stats.first_frame_recovery_samples, 2);
+        assert_eq!(stats.first_frame_recovery_total_nanos, 400_000_000);
+        assert_eq!(stats.first_frame_recovery_max_nanos, 300_000_000);
+    }
+
+    #[test]
+    fn decoder_output_watchdog_requires_active_input_and_sustained_stall() {
+        use std::time::{Duration, Instant};
+
+        let started = Instant::now();
+        let mut watchdog = super::DecoderOutputProgressWatchdog::default();
+        watchdog.record_published_frames(1, started);
+        for index in 0..29 {
+            watchdog.record_submission(started + Duration::from_millis(index * 100));
+        }
+        let now = started + Duration::from_secs(16);
+        assert!(!watchdog.should_recover(now));
+
+        watchdog.record_submission(now);
+        assert!(watchdog.should_recover(now));
+        assert!(!watchdog.should_recover(now + Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn decoder_output_watchdog_disarms_until_first_frame_and_resets_on_progress() {
+        use std::time::{Duration, Instant};
+
+        let started = Instant::now();
+        let mut watchdog = super::DecoderOutputProgressWatchdog::default();
+        for _ in 0..40 {
+            watchdog.record_submission(started);
+        }
+        assert!(!watchdog.should_recover(started + Duration::from_secs(30)));
+
+        watchdog.record_published_frames(1, started);
+        for index in 0..35 {
+            watchdog.record_submission(started + Duration::from_millis(index * 100));
+        }
+        let stalled_at = started + Duration::from_secs(16);
+        assert!(!watchdog.should_recover(stalled_at));
+        watchdog.record_submission(stalled_at);
+        assert!(watchdog.should_recover(stalled_at));
+
+        let recovered_at = started + Duration::from_secs(17);
+        watchdog.record_published_frames(2, recovered_at);
+        assert!(!watchdog.should_recover(recovered_at + Duration::from_secs(30)));
+        assert_eq!(watchdog.submissions_since_frame, 0);
+    }
+
     use super::MediaWorkerMessage;
     use super::SrpServer;
     use super::Zeroizing;
@@ -3132,6 +4057,29 @@ mod tests {
         client.shutdown(std::net::Shutdown::Write)?;
         let mut pending = Vec::new();
         super::read_request(&mut server, &mut pending)
+    }
+
+    #[test]
+    fn screen_mirroring_requires_all_session_key_inputs() {
+        assert_eq!(
+            super::validate_fairplay_stream_inputs(false, true, true)
+                .unwrap_err()
+                .0,
+            400
+        );
+        assert_eq!(
+            super::validate_fairplay_stream_inputs(true, false, true)
+                .unwrap_err()
+                .0,
+            400
+        );
+        assert_eq!(
+            super::validate_fairplay_stream_inputs(true, true, false)
+                .unwrap_err()
+                .0,
+            403
+        );
+        assert!(super::validate_fairplay_stream_inputs(true, true, true).is_ok());
     }
 
     #[test]
@@ -3180,6 +4128,13 @@ mod tests {
                     crate::airplay::fairplay::MessagePhase::Initial
                 );
                 assert_eq!(challenge.challenge.as_ref(), &[0x31; 128]);
+                // The opaque provider context created for this M1 must reach
+                // M3 verification unchanged; it must never be replaced by a
+                // process-global or another RTSP connection's context.
+                assert_eq!(
+                    challenge.session_context.downcast_ref::<u8>(),
+                    Some(&0x5Au8)
+                );
                 assert_eq!(
                     key_message.phase,
                     crate::airplay::fairplay::MessagePhase::KeyMessage
@@ -3192,7 +4147,6 @@ mod tests {
                 *self.authenticated_m3.lock().unwrap() = Some(exact_m3);
                 self.calls.lock().unwrap().push("finish");
                 Ok(FairPlayKeys {
-                    acknowledgement: Zeroizing::new([0x53; 20]),
                     session_context: std::sync::Arc::new(()),
                 })
             }
@@ -3274,7 +4228,7 @@ mod tests {
         assert_eq!(m4.len(), 32);
         assert_eq!(&m4[..4], b"FPLY");
         assert_eq!(m4[6], 4);
-        assert_eq!(&m4[12..], &[0x53; 20]);
+        assert_eq!(&m4[12..], &[0x75; 20]);
         assert_eq!(*provider.calls.lock().unwrap(), vec!["begin", "finish"]);
         assert_eq!(
             *provider.authenticated_m3.lock().unwrap(),
@@ -3346,7 +4300,6 @@ mod tests {
                 );
                 self.finished_contexts.lock().unwrap().push(marker);
                 Ok(FairPlayKeys {
-                    acknowledgement: Zeroizing::new([marker; 20]),
                     session_context: Arc::clone(&challenge.session_context),
                 })
             }
@@ -3358,6 +4311,7 @@ mod tests {
                 _: Option<&[u8; 72]>,
                 _: Option<&[u8; 16]>,
                 _: Option<&[u8; 32]>,
+                _: bool,
                 connection_id: u64,
             ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
                 let marker = *session_context
@@ -3436,15 +4390,21 @@ mod tests {
             clients.push((writer, reader, marker));
         }
 
-        // Start both exchanges before completing either one, forcing the
-        // server to retain two independent M1/M2 contexts concurrently.
+        // Authenticate each transport before starting FairPlay. Pair-Verify
+        // M1 intentionally resets RTSP/FairPlay state on a new context.
+        for (writer, reader, _) in &mut clients {
+            complete_pair_verify(reader, writer, 1, exchange);
+        }
+
+        // Start both FairPlay exchanges before completing either one, forcing
+        // the server to retain two independent M1/M2 contexts concurrently.
         for (writer, reader, marker) in &mut clients {
             let mut m1 = vec![0u8; 16];
             m1[..4].copy_from_slice(b"FPLY");
             m1[4..8].copy_from_slice(&[3, 1, 1, 0]);
             m1[8..12].copy_from_slice(&4u32.to_be_bytes());
             m1[12..16].copy_from_slice(&[0x02, 0x00, *marker, 0xbb]);
-            let (status, m2) = exchange(reader, writer, "POST", "/fp-setup", 1, &m1);
+            let (status, m2) = exchange(reader, writer, "POST", "/fp-setup", 3, &m1);
             assert!(status.starts_with("RTSP/1.0 200"), "{status}");
             assert_eq!(m2[14..], [*marker; 128]);
         }
@@ -3461,9 +4421,9 @@ mod tests {
         // Complete in reverse order to detect accidental cross-connection
         // state sharing rather than merely sequential session reuse.
         for (writer, reader, marker) in clients.iter_mut().rev() {
-            let (status, m4) = exchange(reader, writer, "POST", "/fp-setup", 2, &m3);
+            let (status, m4) = exchange(reader, writer, "POST", "/fp-setup", 4, &m3);
             assert!(status.starts_with("RTSP/1.0 200"), "{status}");
-            assert_eq!(&m4[12..], &[*marker; 20]);
+            assert_eq!(&m4[12..], &[0x75; 20]);
         }
 
         let mut finished = provider.finished_contexts.lock().unwrap().clone();
@@ -3476,8 +4436,10 @@ mod tests {
         for (writer, reader, marker) in &mut clients {
             let mut session = Dictionary::new();
             session.insert("isScreenMirroringSession".into(), Value::Boolean(true));
+            session.insert("ekey".into(), Value::Data(vec![0x31; 72]));
+            session.insert("eiv".into(), Value::Data(vec![0x42; 16]));
             let session_body = plist::encode_binary(&Value::Dictionary(session)).unwrap();
-            let (status, _) = exchange(reader, writer, "SETUP", "/", 3, &session_body);
+            let (status, _) = exchange(reader, writer, "SETUP", "/", 5, &session_body);
             assert!(status.starts_with("RTSP/1.0 200"), "{status}");
 
             let mut stream = Dictionary::new();
@@ -3493,7 +4455,7 @@ mod tests {
                 Value::Array(vec![Value::Dictionary(stream)]),
             );
             let stream_body = plist::encode_binary(&Value::Dictionary(setup)).unwrap();
-            let (status, _) = exchange(reader, writer, "SETUP", "/", 4, &stream_body);
+            let (status, _) = exchange(reader, writer, "SETUP", "/", 6, &stream_body);
             assert!(status.starts_with("RTSP/1.0 200"), "{status}");
         }
 
@@ -3921,6 +4883,16 @@ mod tests {
     }
 
     #[test]
+    fn parses_pair_verify_fairplay_mix_header_strictly() {
+        assert_eq!(parse_pair_verify_mix_header(None), Ok(None));
+        assert_eq!(parse_pair_verify_mix_header(Some("0")), Ok(Some(false)));
+        assert_eq!(parse_pair_verify_mix_header(Some("1")), Ok(Some(true)));
+        assert_eq!(parse_pair_verify_mix_header(Some(" 1 ")), Ok(Some(true)));
+        assert!(parse_pair_verify_mix_header(Some("2")).is_err());
+        assert!(parse_pair_verify_mix_header(Some("yes")).is_err());
+    }
+
+    #[test]
     fn rejects_request_body_larger_than_configured_limit() {
         let request = b"POST /info RTSP/1.0\r\nCSeq: 1\r\nContent-Length: 65537\r\n\r\n";
         let error = read_request_from_bytes(request).expect_err("oversized body rejected");
@@ -3972,6 +4944,42 @@ mod tests {
             body: Zeroizing::default(),
         };
         assert_eq!(request.header("Transport"), Some("RTP/AVP/UDP;unicast"));
+    }
+
+    #[test]
+    fn mirror_tcp_reader_rejects_oversized_payload_before_allocating_or_waiting() {
+        use std::io::Write;
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, mpsc};
+        use std::thread;
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("TCP listener binds");
+        let mut client = TcpStream::connect(listener.local_addr().expect("listener address"))
+            .expect("TCP client connects");
+        let (server, peer_addr) = listener.accept().expect("accept TCP client");
+        server
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .expect("set read timeout");
+
+        let running = Arc::new(AtomicBool::new(true));
+        let worker_running = Arc::clone(&running);
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let worker = thread::spawn(move || {
+            super::read_mirror_stream(server, peer_addr, &sender, &worker_running);
+        });
+
+        let mut header = [0u8; SCREEN_MIRROR_HEADER_SIZE];
+        header[..4].copy_from_slice(&((16 * 1024 * 1024u32) + 1).to_le_bytes());
+        header[4..6].copy_from_slice(&0u16.to_le_bytes());
+        client.write_all(&header).expect("send oversized header");
+
+        worker
+            .join()
+            .expect("mirror reader exits after rejecting oversized frame");
+        running.store(false, Ordering::Release);
+        assert!(receiver.try_recv().is_err());
     }
 
     #[test]
@@ -5727,6 +6735,7 @@ mod tests {
             peer_addr: "127.0.0.1:1234".parse().expect("peer address"),
             packet_type: crate::airplay::media::ScreenMirrorPacketType::Heartbeat,
             timestamp: 1,
+            received_at: Instant::now(),
             payload: Vec::new(),
         };
         sender
@@ -5762,6 +6771,7 @@ mod tests {
             peer_addr: "127.0.0.1:1234".parse().expect("peer address"),
             packet_type: crate::airplay::media::ScreenMirrorPacketType::Heartbeat,
             timestamp: 77,
+            received_at: Instant::now(),
             payload: Vec::new(),
         };
         sender
@@ -5807,12 +6817,14 @@ mod tests {
             peer_addr: "127.0.0.1:1234".parse().expect("old peer address"),
             packet_type: crate::airplay::media::ScreenMirrorPacketType::Video,
             timestamp: 10,
+            received_at: Instant::now(),
             payload: vec![1, 2, 3],
         };
         let new_peer_packet = super::ReceivedMediaPacket {
             peer_addr: "127.0.0.1:5678".parse().expect("new peer address"),
             packet_type: crate::airplay::media::ScreenMirrorPacketType::CodecConfiguration,
             timestamp: 20,
+            received_at: Instant::now(),
             payload: vec![4, 5, 6],
         };
 
@@ -5958,6 +6970,7 @@ mod tests {
                 _ekey: Option<&[u8; 72]>,
                 _eiv: Option<&[u8; 16]>,
                 _pair_verify_shared_secret: Option<&[u8; 32]>,
+                _mix_pair_verify_shared_secret: bool,
                 _stream_connection_id: u64,
             ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
                 Err(FairPlayProviderError::AuthenticationFailed)
@@ -5985,8 +6998,9 @@ mod tests {
             let mut timing_client = None;
             let mut media_receiver = None;
             let mut audio_receiver = None;
-            let mut ekey = None;
-            let mut eiv = None;
+            let mut ekey = Some(Zeroizing::new([0x31; 72]));
+            let mut eiv = Some(Zeroizing::new([0x42; 16]));
+            let pair_verify_secret = [0x53; 32];
             let key_message = super::AuthenticatedFairPlayExchange {
                 message: Zeroizing::new([0x42; 164]),
                 session_context: std::sync::Arc::new(()),
@@ -6001,7 +7015,7 @@ mod tests {
                 &mut ekey,
                 &mut eiv,
                 Some(&key_message),
-                None,
+                Some(&pair_verify_secret),
                 provider,
             );
             (result, media_receiver)
@@ -6050,6 +7064,7 @@ mod tests {
                 ekey: Option<&[u8; 72]>,
                 _eiv: Option<&[u8; 16]>,
                 _pair_verify_shared_secret: Option<&[u8; 32]>,
+                _: bool,
                 stream_connection_id: u64,
             ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
                 *self.received.lock().expect("provider mutex") =
@@ -6075,7 +7090,7 @@ mod tests {
         );
         assert_eq!(
             *accepting.received.lock().expect("provider mutex"),
-            Some(([0x42; 164], false, 7)),
+            Some(([0x42; 164], true, 7)),
             "provider must receive every authenticated M3 byte unchanged and the stream connection ID"
         );
         drop(accepted_media);
@@ -6157,6 +7172,7 @@ mod tests {
                 _: Option<&[u8; 72]>,
                 _: Option<&[u8; 16]>,
                 pair_verify_shared_secret: Option<&[u8; 32]>,
+                _: bool,
                 connection_id: u64,
             ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
                 let context_marker = session_context
@@ -6209,8 +7225,8 @@ mod tests {
         let mut timing_client = None;
         let mut media_receiver = None;
         let mut audio_receiver = None;
-        let mut fairplay_ekey = None;
-        let mut fairplay_eiv = None;
+        let mut fairplay_ekey = Some(Zeroizing::new([0x31; 72]));
+        let mut fairplay_eiv = Some(Zeroizing::new([0x42; 16]));
         let provider = CapturingProvider::default();
         let pair_verify_secret = [0xC3; 32];
 
@@ -6334,6 +7350,15 @@ mod tests {
             .set_read_timeout(Some(std::time::Duration::from_secs(5)))
             .unwrap();
         let mut reader = BufReader::new(writer.try_clone().unwrap());
+
+        // Pair-Verify starts the transport authentication context and clears
+        // prior session state, so it must precede the FairPlay M1/M3 exchange.
+        complete_pair_verify(
+            &mut reader,
+            &mut writer,
+            1,
+            |reader, writer, _method, path, cseq, body| exchange(reader, writer, path, cseq, body),
+        );
 
         let mut m1 = vec![0u8; 16];
         m1[..4].copy_from_slice(b"FPLY");
@@ -6461,7 +7486,6 @@ mod tests {
                     .ok_or(FairPlayProviderError::AuthenticationFailed)?;
                 self.finished.lock().unwrap().push(id);
                 Ok(FairPlayKeys {
-                    acknowledgement: Zeroizing::new([0x42; 20]),
                     session_context: Arc::clone(&challenge.session_context),
                 })
             }
@@ -6549,6 +7573,19 @@ mod tests {
                     let (m4_status, m4) = exchange(&mut reader, &mut writer, 2, &m3);
                     assert!(m4_status.starts_with("RTSP/1.0 200"), "{m4_status}");
                     assert_eq!(m4.len(), 32);
+
+                    // A successful M3 consumes the pending challenge too.
+                    // Replaying it on the same persistent RTSP connection
+                    // must not invoke the provider a second time or emit M4.
+                    let (replay_status, replay_body) = exchange(&mut reader, &mut writer, 3, &m3);
+                    assert!(
+                        replay_status.starts_with("RTSP/1.0 403 Forbidden"),
+                        "{replay_status}"
+                    );
+                    assert!(
+                        replay_body.is_empty(),
+                        "successful M3 replay must not receive another M4"
+                    );
                     drop(writer);
                 })
             })
@@ -6614,7 +7651,6 @@ mod tests {
                 exact.copy_from_slice(message.body.as_slice());
                 *self.observed_m3.lock().unwrap() = Some(exact);
                 Ok(FairPlayKeys {
-                    acknowledgement: Zeroizing::new([0x42; 20]),
                     session_context: std::sync::Arc::clone(&challenge.session_context),
                 })
             }
@@ -6626,6 +7662,7 @@ mod tests {
                 _: Option<&[u8; 72]>,
                 _: Option<&[u8; 16]>,
                 _: Option<&[u8; 32]>,
+                _: bool,
                 connection_id: u64,
             ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
                 self.calls.lock().unwrap().push("resolve_stream_keys");
@@ -6693,12 +7730,16 @@ mod tests {
             .unwrap();
         let mut reader = BufReader::new(writer.try_clone().unwrap());
 
+        // Pair-Verify must establish the authenticated transport context
+        // before the independent FairPlay SAP exchange begins.
+        complete_pair_verify(&mut reader, &mut writer, 1, exchange);
+
         let mut m1 = vec![0u8; 16];
         m1[..4].copy_from_slice(b"FPLY");
         m1[4..8].copy_from_slice(&[3, 1, 1, 0]);
         m1[8..12].copy_from_slice(&4u32.to_be_bytes());
         m1[12..16].copy_from_slice(&[0x02, 0x00, 0x02, 0xbb]);
-        let (m2_status, m2) = exchange(&mut reader, &mut writer, "POST", "/fp-setup", 1, &m1);
+        let (m2_status, m2) = exchange(&mut reader, &mut writer, "POST", "/fp-setup", 3, &m1);
         assert!(m2_status.starts_with("RTSP/1.0 200"), "{m2_status}");
         assert_eq!(m2.len(), 142);
 
@@ -6710,7 +7751,7 @@ mod tests {
         m3[13..16].copy_from_slice(b"KEY");
         m3[16..144].fill(0x64);
         m3[144..164].fill(0x75);
-        let (m4_status, m4) = exchange(&mut reader, &mut writer, "POST", "/fp-setup", 2, &m3);
+        let (m4_status, m4) = exchange(&mut reader, &mut writer, "POST", "/fp-setup", 4, &m3);
         assert!(m4_status.starts_with("RTSP/1.0 200"), "{m4_status}");
         assert_eq!(
             m4.len(),
@@ -6724,6 +7765,8 @@ mod tests {
             Value::String("integration-session".into()),
         );
         session.insert("isScreenMirroringSession".into(), Value::Boolean(true));
+        session.insert("ekey".into(), Value::Data(vec![0x31; 72]));
+        session.insert("eiv".into(), Value::Data(vec![0x42; 16]));
         let session_body =
             plist::encode_binary(&Value::Dictionary(session)).expect("encode session SETUP");
         let (session_status, session_response) = exchange(
@@ -6731,7 +7774,7 @@ mod tests {
             &mut writer,
             "SETUP",
             "/setup",
-            3,
+            5,
             &session_body,
         );
         assert!(
@@ -6754,7 +7797,7 @@ mod tests {
         let stream_body =
             plist::encode_binary(&Value::Dictionary(root)).expect("encode video stream SETUP");
         let (stream_status, stream_response) =
-            exchange(&mut reader, &mut writer, "SETUP", "/setup", 4, &stream_body);
+            exchange(&mut reader, &mut writer, "SETUP", "/setup", 6, &stream_body);
         assert!(stream_status.starts_with("RTSP/1.0 200"), "{stream_status}");
         assert!(
             !stream_response.is_empty(),
@@ -6775,7 +7818,7 @@ mod tests {
             "SETUP must receive the same opaque context created by M3 authentication"
         );
 
-        let teardown = b"TEARDOWN / RTSP/1.0\r\nCSeq: 5\r\nContent-Length: 0\r\n\r\n";
+        let teardown = b"TEARDOWN / RTSP/1.0\r\nCSeq: 7\r\nContent-Length: 0\r\n\r\n";
         writer.write_all(teardown).unwrap();
         writer.flush().unwrap();
         let mut response = String::new();

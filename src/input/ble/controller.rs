@@ -76,11 +76,41 @@ impl BleInputController {
         self.dispatch_locked(event).await
     }
 
+    /// Dispatches an event only if it still belongs to the HID subscription that queued it.
+    ///
+    /// This closes the gap between the desktop worker's queue check and acquiring the
+    /// controller operation lock: an event from a disconnected phone must not be adopted
+    /// as fresh input by the next subscription.
+    pub async fn dispatch_for_generation(
+        &self,
+        event: InputEvent,
+        expected_generation: u64,
+    ) -> Result<()> {
+        let _operation = self.operation_lock.lock().await;
+        self.dispatch_locked_for_generation(event, Some(expected_generation))
+            .await
+    }
+
     async fn dispatch_locked(&self, event: InputEvent) -> Result<()> {
+        self.dispatch_locked_for_generation(event, None).await
+    }
+
+    async fn dispatch_locked_for_generation(
+        &self,
+        event: InputEvent,
+        expected_generation: Option<u64>,
+    ) -> Result<()> {
         if self.service.is_stopped() {
             bail!("BLE HID controller has stopped");
         }
         self.refresh_subscription_state();
+
+        let operation_generation = self.service.subscription_generation();
+        if expected_generation.is_some_and(|expected| {
+            !queued_event_generation_matches(expected, operation_generation)
+        }) {
+            return Ok(());
+        }
 
         // Observe Control Point suspend/resume and CCCD transitions before suppressing
         // input. Otherwise a generation change during suspend could leave stale held
@@ -89,20 +119,51 @@ impl BleInputController {
             return Ok(());
         }
 
-        match self.dispatch_reports_locked(event).await {
+        match self
+            .dispatch_reports_locked(event, operation_generation)
+            .await
+        {
             Ok(()) => Ok(()),
             Err(error) => {
                 // A failed GATT notification may have reached the phone even when the
-                // local call reports an error. Forget held state first, then independently
-                // attempt neutral mouse and keyboard reports without short-circuiting.
+                // local call reports an error. Only send neutral reports to the same
+                // subscription that received the failed operation; otherwise cleanup from
+                // an old connection could inject reports into a newly connected phone.
+                if !self.subscription_generation_matches(operation_generation) {
+                    return Err(error.context(
+                        "BLE input notification failed after subscription changed; skipped stale neutral reports",
+                    ));
+                }
+
                 self.input_state
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
                     .reset();
-                let mouse_release = self.service.send_mouse_report(MouseReport::release()).await;
+                let mouse_release = self
+                    .service
+                    .send_mouse_report_for_generation(MouseReport::release(), operation_generation)
+                    .await;
+
+                // The subscription can change while the mouse release is in flight. Recheck
+                // before sending the keyboard release so the second half cannot target a
+                // replacement connection.
+                if !self.subscription_generation_matches(operation_generation) {
+                    return match mouse_release {
+                        Ok(()) => Err(error.context(
+                            "BLE input notification failed; mouse neutral report sent, subscription changed before keyboard release",
+                        )),
+                        Err(mouse) => Err(anyhow::anyhow!(
+                            "{error:#}; mouse neutral report also failed: {mouse:#}; subscription changed before keyboard release"
+                        )),
+                    };
+                }
+
                 let keyboard_release = self
                     .service
-                    .send_keyboard_report(KeyboardReport::release())
+                    .send_keyboard_report_for_generation(
+                        KeyboardReport::release(),
+                        operation_generation,
+                    )
                     .await;
                 match (mouse_release, keyboard_release) {
                     (Ok(()), Ok(())) => {
@@ -151,8 +212,14 @@ impl BleInputController {
         false
     }
 
-    async fn dispatch_reports_locked(&self, event: InputEvent) -> Result<()> {
-        let operation_generation = self.service.subscription_generation();
+    async fn dispatch_reports_locked(
+        &self,
+        event: InputEvent,
+        operation_generation: u64,
+    ) -> Result<()> {
+        if !self.subscription_generation_matches(operation_generation) {
+            return Ok(());
+        }
         let (buttons, modifiers, keys) = {
             let mut state = self.input_state.lock().unwrap_or_else(|p| p.into_inner());
             state.apply(event);
@@ -169,7 +236,10 @@ impl BleInputController {
                     let step_x = remaining_x.clamp(-127, 127) as i16;
                     let step_y = remaining_y.clamp(-127, 127) as i16;
                     self.service
-                        .send_mouse_report(MouseReport::new(buttons, step_x, step_y, 0, 0))
+                        .send_mouse_report_for_generation(
+                            MouseReport::new(buttons, step_x, step_y, 0, 0),
+                            operation_generation,
+                        )
                         .await?;
                     remaining_x -= step_x as i32;
                     remaining_y -= step_y as i32;
@@ -185,16 +255,28 @@ impl BleInputController {
                 Ok(())
             }
             InputEvent::PointerButtons(_) => {
+                if !self.subscription_generation_matches(operation_generation) {
+                    return Ok(());
+                }
                 self.service
-                    .send_mouse_report(MouseReport::new(buttons, 0, 0, 0, 0))
+                    .send_mouse_report_for_generation(
+                        MouseReport::new(buttons, 0, 0, 0, 0),
+                        operation_generation,
+                    )
                     .await
             }
             InputEvent::Scroll {
                 horizontal,
                 vertical,
             } => {
+                if !self.subscription_generation_matches(operation_generation) {
+                    return Ok(());
+                }
                 self.service
-                    .send_mouse_report(MouseReport::new(buttons, 0, 0, vertical, horizontal))
+                    .send_mouse_report_for_generation(
+                        MouseReport::new(buttons, 0, 0, vertical, horizontal),
+                        operation_generation,
+                    )
                     .await
             }
             InputEvent::KeyModifiers(_) => {
@@ -203,8 +285,14 @@ impl BleInputController {
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
                     .keys;
+                if !self.subscription_generation_matches(operation_generation) {
+                    return Ok(());
+                }
                 self.service
-                    .send_keyboard_report(KeyboardReport::new(modifiers, keys))
+                    .send_keyboard_report_for_generation(
+                        KeyboardReport::new(modifiers, keys),
+                        operation_generation,
+                    )
                     .await
             }
             InputEvent::KeyState { usage, pressed } => {
@@ -223,7 +311,10 @@ impl BleInputController {
                     return Ok(());
                 }
                 self.service
-                    .send_keyboard_report(KeyboardReport::new(modifiers, keys))
+                    .send_keyboard_report_for_generation(
+                        KeyboardReport::new(modifiers, keys),
+                        operation_generation,
+                    )
                     .await
             }
             InputEvent::KeyUsage(usage) => {
@@ -243,20 +334,31 @@ impl BleInputController {
                     *slot = usage;
                 }
                 self.service
-                    .send_keyboard_report(KeyboardReport::new(modifiers, pressed_keys))
+                    .send_keyboard_report_for_generation(
+                        KeyboardReport::new(modifiers, pressed_keys),
+                        operation_generation,
+                    )
                     .await?;
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
                 if !self.subscription_generation_matches(operation_generation) {
                     return Ok(());
                 }
                 self.service
-                    .send_keyboard_report(KeyboardReport::new(modifiers, keys))
+                    .send_keyboard_report_for_generation(
+                        KeyboardReport::new(modifiers, keys),
+                        operation_generation,
+                    )
                     .await
             }
             InputEvent::ReleaseAll => combine_release_results(
-                self.service.send_mouse_report(MouseReport::release()).await,
                 self.service
-                    .send_keyboard_report(KeyboardReport::release())
+                    .send_mouse_report_for_generation(MouseReport::release(), operation_generation)
+                    .await,
+                self.service
+                    .send_keyboard_report_for_generation(
+                        KeyboardReport::release(),
+                        operation_generation,
+                    )
                     .await,
             ),
         }
@@ -282,26 +384,45 @@ impl BleInputController {
 
     /// Clicks one mouse button while preserving any buttons already held.
     pub async fn click(&self, button: MouseButtons) -> Result<()> {
+        let expected_generation = self.service.subscription_generation();
+        self.click_for_generation(button, expected_generation).await
+    }
+
+    /// Clicks only within the HID subscription that queued the click.
+    pub async fn click_for_generation(
+        &self,
+        button: MouseButtons,
+        expected_generation: u64,
+    ) -> Result<()> {
         if button.bits().count_ones() != 1 {
             bail!("click requires a supported mouse button");
         }
         let _operation = self.operation_lock.lock().await;
         self.refresh_subscription_state();
         let operation_generation = self.service.subscription_generation();
+        if !queued_event_generation_matches(expected_generation, operation_generation) {
+            return Ok(());
+        }
         let previous_buttons = self
             .input_state
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .buttons;
         let press_result = self
-            .dispatch_locked(InputEvent::PointerButtons(previous_buttons | button))
+            .dispatch_locked_for_generation(
+                InputEvent::PointerButtons(previous_buttons | button),
+                Some(operation_generation),
+            )
             .await;
         if press_result.is_ok() {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         let restore_result = if self.subscription_generation_matches(operation_generation) {
-            self.dispatch_locked(InputEvent::PointerButtons(previous_buttons))
-                .await
+            self.dispatch_locked_for_generation(
+                InputEvent::PointerButtons(previous_buttons),
+                Some(operation_generation),
+            )
+            .await
         } else {
             // A new HID subscription starts with neutral state; never restore buttons
             // captured from the previous connection into the new one.
@@ -355,22 +476,35 @@ impl BleInputController {
             return Ok(());
         }
         let operation_generation = self.service.subscription_generation();
+        if expected_generation.is_some_and(|expected| expected != operation_generation) {
+            return Ok(());
+        }
         let previous_modifiers = self
             .input_state
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .modifiers;
         let modifier_result = self
-            .dispatch_locked(InputEvent::KeyModifiers(previous_modifiers | modifiers))
+            .dispatch_locked_for_generation(
+                InputEvent::KeyModifiers(previous_modifiers | modifiers),
+                Some(operation_generation),
+            )
             .await;
         let key_result = if modifier_result.is_ok() {
-            self.dispatch_locked(InputEvent::KeyUsage(usage)).await
+            self.dispatch_locked_for_generation(
+                InputEvent::KeyUsage(usage),
+                Some(operation_generation),
+            )
+            .await
         } else {
             Ok(())
         };
         let restore_result = if self.subscription_generation_matches(operation_generation) {
-            self.dispatch_locked(InputEvent::KeyModifiers(previous_modifiers))
-                .await
+            self.dispatch_locked_for_generation(
+                InputEvent::KeyModifiers(previous_modifiers),
+                Some(operation_generation),
+            )
+            .await
         } else {
             // Subscription changes invalidate the old held-modifier snapshot.
             Ok(())
@@ -477,6 +611,10 @@ fn combine_release_results(mouse: Result<()>, keyboard: Result<()>) -> Result<()
             "mouse release failed: {mouse:#}; keyboard release failed: {keyboard:#}"
         )),
     }
+}
+
+fn queued_event_generation_matches(expected: u64, actual: u64) -> bool {
+    expected == actual
 }
 
 fn refresh_input_state(
@@ -681,6 +819,13 @@ mod tests {
             .to_string();
         assert!(error.contains("mouse release failed"));
         assert!(error.contains("keyboard release failed"));
+    }
+
+    #[test]
+    fn queued_events_are_rejected_after_subscription_generation_changes() {
+        assert!(super::queued_event_generation_matches(7, 7));
+        assert!(!super::queued_event_generation_matches(7, 8));
+        assert!(!super::queued_event_generation_matches(8, 7));
     }
 
     #[test]

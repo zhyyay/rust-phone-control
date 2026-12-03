@@ -88,3 +88,18 @@ An ordinary Apple Developer Program membership or an app provisioning profile mu
 Before integrating any external provider, record its legal licensor, permitted use (including standalone Windows receiver use), credential and hardware requirements, redistribution terms, supported SAP modes, security update process, and evidence that the provider is authorized for the intended AirPlay receiver role. A vendor's claim of “AirPlay support” alone is not sufficient evidence that it supplies this receiver-side SAP capability.
 
 Until those checks are satisfied, keep the default receiver fail-closed and do not add guessed cryptography, extracted credentials, replay data, or a third-party implementation with unclear licensing/provenance.
+
+
+## Release gate for a real receiver provider
+
+A provider is not considered integrated merely because its library loads or its M1/M2 callback returns a challenge. The integration gate is:
+
+1. Verify the provider binary and its signed provenance against the vendor's published release and authorization documentation.
+2. Validate the ABI version, architecture, required exports, and capability flags before enabling the provider.
+3. Keep each M1/M3 exchange bound to its own opaque provider session context; reject missing, stale, cross-connection, or replayed context.
+4. Require provider-authenticated M3 completion before accepting the stream's EKEY/EIV inputs.
+5. Resolve stream keys only through the authorized provider, bind them to the RTSP connection/session, and zeroize temporary key material on teardown.
+6. Run provider conformance tests for malformed messages, authentication failure, concurrent sessions, disconnect/reconnect, and repeated SETUP.
+7. On Windows, verify that a decoded frame reaches the preview mailbox and is actually presented; RTSP success alone is not a mirroring pass.
+
+The automated repository checks validate the Rust integration boundary and fail-closed behavior. They do not certify a vendor, provision MFi credentials, or replace an end-to-end test with an authorized provider and a physical iPhone.

@@ -340,9 +340,18 @@ pub struct AvcVideoDimensions {
 /// H.264 VUI matrix coefficients relevant to NV12-to-RGB conversion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AvcColorMatrix {
+    /// BT.601 matrix with studio/limited-range luma.
     Bt601,
+    /// BT.709 matrix with studio/limited-range luma.
     Bt709,
+    /// BT.601 matrix with full-range luma.
+    Bt601Full,
+    /// BT.709 matrix with full-range luma.
+    Bt709Full,
+    /// Matrix unspecified; renderer may use its resolution-based fallback.
     Unspecified,
+    /// Full-range signal with unspecified matrix; renderer may infer only the matrix.
+    UnspecifiedFull,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -563,6 +572,17 @@ fn parse_h264_sps_info(sps: &[u8]) -> Result<AvcSpsInfo, AvcConfigError> {
     })
 }
 
+fn avc_color_matrix_from_vui(matrix_coefficients: u32, full_range: bool) -> AvcColorMatrix {
+    match (matrix_coefficients, full_range) {
+        (1, false) => AvcColorMatrix::Bt709,
+        (5 | 6, false) => AvcColorMatrix::Bt601,
+        (1, true) => AvcColorMatrix::Bt709Full,
+        (5 | 6, true) => AvcColorMatrix::Bt601Full,
+        (_, false) => AvcColorMatrix::Unspecified,
+        (_, true) => AvcColorMatrix::UnspecifiedFull,
+    }
+}
+
 fn parse_h264_vui_color_matrix(
     bits: &mut H264BitReader<'_>,
 ) -> Result<AvcColorMatrix, AvcConfigError> {
@@ -579,15 +599,13 @@ fn parse_h264_vui_color_matrix(
     let mut matrix = AvcColorMatrix::Unspecified;
     if bits.read_bit()? {
         bits.read_bits(3)?; // video_format
-        bits.read_bit()?; // video_full_range_flag
+        let full_range = bits.read_bit()?;
         if bits.read_bit()? {
             let _colour_primaries = bits.read_bits(8)?;
             let _transfer_characteristics = bits.read_bits(8)?;
-            matrix = match bits.read_bits(8)? {
-                1 => AvcColorMatrix::Bt709,
-                5 | 6 => AvcColorMatrix::Bt601,
-                _ => AvcColorMatrix::Unspecified,
-            };
+            matrix = avc_color_matrix_from_vui(bits.read_bits(8)?, full_range);
+        } else if full_range {
+            matrix = AvcColorMatrix::UnspecifiedFull;
         }
     }
     if bits.read_bit()? {
@@ -740,6 +758,79 @@ pub fn decrypt_access_unit_to_annex_b(
         .map_err(EncryptedAccessUnitError::Avc)
 }
 
+/// Converts sender NTP timestamps into a stream-relative Media Foundation time base.
+///
+/// AirPlay mirror headers carry unsigned NTP 32.32 timestamps. Media Foundation
+/// sample times are signed 100-nanosecond units, so using the raw header value
+/// directly would produce incorrect timing (and overflow). The first timestamp
+/// establishes zero; wrapping subtraction handles the NTP seconds-era rollover.
+/// Cumulative diagnostics for sender timestamps observed in TCP packet order.
+///
+/// Packet-order regressions are diagnostic only: H.264 presentation timestamps
+/// can be reordered relative to decode/transport order, so these counters never
+/// reject a packet or change the timestamp passed to Media Foundation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MirrorTimestampDiagnostics {
+    pub samples: u64,
+    pub duplicate_timestamps: u64,
+    pub backwards_or_ambiguous_steps: u64,
+    pub forward_gaps_over_one_second: u64,
+    pub invalid_origin_deltas: u64,
+}
+
+/// Converts sender NTP timestamps into a stream-relative Media Foundation time base.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MirrorPresentationClock {
+    origin: Option<u64>,
+    previous: Option<u64>,
+    diagnostics: MirrorTimestampDiagnostics,
+}
+
+impl MirrorPresentationClock {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn diagnostics(&self) -> MirrorTimestampDiagnostics {
+        self.diagnostics
+    }
+
+    /// Convert an NTP 32.32 timestamp to 100-nanosecond units from stream start.
+    /// Returns None for a timestamp more than half an NTP era from the origin.
+    /// Packet-order anomalies are counted but deliberately do not affect acceptance.
+    pub fn to_media_time_100ns(&mut self, timestamp: u64) -> Option<i64> {
+        self.diagnostics.samples = self.diagnostics.samples.saturating_add(1);
+        if let Some(previous) = self.previous {
+            let step = timestamp.wrapping_sub(previous);
+            if step == 0 {
+                self.diagnostics.duplicate_timestamps =
+                    self.diagnostics.duplicate_timestamps.saturating_add(1);
+            } else if step > i64::MAX as u64 {
+                self.diagnostics.backwards_or_ambiguous_steps = self
+                    .diagnostics
+                    .backwards_or_ambiguous_steps
+                    .saturating_add(1);
+            } else if step > (1u64 << 32) {
+                self.diagnostics.forward_gaps_over_one_second = self
+                    .diagnostics
+                    .forward_gaps_over_one_second
+                    .saturating_add(1);
+            }
+        }
+        self.previous = Some(timestamp);
+
+        let origin = *self.origin.get_or_insert(timestamp);
+        let delta = timestamp.wrapping_sub(origin);
+        if delta > i64::MAX as u64 {
+            self.diagnostics.invalid_origin_deltas =
+                self.diagnostics.invalid_origin_deltas.saturating_add(1);
+            return None;
+        }
+        let units = (u128::from(delta) * 10_000_000u128) >> 32;
+        i64::try_from(units).ok()
+    }
+}
+
 /// Result of processing one packet from the TCP mirror stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirrorPacketOutcome {
@@ -775,7 +866,7 @@ impl Default for DecoderInitializationPolicy {
     fn default() -> Self {
         Self {
             attempts: 0,
-            max_attempts: 2,
+            max_attempts: 3,
         }
     }
 }
@@ -1026,6 +1117,41 @@ fn find_start_code(data: &[u8], from: usize) -> Option<(usize, usize)> {
     None
 }
 
+/// Return true when non-zero bytes precede the first Annex-B start code.
+pub fn annex_b_has_invalid_leading_bytes(data: &[u8]) -> bool {
+    let Some((start, _)) = find_start_code(data, 0) else {
+        return false;
+    };
+    data[..start].iter().any(|byte| *byte != 0)
+}
+
+/// Return true when an Annex-B stream contains an empty NAL unit.
+pub fn annex_b_has_empty_nal(data: &[u8]) -> bool {
+    let Some((mut start, mut code_len)) = find_start_code(data, 0) else {
+        return false;
+    };
+
+    loop {
+        let payload_start = start + code_len;
+        let next = find_start_code(data, payload_start);
+        let mut payload_end = next.map_or(data.len(), |(offset, _)| offset);
+        while payload_end > payload_start && data[payload_end - 1] == 0 {
+            payload_end -= 1;
+        }
+        if payload_start == payload_end {
+            return true;
+        }
+
+        match next {
+            Some((next_start, next_code_len)) => {
+                start = next_start;
+                code_len = next_code_len;
+            }
+            None => return false,
+        }
+    }
+}
+
 /// Split an Annex-B stream into NAL units without copying the payload.
 pub fn split_annex_b(data: &[u8]) -> Vec<NalUnit<'_>> {
     let mut units = Vec::new();
@@ -1199,7 +1325,22 @@ impl CodecParameterSets {
     pub fn update_from_annex_b(&mut self, codec: VideoCodec, data: &[u8]) -> usize {
         let mut updated = 0;
         for unit in split_annex_b(data) {
-            let slot = match classify_nal(codec, unit.bytes) {
+            let kind = classify_nal(codec, unit.bytes);
+            // Require the complete codec-specific NAL header and at least
+            // minimal payload before replacing a previously usable set.
+            let minimum_len = match (codec, kind) {
+                (VideoCodec::H264, NalUnitKind::H264Sps) => 4,
+                (VideoCodec::H264, NalUnitKind::H264Pps) => 2,
+                (
+                    VideoCodec::Hevc,
+                    NalUnitKind::HevcVps | NalUnitKind::HevcSps | NalUnitKind::HevcPps,
+                ) => 3,
+                _ => continue,
+            };
+            if unit.bytes.len() < minimum_len {
+                continue;
+            }
+            let slot = match kind {
                 NalUnitKind::H264Sps | NalUnitKind::HevcSps => &mut self.sps,
                 NalUnitKind::H264Pps | NalUnitKind::HevcPps => &mut self.pps,
                 NalUnitKind::HevcVps => &mut self.vps,
@@ -1245,6 +1386,9 @@ pub struct OwnedNv12Frame {
     pub y_stride: usize,
     /// Byte distance between consecutive interleaved chroma rows.
     pub uv_stride: usize,
+    /// Presentation timestamp in the stream-relative Media Foundation 100ns time base.
+    /// `None` means the decoder did not provide an output timestamp.
+    pub presentation_time_100ns: Option<i64>,
     /// Matrix signaled by the stream SPS VUI, or Unspecified when absent.
     pub color_matrix: AvcColorMatrix,
     pub data: Vec<u8>,
@@ -1296,6 +1440,10 @@ pub struct LatestFrameMailboxStats {
     pub published: u64,
     pub replaced_before_consumption: u64,
     pub consumed: u64,
+    /// Sum of producer-to-consumer mailbox residence time for consumed frames.
+    pub consumed_age_total_nanos: u64,
+    /// Maximum producer-to-consumer mailbox residence time observed.
+    pub consumed_age_max_nanos: u64,
     pub cleared: u64,
     /// Number of explicit mailbox clear operations, including empty mailboxes.
     pub clear_events: u64,
@@ -1313,6 +1461,8 @@ pub struct LatestFrameMailbox {
     published: AtomicU64,
     replaced_before_consumption: AtomicU64,
     consumed: AtomicU64,
+    consumed_age_total_nanos: AtomicU64,
+    consumed_age_max_nanos: AtomicU64,
     cleared: AtomicU64,
     clear_events: AtomicU64,
     /// Incremented on every clear so snapshots already held by UI work can be rejected.
@@ -1337,6 +1487,8 @@ impl Default for LatestFrameMailbox {
             published: AtomicU64::new(0),
             replaced_before_consumption: AtomicU64::new(0),
             consumed: AtomicU64::new(0),
+            consumed_age_total_nanos: AtomicU64::new(0),
+            consumed_age_max_nanos: AtomicU64::new(0),
             cleared: AtomicU64::new(0),
             clear_events: AtomicU64::new(0),
             generation: AtomicU64::new(
@@ -1482,8 +1634,20 @@ impl LatestFrameMailbox {
                 frame,
                 enqueued_at,
             });
-        if snapshot.is_some() {
+        if let Some(snapshot) = snapshot.as_ref() {
+            let age_nanos = snapshot
+                .enqueued_at
+                .elapsed()
+                .as_nanos()
+                .min(u64::MAX as u128) as u64;
             self.consumed.fetch_add(1, Ordering::Relaxed);
+            let _ = self.consumed_age_total_nanos.fetch_update(
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+                |total| Some(total.saturating_add(age_nanos)),
+            );
+            self.consumed_age_max_nanos
+                .fetch_max(age_nanos, Ordering::Relaxed);
         }
         Ok(snapshot)
     }
@@ -1515,6 +1679,8 @@ impl LatestFrameMailbox {
             published: self.published.load(Ordering::Relaxed),
             replaced_before_consumption: self.replaced_before_consumption.load(Ordering::Relaxed),
             consumed: self.consumed.load(Ordering::Relaxed),
+            consumed_age_total_nanos: self.consumed_age_total_nanos.load(Ordering::Relaxed),
+            consumed_age_max_nanos: self.consumed_age_max_nanos.load(Ordering::Relaxed),
             cleared: self.cleared.load(Ordering::Relaxed),
             clear_events: self.clear_events.load(Ordering::Acquire),
             pending,
@@ -1659,6 +1825,23 @@ impl<'a> Nv12Frame<'a> {
     /// video module to a particular synchronization primitive.
     pub fn to_bgra_cancellable(
         self,
+        is_cancelled: impl FnMut() -> bool,
+    ) -> Result<BgraFrame, FrameConversionError> {
+        self.to_bgra_cancellable_with_color_matrix(AvcColorMatrix::Bt601, is_cancelled)
+    }
+
+    /// Convert NV12 using the matrix and range signaled by the SPS VUI.
+    pub fn to_bgra_with_color_matrix(
+        self,
+        color_matrix: AvcColorMatrix,
+    ) -> Result<BgraFrame, FrameConversionError> {
+        self.to_bgra_cancellable_with_color_matrix(color_matrix, || false)
+    }
+
+    /// Range-aware NV12 conversion with cooperative cancellation.
+    pub fn to_bgra_cancellable_with_color_matrix(
+        self,
+        color_matrix: AvcColorMatrix,
         mut is_cancelled: impl FnMut() -> bool,
     ) -> Result<BgraFrame, FrameConversionError> {
         let width = usize::try_from(self.width).map_err(|_| FrameConversionError::SizeOverflow)?;
@@ -1709,6 +1892,36 @@ impl<'a> Nv12Frame<'a> {
         }
         let mut output = vec![0u8; output_len];
         let uv_base = y_bytes;
+        let (use_bt709, full_range) = match color_matrix {
+            AvcColorMatrix::Bt601 => (false, false),
+            AvcColorMatrix::Bt709 => (true, false),
+            AvcColorMatrix::Bt601Full => (false, true),
+            AvcColorMatrix::Bt709Full => (true, true),
+            AvcColorMatrix::Unspecified => (self.width >= 1280 || self.height >= 720, false),
+            AvcColorMatrix::UnspecifiedFull => (self.width >= 1280 || self.height >= 720, true),
+        };
+        let (coefficients, y_offset, y_scale) = match (use_bt709, full_range) {
+            (false, false) => (
+                (1.596027_f32, -0.391762_f32, -0.812968_f32, 2.017232_f32),
+                16.0,
+                1.164383,
+            ),
+            (true, false) => (
+                (1.792741_f32, -0.213249_f32, -0.532909_f32, 2.112402_f32),
+                16.0,
+                1.164383,
+            ),
+            (false, true) => (
+                (1.402000_f32, -0.344136_f32, -0.714136_f32, 1.772000_f32),
+                0.0,
+                1.0,
+            ),
+            (true, true) => (
+                (1.574800_f32, -0.187324_f32, -0.468124_f32, 1.855600_f32),
+                0.0,
+                1.0,
+            ),
+        };
 
         for row in 0..height {
             if is_cancelled() {
@@ -1722,11 +1935,24 @@ impl<'a> Nv12Frame<'a> {
                 let u = i32::from(self.data[uv_index]) - 128;
                 let v = i32::from(self.data[uv_index + 1]) - 128;
 
-                // Integer BT.601 limited-range conversion.
-                let c = (y - 16).max(0);
-                let r = ((298 * c + 409 * v + 128) >> 8).clamp(0, 255) as u8;
-                let g = ((298 * c - 100 * u - 208 * v + 128) >> 8).clamp(0, 255) as u8;
-                let b = ((298 * c + 516 * u + 128) >> 8).clamp(0, 255) as u8;
+                let (r, g, b) = if !use_bt709 && !full_range {
+                    // Preserve the legacy integer BT.601 limited-range path.
+                    let c = (y - 16).max(0);
+                    (
+                        ((298 * c + 409 * v + 128) >> 8).clamp(0, 255) as u8,
+                        ((298 * c - 100 * u - 208 * v + 128) >> 8).clamp(0, 255) as u8,
+                        ((298 * c + 516 * u + 128) >> 8).clamp(0, 255) as u8,
+                    )
+                } else {
+                    let luma = ((y as f32 - y_offset) * y_scale).max(0.0);
+                    let cb = u as f32;
+                    let cr = v as f32;
+                    (
+                        (luma + coefficients.0 * cr).clamp(0.0, 255.0) as u8,
+                        (luma + coefficients.1 * cb + coefficients.2 * cr).clamp(0.0, 255.0) as u8,
+                        (luma + coefficients.3 * cb).clamp(0.0, 255.0) as u8,
+                    )
+                };
 
                 let out = row * output_stride + col * 4;
                 output[out] = b;
@@ -1748,6 +1974,70 @@ impl<'a> Nv12Frame<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mirror_presentation_clock_converts_ntp_fraction_to_100ns_units() {
+        let mut clock = MirrorPresentationClock::new();
+        let origin = (100u64 << 32) | 0x4000_0000;
+        assert_eq!(clock.to_media_time_100ns(origin), Some(0));
+        assert_eq!(
+            clock.to_media_time_100ns(origin + 0x8000_0000),
+            Some(5_000_000)
+        );
+        assert_eq!(
+            clock.to_media_time_100ns(origin + (2u64 << 32)),
+            Some(20_000_000)
+        );
+    }
+
+    #[test]
+    fn mirror_presentation_clock_handles_ntp_era_wrap_and_rejects_ambiguous_delta() {
+        let mut clock = MirrorPresentationClock::new();
+        let origin = u64::MAX - 0x7fff_ffff;
+        assert_eq!(clock.to_media_time_100ns(origin), Some(0));
+        assert_eq!(
+            clock.to_media_time_100ns(origin.wrapping_add(0x4000_0000)),
+            Some(2_500_000)
+        );
+        let mut ambiguous = MirrorPresentationClock::new();
+        assert_eq!(ambiguous.to_media_time_100ns(0), Some(0));
+        assert_eq!(ambiguous.to_media_time_100ns(1u64 << 63), None);
+    }
+
+    #[test]
+    fn mirror_presentation_clock_reports_packet_order_anomalies_without_rejecting_valid_pts() {
+        let mut clock = MirrorPresentationClock::new();
+        let origin = 100u64 << 32;
+        assert_eq!(clock.to_media_time_100ns(origin), Some(0));
+        assert_eq!(
+            clock.to_media_time_100ns(origin + (1u64 << 31)),
+            Some(5_000_000)
+        );
+        assert_eq!(
+            clock.to_media_time_100ns(origin + (1u64 << 31)),
+            Some(5_000_000)
+        );
+        // A presentation-time regression is recorded, not rejected.
+        assert_eq!(
+            clock.to_media_time_100ns(origin + (1u64 << 30)),
+            Some(2_500_000)
+        );
+        // A forward jump greater than one second is observable.
+        assert_eq!(
+            clock.to_media_time_100ns(origin + (3u64 << 32)),
+            Some(30_000_000)
+        );
+        // A timestamp before the stream origin is ambiguous relative to this
+        // stream epoch and is the only case rejected by the conversion.
+        assert_eq!(clock.to_media_time_100ns(origin - 1), None);
+
+        let diagnostics = clock.diagnostics();
+        assert_eq!(diagnostics.samples, 6);
+        assert_eq!(diagnostics.duplicate_timestamps, 1);
+        assert_eq!(diagnostics.backwards_or_ambiguous_steps, 2);
+        assert_eq!(diagnostics.forward_gaps_over_one_second, 1);
+        assert_eq!(diagnostics.invalid_origin_deltas, 1);
+    }
 
     #[test]
     fn nal_classifier_rejects_forbidden_header_bits_and_invalid_hevc_temporal_id() {
@@ -1871,8 +2161,10 @@ mod tests {
         // After failure, exactly one duplicate retry is allowed.
         assert!(policy.should_initialize(true, true, false));
         assert_eq!(policy.attempts(), 2);
+        assert!(policy.should_initialize(true, true, false));
+        assert_eq!(policy.attempts(), 3);
         assert!(!policy.should_initialize(true, true, false));
-        assert_eq!(policy.attempts(), 2);
+        assert_eq!(policy.attempts(), 3);
 
         // A genuinely new configuration gets a fresh budget.
         assert!(policy.should_initialize(true, false, false));
@@ -1908,14 +2200,16 @@ mod tests {
     }
 
     #[test]
-    fn decoder_initialization_policy_allows_only_two_attempts_per_configuration() {
+    fn decoder_initialization_policy_allows_only_three_attempts_per_configuration() {
         let mut policy = DecoderInitializationPolicy::default();
         assert!(policy.begin_attempt());
         assert_eq!(policy.attempts(), 1);
         assert!(policy.begin_attempt());
         assert_eq!(policy.attempts(), 2);
+        assert!(policy.begin_attempt());
+        assert_eq!(policy.attempts(), 3);
         assert!(!policy.begin_attempt());
-        assert_eq!(policy.attempts(), 2);
+        assert_eq!(policy.attempts(), 3);
 
         policy.reset();
         assert_eq!(policy.attempts(), 0);
@@ -1938,6 +2232,31 @@ mod tests {
         };
         let converted = frame.to_bgra().expect("compact final UV row is valid");
         assert_eq!(converted.data.len(), 4 * 4 * 4);
+    }
+
+    #[test]
+    fn nv12_full_range_conversion_preserves_black_and_white_luma() {
+        let black = Nv12Frame {
+            width: 2,
+            height: 2,
+            y_stride: 2,
+            uv_stride: 2,
+            data: &[0, 0, 0, 0, 128, 128],
+        }
+        .to_bgra_with_color_matrix(AvcColorMatrix::Bt601Full)
+        .unwrap();
+        assert_eq!(&black.data[..4], &[0, 0, 0, 255]);
+
+        let white = Nv12Frame {
+            width: 2,
+            height: 2,
+            y_stride: 2,
+            uv_stride: 2,
+            data: &[255, 255, 255, 255, 128, 128],
+        }
+        .to_bgra_with_color_matrix(AvcColorMatrix::Bt709Full)
+        .unwrap();
+        assert_eq!(&white.data[..4], &[255, 255, 255, 255]);
     }
 
     #[test]
@@ -2001,6 +2320,93 @@ mod tests {
         let dimensions = parse_h264_sps_dimensions(&sps).expect("valid baseline SPS");
         assert_eq!(dimensions.width, 640);
         assert_eq!(dimensions.height, 480);
+    }
+
+    #[test]
+    fn parses_sps_vui_full_range_flag_with_bt709_matrix() {
+        fn push_bits(bits: &mut Vec<bool>, value: u32, count: usize) {
+            for shift in (0..count).rev() {
+                bits.push((value >> shift) & 1 != 0);
+            }
+        }
+        fn push_ue(bits: &mut Vec<bool>, value: u32) {
+            let code = value + 1;
+            let width = (u32::BITS - code.leading_zeros()) as usize;
+            for _ in 0..width - 1 {
+                bits.push(false);
+            }
+            push_bits(bits, code, width);
+        }
+
+        let mut bits = Vec::new();
+        push_bits(&mut bits, 66, 8);
+        push_bits(&mut bits, 0, 8);
+        push_bits(&mut bits, 30, 8);
+        push_ue(&mut bits, 0);
+        push_ue(&mut bits, 0);
+        push_ue(&mut bits, 0);
+        push_ue(&mut bits, 0);
+        push_ue(&mut bits, 1);
+        bits.push(false);
+        push_ue(&mut bits, 39);
+        push_ue(&mut bits, 29);
+        bits.push(true);
+        bits.push(true);
+        bits.push(false); // frame_cropping_flag
+        bits.push(true); // vui_parameters_present_flag
+        bits.push(false); // aspect_ratio_info_present_flag
+        bits.push(false); // overscan_info_present_flag
+        bits.push(true); // video_signal_type_present_flag
+        push_bits(&mut bits, 5, 3); // video_format
+        bits.push(true); // video_full_range_flag
+        bits.push(true); // colour_description_present_flag
+        push_bits(&mut bits, 1, 8); // colour_primaries
+        push_bits(&mut bits, 1, 8); // transfer_characteristics
+        push_bits(&mut bits, 1, 8); // matrix_coefficients: BT.709
+        bits.push(false); // chroma_loc_info_present_flag
+        bits.push(false); // timing_info_present_flag
+        bits.push(false); // nal_hrd_parameters_present_flag
+        bits.push(false); // vcl_hrd_parameters_present_flag
+        bits.push(false); // pic_struct_present_flag
+        bits.push(false); // bitstream_restriction_flag
+        bits.push(true); // rbsp_stop_one_bit
+        while bits.len() % 8 != 0 {
+            bits.push(false);
+        }
+
+        let mut sps = vec![0x67];
+        for chunk in bits.chunks_exact(8) {
+            sps.push(
+                chunk
+                    .iter()
+                    .fold(0u8, |value, bit| (value << 1) | u8::from(*bit)),
+            );
+        }
+
+        let info = parse_h264_sps_info(&sps).expect("valid SPS with VUI");
+        assert_eq!(info.color_matrix, AvcColorMatrix::Bt709Full);
+    }
+
+    #[test]
+    fn maps_sps_vui_matrix_and_full_range_flag() {
+        assert_eq!(avc_color_matrix_from_vui(1, false), AvcColorMatrix::Bt709);
+        assert_eq!(
+            avc_color_matrix_from_vui(1, true),
+            AvcColorMatrix::Bt709Full
+        );
+        assert_eq!(avc_color_matrix_from_vui(6, false), AvcColorMatrix::Bt601);
+        assert_eq!(
+            avc_color_matrix_from_vui(6, true),
+            AvcColorMatrix::Bt601Full
+        );
+        assert_eq!(
+            avc_color_matrix_from_vui(2, false),
+            AvcColorMatrix::Unspecified
+        );
+        assert_eq!(
+            avc_color_matrix_from_vui(2, true),
+            AvcColorMatrix::UnspecifiedFull
+        );
     }
 
     #[test]
@@ -2478,8 +2884,10 @@ mod tests {
             MirrorPacketOutcome::CodecConfigurationUpdated { .. }
         ));
         assert_eq!(previous.as_ref(), processor.configuration());
+        assert!(initialization.begin_attempt());
+        assert_eq!(initialization.attempts(), 3);
         assert!(!initialization.begin_attempt());
-        assert_eq!(initialization.attempts(), 2);
+        assert_eq!(initialization.attempts(), 3);
         assert!(recovery.is_waiting());
         assert!(!recovery.should_submit(false));
 
@@ -2609,6 +3017,24 @@ mod tests {
     }
 
     #[test]
+    fn annex_b_empty_nal_is_detected_between_start_codes() {
+        let stream = [0, 0, 0, 1, 0x67, 0x42, 0, 0, 0, 1, 0, 0, 0, 1, 0x68, 0xce];
+        assert!(annex_b_has_empty_nal(&stream));
+    }
+
+    #[test]
+    fn annex_b_nonempty_nals_are_not_reported_as_empty() {
+        let stream = [0, 0, 0, 1, 0x67, 0x42, 0, 0, 0, 1, 0x68, 0xce];
+        assert!(!annex_b_has_empty_nal(&stream));
+    }
+
+    #[test]
+    fn annex_b_rejects_nonzero_leading_junk() {
+        assert!(annex_b_has_invalid_leading_bytes(&[0x55, 0, 0, 1, 0x67]));
+        assert!(!annex_b_has_invalid_leading_bytes(&[0, 0, 0, 0, 1, 0x67]));
+    }
+
+    #[test]
     fn splits_annex_b_with_three_and_four_byte_start_codes() {
         let data = [0, 0, 0, 1, 0x67, 0x11, 0, 0, 1, 0x68, 0x22];
         let units = split_annex_b(&data);
@@ -2662,6 +3088,21 @@ mod tests {
     }
 
     #[test]
+    fn truncated_parameter_sets_do_not_replace_valid_cached_sets() {
+        let valid = [0, 0, 1, 0x67, 0x42, 0x00, 0x1e, 0, 0, 1, 0x68, 0xce];
+        let truncated = [0, 0, 1, 0x67, 0, 0, 1, 0x68];
+        let mut sets = CodecParameterSets::default();
+        assert_eq!(sets.update_from_annex_b(VideoCodec::H264, &valid), 2);
+        let original_sps = sets.sps.clone();
+        let original_pps = sets.pps.clone();
+
+        assert_eq!(sets.update_from_annex_b(VideoCodec::H264, &truncated), 0);
+        assert_eq!(sets.sps, original_sps);
+        assert_eq!(sets.pps, original_pps);
+        assert!(sets.is_ready(VideoCodec::H264));
+    }
+
+    #[test]
     fn hevc_requires_vps_sps_and_pps() {
         let data = [
             0, 0, 1, 0x40, 0x01, 0xaa, 0, 0, 1, 0x42, 0x01, 0xbb, 0, 0, 1, 0x44, 0x01, 0xcc,
@@ -2689,6 +3130,7 @@ mod tests {
 
         assert_eq!(mailbox.publish(first).unwrap(), 1);
         assert_eq!(mailbox.publish(second).unwrap(), 2);
+        std::thread::sleep(std::time::Duration::from_millis(1));
         let snapshot = mailbox.take_latest().unwrap().unwrap();
         assert_eq!(snapshot.sequence, 2);
         match snapshot.frame.as_ref() {
@@ -2705,6 +3147,8 @@ mod tests {
         assert_eq!(stats.published, 2);
         assert_eq!(stats.replaced_before_consumption, 1);
         assert_eq!(stats.consumed, 1);
+        assert!(stats.consumed_age_total_nanos >= stats.consumed_age_max_nanos);
+        assert!(stats.consumed_age_max_nanos > 0);
         assert_eq!(stats.cleared, 0);
         assert_eq!(stats.clear_events, 0);
         assert!(!stats.pending);
@@ -2768,6 +3212,7 @@ mod tests {
                 height: 4,
                 y_stride: 6,
                 uv_stride: 6,
+                presentation_time_100ns: None,
                 color_matrix: AvcColorMatrix::Unspecified,
                 data,
             }),
@@ -2796,6 +3241,7 @@ mod tests {
             height: 4,
             y_stride: 6,
             uv_stride: 8,
+            presentation_time_100ns: Some(12_345_678),
             color_matrix: AvcColorMatrix::Unspecified,
             data: vec![0; 36],
         };
@@ -2804,9 +3250,46 @@ mod tests {
         match snapshot.frame.as_ref() {
             DecodedVideoFrame::Nv12(frame) => {
                 assert_eq!((frame.y_stride, frame.uv_stride), (6, 8));
+                assert_eq!(frame.presentation_time_100ns, Some(12_345_678));
             }
             DecodedVideoFrame::Bgra(_) => panic!("expected native NV12 frame"),
         }
+    }
+
+    #[test]
+    fn latest_frame_mailbox_rejects_invalid_nv12_dimensions_and_plane_strides() {
+        let mailbox = LatestFrameMailbox::new();
+        let frame = |width, height, y_stride, uv_stride| OwnedNv12Frame {
+            width,
+            height,
+            y_stride,
+            uv_stride,
+            presentation_time_100ns: None,
+            color_matrix: AvcColorMatrix::Unspecified,
+            data: Vec::new(),
+        };
+
+        assert_eq!(
+            mailbox.publish_nv12(frame(0, 2, 0, 0)),
+            Err(FrameMailboxError::ZeroDimension)
+        );
+        assert_eq!(
+            mailbox.publish_nv12(frame(4, 3, 4, 4)),
+            Err(FrameMailboxError::InvalidDimensions)
+        );
+        assert_eq!(
+            mailbox.publish_nv12(frame(3, 4, 3, 3)),
+            Err(FrameMailboxError::InvalidDimensions)
+        );
+        assert_eq!(
+            mailbox.publish_nv12(frame(4, 4, 3, 4)),
+            Err(FrameMailboxError::InvalidStride)
+        );
+        assert_eq!(
+            mailbox.publish_nv12(frame(4, 4, 4, 3)),
+            Err(FrameMailboxError::InvalidStride)
+        );
+        assert!(!mailbox.has_pending_frame().unwrap());
     }
 
     #[test]
@@ -2818,6 +3301,7 @@ mod tests {
                 height: 4,
                 y_stride: 6,
                 uv_stride: 6,
+                presentation_time_100ns: None,
                 color_matrix: AvcColorMatrix::Unspecified,
                 data: vec![0; 33],
             }),
@@ -2920,6 +3404,37 @@ mod tests {
         assert!(mailbox.has_pending_frame().unwrap());
         mailbox.clear().unwrap();
         assert!(!mailbox.has_pending_frame().unwrap());
+    }
+
+    #[test]
+    fn new_receiver_mailbox_rejects_snapshot_from_previous_receiver_lifetime() {
+        let previous_receiver = LatestFrameMailbox::new();
+        previous_receiver
+            .publish(BgraFrame {
+                width: 1,
+                height: 1,
+                stride: 4,
+                data: vec![1; 4],
+            })
+            .unwrap();
+        let previous_snapshot = previous_receiver.take_latest().unwrap().unwrap();
+
+        // A restarted receiver begins its per-mailbox sequence at one again.
+        let restarted_receiver = LatestFrameMailbox::new();
+        let restarted_sequence = restarted_receiver
+            .publish(BgraFrame {
+                width: 1,
+                height: 1,
+                stride: 4,
+                data: vec![2; 4],
+            })
+            .unwrap();
+        let restarted_snapshot = restarted_receiver.take_latest().unwrap().unwrap();
+
+        assert_eq!(previous_snapshot.sequence, restarted_sequence);
+        assert_ne!(previous_snapshot.generation, restarted_snapshot.generation);
+        assert!(!restarted_receiver.is_generation_current(previous_snapshot.generation));
+        assert!(restarted_receiver.is_generation_current(restarted_snapshot.generation));
     }
 
     #[test]
@@ -3091,6 +3606,65 @@ mod tests {
     }
 
     #[test]
+    fn mirror_stream_processor_decrypts_consecutive_avcc_packets_with_one_stream_cipher() {
+        use super::super::{
+            media::ScreenMirrorPacketType,
+            mirror_crypto::{MirrorStreamCipher, MirrorStreamKeyMaterial},
+        };
+        use super::{MirrorPacketOutcome, MirrorStreamProcessor};
+        use zeroize::Zeroizing;
+
+        let avcc = [
+            0x01, 0x64, 0xc0, 0x28, 0xff, 0xe1, 0x00, 0x04, 0x67, 0x64, 0xc0, 0x28, 0x01, 0x00,
+            0x02, 0x68, 0xee,
+        ];
+        let material = MirrorStreamKeyMaterial::from_provider_output(
+            Zeroizing::new([0x11; 16]),
+            Zeroizing::new([0x22; 16]),
+        );
+
+        let mut processor = MirrorStreamProcessor::new();
+        assert!(matches!(
+            processor.process_packet(ScreenMirrorPacketType::CodecConfiguration, &avcc),
+            MirrorPacketOutcome::CodecConfigurationUpdated { .. }
+        ));
+
+        // CTR encryption and decryption are the same XOR operation. Use one
+        // cipher to produce test ciphertext, then a fresh stream cipher to
+        // verify the receiver path against known plaintext.
+        let first_plaintext = [0x00, 0x00, 0x00, 0x02, 0x65, 0x88];
+        let second_plaintext = [0x00, 0x00, 0x00, 0x03, 0x41, 0x9a, 0x20];
+        let mut encryptor = MirrorStreamCipher::new(&material);
+        let mut first_ciphertext = first_plaintext;
+        let mut second_ciphertext = second_plaintext;
+        encryptor.decrypt_packet(&mut first_ciphertext).unwrap();
+        encryptor.decrypt_packet(&mut second_ciphertext).unwrap();
+
+        let mut receiver_cipher = MirrorStreamCipher::new(&material);
+        let first_annex_b = processor
+            .decrypt_video_packet(&mut receiver_cipher, &first_ciphertext)
+            .expect("first encrypted access unit decrypts");
+        let second_annex_b = processor
+            .decrypt_video_packet(&mut receiver_cipher, &second_ciphertext)
+            .expect("second encrypted access unit continues the same CTR stream");
+
+        assert_eq!(first_annex_b, [0, 0, 0, 1, 0x65, 0x88]);
+        assert_eq!(second_annex_b, [0, 0, 0, 1, 0x41, 0x9a, 0x20]);
+
+        // A fresh cipher over the concatenated ciphertext must produce the
+        // same plaintext stream, proving packet boundaries do not reset CTR.
+        let mut joined_ciphertext = first_ciphertext.to_vec();
+        joined_ciphertext.extend_from_slice(&second_ciphertext);
+        let mut joined_cipher = MirrorStreamCipher::new(&material);
+        joined_cipher
+            .decrypt_packet(&mut joined_ciphertext)
+            .unwrap();
+        let mut expected_joined = first_plaintext.to_vec();
+        expected_joined.extend_from_slice(&second_plaintext);
+        assert_eq!(joined_ciphertext, expected_joined);
+    }
+
+    #[test]
     fn mirror_stream_processor_tracks_avc_configuration_and_waits_for_decryption() {
         use super::super::media::ScreenMirrorPacketType;
         use super::{MirrorPacketOutcome, MirrorStreamProcessor};
@@ -3163,6 +3737,34 @@ mod tests {
             FrameConversionError::DimensionTooLarge
         );
     }
+
+    #[test]
+    fn idr_recovery_gate_stays_closed_until_idr_and_distinguishes_first_frame() {
+        let mut gate = IdrRecoveryGate::default();
+
+        // A new decoder must not receive delta pictures before it has an IDR.
+        gate.begin_wait();
+        assert!(gate.is_waiting());
+        assert!(!gate.is_awaiting_first_frame());
+        assert!(!gate.should_submit(false));
+        assert!(gate.should_submit(true));
+
+        // Merely seeing an IDR is insufficient: only a successful decoder
+        // submission opens the gate for following reference pictures.
+        assert!(gate.is_waiting());
+        gate.record_idr_submitted();
+        assert!(!gate.is_waiting());
+        assert!(gate.is_awaiting_first_frame());
+        assert!(gate.should_submit(false));
+
+        // The first published frame completes recovery. A later failure
+        // closes the gate again and requires another IDR.
+        gate.record_frame_published();
+        assert!(!gate.is_awaiting_first_frame());
+        gate.begin_wait();
+        assert!(gate.is_waiting());
+        assert!(!gate.should_submit(false));
+    }
 }
 
 #[cfg(test)]
@@ -3216,6 +3818,7 @@ mod latest_frame_diagnostics_tests {
                 height: 2,
                 y_stride: 2,
                 uv_stride: 2,
+                presentation_time_100ns: None,
                 color_matrix: AvcColorMatrix::Unspecified,
                 data: vec![16, 16, 16, 16, 128, 128],
             },
@@ -3249,6 +3852,7 @@ mod latest_frame_diagnostics_tests {
                     height: 2,
                     y_stride: 2,
                     uv_stride: 2,
+                    presentation_time_100ns: None,
                     color_matrix: AvcColorMatrix::Unspecified,
                     data: vec![16, 16, 16, 16, 128, 128],
                 },

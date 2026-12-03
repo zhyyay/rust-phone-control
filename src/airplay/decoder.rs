@@ -4,7 +4,7 @@
 //! input/output adapter. AirPlay packet decryption, depacketization, access-unit
 //! reconstruction, and delivery to the GPUI renderer remain separate stages.
 
-use std::fmt;
+use std::{fmt, time::Instant};
 
 #[cfg(windows)]
 use std::mem::ManuallyDrop;
@@ -33,6 +33,50 @@ const MF_E_NOTACCEPTING_HR: i32 = 0xC00D_36B0u32 as i32;
 const MF_E_TRANSFORM_STREAM_CHANGE_HR: i32 = 0xC00D_6D61u32 as i32;
 #[cfg(windows)]
 const MF_E_TRANSFORM_NEED_MORE_INPUT_HR: i32 = 0xC00D_6D72u32 as i32;
+#[cfg(windows)]
+const MF_E_NO_SAMPLE_TIMESTAMP_HR: i32 = 0xC00D_36C8u32 as i32;
+
+#[cfg(windows)]
+static MFT_INPUT_ACCEPTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(windows)]
+static MFT_NEED_MORE_INPUT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(windows)]
+static MFT_OUTPUT_SAMPLES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(windows)]
+static MFT_OUTPUT_WITHOUT_SAMPLE: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+#[cfg(windows)]
+static MFT_INPUT_FAILURES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(windows)]
+static MFT_OUTPUT_FAILURES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(windows)]
+static MFT_STREAM_CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(windows)]
+pub(super) fn mft_diagnostics() -> (u64, u64, u64, u64, u64, u64, u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (
+        MFT_INPUT_ACCEPTED.load(Relaxed),
+        MFT_NEED_MORE_INPUT.load(Relaxed),
+        MFT_OUTPUT_SAMPLES.load(Relaxed),
+        MFT_OUTPUT_WITHOUT_SAMPLE.load(Relaxed),
+        MFT_INPUT_FAILURES.load(Relaxed),
+        MFT_OUTPUT_FAILURES.load(Relaxed),
+        MFT_STREAM_CHANGES.load(Relaxed),
+    )
+}
+
+#[cfg(windows)]
+pub(super) fn reset_mft_diagnostics() {
+    use std::sync::atomic::Ordering::Relaxed;
+    MFT_INPUT_ACCEPTED.store(0, Relaxed);
+    MFT_NEED_MORE_INPUT.store(0, Relaxed);
+    MFT_OUTPUT_SAMPLES.store(0, Relaxed);
+    MFT_OUTPUT_WITHOUT_SAMPLE.store(0, Relaxed);
+    MFT_INPUT_FAILURES.store(0, Relaxed);
+    MFT_OUTPUT_FAILURES.store(0, Relaxed);
+    MFT_STREAM_CHANGES.store(0, Relaxed);
+}
 
 #[cfg(windows)]
 #[link(name = "mfplat")]
@@ -191,6 +235,9 @@ pub struct DecodedNv12Frame {
     pub width: u32,
     pub height: u32,
     pub stride: usize,
+    /// Presentation timestamp copied from the Media Foundation output sample.
+    /// `None` means the transform did not provide a timestamp.
+    pub presentation_time_100ns: Option<i64>,
     pub data: Vec<u8>,
 }
 
@@ -309,6 +356,257 @@ impl Drop for ProcessOutputBufferGuard {
     }
 }
 
+/// Fixed-memory latency histogram used by the synchronous Media Foundation path.
+struct DecoderLatencyHistogram {
+    buckets: [u64; 64],
+    samples: u64,
+    total_us: u64,
+    max_us: u64,
+}
+
+impl Default for DecoderLatencyHistogram {
+    fn default() -> Self {
+        Self {
+            buckets: [0; 64],
+            samples: 0,
+            total_us: 0,
+            max_us: 0,
+        }
+    }
+}
+
+impl DecoderLatencyHistogram {
+    fn record(&mut self, elapsed: std::time::Duration) {
+        let micros = elapsed.as_micros().min(u64::MAX as u128) as u64;
+        let value = micros.max(1);
+        let bucket = (u64::BITS - value.leading_zeros() - 1) as usize;
+        self.buckets[bucket.min(63)] = self.buckets[bucket.min(63)].saturating_add(1);
+        self.samples = self.samples.saturating_add(1);
+        self.total_us = self.total_us.saturating_add(micros);
+        self.max_us = self.max_us.max(micros);
+    }
+
+    fn report_and_reset(&mut self, stage: &'static str) {
+        if self.samples == 0 {
+            return;
+        }
+        let percentile = |histogram: &[u64; 64], samples: u64, numerator: u64| {
+            let target = samples.saturating_mul(numerator).div_ceil(100).max(1);
+            let mut cumulative = 0u64;
+            for (index, count) in histogram.iter().enumerate() {
+                cumulative = cumulative.saturating_add(*count);
+                if cumulative >= target {
+                    return 1u64 << index.min(63);
+                }
+            }
+            self.max_us
+        };
+        tracing::info!(
+            stage,
+            samples = self.samples,
+            avg_us = self.total_us / self.samples,
+            p50_upper_us = percentile(&self.buckets, self.samples, 50),
+            p95_upper_us = percentile(&self.buckets, self.samples, 95),
+            p99_upper_us = percentile(&self.buckets, self.samples, 99),
+            max_us = self.max_us,
+            "Media Foundation decoder latency window (histogram upper-bound percentiles)"
+        );
+        *self = Self::default();
+    }
+}
+
+#[derive(Default)]
+struct DecoderLatencyTelemetry {
+    window_started: Option<Instant>,
+    input_submit: DecoderLatencyHistogram,
+    output_call: DecoderLatencyHistogram,
+    output_copy: DecoderLatencyHistogram,
+    frame_publish: DecoderLatencyHistogram,
+    video_decrypt: DecoderLatencyHistogram,
+    access_unit_total: DecoderLatencyHistogram,
+}
+
+impl DecoderLatencyTelemetry {
+    fn record(&mut self, stage: &'static str, elapsed: std::time::Duration) {
+        match stage {
+            "process_input" => self.input_submit.record(elapsed),
+            "process_output" => self.output_call.record(elapsed),
+            "nv12_copy" => self.output_copy.record(elapsed),
+            "frame_publish" => self.frame_publish.record(elapsed),
+            "video_decrypt" => self.video_decrypt.record(elapsed),
+            "access_unit_total" => self.access_unit_total.record(elapsed),
+            _ => return,
+        }
+        let now = Instant::now();
+        let started = self.window_started.get_or_insert(now);
+        if now.duration_since(*started) >= std::time::Duration::from_secs(1) {
+            self.input_submit.report_and_reset("process_input");
+            self.output_call.report_and_reset("process_output");
+            self.output_copy.report_and_reset("nv12_copy");
+            self.frame_publish.report_and_reset("frame_publish");
+            self.video_decrypt.report_and_reset("video_decrypt");
+            self.access_unit_total.report_and_reset("access_unit_total");
+            self.window_started = Some(now);
+        }
+    }
+}
+
+/// Tracks timestamp availability and presentation-order continuity independently
+/// for compressed input access units and decoded output samples.
+const PRESENTATION_LAG_TREND_DEADBAND_100NS: i64 = 100_000; // 10 ms
+const PRESENTATION_LAG_GROWTH_WINDOWS_FOR_WARNING: u8 = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PresentationLagTrend {
+    Unknown,
+    Growing,
+    Stable,
+    Recovering,
+}
+
+impl PresentationLagTrend {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Growing => "growing",
+            Self::Stable => "stable",
+            Self::Recovering => "recovering",
+        }
+    }
+}
+
+#[derive(Default)]
+struct DecoderTimestampTelemetry {
+    window_started: Option<Instant>,
+    input_samples: u64,
+    input_missing: u64,
+    output_samples: u64,
+    output_missing: u64,
+    output_duplicates: u64,
+    output_backwards: u64,
+    last_output_pts: Option<i64>,
+    max_input_pts: Option<i64>,
+    max_output_pts: Option<i64>,
+    last_reported_lag: Option<i64>,
+    growing_lag_windows: u8,
+    lag_warning_active: bool,
+}
+
+impl DecoderTimestampTelemetry {
+    fn record_input(&mut self, pts: Option<i64>) {
+        self.input_samples = self.input_samples.saturating_add(1);
+        if let Some(value) = pts {
+            self.max_input_pts = Some(self.max_input_pts.map_or(value, |max| max.max(value)));
+        } else {
+            self.input_missing = self.input_missing.saturating_add(1);
+        }
+        self.maybe_report();
+    }
+
+    fn record_output(&mut self, pts: Option<i64>) {
+        self.output_samples = self.output_samples.saturating_add(1);
+        match pts {
+            None => self.output_missing = self.output_missing.saturating_add(1),
+            Some(value) => {
+                if let Some(previous) = self.last_output_pts {
+                    if value == previous {
+                        self.output_duplicates = self.output_duplicates.saturating_add(1);
+                    } else if value < previous {
+                        self.output_backwards = self.output_backwards.saturating_add(1);
+                    }
+                }
+                self.last_output_pts = Some(value);
+                self.max_output_pts = Some(self.max_output_pts.map_or(value, |max| max.max(value)));
+            }
+        }
+        self.maybe_report();
+    }
+
+    /// Positive means the greatest submitted input PTS is ahead of the greatest
+    /// decoded output PTS. This is a timestamp high-watermark lag estimate,
+    /// not an input/output frame pairing or a wall-clock decoder latency.
+    fn presentation_watermark_lag_100ns(&self) -> Option<i64> {
+        Some(self.max_input_pts?.checked_sub(self.max_output_pts?)?)
+    }
+
+    fn update_lag_trend(&mut self, lag: Option<i64>) -> PresentationLagTrend {
+        let Some(current) = lag else {
+            self.growing_lag_windows = 0;
+            self.last_reported_lag = None;
+            return PresentationLagTrend::Unknown;
+        };
+        let trend = match self
+            .last_reported_lag
+            .and_then(|previous| current.checked_sub(previous))
+        {
+            None => PresentationLagTrend::Unknown,
+            Some(delta) if delta > PRESENTATION_LAG_TREND_DEADBAND_100NS => {
+                self.growing_lag_windows = self.growing_lag_windows.saturating_add(1);
+                PresentationLagTrend::Growing
+            }
+            Some(delta) if delta < -PRESENTATION_LAG_TREND_DEADBAND_100NS => {
+                self.growing_lag_windows = 0;
+                PresentationLagTrend::Recovering
+            }
+            Some(_) => {
+                self.growing_lag_windows = 0;
+                PresentationLagTrend::Stable
+            }
+        };
+        self.last_reported_lag = Some(current);
+        trend
+    }
+
+    fn maybe_report(&mut self) {
+        let now = Instant::now();
+        let started = self.window_started.get_or_insert(now);
+        if now.duration_since(*started) < std::time::Duration::from_secs(1) {
+            return;
+        }
+        if self.input_samples > 0 || self.output_samples > 0 {
+            let lag = self.presentation_watermark_lag_100ns();
+            let trend = self.update_lag_trend(lag);
+            let sustained_growth =
+                self.growing_lag_windows >= PRESENTATION_LAG_GROWTH_WINDOWS_FOR_WARNING;
+            tracing::info!(
+                input_samples = self.input_samples,
+                input_missing_pts = self.input_missing,
+                output_samples = self.output_samples,
+                output_missing_pts = self.output_missing,
+                output_duplicate_pts = self.output_duplicates,
+                output_backwards_pts = self.output_backwards,
+                max_input_pts_100ns = ?self.max_input_pts,
+                max_output_pts_100ns = ?self.max_output_pts,
+                presentation_watermark_lag_100ns = ?lag,
+                presentation_lag_trend = trend.as_str(),
+                presentation_lag_growing_windows = self.growing_lag_windows,
+                "Media Foundation H.264 input/output timestamp diagnostics (1s window)"
+            );
+            if sustained_growth && !self.lag_warning_active {
+                tracing::warn!(
+                    presentation_watermark_lag_100ns = ?lag,
+                    growing_windows = self.growing_lag_windows,
+                    "Media Foundation presentation timestamp lag has grown across consecutive windows"
+                );
+            } else if !sustained_growth && self.lag_warning_active {
+                tracing::info!(
+                    presentation_watermark_lag_100ns = ?lag,
+                    presentation_lag_trend = trend.as_str(),
+                    "Media Foundation presentation timestamp lag growth has subsided"
+                );
+            }
+            self.lag_warning_active = sustained_growth;
+        }
+        self.input_samples = 0;
+        self.input_missing = 0;
+        self.output_samples = 0;
+        self.output_missing = 0;
+        self.output_duplicates = 0;
+        self.output_backwards = 0;
+        self.window_started = Some(now);
+    }
+}
+
 #[cfg(windows)]
 pub struct H264Decoder<'runtime> {
     _runtime: &'runtime MediaFoundationRuntime,
@@ -320,6 +618,8 @@ pub struct H264Decoder<'runtime> {
     first_input_logged: bool,
     first_need_more_input_logged: bool,
     first_output_sample_logged: bool,
+    latency: DecoderLatencyTelemetry,
+    timestamps: DecoderTimestampTelemetry,
     _com_apartment: ComApartment,
 }
 
@@ -447,6 +747,8 @@ impl<'runtime> H264Decoder<'runtime> {
             first_input_logged: false,
             first_need_more_input_logged: false,
             first_output_sample_logged: false,
+            latency: DecoderLatencyTelemetry::default(),
+            timestamps: DecoderTimestampTelemetry::default(),
             _com_apartment: com_apartment,
         })
     }
@@ -516,8 +818,17 @@ impl<'runtime> H264Decoder<'runtime> {
         Ok(())
     }
 
-    /// Submit one complete Annex-B H.264 access unit.
+    /// Submit one complete Annex-B H.264 access unit without an explicit timestamp.
     pub fn submit_access_unit(&mut self, access_unit: &[u8]) -> Result<(), MediaFoundationError> {
+        self.submit_access_unit_at_time(access_unit, None)
+    }
+
+    /// Submit one complete Annex-B H.264 access unit with an optional stream-relative PTS.
+    pub fn submit_access_unit_at_time(
+        &mut self,
+        access_unit: &[u8],
+        presentation_time_100ns: Option<i64>,
+    ) -> Result<(), MediaFoundationError> {
         let length = checked_access_unit_length(access_unit.len())?;
         let buffer = unsafe { MFCreateMemoryBuffer(length) }
             .map_err(|error| MediaFoundationError::BufferFailed(error.code().0))?;
@@ -541,8 +852,21 @@ impl<'runtime> H264Decoder<'runtime> {
             .map_err(|error| MediaFoundationError::SampleFailed(error.code().0))?;
         unsafe { sample.AddBuffer(&buffer) }
             .map_err(|error| MediaFoundationError::SampleFailed(error.code().0))?;
-        unsafe { self.transform.ProcessInput(self.input_stream, &sample, 0) }
-            .map_err(|error| MediaFoundationError::ProcessInputFailed(error.code().0))?;
+        if let Some(presentation_time) = presentation_time_100ns {
+            unsafe { sample.SetSampleTime(presentation_time) }
+                .map_err(|error| MediaFoundationError::SampleTimeFailed(error.code().0))?;
+        }
+        let process_input_started = Instant::now();
+        let process_input_result =
+            unsafe { self.transform.ProcessInput(self.input_stream, &sample, 0) };
+        self.latency
+            .record("process_input", process_input_started.elapsed());
+        if let Err(error) = process_input_result {
+            MFT_INPUT_FAILURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return Err(MediaFoundationError::ProcessInputFailed(error.code().0));
+        }
+        MFT_INPUT_ACCEPTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.timestamps.record_input(presentation_time_100ns);
         if !self.first_input_logged {
             tracing::info!(
                 input_stream = self.input_stream,
@@ -614,6 +938,18 @@ impl<'runtime> H264Decoder<'runtime> {
     pub fn submit_access_unit_and_drain_with<F>(
         &mut self,
         access_unit: &[u8],
+        publish: F,
+    ) -> Result<usize, MediaFoundationError>
+    where
+        F: FnMut(DecodedNv12Frame) -> Result<(), MediaFoundationError>,
+    {
+        self.submit_access_unit_and_drain_with_timestamp(access_unit, None, publish)
+    }
+
+    pub fn submit_access_unit_and_drain_with_timestamp<F>(
+        &mut self,
+        access_unit: &[u8],
+        presentation_time_100ns: Option<i64>,
         mut publish: F,
     ) -> Result<usize, MediaFoundationError>
     where
@@ -631,7 +967,7 @@ impl<'runtime> H264Decoder<'runtime> {
                 &mut decoded_bytes,
                 &mut publish,
             )?;
-            match self.submit_access_unit(access_unit) {
+            match self.submit_access_unit_at_time(access_unit, presentation_time_100ns) {
                 Ok(()) => {
                     self.drain_available_frames_with_budget_and(
                         MAX_FRAMES_PER_DRAIN.saturating_sub(published),
@@ -681,7 +1017,10 @@ impl<'runtime> H264Decoder<'runtime> {
                     if *decoded_bytes > byte_budget {
                         return Err(MediaFoundationError::OutputMemoryBudgetExceeded);
                     }
+                    let publish_started = Instant::now();
                     publish(frame)?;
+                    self.latency
+                        .record("frame_publish", publish_started.elapsed());
                     *published = published.saturating_add(1);
                 }
                 None => break,
@@ -795,15 +1134,19 @@ impl<'runtime> H264Decoder<'runtime> {
             // releases any sample/event references that were left in the buffer.
             let output_guard = ProcessOutputBufferGuard::new(&mut output);
             let mut status = 0u32;
+            let process_output_started = Instant::now();
             let result = unsafe {
                 self.transform
                     .ProcessOutput(0, std::slice::from_mut(&mut output), &mut status)
             };
+            self.latency
+                .record("process_output", process_output_started.elapsed());
             let (sample, events) = output_guard.take();
             drop(events);
 
             if let Err(error) = result {
                 if error.code().0 == MF_E_TRANSFORM_NEED_MORE_INPUT_HR {
+                    MFT_NEED_MORE_INPUT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     if !self.first_need_more_input_logged {
                         tracing::info!(
                             output_stream = self.output_stream,
@@ -816,6 +1159,7 @@ impl<'runtime> H264Decoder<'runtime> {
                     return Ok(None);
                 }
                 if error.code().0 == MF_E_TRANSFORM_STREAM_CHANGE_HR {
+                    MFT_STREAM_CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     tracing::info!(
                         output_stream = self.output_stream,
                         output_status = status,
@@ -830,9 +1174,11 @@ impl<'runtime> H264Decoder<'runtime> {
                     self.refresh_output_type()?;
                     continue;
                 }
+                MFT_OUTPUT_FAILURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 return Err(MediaFoundationError::ProcessOutputFailed(error.code().0));
             }
             let Some(sample) = sample else {
+                MFT_OUTPUT_WITHOUT_SAMPLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 tracing::debug!(
                     output_stream = self.output_stream,
                     output_status = status,
@@ -841,12 +1187,29 @@ impl<'runtime> H264Decoder<'runtime> {
                 );
                 return Ok(None);
             };
+            MFT_OUTPUT_SAMPLES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             tracing::trace!(
                 output_stream = self.output_stream,
                 output_status = status,
                 output_buffer_status = output.dwStatus,
                 "Media Foundation produced an output sample"
             );
+
+            // Read the timestamp from the output sample, not the input sample:
+            // an H.264 decoder may buffer/reorder frames before producing them.
+            // MF_E_NO_SAMPLE_TIMESTAMP is a valid absence, not a decode failure.
+            let presentation_time_100ns = match unsafe { sample.GetSampleTime() } {
+                Ok(value) => Some(value),
+                Err(error) if error.code().0 == MF_E_NO_SAMPLE_TIMESTAMP_HR => None,
+                Err(error) => {
+                    tracing::warn!(
+                        hresult = format_args!("0x{:08X}", error.code().0 as u32),
+                        "Media Foundation output sample timestamp could not be read"
+                    );
+                    None
+                }
+            };
+            self.timestamps.record_output(presentation_time_100ns);
 
             // Query the negotiated output layout before copying the sample. The
             // current length must cover every pitched row in both NV12 planes.
@@ -890,6 +1253,7 @@ impl<'runtime> H264Decoder<'runtime> {
                 return Err(MediaFoundationError::OutputBufferTooLarge);
             }
 
+            let output_copy_started = Instant::now();
             let buffer = unsafe { sample.ConvertToContiguousBuffer() }
                 .map_err(|error| MediaFoundationError::BufferFailed(error.code().0))?;
             let current_length = unsafe { buffer.GetCurrentLength() }
@@ -933,6 +1297,8 @@ impl<'runtime> H264Decoder<'runtime> {
                 crate::airplay::video::normalize_nv12_bottom_up(&mut data, width, height, stride)
                     .map_err(MediaFoundationError::FrameConversion)?;
             }
+            self.latency
+                .record("nv12_copy", output_copy_started.elapsed());
 
             if (width, height) != (self.width, self.height) {
                 tracing::info!(
@@ -946,10 +1312,15 @@ impl<'runtime> H264Decoder<'runtime> {
                 self.height = height;
             }
 
+            tracing::trace!(
+                presentation_time_100ns,
+                "Media Foundation decoded NV12 frame timestamp"
+            );
             return Ok(Some(DecodedNv12Frame {
                 width,
                 height,
                 stride,
+                presentation_time_100ns,
                 data,
             }));
         }
@@ -1082,6 +1453,61 @@ impl DecoderRecoveryPolicy {
     }
 }
 
+/// Platform-independent description of the decoder-relevant avcC state.
+///
+/// Keeping this comparison outside the Windows-only MFT wrapper lets the
+/// configuration-change decision be tested on every target platform.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct H264DecoderConfiguration {
+    dimensions: crate::airplay::video::AvcVideoDimensions,
+    color_matrix: crate::airplay::video::AvcColorMatrix,
+    parameter_sets: Vec<u8>,
+}
+
+fn commit_decoder_configuration<E>(
+    current: &mut H264DecoderConfiguration,
+    replacement: Result<H264DecoderConfiguration, E>,
+) -> Result<bool, E> {
+    let replacement = replacement?;
+    if *current == replacement {
+        return Ok(false);
+    }
+    *current = replacement;
+    Ok(true)
+}
+
+impl H264DecoderConfiguration {
+    fn from_avc_configuration(
+        configuration: &crate::airplay::video::AvcConfiguration,
+    ) -> Result<Self, MediaFoundationError> {
+        let dimensions = configuration
+            .video_dimensions()
+            .map_err(MediaFoundationError::InvalidAvcConfiguration)?
+            .ok_or(MediaFoundationError::MissingSps)?;
+        let color_matrix = configuration
+            .video_color_matrix()
+            .map_err(MediaFoundationError::InvalidAvcConfiguration)?
+            .unwrap_or(crate::airplay::video::AvcColorMatrix::Unspecified);
+
+        Ok(Self {
+            dimensions,
+            color_matrix,
+            parameter_sets: configuration.parameter_sets_annex_b(),
+        })
+    }
+
+    fn matches_pipeline(
+        &self,
+        dimensions: crate::airplay::video::AvcVideoDimensions,
+        color_matrix: crate::airplay::video::AvcColorMatrix,
+        parameter_sets: &[u8],
+    ) -> bool {
+        self.dimensions == dimensions
+            && self.color_matrix == color_matrix
+            && self.parameter_sets == parameter_sets
+    }
+}
+
 /// H.264 decode-to-frame pipeline for one mirror session.
 ///
 /// Construct and use this value on the dedicated media worker thread. It
@@ -1097,6 +1523,7 @@ pub struct H264FramePipeline<'runtime> {
     frames: std::sync::Arc<crate::airplay::video::LatestFrameMailbox>,
     running: std::sync::Arc<std::sync::atomic::AtomicBool>,
     color_matrix: crate::airplay::video::AvcColorMatrix,
+    dimensions: crate::airplay::video::AvcVideoDimensions,
 }
 
 #[cfg(windows)]
@@ -1117,6 +1544,7 @@ impl<'runtime> H264FramePipeline<'runtime> {
             frames,
             running,
             color_matrix: crate::airplay::video::AvcColorMatrix::Unspecified,
+            dimensions: crate::airplay::video::AvcVideoDimensions { width, height },
         })
     }
 
@@ -1142,6 +1570,7 @@ impl<'runtime> H264FramePipeline<'runtime> {
             .video_color_matrix()
             .map_err(MediaFoundationError::InvalidAvcConfiguration)?
             .unwrap_or(crate::airplay::video::AvcColorMatrix::Unspecified);
+        pipeline.dimensions = dimensions;
 
         // avcC carries the stream's SPS/PPS. Submit them before the first
         // picture so Media Foundation has the codec state needed to decode
@@ -1156,6 +1585,68 @@ impl<'runtime> H264FramePipeline<'runtime> {
         Ok(pipeline)
     }
 
+    /// Atomically replace the active decoder configuration from a new avcC record.
+    ///
+    /// A replacement transform is initialized and receives its SPS/PPS before
+    /// the current transform or frame metadata is changed. Returns false when
+    /// dimensions, colorimetry, and decoder parameter sets are unchanged.
+    pub fn reconfigure_from_avc_configuration(
+        &mut self,
+        configuration: &crate::airplay::video::AvcConfiguration,
+    ) -> Result<bool, MediaFoundationError> {
+        let next = H264DecoderConfiguration::from_avc_configuration(configuration)?;
+        if next.matches_pipeline(self.dimensions, self.color_matrix, &self.parameter_sets) {
+            return Ok(false);
+        }
+        let H264DecoderConfiguration {
+            dimensions,
+            color_matrix,
+            parameter_sets,
+        } = next;
+
+        // Build the replacement off to the side. A failed type negotiation or
+        // SPS/PPS submission leaves the currently active decoder untouched.
+        let mut replacement =
+            H264Decoder::new(self.decoder._runtime, dimensions.width, dimensions.height)?;
+        if !parameter_sets.is_empty() {
+            let _ = replacement.submit_access_unit_and_drain(&parameter_sets)?;
+        }
+        self.frames
+            .clear()
+            .map_err(MediaFoundationError::FrameMailbox)?;
+
+        // Commit the metadata only after the replacement MFT accepted its
+        // parameter sets and stale frames were cleared. An error before this
+        // point leaves both the old transform and its configuration active.
+        let mut active_configuration = H264DecoderConfiguration {
+            dimensions: self.dimensions,
+            color_matrix: self.color_matrix,
+            parameter_sets: self.parameter_sets.clone(),
+        };
+        let committed = commit_decoder_configuration(
+            &mut active_configuration,
+            Ok(H264DecoderConfiguration {
+                dimensions,
+                color_matrix,
+                parameter_sets,
+            }),
+        )?;
+        if !committed {
+            return Ok(false);
+        }
+        self.decoder = replacement;
+        self.parameter_sets = active_configuration.parameter_sets;
+        self.color_matrix = active_configuration.color_matrix;
+        self.dimensions = active_configuration.dimensions;
+        tracing::info!(
+            width = dimensions.width,
+            height = dimensions.height,
+            ?color_matrix,
+            "H.264 decoder reconfigured from updated avcC"
+        );
+        Ok(true)
+    }
+
     /// Decode one complete, already-decrypted Annex-B access unit.
     ///
     /// Returns the number of output frames published. The mailbox retains
@@ -1164,6 +1655,14 @@ impl<'runtime> H264FramePipeline<'runtime> {
         &mut self,
         access_unit: &[u8],
     ) -> Result<usize, MediaFoundationError> {
+        self.submit_access_unit_at_time(access_unit, None)
+    }
+
+    pub fn submit_access_unit_at_time(
+        &mut self,
+        access_unit: &[u8],
+        presentation_time_100ns: Option<i64>,
+    ) -> Result<usize, MediaFoundationError> {
         if access_unit.len() > MAX_DECODE_ACCESS_UNIT_BYTES {
             return Err(MediaFoundationError::InputTooLarge);
         }
@@ -1171,9 +1670,10 @@ impl<'runtime> H264FramePipeline<'runtime> {
         let frames = std::sync::Arc::clone(&self.frames);
         let running = std::sync::Arc::clone(&self.running);
         let color_matrix = self.color_matrix;
-        let published = self
-            .decoder
-            .submit_access_unit_and_drain_with(access_unit, |frame| {
+        let published = self.decoder.submit_access_unit_and_drain_with_timestamp(
+            access_unit,
+            presentation_time_100ns,
+            |frame| {
                 frames
                     .publish_nv12_if_running(
                         crate::airplay::video::OwnedNv12Frame {
@@ -1184,6 +1684,7 @@ impl<'runtime> H264FramePipeline<'runtime> {
                             // for decoder backends that can provide distinct pitches.
                             y_stride: frame.stride,
                             uv_stride: frame.stride,
+                            presentation_time_100ns: frame.presentation_time_100ns,
                             color_matrix,
                             data: frame.data,
                         },
@@ -1196,7 +1697,8 @@ impl<'runtime> H264FramePipeline<'runtime> {
                         crate::airplay::mark_video_decoded(sequence);
                     })
                     .map_err(MediaFoundationError::FrameMailbox)
-            })?;
+            },
+        )?;
         if published > 0 {
             self.recovery.record_decoded_frame();
         }
@@ -1214,10 +1716,36 @@ impl<'runtime> H264FramePipeline<'runtime> {
         cipher: &mut crate::airplay::mirror_crypto::MirrorStreamCipher,
         encrypted_payload: &[u8],
     ) -> Result<usize, MediaFoundationError> {
-        let annex_b = processor
-            .decrypt_video_packet(cipher, encrypted_payload)
-            .map_err(MediaFoundationError::VideoDecryption)?;
-        self.submit_access_unit(&annex_b)
+        self.submit_encrypted_access_unit_at_time(processor, cipher, encrypted_payload, None)
+    }
+
+    pub fn submit_encrypted_access_unit_at_time(
+        &mut self,
+        processor: &crate::airplay::video::MirrorStreamProcessor,
+        cipher: &mut crate::airplay::mirror_crypto::MirrorStreamCipher,
+        encrypted_payload: &[u8],
+        presentation_time_100ns: Option<i64>,
+    ) -> Result<usize, MediaFoundationError> {
+        let access_unit_started = Instant::now();
+        let decrypt_started = Instant::now();
+        let decrypt_result = processor.decrypt_video_packet(cipher, encrypted_payload);
+        self.decoder
+            .latency
+            .record("video_decrypt", decrypt_started.elapsed());
+        let annex_b = match decrypt_result {
+            Ok(annex_b) => annex_b,
+            Err(error) => {
+                self.decoder
+                    .latency
+                    .record("access_unit_total", access_unit_started.elapsed());
+                return Err(MediaFoundationError::VideoDecryption(error));
+            }
+        };
+        let result = self.submit_access_unit_at_time(&annex_b, presentation_time_100ns);
+        self.decoder
+            .latency
+            .record("access_unit_total", access_unit_started.elapsed());
+        result
     }
 
     /// Recreate the Media Foundation transform after a fatal decoder-state error.
@@ -1287,6 +1815,7 @@ pub enum MediaFoundationError {
     InputTooLarge,
     BufferFailed(i32),
     SampleFailed(i32),
+    SampleTimeFailed(i32),
     NullBuffer,
     ProcessInputFailed(i32),
     OutputInfoFailed(i32),
@@ -1304,6 +1833,31 @@ pub enum MediaFoundationError {
 }
 
 impl MediaFoundationError {
+    /// Stable, non-sensitive pipeline stage for structured media diagnostics.
+    pub fn diagnostic_stage(&self) -> &'static str {
+        match self {
+            Self::VideoDecryption(crate::airplay::video::EncryptedAccessUnitError::Crypto(_)) => {
+                "media_decryption_crypto"
+            }
+            Self::VideoDecryption(crate::airplay::video::EncryptedAccessUnitError::Avc(_)) => {
+                "h264_access_unit_parse"
+            }
+            Self::VideoDecryption(
+                crate::airplay::video::EncryptedAccessUnitError::MissingConfiguration,
+            ) => "media_decryption_configuration",
+            Self::FrameConversion(_) => "decoded_frame_conversion",
+            Self::FrameMailbox(_) => "frame_mailbox_publish",
+            Self::ProcessInputFailed(_) => "decoder_input",
+            Self::ProcessOutputFailed(_) | Self::OutputInfoFailed(_) => "decoder_output",
+            Self::OutputBufferTooLarge
+            | Self::OutputBufferTooSmall { .. }
+            | Self::FrameSizeOverflow
+            | Self::OutputMemoryBudgetExceeded => "decoded_frame_buffer",
+            Self::OutputBacklog => "decoder_output_backlog",
+            _ => "decoder_pipeline",
+        }
+    }
+
     /// Whether this error may have left the continuous media CTR state
     /// unusable. Decoder and AVCC errors occur after a complete packet has
     /// been decrypted; a cryptographic error can interrupt counter use.
@@ -1382,6 +1936,11 @@ impl fmt::Display for MediaFoundationError {
                 "Media Foundation sample operation failed (HRESULT 0x{:08X})",
                 *hr as u32
             ),
+            Self::SampleTimeFailed(hr) => write!(
+                f,
+                "Media Foundation sample timestamp operation failed (HRESULT 0x{:08X})",
+                *hr as u32
+            ),
             Self::NullBuffer => f.write_str("Media Foundation returned a null buffer pointer"),
             Self::ProcessInputFailed(hr) => write!(
                 f,
@@ -1436,6 +1995,114 @@ impl std::error::Error for MediaFoundationError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decoder_configuration_matches_only_when_all_decoder_inputs_match() {
+        use crate::airplay::video::{AvcColorMatrix, AvcVideoDimensions};
+
+        let base = H264DecoderConfiguration {
+            dimensions: AvcVideoDimensions {
+                width: 1920,
+                height: 1080,
+            },
+            color_matrix: AvcColorMatrix::Bt709,
+            parameter_sets: vec![0, 0, 0, 1, 0x67, 0x64],
+        };
+        assert!(base.matches_pipeline(
+            AvcVideoDimensions {
+                width: 1920,
+                height: 1080
+            },
+            AvcColorMatrix::Bt709,
+            &[0, 0, 0, 1, 0x67, 0x64],
+        ));
+        assert!(!base.matches_pipeline(
+            AvcVideoDimensions {
+                width: 1280,
+                height: 720
+            },
+            AvcColorMatrix::Bt709,
+            &[0, 0, 0, 1, 0x67, 0x64],
+        ));
+        assert!(!base.matches_pipeline(
+            AvcVideoDimensions {
+                width: 1920,
+                height: 1080
+            },
+            AvcColorMatrix::Bt601,
+            &[0, 0, 0, 1, 0x67, 0x64],
+        ));
+        assert!(!base.matches_pipeline(
+            AvcVideoDimensions {
+                width: 1920,
+                height: 1080
+            },
+            AvcColorMatrix::Bt709,
+            &[0, 0, 0, 1, 0x67, 0x65],
+        ));
+    }
+
+    #[test]
+    fn failed_decoder_reconfiguration_preserves_active_configuration() {
+        use crate::airplay::video::{AvcColorMatrix, AvcVideoDimensions};
+
+        let original = H264DecoderConfiguration {
+            dimensions: AvcVideoDimensions {
+                width: 1920,
+                height: 1080,
+            },
+            color_matrix: AvcColorMatrix::Bt709,
+            parameter_sets: vec![0, 0, 0, 1, 0x67, 0x64],
+        };
+        let mut active = original.clone();
+        let failure = commit_decoder_configuration::<&str>(
+            &mut active,
+            Err("replacement decoder rejected SPS/PPS"),
+        );
+
+        assert_eq!(failure, Err("replacement decoder rejected SPS/PPS"));
+        assert_eq!(active, original);
+    }
+
+    #[test]
+    fn successful_decoder_reconfiguration_commits_all_configuration_fields() {
+        use crate::airplay::video::{AvcColorMatrix, AvcVideoDimensions};
+
+        let mut active = H264DecoderConfiguration {
+            dimensions: AvcVideoDimensions {
+                width: 1920,
+                height: 1080,
+            },
+            color_matrix: AvcColorMatrix::Bt709,
+            parameter_sets: vec![0, 0, 0, 1, 0x67, 0x64],
+        };
+        let replacement = H264DecoderConfiguration {
+            dimensions: AvcVideoDimensions {
+                width: 1280,
+                height: 720,
+            },
+            color_matrix: AvcColorMatrix::Bt601,
+            parameter_sets: vec![0, 0, 0, 1, 0x67, 0x65],
+        };
+
+        assert!(
+            commit_decoder_configuration(
+                &mut active,
+                Ok::<H264DecoderConfiguration, MediaFoundationError>(replacement.clone())
+            )
+            .unwrap()
+        );
+        assert_eq!(active, replacement);
+    }
+
+    #[test]
+    fn decoder_configuration_rejects_avcc_without_an_sps() {
+        let error = crate::airplay::video::AvcConfiguration::parse(&[
+            0x01, 0x64, 0xc0, 0x28, 0xff, 0xe0, 0x00, 0x00, 0x00,
+        ])
+        .expect_err("avcC without SPS must be rejected during parsing");
+        assert_eq!(error, crate::airplay::video::AvcConfigError::MissingSps);
+    }
 
     #[test]
     fn nv12_required_length_accepts_compact_final_uv_row_for_positive_stride() {
@@ -1500,6 +2167,35 @@ mod tests {
     }
 
     #[test]
+    fn media_errors_map_to_stable_diagnostic_stages() {
+        use crate::airplay::video::{AvcConfigError, EncryptedAccessUnitError, FrameMailboxError};
+
+        assert_eq!(
+            MediaFoundationError::VideoDecryption(EncryptedAccessUnitError::Crypto(
+                crate::airplay::mirror_crypto::MirrorCryptoError::CounterExhausted,
+            ))
+            .diagnostic_stage(),
+            "media_decryption_crypto"
+        );
+        assert_eq!(
+            MediaFoundationError::VideoDecryption(EncryptedAccessUnitError::Avc(
+                AvcConfigError::TooShort,
+            ))
+            .diagnostic_stage(),
+            "h264_access_unit_parse"
+        );
+        assert_eq!(
+            MediaFoundationError::FrameMailbox(FrameMailboxError::BufferTooSmall)
+                .diagnostic_stage(),
+            "frame_mailbox_publish"
+        );
+        assert_eq!(
+            MediaFoundationError::ProcessInputFailed(0x80004005u32 as i32).diagnostic_stage(),
+            "decoder_input"
+        );
+    }
+
+    #[test]
     fn only_crypto_failures_invalidate_the_mirror_cipher() {
         assert!(
             MediaFoundationError::VideoDecryption(
@@ -1551,12 +2247,14 @@ mod tests {
                 width: 2,
                 height: 2,
                 stride: 2,
+                presentation_time_100ns: None,
                 data: vec![0; 6],
             },
             DecodedNv12Frame {
                 width: 2,
                 height: 2,
                 stride: 2,
+                presentation_time_100ns: None,
                 data: vec![0; 10],
             },
         ];
@@ -1585,6 +2283,104 @@ mod tests {
             MediaFoundationError::DecoderRecoveryLimitReached.to_string(),
             "H.264 decoder rebuild retry limit reached before a frame was decoded"
         );
+    }
+
+    #[test]
+    fn timestamp_telemetry_counts_missing_input_and_output_pts() {
+        let mut telemetry = DecoderTimestampTelemetry::default();
+        telemetry.record_input(Some(10_000));
+        telemetry.record_input(None);
+        telemetry.record_output(Some(10_000));
+        telemetry.record_output(None);
+
+        assert_eq!(telemetry.input_samples, 2);
+        assert_eq!(telemetry.input_missing, 1);
+        assert_eq!(telemetry.output_samples, 2);
+        assert_eq!(telemetry.output_missing, 1);
+    }
+
+    #[test]
+    fn timestamp_telemetry_detects_duplicate_and_backwards_output_pts() {
+        let mut telemetry = DecoderTimestampTelemetry::default();
+        telemetry.record_output(Some(20_000));
+        telemetry.record_output(Some(20_000));
+        telemetry.record_output(Some(10_000));
+
+        assert_eq!(telemetry.output_duplicates, 1);
+        assert_eq!(telemetry.output_backwards, 1);
+        assert_eq!(telemetry.last_output_pts, Some(10_000));
+    }
+
+    #[test]
+    fn timestamp_telemetry_reports_watermark_lag_without_pairing_frames() {
+        let mut telemetry = DecoderTimestampTelemetry::default();
+        telemetry.record_input(Some(1_000_000));
+        telemetry.record_input(Some(1_400_000));
+        // Output is deliberately delayed/reordered; only the high-watermark
+        // comparison is used, never a one-to-one input/output association.
+        telemetry.record_output(Some(1_200_000));
+        telemetry.record_output(Some(1_000_000));
+        assert_eq!(telemetry.max_input_pts, Some(1_400_000));
+        assert_eq!(telemetry.max_output_pts, Some(1_200_000));
+        assert_eq!(telemetry.presentation_watermark_lag_100ns(), Some(200_000));
+
+        let mut incomplete = DecoderTimestampTelemetry::default();
+        incomplete.record_input(Some(50));
+        assert_eq!(incomplete.presentation_watermark_lag_100ns(), None);
+    }
+
+    #[test]
+    fn timestamp_lag_trend_warns_only_after_three_growing_windows() {
+        let mut telemetry = DecoderTimestampTelemetry::default();
+        assert_eq!(
+            telemetry.update_lag_trend(Some(100_000)),
+            PresentationLagTrend::Unknown
+        );
+        assert_eq!(
+            telemetry.update_lag_trend(Some(250_000)),
+            PresentationLagTrend::Growing
+        );
+        assert_eq!(telemetry.growing_lag_windows, 1);
+        assert_eq!(
+            telemetry.update_lag_trend(Some(400_000)),
+            PresentationLagTrend::Growing
+        );
+        assert_eq!(telemetry.growing_lag_windows, 2);
+        assert_eq!(
+            telemetry.update_lag_trend(Some(550_000)),
+            PresentationLagTrend::Growing
+        );
+        assert_eq!(
+            telemetry.growing_lag_windows,
+            PRESENTATION_LAG_GROWTH_WINDOWS_FOR_WARNING
+        );
+    }
+
+    #[test]
+    fn timestamp_lag_trend_resets_on_stability_recovery_or_missing_data() {
+        let mut telemetry = DecoderTimestampTelemetry::default();
+        telemetry.update_lag_trend(Some(100_000));
+        telemetry.update_lag_trend(Some(250_000));
+        telemetry.update_lag_trend(Some(400_000));
+        assert_eq!(telemetry.growing_lag_windows, 2);
+
+        assert_eq!(
+            telemetry.update_lag_trend(Some(405_000)),
+            PresentationLagTrend::Stable
+        );
+        assert_eq!(telemetry.growing_lag_windows, 0);
+        telemetry.update_lag_trend(Some(550_000));
+        assert_eq!(telemetry.growing_lag_windows, 1);
+        assert_eq!(
+            telemetry.update_lag_trend(Some(300_000)),
+            PresentationLagTrend::Recovering
+        );
+        assert_eq!(telemetry.growing_lag_windows, 0);
+        assert_eq!(
+            telemetry.update_lag_trend(None),
+            PresentationLagTrend::Unknown
+        );
+        assert_eq!(telemetry.last_reported_lag, None);
     }
 
     #[test]
