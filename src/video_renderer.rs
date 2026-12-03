@@ -3281,6 +3281,25 @@ mod viewport_tests {
     }
 
     #[test]
+    fn nv12_texture_formats_and_shader_registers_match_plane_layout() {
+        let source = include_str!("video_renderer.rs");
+        assert!(source.contains("make_desc(width, height, DXGI_FORMAT_R8_UNORM)"));
+        assert!(source.contains("make_desc(width / 2, height / 2, DXGI_FORMAT_R8G8_UNORM)"));
+        assert!(source.contains("Texture2D<float> luma_plane : register(t0);"));
+        assert!(source.contains("Texture2D<float2> chroma_plane : register(t1);"));
+    }
+
+    #[test]
+    fn nv12_upload_uses_each_plane_row_pitch_and_binds_two_shader_views() {
+        let source = include_str!("video_renderer.rs");
+        assert!(source.contains("y_row_pitch,"));
+        assert!(source.contains("uv_row_pitch,"));
+        assert!(source.contains("let resources = [Some(y_view.clone()), Some(uv_view.clone())];"));
+        assert!(source.contains(".PSSetShaderResources(0, Some(&resources));"));
+        assert!(source.contains(".PSSetShaderResources(0, Some(&[None, None]));"));
+    }
+
+    #[test]
     fn fullscreen_video_shader_maps_top_down_frame_rows_without_vertical_flip() {
         let source = std::str::from_utf8(super::VIDEO_VERTEX_PIXEL_SHADER_SOURCE).unwrap();
         assert!(source.contains(
