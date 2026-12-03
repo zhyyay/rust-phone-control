@@ -825,8 +825,7 @@ mod tests {
         });
         assert!(bridge.validate_configuration().is_err());
         assert!(bridge.begin(&test_m1()).is_err());
-        let healthy = test_bridge(MockSdkAdapter::default());
-        healthy.validate_configuration().expect("healthy adapter remains usable");
+        assert!(bridge.lock_adapter().is_ok(), "caught panics must not poison the same call gate");
     }
 
     #[test]
