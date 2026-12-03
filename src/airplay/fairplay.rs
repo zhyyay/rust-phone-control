@@ -672,7 +672,12 @@ pub enum FairPlayProviderReadiness {
 
 impl FairPlayProviderRuntime {
     pub fn readiness(&self) -> FairPlayProviderReadiness {
-        match self.provider.as_ref().expect("runtime provider is present until drop").validate_configuration() {
+        match self
+            .provider
+            .as_ref()
+            .expect("runtime provider is present until drop")
+            .validate_configuration()
+        {
             Ok(()) => FairPlayProviderReadiness::Ready,
             Err(FairPlayProviderError::Unavailable) => FairPlayProviderReadiness::NotConfigured,
             Err(FairPlayProviderError::KeyUnwrapUnavailable) => {
