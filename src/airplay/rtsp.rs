@@ -137,6 +137,81 @@ struct DecoderOutputProgressWatchdog {
     submissions_since_frame: u64,
 }
 
+#[derive(Default)]
+struct DecoderRecoveryStats {
+    attempts: u64,
+    successes: u64,
+    failures: u64,
+    output_stall_attempts: u64,
+    first_frame_timeout_attempts: u64,
+    pending_first_frame_since: Option<Instant>,
+    first_frame_recovery_samples: u64,
+    first_frame_recovery_total_nanos: u128,
+    first_frame_recovery_max_nanos: u128,
+}
+
+impl DecoderRecoveryStats {
+    fn record_attempt(&mut self, reason: &'static str, succeeded: bool, now: Instant) {
+        self.attempts = self.attempts.saturating_add(1);
+        if succeeded {
+            self.successes = self.successes.saturating_add(1);
+            self.pending_first_frame_since = Some(now);
+        } else {
+            self.failures = self.failures.saturating_add(1);
+            self.pending_first_frame_since = None;
+        }
+        match reason {
+            "no_output_during_active_input" => {
+                self.output_stall_attempts = self.output_stall_attempts.saturating_add(1)
+            }
+            "first_frame_timeout_after_idr" => {
+                self.first_frame_timeout_attempts =
+                    self.first_frame_timeout_attempts.saturating_add(1)
+            }
+            _ => {}
+        }
+        tracing::info!(
+            recovery_reason = reason,
+            succeeded,
+            attempts = self.attempts,
+            successes = self.successes,
+            failures = self.failures,
+            output_stall_attempts = self.output_stall_attempts,
+            first_frame_timeout_attempts = self.first_frame_timeout_attempts,
+            "AirPlay decoder recovery attempt recorded"
+        );
+    }
+
+    fn record_first_frame(&mut self, published_frames: usize, now: Instant) {
+        if published_frames == 0 {
+            return;
+        }
+        let Some(started) = self.pending_first_frame_since.take() else {
+            return;
+        };
+        let Some(elapsed) = now.checked_duration_since(started) else {
+            return;
+        };
+        let nanos = elapsed.as_nanos();
+        self.first_frame_recovery_samples = self.first_frame_recovery_samples.saturating_add(1);
+        self.first_frame_recovery_total_nanos =
+            self.first_frame_recovery_total_nanos.saturating_add(nanos);
+        self.first_frame_recovery_max_nanos = self.first_frame_recovery_max_nanos.max(nanos);
+        let average_ms = self.first_frame_recovery_total_nanos as f64
+            / self.first_frame_recovery_samples as f64
+            / 1_000_000.0;
+        tracing::info!(
+            published_frames,
+            recovery_to_first_frame_ms = elapsed.as_secs_f64() * 1000.0,
+            recovery_to_first_frame_avg_ms = average_ms,
+            recovery_to_first_frame_max_ms =
+                self.first_frame_recovery_max_nanos as f64 / 1_000_000.0,
+            recovery_to_first_frame_samples = self.first_frame_recovery_samples,
+            "AirPlay decoder recovery produced its first published frame"
+        );
+    }
+}
+
 impl DecoderOutputProgressWatchdog {
     fn record_submission(&mut self, now: Instant) {
         if self.armed {
@@ -836,11 +911,11 @@ fn recover_stalled_decoder(
     frames: &super::video::LatestFrameMailbox,
     now: Instant,
     output_stalled: bool,
-) -> bool {
+) -> Option<(&'static str, bool)> {
     let first_frame_stalled = idr_recovery_gate.is_awaiting_first_frame()
         && first_frame_wait_timed_out(*first_frame_wait_started_at, now);
     if !first_frame_stalled && !output_stalled {
-        return false;
+        return None;
     }
 
     // The decoder either accepted an IDR but produced no first frame, or
@@ -865,6 +940,7 @@ fn recover_stalled_decoder(
     } else {
         "first_frame_timeout_after_idr"
     };
+    let succeeded = recovery.is_ok();
     match recovery {
         Ok(()) => tracing::warn!(
             timeout_ms = IDR_FIRST_FRAME_TIMEOUT.as_millis() as u64,
@@ -883,7 +959,7 @@ fn recover_stalled_decoder(
             );
         }
     }
-    true
+    Some((recovery_reason, succeeded))
 }
 
 fn process_media_packets(
@@ -943,6 +1019,7 @@ fn process_media_packets(
     let mut first_frame_wait_started_at: Option<Instant> = None;
     let mut last_idr_wait_warning: Option<Instant> = None;
     let mut output_progress_watchdog = DecoderOutputProgressWatchdog::default();
+    let mut decoder_recovery_stats = DecoderRecoveryStats::default();
     let mut decoder_init_policy = super::video::DecoderInitializationPolicy::default();
     let mut processor = super::video::MirrorStreamProcessor::new();
     let mut presentation_clock = super::video::MirrorPresentationClock::new();
@@ -959,7 +1036,7 @@ fn process_media_packets(
                 let now = Instant::now();
                 let output_stalled = !idr_recovery_gate.is_waiting()
                     && output_progress_watchdog.should_recover(now);
-                if recover_stalled_decoder(
+                if let Some((reason, succeeded)) = recover_stalled_decoder(
                     &mut idr_recovery_gate,
                     &mut idr_wait_started_at,
                     &mut first_frame_wait_started_at,
@@ -970,6 +1047,7 @@ fn process_media_packets(
                     now,
                     output_stalled,
                 ) {
+                    decoder_recovery_stats.record_attempt(reason, succeeded, now);
                     output_progress_watchdog.reset();
                 }
                 continue;
@@ -1245,7 +1323,7 @@ fn process_media_packets(
                     let now = Instant::now();
                     let output_stalled = !idr_recovery_gate.is_waiting()
                         && output_progress_watchdog.should_recover(now);
-                    if recover_stalled_decoder(
+                    if let Some((reason, succeeded)) = recover_stalled_decoder(
                         &mut idr_recovery_gate,
                         &mut idr_wait_started_at,
                         &mut first_frame_wait_started_at,
@@ -1256,6 +1334,7 @@ fn process_media_packets(
                         now,
                         output_stalled,
                     ) {
+                        decoder_recovery_stats.record_attempt(reason, succeeded, now);
                         output_progress_watchdog.reset();
                     }
                     if let Some(pipeline) = frame_pipeline.as_mut() {
@@ -1326,6 +1405,8 @@ fn process_media_packets(
                                 output_progress_watchdog.record_submission(progress_now);
                                 output_progress_watchdog
                                     .record_published_frames(published_frames, progress_now);
+                                decoder_recovery_stats
+                                    .record_first_frame(published_frames, progress_now);
                                 if published_frames > 0
                                     && idr_recovery_gate.is_awaiting_first_frame()
                                 {
