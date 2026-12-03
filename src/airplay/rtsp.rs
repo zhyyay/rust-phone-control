@@ -12677,6 +12677,34 @@ mod tests {
     }
 
     #[test]
+    fn failed_decoder_reconfiguration_enters_backoff_before_duplicate_retry() {
+        use std::time::{Duration, Instant};
+
+        let now = Instant::now();
+        let mut policy = super::DecoderInitializationRetryPolicy::default();
+        let mut state = super::DecoderPipelineState::default();
+        state.transition(super::DecoderPipelineStage::Initializing, "new AVC config");
+
+        // The active pipeline was discarded after replacement failed. Record
+        // the failure before a duplicate avcC can request another activation.
+        policy.record_failure(now);
+        state.initialization_failed(policy.circuit_open);
+        assert_eq!(state.stage(), super::DecoderPipelineStage::Backoff);
+        assert!(!super::decoder_initialization_retry_allowed(
+            true,
+            state.stage(),
+            &policy,
+            now + Duration::from_millis(500),
+        ));
+        assert!(super::decoder_initialization_retry_allowed(
+            true,
+            state.stage(),
+            &policy,
+            now + Duration::from_secs(1),
+        ));
+    }
+
+    #[test]
     fn decoder_initialization_retry_policy_backs_off_and_opens_after_three_failures() {
         use std::time::{Duration, Instant};
 
