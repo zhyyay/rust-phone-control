@@ -48,15 +48,27 @@ static MFT_OUTPUT_SAMPLES: std::sync::atomic::AtomicU64 =
 #[cfg(windows)]
 static MFT_OUTPUT_WITHOUT_SAMPLE: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
+#[cfg(windows)]
+static MFT_INPUT_FAILURES: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+#[cfg(windows)]
+static MFT_OUTPUT_FAILURES: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+#[cfg(windows)]
+static MFT_STREAM_CHANGES: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 
 #[cfg(windows)]
-pub(super) fn mft_diagnostics() -> (u64, u64, u64, u64) {
+pub(super) fn mft_diagnostics() -> (u64, u64, u64, u64, u64, u64, u64) {
     use std::sync::atomic::Ordering::Relaxed;
     (
         MFT_INPUT_ACCEPTED.load(Relaxed),
         MFT_NEED_MORE_INPUT.load(Relaxed),
         MFT_OUTPUT_SAMPLES.load(Relaxed),
         MFT_OUTPUT_WITHOUT_SAMPLE.load(Relaxed),
+        MFT_INPUT_FAILURES.load(Relaxed),
+        MFT_OUTPUT_FAILURES.load(Relaxed),
+        MFT_STREAM_CHANGES.load(Relaxed),
     )
 }
 
@@ -67,6 +79,9 @@ pub(super) fn reset_mft_diagnostics() {
     MFT_NEED_MORE_INPUT.store(0, Relaxed);
     MFT_OUTPUT_SAMPLES.store(0, Relaxed);
     MFT_OUTPUT_WITHOUT_SAMPLE.store(0, Relaxed);
+    MFT_INPUT_FAILURES.store(0, Relaxed);
+    MFT_OUTPUT_FAILURES.store(0, Relaxed);
+    MFT_STREAM_CHANGES.store(0, Relaxed);
 }
 
 #[cfg(windows)]
@@ -839,8 +854,10 @@ impl<'runtime> H264Decoder<'runtime> {
         let process_input_started = Instant::now();
         let process_input_result = unsafe { self.transform.ProcessInput(self.input_stream, &sample, 0) };
         self.latency.record("process_input", process_input_started.elapsed());
-        process_input_result
-            .map_err(|error| MediaFoundationError::ProcessInputFailed(error.code().0))?;
+        if let Err(error) = process_input_result {
+            MFT_INPUT_FAILURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return Err(MediaFoundationError::ProcessInputFailed(error.code().0));
+        }
         MFT_INPUT_ACCEPTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.timestamps.record_input(presentation_time_100ns);
         if !self.first_input_logged {
@@ -1133,6 +1150,7 @@ impl<'runtime> H264Decoder<'runtime> {
                     return Ok(None);
                 }
                 if error.code().0 == MF_E_TRANSFORM_STREAM_CHANGE_HR {
+                    MFT_STREAM_CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     tracing::info!(
                         output_stream = self.output_stream,
                         output_status = status,
@@ -1147,6 +1165,7 @@ impl<'runtime> H264Decoder<'runtime> {
                     self.refresh_output_type()?;
                     continue;
                 }
+                MFT_OUTPUT_FAILURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 return Err(MediaFoundationError::ProcessOutputFailed(error.code().0));
             }
             let Some(sample) = sample else {
