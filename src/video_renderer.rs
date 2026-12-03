@@ -47,7 +47,7 @@ use windows_062::Win32::{
         WindowsAndMessaging::{
             CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_WNDPROC, SW_HIDE,
             SW_SHOW, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOZORDER,
-            SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_CAPTURECHANGED,
+            SetWindowLongPtrW, SetWindowPos, ShowWindow, IsWindow, WINDOW_EX_STYLE, WM_CAPTURECHANGED,
             WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN,
             WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
             WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN,
@@ -1156,7 +1156,9 @@ pub(crate) fn initialize_for_window(window: &gpui_kit::Window) -> anyhow::Result
             new_parent = format!("{new_parent:#x}"),
             "GPUI parent HWND changed; rebuilding native preview surface"
         );
-        destroy_native_video_surface();
+        if !destroy_native_video_surface() {
+            bail!("could not release the native preview child before changing GPUI parent HWND");
+        }
     }
     GPUI_PARENT_HWND.with(|parent| parent.set(new_parent));
 
@@ -1201,7 +1203,10 @@ pub(crate) fn sync_native_video_surface(
             // lifecycle transition). Never keep a child attached to a stale
             // parent; destroy it on this owning UI thread and recreate below.
             destroy_native_video_surface();
-            child_raw = 0;
+            child_raw = child_cell.get();
+            if child_raw != 0 {
+                bail!("could not destroy the native video child attached to the previous GPUI window");
+            }
         }
         if child_raw == 0 {
             const STATIC_CLASS: &[u16] = &[83, 84, 65, 84, 73, 67, 0];
@@ -1452,12 +1457,10 @@ pub(crate) fn hide_native_video_surface() {
 }
 
 /// Destroy only the native child owned by this module; the GPUI parent is borrowed.
-pub(crate) fn destroy_native_video_surface() {
+pub(crate) fn destroy_native_video_surface() -> bool {
     reset_recovery_lifecycle_state();
     NATIVE_VIDEO_CHILD_HWND.with(|child_cell| {
-        let child_raw = child_cell.replace(0);
-        NATIVE_VIDEO_CHILD_PARENT_HWND.with(|stored_parent| stored_parent.set(0));
-        NATIVE_VIDEO_CHILD_BOUNDS.with(|bounds| bounds.set(None));
+        let child_raw = child_cell.get();
 
         // Release the HWND-bound DXGI chain before destroying its window.
         // The immediate context retains bound RTV references, so unbind first.
@@ -1480,16 +1483,39 @@ pub(crate) fn destroy_native_video_surface() {
         });
 
         if child_raw == 0 {
-            return;
+            NATIVE_VIDEO_CHILD_PARENT_HWND.with(|stored_parent| stored_parent.set(0));
+            NATIVE_VIDEO_CHILD_BOUNDS.with(|bounds| bounds.set(None));
+            return true;
         }
+
         let child_hwnd = HWND(child_raw as *mut c_void);
-        // SAFETY: this is the child HWND created and owned by this module.
-        if let Err(error) = unsafe { DestroyWindow(child_hwnd) } {
-            tracing::warn!(error = %error, "Could not destroy native video child window");
+        // If the parent already destroyed its child, the HWND is no longer
+        // valid and ownership can be cleared without calling DestroyWindow.
+        let destroyed = if unsafe { IsWindow(child_hwnd) }.as_bool() {
+            // SAFETY: this is the child HWND created and owned by this module.
+            match unsafe { DestroyWindow(child_hwnd) } {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::warn!(
+                        hwnd = format!("{child_raw:#x}"),
+                        error = %error,
+                        "Could not destroy native video child window; retaining ownership for retry"
+                    );
+                    false
+                }
+            }
         } else {
-            tracing::info!("Destroyed native video child window");
+            true
+        };
+
+        if destroyed {
+            child_cell.set(0);
+            NATIVE_VIDEO_CHILD_PARENT_HWND.with(|stored_parent| stored_parent.set(0));
+            NATIVE_VIDEO_CHILD_BOUNDS.with(|bounds| bounds.set(None));
+            tracing::info!("Destroyed or confirmed absent native video child window");
         }
-    });
+        destroyed
+    })
 }
 
 /// Recreate the D3D11 device and its HWND-bound swap chain after device removal.
