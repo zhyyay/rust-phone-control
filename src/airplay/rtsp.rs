@@ -949,7 +949,10 @@ fn process_media_packets(
         let message = match packets.recv_timeout(Duration::from_millis(250)) {
             Ok(message) => message,
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                recover_stalled_decoder(
+                let now = Instant::now();
+                let output_stalled = !idr_recovery_gate.is_waiting()
+                    && output_progress_watchdog.should_recover(now);
+                if recover_stalled_decoder(
                     &mut idr_recovery_gate,
                     &mut idr_wait_started_at,
                     &mut first_frame_wait_started_at,
@@ -957,10 +960,11 @@ fn process_media_packets(
                     &mut frame_pipeline,
                     &processor,
                     &frames,
-                    Instant::now(),
-                    !idr_recovery_gate.is_waiting()
-                        && output_progress_watchdog.should_recover(Instant::now()),
-                );
+                    now,
+                    output_stalled,
+                ) {
+                    output_progress_watchdog.reset();
+                }
                 continue;
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -1230,7 +1234,10 @@ fn process_media_packets(
                 video_packets = video_packets.saturating_add(1);
                 video_payload_bytes = video_payload_bytes.saturating_add(packet_payload_bytes);
                 if let Some(cipher) = mirror_cipher.as_mut() {
-                    recover_stalled_decoder(
+                    let now = Instant::now();
+                    let output_stalled = !idr_recovery_gate.is_waiting()
+                        && output_progress_watchdog.should_recover(now);
+                    if recover_stalled_decoder(
                         &mut idr_recovery_gate,
                         &mut idr_wait_started_at,
                         &mut first_frame_wait_started_at,
@@ -1238,10 +1245,11 @@ fn process_media_packets(
                         &mut frame_pipeline,
                         &processor,
                         &frames,
-                        Instant::now(),
-                        !idr_recovery_gate.is_waiting()
-                            && output_progress_watchdog.should_recover(Instant::now()),
-                    );
+                        now,
+                        output_stalled,
+                    ) {
+                        output_progress_watchdog.reset();
+                    }
                     if let Some(pipeline) = frame_pipeline.as_mut() {
                         let submit_result = if idr_recovery_gate.is_waiting() {
                             if let Some(started_at) = idr_wait_started_at {
@@ -3580,6 +3588,47 @@ mod tests {
             Some(now - Duration::from_secs(30)),
             now
         ));
+    }
+
+    #[test]
+    fn decoder_output_watchdog_requires_active_input_and_sustained_stall() {
+        use std::time::{Duration, Instant};
+
+        let started = Instant::now();
+        let mut watchdog = super::DecoderOutputProgressWatchdog::default();
+        watchdog.record_published_frames(1, started);
+        for index in 0..29 {
+            watchdog.record_submission(started + Duration::from_millis(index * 100));
+        }
+        let now = started + Duration::from_secs(16);
+        assert!(!watchdog.should_recover(now));
+
+        watchdog.record_submission(now);
+        assert!(watchdog.should_recover(now));
+        assert!(!watchdog.should_recover(now + Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn decoder_output_watchdog_disarms_until_first_frame_and_resets_on_progress() {
+        use std::time::{Duration, Instant};
+
+        let started = Instant::now();
+        let mut watchdog = super::DecoderOutputProgressWatchdog::default();
+        for _ in 0..40 {
+            watchdog.record_submission(started);
+        }
+        assert!(!watchdog.should_recover(started + Duration::from_secs(30)));
+
+        watchdog.record_published_frames(1, started);
+        for index in 0..35 {
+            watchdog.record_submission(started + Duration::from_millis(index * 100));
+        }
+        assert!(watchdog.should_recover(started + Duration::from_secs(16)));
+
+        let recovered_at = started + Duration::from_secs(17);
+        watchdog.record_published_frames(2, recovered_at);
+        assert!(!watchdog.should_recover(recovered_at + Duration::from_secs(30)));
+        assert_eq!(watchdog.submissions_since_frame, 0);
     }
 
     use super::MediaWorkerMessage;
