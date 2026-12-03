@@ -156,6 +156,12 @@ fn command_sender() -> &'static std::sync::Mutex<Option<WorkerSenders>> {
     COMMANDS.get_or_init(|| std::sync::Mutex::new(None))
 }
 
+fn join_exited_worker(worker: WorkerSenders) {
+    if worker.worker.join().is_err() {
+        tracing::error!("BLE controller worker thread panicked");
+    }
+}
+
 fn spawn_worker() -> Result<WorkerSenders> {
     let (tx, rx) = mpsc::sync_channel(COMMAND_QUEUE_CAPACITY);
     let (control_tx, control_rx) = mpsc::channel();
@@ -563,9 +569,7 @@ fn send(command: Command) -> Result<()> {
     if worker_finished {
         reset_worker_observables_after_disconnect();
         if let Some(previous) = slot.take() {
-            if previous.worker.join().is_err() {
-                tracing::error!("BLE controller worker thread panicked");
-            }
+            join_exited_worker(previous);
         }
         let replacement = match spawn_worker() {
             Ok(replacement) => replacement,
@@ -607,7 +611,12 @@ fn send(command: Command) -> Result<()> {
             // The old worker can no longer publish authoritative subscription state.
             // Reset every UI-visible connection field before a replacement is exposed.
             reset_worker_observables_after_disconnect();
-            *slot = None;
+            // A disconnected receiver can be observed while its thread is still
+            // unwinding. Join it before creating the replacement so two workers
+            // never overlap during teardown.
+            if let Some(previous) = slot.take() {
+                join_exited_worker(previous);
+            }
             let replacement = match spawn_worker() {
                 Ok(replacement) => replacement,
                 Err(spawn_error) => {
