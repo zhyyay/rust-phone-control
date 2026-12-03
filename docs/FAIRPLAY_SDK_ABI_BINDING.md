@@ -110,3 +110,12 @@ The vendor callback should therefore put the native session handle in the
 lease state and provide the documented session destructor as its cleanup
 callback. It should not independently unload the DLL or destroy the same
 handle a second time.
+
+
+## Shared SDK initialization lifetime
+
+`FairPlaySdkRuntime` accepts vendor-specific initialization and shutdown callbacks taken from the authorized SDK's official documentation. The runtime initializes once for the first active session and creates a reference-counted `FairPlaySdkRuntimeLease` for each session. Initialization failure creates no lease and does not call shutdown. Only dropping the final lease invokes shutdown; a surviving lease also keeps the runtime callback state alive if the manager object itself is dropped.
+
+Attach the runtime lease to `FairPlaySdkSessionLease` with `retain_runtime()`. Session cleanup runs first, then the runtime lease is released, and only then is the module guard released. This ordering allows native session destruction and final SDK shutdown to execute while the DLL is still loaded.
+
+Initialization and shutdown callbacks are serialized under the runtime lifecycle lock. They must not re-enter the same runtime or call `acquire()` from within those callbacks. Shutdown panics are contained; native faults cannot be recovered by a Rust panic boundary. The receiver still does not supply vendor-specific init/deinit symbols or assume any proprietary ABI.
