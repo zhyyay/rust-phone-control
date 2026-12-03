@@ -583,6 +583,68 @@ pub enum FairPlayProviderError {
     Internal(String),
 }
 
+/// Stable, non-secret classification suitable for UI and telemetry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FairPlayProviderFailureClass {
+    NotConfigured,
+    MissingCapability,
+    UnsupportedMode,
+    InvalidPeerMessage,
+    Authentication,
+    Internal,
+}
+
+impl FairPlayProviderError {
+    pub fn failure_class(&self) -> FairPlayProviderFailureClass {
+        match self {
+            Self::Unavailable => FairPlayProviderFailureClass::NotConfigured,
+            Self::KeyUnwrapUnavailable => FairPlayProviderFailureClass::MissingCapability,
+            Self::UnsupportedMode(_) => FairPlayProviderFailureClass::UnsupportedMode,
+            Self::InvalidMessage => FairPlayProviderFailureClass::InvalidPeerMessage,
+            Self::AuthenticationFailed => FairPlayProviderFailureClass::Authentication,
+            Self::Internal(_) => FairPlayProviderFailureClass::Internal,
+        }
+    }
+
+    /// Whether retrying the same request without changing configuration or
+    /// peer input could plausibly succeed. Authentication failures are not
+    /// retried automatically to avoid replaying untrusted exchanges.
+    pub fn is_retryable(&self) -> bool {
+        matches!(self, Self::Unavailable | Self::Internal(_))
+    }
+}
+
+/// Readiness information safe to expose in logs and application status UI.
+/// It intentionally does not claim that an SDK license is valid unless the
+/// provider's own validation has positively established that fact.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FairPlayProviderReadiness {
+    Ready,
+    NotConfigured,
+    MissingKeyUnwrapper,
+    UnsupportedOrInvalidConfiguration,
+    InternalFailure,
+}
+
+impl FairPlayProviderRuntime {
+    pub fn readiness(&self) -> FairPlayProviderReadiness {
+        match self.provider.validate_configuration() {
+            Ok(()) => FairPlayProviderReadiness::Ready,
+            Err(FairPlayProviderError::Unavailable) => FairPlayProviderReadiness::NotConfigured,
+            Err(FairPlayProviderError::KeyUnwrapUnavailable) => {
+                FairPlayProviderReadiness::MissingKeyUnwrapper
+            }
+            Err(FairPlayProviderError::UnsupportedMode(_) | FairPlayProviderError::InvalidMessage) => {
+                FairPlayProviderReadiness::UnsupportedOrInvalidConfiguration
+            }
+            Err(FairPlayProviderError::AuthenticationFailed | FairPlayProviderError::Internal(_)) => {
+                FairPlayProviderReadiness::InternalFailure
+            }
+        }
+    }
+}
+
+
 impl std::fmt::Display for FairPlayProviderError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -985,6 +1047,20 @@ mod tests {
             self.shutdown_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(())
         }
+    }
+
+    #[test]
+    fn provider_errors_have_stable_failure_classification() {
+        assert_eq!(
+            FairPlayProviderError::AuthenticationFailed.failure_class(),
+            FairPlayProviderFailureClass::Authentication
+        );
+        assert_eq!(
+            FairPlayProviderError::KeyUnwrapUnavailable.failure_class(),
+            FairPlayProviderFailureClass::MissingCapability
+        );
+        assert!(!FairPlayProviderError::AuthenticationFailed.is_retryable());
+        assert!(FairPlayProviderError::Internal("opaque".into()).is_retryable());
     }
 
     #[test]
