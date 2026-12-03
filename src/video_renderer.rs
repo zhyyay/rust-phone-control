@@ -71,7 +71,7 @@ static DEVICE_REMOVAL_HRESULT: std::sync::atomic::AtomicU32 = std::sync::atomic:
 static DEVICE_RECOVERY_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
 /// Public recovery phase for the preview status line.
 static DEVICE_RECOVERY_STATE: std::sync::atomic::AtomicU8 =
-    std::sync::atomic::AtomicU8::new(0);
+    std::sync::atomic::AtomicU8::new(RECOVERY_STATE_READY);
 const RECOVERY_STATE_READY: u8 = 0;
 const RECOVERY_STATE_IN_PROGRESS: u8 = 1;
 const RECOVERY_STATE_BACKOFF: u8 = 2;
