@@ -1454,6 +1454,18 @@ struct H264DecoderConfiguration {
     parameter_sets: Vec<u8>,
 }
 
+fn commit_decoder_configuration<E>(
+    current: &mut H264DecoderConfiguration,
+    replacement: Result<H264DecoderConfiguration, E>,
+) -> Result<bool, E> {
+    let replacement = replacement?;
+    if *current == replacement {
+        return Ok(false);
+    }
+    *current = replacement;
+    Ok(true)
+}
+
 impl H264DecoderConfiguration {
     fn from_avc_configuration(
         configuration: &crate::airplay::video::AvcConfiguration,
@@ -1597,10 +1609,29 @@ impl<'runtime> H264FramePipeline<'runtime> {
             .clear()
             .map_err(MediaFoundationError::FrameMailbox)?;
 
+        // Commit the metadata only after the replacement MFT accepted its
+        // parameter sets and stale frames were cleared. An error before this
+        // point leaves both the old transform and its configuration active.
+        let mut active_configuration = H264DecoderConfiguration {
+            dimensions: self.dimensions,
+            color_matrix: self.color_matrix,
+            parameter_sets: self.parameter_sets.clone(),
+        };
+        let committed = commit_decoder_configuration(
+            &mut active_configuration,
+            Ok(H264DecoderConfiguration {
+                dimensions,
+                color_matrix,
+                parameter_sets,
+            }),
+        )?;
+        if !committed {
+            return Ok(false);
+        }
         self.decoder = replacement;
-        self.parameter_sets = parameter_sets;
-        self.color_matrix = color_matrix;
-        self.dimensions = dimensions;
+        self.parameter_sets = active_configuration.parameter_sets;
+        self.color_matrix = active_configuration.color_matrix;
+        self.dimensions = active_configuration.dimensions;
         tracing::info!(
             width = dimensions.width,
             height = dimensions.height,
@@ -1980,6 +2011,44 @@ mod tests {
             AvcColorMatrix::Bt709,
             &[0, 0, 0, 1, 0x67, 0x65],
         ));
+    }
+
+    #[test]
+    fn failed_decoder_reconfiguration_preserves_active_configuration() {
+        use crate::airplay::video::{AvcColorMatrix, AvcVideoDimensions};
+
+        let original = H264DecoderConfiguration {
+            dimensions: AvcVideoDimensions { width: 1920, height: 1080 },
+            color_matrix: AvcColorMatrix::Bt709,
+            parameter_sets: vec![0, 0, 0, 1, 0x67, 0x64],
+        };
+        let mut active = original.clone();
+        let failure = commit_decoder_configuration::<&str>(
+            &mut active,
+            Err("replacement decoder rejected SPS/PPS"),
+        );
+
+        assert_eq!(failure, Err("replacement decoder rejected SPS/PPS"));
+        assert_eq!(active, original);
+    }
+
+    #[test]
+    fn successful_decoder_reconfiguration_commits_all_configuration_fields() {
+        use crate::airplay::video::{AvcColorMatrix, AvcVideoDimensions};
+
+        let mut active = H264DecoderConfiguration {
+            dimensions: AvcVideoDimensions { width: 1920, height: 1080 },
+            color_matrix: AvcColorMatrix::Bt709,
+            parameter_sets: vec![0, 0, 0, 1, 0x67, 0x64],
+        };
+        let replacement = H264DecoderConfiguration {
+            dimensions: AvcVideoDimensions { width: 1280, height: 720 },
+            color_matrix: AvcColorMatrix::Bt601,
+            parameter_sets: vec![0, 0, 0, 1, 0x67, 0x65],
+        };
+
+        assert!(commit_decoder_configuration(&mut active, Ok(replacement.clone())).unwrap());
+        assert_eq!(active, replacement);
     }
 
     #[test]
