@@ -811,10 +811,7 @@ mod connection_state_tests {
 
     #[test]
     fn stopped_report_reads_return_neutral_bytes() {
-        use std::sync::{
-            Mutex,
-            atomic::AtomicBool,
-        };
+        use std::sync::{Mutex, atomic::AtomicBool};
 
         let stopped = AtomicBool::new(true);
         let report = Mutex::new(vec![0xFF, 0x7F, 0x01, 0x80]);
