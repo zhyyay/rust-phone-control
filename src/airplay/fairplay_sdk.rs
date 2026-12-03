@@ -559,7 +559,9 @@ pub struct FairPlaySdkSessionLease {
     state: Box<dyn std::any::Any + Send + Sync>,
     phase: std::sync::atomic::AtomicU8,
     cleanup: std::sync::Mutex<Option<Box<dyn FnOnce() + Send + 'static>>>,
-    module_guard: std::sync::Mutex<Option<FairPlaySdkModuleGuard>>,\n    runtime_lease: std::sync::Mutex<Option<FairPlaySdkRuntimeLease>>,
+    // Runtime shutdown may call into the SDK, so release this lease before the module guard.
+    runtime_lease: std::sync::Mutex<Option<FairPlaySdkRuntimeLease>>,
+    module_guard: std::sync::Mutex<Option<FairPlaySdkModuleGuard>>,
 }
 
 impl FairPlaySdkSessionLease {
