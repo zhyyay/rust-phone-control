@@ -473,8 +473,10 @@ pub enum FairPlaySdkSessionPhase {
 /// value is dropped and can release its native SDK handle. Never put
 /// process-global handles or another client's state in this lease.
 pub struct FairPlaySdkSessionLease {
+    // Keep vendor state alive until after the cleanup callback has run.
     state: Box<dyn std::any::Any + Send + Sync>,
     phase: std::sync::atomic::AtomicU8,
+    cleanup: std::sync::Mutex<Option<Box<dyn FnOnce() + Send + 'static>>>,
 }
 
 impl FairPlaySdkSessionLease {
@@ -485,10 +487,31 @@ impl FairPlaySdkSessionLease {
 
     /// Create a lease after the adapter has successfully created the M2 challenge.
     pub fn new<T: std::any::Any + Send + Sync>(state: T) -> std::sync::Arc<Self> {
+        Self::with_cleanup(state, || {})
+    }
+
+    /// Create a session lease with an exactly-once native cleanup callback.
+    ///
+    /// The callback must use the vendor's documented destruction API. If it
+    /// needs code from the loaded DLL, it must retain an owning DLL/module
+    /// handle itself so that the module outlives this callback.
+    pub fn with_cleanup<T: std::any::Any + Send + Sync>(
+        state: T,
+        cleanup: impl FnOnce() + Send + 'static,
+    ) -> std::sync::Arc<Self> {
         std::sync::Arc::new(Self {
             state: Box::new(state),
             phase: std::sync::atomic::AtomicU8::new(Self::CHALLENGE_ISSUED),
+            cleanup: std::sync::Mutex::new(Some(Box::new(cleanup))),
         })
+    }
+
+    /// Run native cleanup now. Repeated calls and the eventual Drop are no-ops.
+    pub fn close(&self) {
+        let cleanup = self.cleanup.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(cleanup) = cleanup {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(cleanup));
+        }
     }
 
     /// Borrow the concrete vendor state without transferring ownership.
@@ -537,6 +560,12 @@ impl FairPlaySdkSessionLease {
         } else {
             Err(super::fairplay::FairPlayProviderError::AuthenticationFailed)
         }
+    }
+}
+
+impl Drop for FairPlaySdkSessionLease {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 
