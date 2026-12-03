@@ -2271,8 +2271,7 @@ float4 PSMain(VertexOutput input) : SV_Target {{
                     "IDXGISwapChain::Present failed for NV12 frame"
                 );
                 error
-            })?;
-            Ok::<(), windows_062::core::Error>(())
+            })
         }
         .context("D3D11 NV12 draw completed but Present failed")?;
         self.record_submitted_present(expected_refresh);
@@ -2353,8 +2352,7 @@ float4 PSMain(VertexOutput input) : SV_Target {{
                     "IDXGISwapChain::Present failed for BGRA frame"
                 );
                 error
-            })?;
-            Ok::<(), windows_062::core::Error>(())
+            })
         }
         .context("D3D11 BGRA draw completed but Present failed")?;
         self.record_submitted_present(expected_refresh);
