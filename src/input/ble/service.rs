@@ -198,6 +198,7 @@ impl BleHidService {
         let mouse_transition_lock = Arc::clone(&subscription_transition_lock);
         let mouse_subscription_generation = Arc::clone(&subscription_generation);
         let mouse_subscription_count = Arc::clone(&mouse_subscribers);
+        let mouse_subscription_stopped = Arc::clone(&stopped);
         mouse_report.SubscribedClientsChanged(&TypedEventHandler::<
             GattLocalCharacteristic,
             IInspectable,
@@ -209,13 +210,17 @@ impl BleHidService {
                         .lock()
                         .unwrap_or_else(|p| p.into_inner());
                     let count = clients.Size().unwrap_or(0);
-                    mouse_subscription_count.store(count as usize, Ordering::Release);
-                    tracing::info!(count, "iPhone mouse HID report subscription count changed");
-                    reset_cached_reports(
+                    if !apply_subscription_change_if_active(
+                        count as usize,
+                        &mouse_subscription_stopped,
+                        &mouse_subscription_count,
                         &mouse_subscription_state,
                         &mouse_subscription_peer_state,
                         &mouse_subscription_generation,
-                    );
+                    ) {
+                        return Ok(());
+                    }
+                    tracing::info!(count, "iPhone mouse HID report subscription count changed");
                 }
                 Err(error) => {
                     tracing::warn!("Could not read mouse HID subscribed clients: {error}")
@@ -228,6 +233,7 @@ impl BleHidService {
         let keyboard_transition_lock = Arc::clone(&subscription_transition_lock);
         let keyboard_subscription_generation = Arc::clone(&subscription_generation);
         let keyboard_subscription_count = Arc::clone(&keyboard_subscribers);
+        let keyboard_subscription_stopped = Arc::clone(&stopped);
         keyboard_report.SubscribedClientsChanged(&TypedEventHandler::<
             GattLocalCharacteristic,
             IInspectable,
@@ -239,15 +245,19 @@ impl BleHidService {
                         .lock()
                         .unwrap_or_else(|p| p.into_inner());
                     let count = clients.Size().unwrap_or(0);
-                    keyboard_subscription_count.store(count as usize, Ordering::Release);
-                    tracing::info!(
-                        count,
-                        "iPhone keyboard HID report subscription count changed"
-                    );
-                    reset_cached_reports(
+                    if !apply_subscription_change_if_active(
+                        count as usize,
+                        &keyboard_subscription_stopped,
+                        &keyboard_subscription_count,
                         &keyboard_subscription_peer_state,
                         &keyboard_subscription_state,
                         &keyboard_subscription_generation,
+                    ) {
+                        return Ok(());
+                    }
+                    tracing::info!(
+                        count,
+                        "iPhone keyboard HID report subscription count changed"
                     );
                 }
                 Err(error) => {
@@ -536,6 +546,23 @@ impl Drop for BleHidService {
     }
 }
 
+fn apply_subscription_change_if_active(
+    count: usize,
+    stopped: &AtomicBool,
+    subscriber_count: &AtomicUsize,
+    mouse_state: &Mutex<Vec<u8>>,
+    keyboard_state: &Mutex<Vec<u8>>,
+    subscription_generation: &AtomicU64,
+) -> bool {
+    if stopped.load(Ordering::Acquire) {
+        return false;
+    }
+
+    subscriber_count.store(count, Ordering::Release);
+    reset_cached_reports(mouse_state, keyboard_state, subscription_generation);
+    true
+}
+
 fn apply_control_point_transition_if_active(
     value: u8,
     stopped: &AtomicBool,
@@ -703,6 +730,50 @@ mod connection_state_tests {
         ));
         assert!(suspended.load(Ordering::Acquire));
         assert_eq!(generation.load(Ordering::Acquire), 12);
+    }
+
+    #[test]
+    fn subscription_changes_are_ignored_after_stop() {
+        use std::sync::{
+            Mutex,
+            atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        };
+
+        let stopped = AtomicBool::new(true);
+        let subscribers = AtomicUsize::new(0);
+        let mouse = Mutex::new(vec![1; MOUSE_REPORT_LEN]);
+        let keyboard = Mutex::new(vec![2; KEYBOARD_REPORT_LEN]);
+        let generation = AtomicU64::new(21);
+
+        assert!(!super::apply_subscription_change_if_active(
+            1, &stopped, &subscribers, &mouse, &keyboard, &generation
+        ));
+        assert_eq!(subscribers.load(Ordering::Acquire), 0);
+        assert_eq!(*mouse.lock().unwrap(), vec![1; MOUSE_REPORT_LEN]);
+        assert_eq!(*keyboard.lock().unwrap(), vec![2; KEYBOARD_REPORT_LEN]);
+        assert_eq!(generation.load(Ordering::Acquire), 21);
+    }
+
+    #[test]
+    fn active_subscription_changes_reset_both_reports() {
+        use std::sync::{
+            Mutex,
+            atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        };
+
+        let stopped = AtomicBool::new(false);
+        let subscribers = AtomicUsize::new(0);
+        let mouse = Mutex::new(vec![1; MOUSE_REPORT_LEN]);
+        let keyboard = Mutex::new(vec![2; KEYBOARD_REPORT_LEN]);
+        let generation = AtomicU64::new(21);
+
+        assert!(super::apply_subscription_change_if_active(
+            1, &stopped, &subscribers, &mouse, &keyboard, &generation
+        ));
+        assert_eq!(subscribers.load(Ordering::Acquire), 1);
+        assert_eq!(*mouse.lock().unwrap(), vec![0; MOUSE_REPORT_LEN]);
+        assert_eq!(*keyboard.lock().unwrap(), vec![0; KEYBOARD_REPORT_LEN]);
+        assert_eq!(generation.load(Ordering::Acquire), 22);
     }
 
     #[test]
