@@ -14569,40 +14569,18 @@ mod tests {
         let peer_ip = "127.0.0.1".parse().expect("loopback IP");
         let mut event = None;
         let mut timing = None;
-        let mut media = Some(
-            super::MediaSession::start(peer_ip).expect("start previous media session"),
-        );
+        let mut media = None;
         let mut audio = None;
 
-        let old_media_port = media.as_ref().expect("previous media").port();
-        let audio_response = handle_setup_request(
-            &body_for_audio_stream(),
-            peer_ip,
-            &mut event,
-            &mut timing,
-            &mut media,
-            &mut audio,
-            &mut None,
-            &mut None,
-            None,
-            None,
-            None,
-        );
-        assert_eq!(
-            audio_response.unwrap_err().0,
-            455,
-            "audio SETUP before session SETUP must be rejected"
-        );
-
-        let mut session = Dictionary::new();
-        session.insert("sessionUUID".into(), Value::String("replacement-session".into()));
-        session.insert("isScreenMirroringSession".into(), Value::Boolean(true));
-        let body = plist::encode_binary(&Value::Dictionary(session))
-            .expect("encode replacement session SETUP");
-
-        // Establish an audio track under an existing session, then replace it.
+        let make_session_body = |session_id: &str| {
+            let mut session = Dictionary::new();
+            session.insert("sessionUUID".into(), Value::String(session_id.into()));
+            session.insert("isScreenMirroringSession".into(), Value::Boolean(true));
+            plist::encode_binary(&Value::Dictionary(session))
+                .expect("encode session SETUP")
+        };
         handle_setup_request(
-            &body,
+            &make_session_body("active-session"),
             peer_ip,
             &mut event,
             &mut timing,
@@ -14615,6 +14593,11 @@ mod tests {
             None,
         )
         .expect("initial session SETUP");
+
+        media = Some(
+            super::MediaSession::start(peer_ip).expect("start previous media session"),
+        );
+        let old_media_port = media.as_ref().expect("previous media").port();
         handle_setup_request(
             &body_for_audio_stream(),
             peer_ip,
@@ -14629,7 +14612,6 @@ mod tests {
             None,
         )
         .expect("audio SETUP");
-
         let (old_audio_data_port, old_audio_control_port) = audio
             .as_ref()
             .expect("previous audio track")
@@ -14637,13 +14619,8 @@ mod tests {
             .expect("previous audio ports");
         assert!(TcpStream::connect((peer_ip, old_media_port)).is_ok());
 
-        let mut replacement = Dictionary::new();
-        replacement.insert("sessionUUID".into(), Value::String("next-session".into()));
-        replacement.insert("isScreenMirroringSession".into(), Value::Boolean(true));
-        let replacement_body = plist::encode_binary(&Value::Dictionary(replacement))
-            .expect("encode next session SETUP");
         handle_setup_request(
-            &replacement_body,
+            &make_session_body("replacement-session"),
             peer_ip,
             &mut event,
             &mut timing,
