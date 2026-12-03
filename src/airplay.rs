@@ -707,6 +707,7 @@ fn start_inner(
     if !start_builtin_receiver && fairplay_provider.is_some() {
         anyhow::bail!("FairPlay provider mode cannot be combined with the external receiver");
     }
+    let fairplay_provider_configured = fairplay_provider.is_some();
     let server = if start_builtin_receiver {
         Some(match fairplay_provider {
             Some(provider) => server::ControlServer::start_with_fairplay_provider(provider)?,
@@ -724,7 +725,7 @@ fn start_inner(
     let mut runtime = receiver_slot()
         .lock()
         .map_err(|_| anyhow::anyhow!("AirPlay runtime lock is poisoned"))?;
-    FAIRPLAY_PROVIDER_CONFIGURED.store(fairplay_provider.is_some(), Ordering::Release);
+    FAIRPLAY_PROVIDER_CONFIGURED.store(fairplay_provider_configured, Ordering::Release);
     PIPELINE_STAGE.store(1, Ordering::Release);
     *runtime = Some(ReceiverRuntime {
         server,
