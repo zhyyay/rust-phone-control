@@ -758,6 +758,34 @@ mod tests {
     }
 
     #[test]
+    fn h264_parameter_set_stager_keeps_multiple_parameter_set_ids() {
+        let sps_zero = [0, 0, 0, 1, 0x67, 0x42, 0, 0x1e, 0x95, 0xa8, 0x14, 0x01];
+        let sps_one = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
+        let pps_zero = [0, 0, 0, 1, 0x68, 0xce];
+        let pps_one = [0, 0, 0, 1, 0x68, 0x4a];
+        let mut stager = H264ParameterSetStager::default();
+
+        let (_, first_pair) = stager.push(
+            &[sps_zero.as_slice(), sps_one.as_slice(), pps_zero.as_slice()].concat(),
+            None,
+        );
+        let active = first_pair.expect("PPS id 0 should pair with SPS id 0");
+        assert_eq!(h264_sps_id(&active.0), Some(0));
+        assert_eq!(h264_pps_ids(&active.1), Some((0, 0)));
+
+        // The second PPS can arrive later and use the separately cached SPS id 1.
+        let (_, second_pair) = stager.push(&pps_one, Some(&active));
+        let second = second_pair.expect("PPS id 1 should pair with cached SPS id 1");
+        assert_eq!(h264_sps_id(&second.0), Some(1));
+        assert_eq!(h264_pps_ids(&second.1), Some((1, 1)));
+
+        // An SPS update without a matching PPS must not revive an unrelated pair.
+        let sps_two = [0, 0, 0, 1, 0x67, 0x64, 0, 0x32, 0x4a, 0xa8, 0x14, 0x01];
+        let (_, no_pair) = stager.push(&sps_two, Some(&second));
+        assert!(no_pair.is_none());
+    }
+
+    #[test]
     fn h264_parameter_set_stager_waits_for_matching_sps_reference_id() {
         let sps_id_zero = [0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e, 0x95, 0xa8, 0x14, 0x01];
         let pps_refers_to_sps_one = [0, 0, 0, 1, 0x68, 0xa0];
