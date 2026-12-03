@@ -282,11 +282,12 @@ impl H264ParameterSetStager {
             }
         }
 
-        // Prefer a pair touched by this access unit, then fall back to any
-        // complete cached pair. This supports SPS-first and PPS-first delivery.
+        // Only consider pairs touched by this access unit: either its PPS
+        // arrived now, or its referenced SPS arrived now. This avoids reviving
+        // an unrelated stale cached pair after a partial configuration update.
         let mut candidate_pps_ids = observed_pps_ids;
-        for pps_id in self.pps_by_id.keys() {
-            if !candidate_pps_ids.contains(pps_id) {
+        for (pps_id, (sps_id, _)) in &self.pps_by_id {
+            if observed_sps_ids.contains(sps_id) && !candidate_pps_ids.contains(pps_id) {
                 candidate_pps_ids.push(*pps_id);
             }
         }
