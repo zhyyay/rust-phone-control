@@ -12775,6 +12775,56 @@ mod tests {
     }
 
     #[test]
+    fn new_valid_configuration_reopens_initialization_after_unavailable_or_circuit_open() {
+        use std::time::Instant;
+
+        let now = Instant::now();
+        let mut initialization = super::DecoderInitializationRetryPolicy::default();
+        let mut recovery = super::DecoderRecoveryPolicy::default();
+
+        for offset in 0..3 {
+            initialization.record_failure(now + Duration::from_secs(offset));
+            recovery.record_attempt(now + Duration::from_secs(offset));
+        }
+        assert!(initialization.circuit_open);
+        assert!(recovery.circuit_open);
+
+        // A repeated avcC must preserve the circuit and remain blocked.
+        super::reset_decoder_retry_policies_for_configuration(
+            false,
+            &mut initialization,
+            &mut recovery,
+        );
+        assert!(!super::decoder_initialization_retry_allowed(
+            true,
+            super::DecoderPipelineStage::Unavailable,
+            &initialization,
+            now + Duration::from_secs(30),
+        ));
+        assert!(initialization.circuit_open);
+        assert!(recovery.circuit_open);
+
+        // A genuinely new, valid avcC resets both budgets before the worker
+        // evaluates initialization, including when the previous stage was
+        // Unavailable or CircuitOpen.
+        super::reset_decoder_retry_policies_for_configuration(
+            true,
+            &mut initialization,
+            &mut recovery,
+        );
+        assert!(super::decoder_initialization_retry_allowed(
+            false,
+            super::DecoderPipelineStage::Unavailable,
+            &initialization,
+            now + Duration::from_secs(30),
+        ));
+        assert!(!initialization.circuit_open);
+        assert!(!recovery.circuit_open);
+        assert_eq!(initialization.consecutive_failures, 0);
+        assert_eq!(recovery.consecutive_attempts_without_frame, 0);
+    }
+
+    #[test]
     fn decoder_recovery_policy_applies_backoff_and_opens_until_new_configuration() {
         use std::time::{Duration, Instant};
 
