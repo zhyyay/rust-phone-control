@@ -191,3 +191,18 @@ cleanup sequencing. The regression tests
 `session_close_releases_registered_resources_after_cleanup` and
 `session_rejects_resources_after_close_and_drops_them_immediately` cover
 close ordering, idempotence, and post-close registration.
+
+
+### Vendor-defined release dependencies
+
+Adapters may call `retain_resource_with_order(resource, release_order)`
+when the vendor documentation defines a required destruction dependency.
+Lower integer values are released first; equal values are released in reverse
+registration order for deterministic teardown. The convenience
+`retain_resource` method assigns order zero. These values are scheduling
+metadata only: they do not encode or imply any FairPlay ABI, destructor, or
+ownership rule. Do not invent an order from observed behavior. If the vendor
+does not document independent resource destruction order, retain one aggregate
+owner and let its documented cleanup routine perform the required sequence.
+The regression test `session_releases_resources_in_explicit_dependency_order`
+checks ordering and deterministic tie handling.
