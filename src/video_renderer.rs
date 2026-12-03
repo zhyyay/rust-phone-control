@@ -2605,11 +2605,7 @@ float4 PSMain(VertexOutput input) : SV_Target {
         }
         self.nv12_pixel_shader = None;
         self.nv12_shader_uses_bt709 = None;
-        let coefficients = if use_bt709 {
-            (1.792741_f32, -0.213249_f32, -0.532909_f32, 2.112402_f32)
-        } else {
-            (1.596027_f32, -0.391762_f32, -0.812968_f32, 2.017232_f32)
-        };
+        let coefficients = nv12_color_coefficients(use_bt709);
         let source = format!(
             r#"
 struct VertexOutput {{
@@ -3197,6 +3193,15 @@ float4 PSMain(VertexOutput input) : SV_Target {{
     pub(crate) fn feature_level(&self) -> D3D_FEATURE_LEVEL {
         // SAFETY: GetFeatureLevel reads immutable device capability metadata.
         unsafe { self.device.GetFeatureLevel() }
+    }
+}
+
+/// Limited-range Y'CbCr conversion coefficients for the selected matrix.
+fn nv12_color_coefficients(use_bt709: bool) -> (f32, f32, f32, f32) {
+    if use_bt709 {
+        (1.792741_f32, -0.213249_f32, -0.532909_f32, 2.112402_f32)
+    } else {
+        (1.596027_f32, -0.391762_f32, -0.812968_f32, 2.017232_f32)
     }
 }
 
