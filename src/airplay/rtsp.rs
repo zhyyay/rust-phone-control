@@ -3703,8 +3703,7 @@ mod tests {
         writer: &mut std::net::TcpStream,
         first_cseq: u32,
         mut exchange: F,
-    )
-    where
+    ) where
         F: FnMut(
             &mut std::io::BufReader<std::net::TcpStream>,
             &mut std::net::TcpStream,
@@ -3731,16 +3730,20 @@ mod tests {
         let controller_ephemeral = StaticSecret::random_from_rng(rand::rngs::OsRng);
         let controller_public = PublicKey::from(&controller_ephemeral);
         let m1 = super::tlv8::encode(&[
-            super::Tlv { kind: 0x06, value: vec![0x01] },
+            super::Tlv {
+                kind: 0x06,
+                value: vec![0x01],
+            },
             super::Tlv {
                 kind: 0x03,
                 value: controller_public.as_bytes().to_vec(),
             },
         ]);
-        let (m2_status, m2) = exchange(
-            reader, writer, "POST", "/pair-verify", first_cseq, &m1,
+        let (m2_status, m2) = exchange(reader, writer, "POST", "/pair-verify", first_cseq, &m1);
+        assert!(
+            m2_status.starts_with("RTSP/1.0 200"),
+            "Pair-Verify M1: {m2_status}"
         );
-        assert!(m2_status.starts_with("RTSP/1.0 200"), "Pair-Verify M1: {m2_status}");
 
         let fields = super::tlv8::decode(&m2).expect("decode Pair-Verify M2");
         let accessory_public: [u8; 32] = fields
@@ -3762,8 +3765,8 @@ mod tests {
         Hkdf::<Sha512>::new(Some(b"Pair-Verify-Encrypt-Salt"), shared.as_bytes())
             .expand(b"Pair-Verify-Encrypt-Info", &mut encryption_key)
             .expect("derive Pair-Verify encryption key");
-        let m2_cipher = ChaCha20Poly1305::new_from_slice(&encryption_key)
-            .expect("Pair-Verify M2 cipher");
+        let m2_cipher =
+            ChaCha20Poly1305::new_from_slice(&encryption_key).expect("Pair-Verify M2 cipher");
         let plaintext = m2_cipher
             .decrypt(Nonce::from_slice(b"PV-Msg02\0\0\0\0"), encrypted_m2)
             .expect("decrypt Pair-Verify M2");
@@ -3782,20 +3785,26 @@ mod tests {
             .clone();
 
         let mut controller_signing_key = [0u8; 32];
-        Hkdf::<Sha512>::new(
-            Some(b"Pair-Verify-Controller-Sign-Salt"),
-            shared.as_bytes(),
-        )
-        .expand(b"Pair-Verify-Controller-Sign-Info", &mut controller_signing_key)
-        .expect("derive controller signing key");
+        Hkdf::<Sha512>::new(Some(b"Pair-Verify-Controller-Sign-Salt"), shared.as_bytes())
+            .expand(
+                b"Pair-Verify-Controller-Sign-Info",
+                &mut controller_signing_key,
+            )
+            .expect("derive controller signing key");
         let mut signed = controller_signing_key.to_vec();
         signed.extend_from_slice(controller_public.as_bytes());
         signed.extend_from_slice(&controller_identifier);
         signed.extend_from_slice(&accessory_public);
         let signature = controller_identity.sign(&signed);
         let m3_inner = super::tlv8::encode(&[
-            super::Tlv { kind: 0x01, value: controller_identifier.to_vec() },
-            super::Tlv { kind: 0x0a, value: signature.to_bytes().to_vec() },
+            super::Tlv {
+                kind: 0x01,
+                value: controller_identifier.to_vec(),
+            },
+            super::Tlv {
+                kind: 0x0a,
+                value: signature.to_bytes().to_vec(),
+            },
         ]);
         let m3_key = {
             let mut key = [0u8; 32];
@@ -3804,22 +3813,30 @@ mod tests {
                 .expect("derive Pair-Verify M3 key");
             key
         };
-        let m3_cipher = ChaCha20Poly1305::new_from_slice(&m3_key)
-            .expect("Pair-Verify M3 cipher");
+        let m3_cipher = ChaCha20Poly1305::new_from_slice(&m3_key).expect("Pair-Verify M3 cipher");
         let encrypted_m3 = m3_cipher
             .encrypt(Nonce::from_slice(b"PV-Msg03\0\0\0\0"), m3_inner.as_ref())
             .expect("encrypt Pair-Verify M3");
         let m3 = super::tlv8::encode(&[
-            super::Tlv { kind: 0x06, value: vec![0x03] },
-            super::Tlv { kind: 0x05, value: encrypted_m3 },
+            super::Tlv {
+                kind: 0x06,
+                value: vec![0x03],
+            },
+            super::Tlv {
+                kind: 0x05,
+                value: encrypted_m3,
+            },
         ]);
-        let (m4_status, m4) = exchange(
-            reader, writer, "POST", "/pair-verify", first_cseq + 1, &m3,
+        let (m4_status, m4) = exchange(reader, writer, "POST", "/pair-verify", first_cseq + 1, &m3);
+        assert!(
+            m4_status.starts_with("RTSP/1.0 200"),
+            "Pair-Verify M3: {m4_status}"
         );
-        assert!(m4_status.starts_with("RTSP/1.0 200"), "Pair-Verify M3: {m4_status}");
         let m4_fields = super::tlv8::decode(&m4).expect("decode Pair-Verify M4");
         assert!(
-            m4_fields.iter().any(|field| field.kind == 0x06 && field.value == [0x04]),
+            m4_fields
+                .iter()
+                .any(|field| field.kind == 0x06 && field.value == [0x04]),
             "Pair-Verify must complete with M4"
         );
 
@@ -3827,7 +3844,6 @@ mod tests {
         let _ = accessory_identifier;
         let _ = accessory_signature;
     }
-
 
     #[test]
     fn session_header_is_echoed_only_after_session_setup() {
