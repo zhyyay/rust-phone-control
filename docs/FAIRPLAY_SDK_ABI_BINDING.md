@@ -206,3 +206,15 @@ does not document independent resource destruction order, retain one aggregate
 owner and let its documented cleanup routine perform the required sequence.
 The regression test `session_releases_resources_in_explicit_dependency_order`
 checks ordering and deterministic tie handling.
+
+
+### Release panic isolation
+
+Session teardown catches panics independently around each registered resource
+drop. A failing vendor destructor therefore cannot unwind through the receiver
+or prevent later resources in the documented release order from being dropped.
+The session cleanup callback has its own panic boundary as well. This contains
+Rust unwinding panics; it cannot recover from process aborts, access violations,
+or other native faults that terminate the process. The regression test
+`session_resource_panic_does_not_skip_later_releases` verifies that a later
+resource is still released after an earlier release callback panics.
