@@ -302,7 +302,9 @@ fn spawn_worker() -> Result<WorkerSenders> {
                         Command::PointerMove(batch_id) => {
                             if let Some(batch) = take_pointer_move(batch_id) {
                                 let running = active(&controller)?;
-                                if running.subscription_generation() == batch.generation {
+                                if batch.worker_epoch == WORKER_EPOCH.load(Ordering::Acquire)
+                                    && running.subscription_generation() == batch.generation
+                                {
                                     let (mut dx, mut dy) = (batch.dx, batch.dy);
                                     while dx != 0 || dy != 0 {
                                         let step_x = dx.clamp(i16::MIN as i64, i16::MAX as i64) as i16;
@@ -312,7 +314,13 @@ fn spawn_worker() -> Result<WorkerSenders> {
                                         dy -= step_y as i64;
                                     }
                                 } else {
-                                    tracing::debug!(expected_generation = batch.generation, actual_generation = running.subscription_generation(), "Discarded stale coalesced BLE pointer movement");
+                                    tracing::debug!(
+                                        expected_generation = batch.generation,
+                                        actual_generation = running.subscription_generation(),
+                                        expected_worker_epoch = batch.worker_epoch,
+                                        actual_worker_epoch = WORKER_EPOCH.load(Ordering::Acquire),
+                                        "Discarded stale coalesced BLE pointer movement"
+                                    );
                                 }
                             }
                         }
@@ -499,11 +507,16 @@ fn queue_pointer_move(dx: i16, dy: i16) -> Result<()> {
     if !input_ready() {
         return Ok(());
     }
-    let generation = SUBSCRIPTION_GENERATION.load(Ordering::Acquire);
-    let worker_epoch = WORKER_EPOCH.load(Ordering::Acquire);
     let mut queue = pointer_moves()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    // Read readiness and epoch while holding the queue lock. This prevents
+    // a caller from publishing a batch using an epoch sampled before a restart.
+    if !input_ready() {
+        return Ok(());
+    }
+    let generation = SUBSCRIPTION_GENERATION.load(Ordering::Acquire);
+    let worker_epoch = WORKER_EPOCH.load(Ordering::Acquire);
 
     // A worker restart invalidates queued batch IDs even if the new phone
     // subscription later reuses the same generation number.
