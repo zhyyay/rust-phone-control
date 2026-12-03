@@ -14563,6 +14563,117 @@ mod tests {
     }
 
     #[test]
+    fn new_session_setup_stops_previous_video_and_audio_tracks() {
+        use std::net::{TcpStream, UdpSocket};
+
+        let peer_ip = "127.0.0.1".parse().expect("loopback IP");
+        let mut event = None;
+        let mut timing = None;
+        let mut media = Some(
+            super::MediaSession::start(peer_ip).expect("start previous media session"),
+        );
+        let mut audio = None;
+
+        let old_media_port = media.as_ref().expect("previous media").port();
+        let audio_response = handle_setup_request(
+            &body_for_audio_stream(),
+            peer_ip,
+            &mut event,
+            &mut timing,
+            &mut media,
+            &mut audio,
+            &mut None,
+            &mut None,
+            None,
+            None,
+            None,
+        );
+        assert_eq!(
+            audio_response.unwrap_err().0,
+            455,
+            "audio SETUP before session SETUP must be rejected"
+        );
+
+        let mut session = Dictionary::new();
+        session.insert("sessionUUID".into(), Value::String("replacement-session".into()));
+        session.insert("isScreenMirroringSession".into(), Value::Boolean(true));
+        let body = plist::encode_binary(&Value::Dictionary(session))
+            .expect("encode replacement session SETUP");
+
+        // Establish an audio track under an existing session, then replace it.
+        handle_setup_request(
+            &body,
+            peer_ip,
+            &mut event,
+            &mut timing,
+            &mut media,
+            &mut audio,
+            &mut None,
+            &mut None,
+            None,
+            None,
+            None,
+        )
+        .expect("initial session SETUP");
+        handle_setup_request(
+            &body_for_audio_stream(),
+            peer_ip,
+            &mut event,
+            &mut timing,
+            &mut media,
+            &mut audio,
+            &mut None,
+            &mut None,
+            None,
+            None,
+            None,
+        )
+        .expect("audio SETUP");
+
+        let (old_audio_data_port, old_audio_control_port) = audio
+            .as_ref()
+            .expect("previous audio track")
+            .ports()
+            .expect("previous audio ports");
+        assert!(TcpStream::connect((peer_ip, old_media_port)).is_ok());
+
+        let mut replacement = Dictionary::new();
+        replacement.insert("sessionUUID".into(), Value::String("next-session".into()));
+        replacement.insert("isScreenMirroringSession".into(), Value::Boolean(true));
+        let replacement_body = plist::encode_binary(&Value::Dictionary(replacement))
+            .expect("encode next session SETUP");
+        handle_setup_request(
+            &replacement_body,
+            peer_ip,
+            &mut event,
+            &mut timing,
+            &mut media,
+            &mut audio,
+            &mut None,
+            &mut None,
+            None,
+            None,
+            None,
+        )
+        .expect("replacement session SETUP");
+
+        assert!(media.is_none(), "new session must stop the previous video worker");
+        assert!(audio.is_none(), "new session must drop the previous audio track");
+        assert!(
+            TcpStream::connect((peer_ip, old_media_port)).is_err(),
+            "previous video listener must be closed"
+        );
+        assert!(
+            UdpSocket::bind(("0.0.0.0", old_audio_data_port)).is_ok(),
+            "previous audio data socket must be released"
+        );
+        assert!(
+            UdpSocket::bind(("0.0.0.0", old_audio_control_port)).is_ok(),
+            "previous audio control socket must be released"
+        );
+    }
+
+    #[test]
     fn repeated_session_setup_releases_previous_event_and_timing_ports() {
         use std::net::{TcpListener, UdpSocket};
 
