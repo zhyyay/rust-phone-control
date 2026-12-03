@@ -3206,7 +3206,6 @@ struct Nv12UploadLayout {
     uv_required: usize,
     uv_full_len: usize,
     required_bytes: usize,
-    full_frame_bytes: usize,
 }
 
 /// Validate the CPU-side NV12 layout before allocating or updating D3D11 resources.
@@ -3257,7 +3256,6 @@ fn nv12_upload_layout(
         uv_required,
         uv_full_len,
         required_bytes,
-        full_frame_bytes,
     })
 }
 
@@ -3280,7 +3278,6 @@ mod viewport_tests {
         assert_eq!(layout.uv_required, 12);
         assert_eq!(layout.uv_full_len, 16);
         assert_eq!(layout.required_bytes, 36);
-        assert_eq!(layout.full_frame_bytes, 40);
     }
 
     #[test]
@@ -3290,7 +3287,6 @@ mod viewport_tests {
         assert_eq!(layout.uv_required, 8);
         assert_eq!(layout.uv_full_len, 8);
         assert_eq!(layout.required_bytes, 24);
-        assert_eq!(layout.full_frame_bytes, 24);
     }
 
     #[test]
