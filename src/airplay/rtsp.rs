@@ -3267,7 +3267,7 @@ fn write_binary_error_response(
     status: u16,
 ) -> std::io::Result<()> {
     let header = format!(
-        "RTSP/1.0 {status} {}\\r\\nCSeq: {cseq}\\r\\nServer: RustPhoneControl/0.1\\r\\nContent-Type: application/octet-stream\\r\\nContent-Length: {}\\r\\n\\r\\n",
+        "RTSP/1.0 {status} {}\r\nCSeq: {cseq}\r\nServer: RustPhoneControl/0.1\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n",
         reason_phrase(status),
         body.len()
     );
