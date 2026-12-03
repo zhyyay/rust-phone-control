@@ -1680,6 +1680,60 @@ mod tests {
     }
 
     #[test]
+    fn session_audit_sink_receives_ordered_lifecycle_events() {
+        struct RecordingSink(std::sync::Mutex<Vec<super::FairPlaySdkSessionAuditEvent>>);
+        impl super::FairPlaySdkSessionAuditSink for RecordingSink {
+            fn record(&self, event: super::FairPlaySdkSessionAuditEvent) {
+                self.0.lock().unwrap().push(event);
+            }
+        }
+        let sink = std::sync::Arc::new(RecordingSink(std::sync::Mutex::new(Vec::new())));
+        let audit: std::sync::Arc<dyn super::FairPlaySdkSessionAuditSink> = sink.clone();
+        let session = super::FairPlaySdkSessionLease::with_cleanup_and_audit((), || {}, Some(audit));
+        session.retain_resource(super::FairPlaySdkOwnedResource::with_label(
+            17_u8, "sap-state", |_| {},
+        )).unwrap();
+        session.close();
+
+        let events = sink.0.lock().unwrap();
+        assert!(matches!(events.first(), Some(super::FairPlaySdkSessionAuditEvent::SessionCreated)));
+        assert!(matches!(events.get(1),
+            Some(super::FairPlaySdkSessionAuditEvent::ResourceRegistered { label, retained_count: 1 })
+                if label == "sap-state"));
+        assert!(matches!(events.get(2),
+            Some(super::FairPlaySdkSessionAuditEvent::ResourceReleased { label, panicked: false })
+                if label == "sap-state"));
+        assert!(matches!(events.get(3),
+            Some(super::FairPlaySdkSessionAuditEvent::SessionClosed {
+                resources_registered: 1, resources_released: 1,
+                resources_panicked: 0, resources_pending: 0,
+            })));
+    }
+
+    #[test]
+    fn panicking_session_audit_sink_does_not_interrupt_cleanup() {
+        struct PanickingSink;
+        impl super::FairPlaySdkSessionAuditSink for PanickingSink {
+            fn record(&self, _: super::FairPlaySdkSessionAuditEvent) {
+                panic!("simulated audit sink panic");
+            }
+        }
+        let audit: std::sync::Arc<dyn super::FairPlaySdkSessionAuditSink> =
+            std::sync::Arc::new(PanickingSink);
+        let released = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let session = super::FairPlaySdkSessionLease::with_cleanup_and_audit((), || {}, Some(audit));
+        let counter = released.clone();
+        session.retain_resource(super::FairPlaySdkOwnedResource::with_label(
+            18_u8, "session-buffer", move |_| {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            },
+        )).unwrap();
+        session.close();
+        assert_eq!(released.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(session.close_stats().unwrap().resources_released, 1);
+    }
+
+    #[test]
     fn session_resource_diagnostics_track_labels_before_and_after_close() {
         let session = super::FairPlaySdkSessionLease::new(());
         session.retain_resource(super::FairPlaySdkOwnedResource::with_label(
