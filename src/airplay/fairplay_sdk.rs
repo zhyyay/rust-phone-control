@@ -679,6 +679,10 @@ mod tests {
     struct MockSdkAdapter {
         fail_m3: bool,
         fail_resolve: bool,
+        panic_descriptor: bool,
+        panic_begin: bool,
+        panic_finish: bool,
+        panic_resolve: bool,
         drop_counter: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
         return_foreign_context: bool,
         mixed_pair_verify: bool,
@@ -705,6 +709,7 @@ mod tests {
         fn descriptor(
             &self,
         ) -> Result<super::FairPlaySdkDescriptor, super::super::fairplay::FairPlayProviderError> {
+            if self.panic_descriptor { panic!("mock descriptor panic"); }
             let mut descriptor = descriptor();
             descriptor.capabilities.pair_verify_mixed_mode = self.mixed_pair_verify;
             Ok(descriptor)
@@ -717,6 +722,7 @@ mod tests {
             super::super::fairplay::FairPlayChallenge,
             super::super::fairplay::FairPlayProviderError,
         > {
+            if self.panic_begin { panic!("mock begin panic"); }
             let session_id = self.next_session_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
             let lease = super::FairPlaySdkSessionLease::new(MockVendorSession { id: session_id, drop_counter: self.drop_counter.clone() });
             let session_context: std::sync::Arc<dyn std::any::Any + Send + Sync> = lease;
@@ -738,6 +744,7 @@ mod tests {
         > {
             self.finish_calls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.panic_finish { panic!("mock finish panic"); }
             if self.fail_m3 {
                 return Err(super::super::fairplay::FairPlayProviderError::AuthenticationFailed);
             }
@@ -766,6 +773,7 @@ mod tests {
         > {
             self.resolve_calls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.panic_resolve { panic!("mock resolver panic"); }
             if self.fail_resolve {
                 return Err(super::super::fairplay::FairPlayProviderError::Internal(
                     "mock resolver failure".to_owned()
@@ -806,6 +814,57 @@ mod tests {
         adapter: MockSdkAdapter,
     ) -> super::FairPlaySdkProviderBridge {
         super::FairPlaySdkProviderBridge::new(std::sync::Arc::new(adapter))
+    }
+
+
+    #[test]
+    fn adapter_panics_are_contained_and_do_not_poison_call_gate() {
+        use super::super::fairplay::FairPlaySapProvider;
+        let bridge = test_bridge(MockSdkAdapter {
+            panic_descriptor: true, panic_begin: true, ..Default::default()
+        });
+        assert!(bridge.validate_configuration().is_err());
+        assert!(bridge.begin(&test_m1()).is_err());
+        let healthy = test_bridge(MockSdkAdapter::default());
+        healthy.validate_configuration().expect("healthy adapter remains usable");
+    }
+
+    #[test]
+    fn finish_panic_fails_exchange_closed_without_poisoning_bridge() {
+        use super::super::fairplay::FairPlaySapProvider;
+        let bridge = test_bridge(MockSdkAdapter { panic_finish: true, ..Default::default() });
+        let m1 = test_m1();
+        let challenge = bridge.begin(&m1).expect("M1 creates session");
+        assert!(bridge.finish(&m1, &challenge, &test_m3()).is_err());
+        assert_eq!(
+            challenge.session_context.downcast_ref::<super::FairPlaySdkSessionLease>()
+                .expect("lease").phase(),
+            super::FairPlaySdkSessionPhase::Failed
+        );
+        assert!(bridge.resolve_stream_keys(
+            &[0; 164], challenge.session_context.as_ref(), Some(&[0; 72]),
+            Some(&[0; 16]), None, false, 8
+        ).is_err());
+        assert!(bridge.validate_configuration().is_ok(), "panic must not poison call gate");
+    }
+
+    #[test]
+    fn resolver_panic_fails_exchange_closed_without_poisoning_bridge() {
+        use super::super::fairplay::FairPlaySapProvider;
+        let bridge = test_bridge(MockSdkAdapter { panic_resolve: true, ..Default::default() });
+        let m1 = test_m1();
+        let challenge = bridge.begin(&m1).expect("M1 creates session");
+        let keys = bridge.finish(&m1, &challenge, &test_m3()).expect("M3 authenticates");
+        assert!(bridge.resolve_stream_keys(
+            &[0; 164], keys.session_context.as_ref(), Some(&[0; 72]),
+            Some(&[0; 16]), None, false, 9
+        ).is_err());
+        assert_eq!(
+            keys.session_context.downcast_ref::<super::FairPlaySdkSessionLease>()
+                .expect("lease").phase(),
+            super::FairPlaySdkSessionPhase::Failed
+        );
+        assert!(bridge.validate_configuration().is_ok(), "panic must not poison call gate");
     }
 
     #[test]
