@@ -1127,16 +1127,10 @@ impl FairPlaySdkSessionLease {
         }
     }
 
-    fn record_stream_key_resolution(&self, failure: Option<super::fairplay::FairPlayProviderFailureClass>) {
+    fn record_stream_key_resolution_started(&self) {
         if let Some(sink) = &self.audit_sink {
-            let event = match failure {
-                None => FairPlaySdkSessionAuditEvent::StreamKeyResolutionStarted,
-                Some(class) => FairPlaySdkSessionAuditEvent::StreamKeyResolutionFinished {
-                    failure: Some(class),
-                },
-            };
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                sink.record(event);
+                sink.record(FairPlaySdkSessionAuditEvent::StreamKeyResolutionStarted);
             }));
         }
     }
@@ -1662,7 +1656,7 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
             return Err(error);
         }
 
-        lease.record_stream_key_resolution(None);
+        lease.record_stream_key_resolution_started();
         let result = catch_adapter_panic(|| {
             let descriptor = self.adapter.descriptor()?;
             descriptor
@@ -1886,6 +1880,41 @@ mod tests {
             super::FairPlaySdkSessionPhase::Authenticated,
             super::FairPlaySdkSessionPhase::Failed,
         ]);
+        session.close();
+    }
+
+    #[test]
+    fn stream_key_resolution_audit_records_safe_outcome_classification() {
+        struct RecordingSink(std::sync::Mutex<Vec<super::FairPlaySdkSessionAuditEvent>>);
+        impl super::FairPlaySdkSessionAuditSink for RecordingSink {
+            fn record(&self, event: super::FairPlaySdkSessionAuditEvent) {
+                self.0.lock().unwrap().push(event);
+            }
+        }
+
+        let sink = std::sync::Arc::new(RecordingSink(std::sync::Mutex::new(Vec::new())));
+        let audit: std::sync::Arc<dyn super::FairPlaySdkSessionAuditSink> = sink.clone();
+        let session = super::FairPlaySdkSessionLease::with_cleanup_and_audit((), || {}, Some(audit));
+
+        session.record_stream_key_resolution_started();
+        session.record_stream_key_resolution_finished(None);
+        session.record_stream_key_resolution_started();
+        session.record_stream_key_resolution_finished(Some(
+            super::super::fairplay::FairPlayProviderFailureClass::InvalidPeerMessage,
+        ));
+
+        let events = sink.0.lock().unwrap();
+        assert!(matches!(events.get(1),
+            Some(super::FairPlaySdkSessionAuditEvent::StreamKeyResolutionStarted)));
+        assert!(matches!(events.get(2),
+            Some(super::FairPlaySdkSessionAuditEvent::StreamKeyResolutionFinished { failure: None })));
+        assert!(matches!(events.get(3),
+            Some(super::FairPlaySdkSessionAuditEvent::StreamKeyResolutionStarted)));
+        assert!(matches!(events.get(4),
+            Some(super::FairPlaySdkSessionAuditEvent::StreamKeyResolutionFinished {
+                failure: Some(super::super::fairplay::FairPlayProviderFailureClass::InvalidPeerMessage)
+            })));
+        drop(events);
         session.close();
     }
 
