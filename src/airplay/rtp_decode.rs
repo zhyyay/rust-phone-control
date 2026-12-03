@@ -908,7 +908,7 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
             Ok(_) => {
                 DECODER_AUS_WITHOUT_OUTPUT.fetch_add(1, Ordering::Relaxed);
                 let streak = DECODER_NO_OUTPUT_STREAK.fetch_add(1, Ordering::Relaxed) + 1;
-                if streak == 120 || (streak > 120 && streak.is_multiple_of(120)) {
+                if streak == 120 || (streak > 120 && streak % 120 == 0) {
                     tracing::warn!(
                         timestamp = access_unit.timestamp,
                         consecutive_access_units = streak,
