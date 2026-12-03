@@ -40,6 +40,14 @@ pub struct ExternalDecodeStats {
     pub decoder_access_units_without_output: u64,
     /// Consecutive successfully submitted access units with no immediate output.
     pub decoder_consecutive_access_units_without_output: u64,
+    /// MFT ProcessInput calls that returned success.
+    pub mft_input_accepted: u64,
+    /// MFT ProcessOutput calls that returned MF_E_TRANSFORM_NEED_MORE_INPUT.
+    pub mft_need_more_input: u64,
+    /// Successful MFT ProcessOutput calls that returned a sample.
+    pub mft_output_samples: u64,
+    /// Successful MFT ProcessOutput calls that returned no sample.
+    pub mft_output_without_sample: u64,
     pub decoder_initializations: u64,
     pub decoder_reinitializations: u64,
     pub decoder_initialization_failures: u64,
@@ -72,6 +80,8 @@ static LAST_FRAME_UNIX_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 
 pub fn stats() -> ExternalDecodeStats {
     use std::sync::atomic::Ordering::Relaxed;
+    let (mft_input_accepted, mft_need_more_input, mft_output_samples, mft_output_without_sample) =
+        super::decoder::mft_diagnostics();
     ExternalDecodeStats {
         access_units_received: DECODE_AUS.load(Relaxed),
         bytes_received: DECODE_BYTES.load(Relaxed),
@@ -82,6 +92,10 @@ pub fn stats() -> ExternalDecodeStats {
         decoder_input_access_units: DECODER_INPUT_AUS.load(Relaxed),
         decoder_access_units_without_output: DECODER_AUS_WITHOUT_OUTPUT.load(Relaxed),
         decoder_consecutive_access_units_without_output: DECODER_NO_OUTPUT_STREAK.load(Relaxed),
+        mft_input_accepted,
+        mft_need_more_input,
+        mft_output_samples,
+        mft_output_without_sample,
         decoder_initializations: DECODER_INITS.load(Relaxed),
         decoder_reinitializations: DECODER_REINITS.load(Relaxed),
         decoder_initialization_failures: DECODER_INIT_FAILURES.load(Relaxed),
@@ -105,6 +119,7 @@ fn reset_stats() {
     DECODER_INPUT_AUS.store(0, Relaxed);
     DECODER_AUS_WITHOUT_OUTPUT.store(0, Relaxed);
     DECODER_NO_OUTPUT_STREAK.store(0, Relaxed);
+    super::decoder::reset_mft_diagnostics();
     DECODER_INITS.store(0, Relaxed);
     DECODER_REINITS.store(0, Relaxed);
     DECODER_INIT_FAILURES.store(0, Relaxed);
