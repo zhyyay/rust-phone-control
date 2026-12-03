@@ -2826,6 +2826,7 @@ mod tests {
 
         assert_eq!(mailbox.publish(first).unwrap(), 1);
         assert_eq!(mailbox.publish(second).unwrap(), 2);
+        std::thread::sleep(std::time::Duration::from_millis(1));
         let snapshot = mailbox.take_latest().unwrap().unwrap();
         assert_eq!(snapshot.sequence, 2);
         match snapshot.frame.as_ref() {
