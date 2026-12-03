@@ -39,6 +39,7 @@ struct WorkerSenders {
 struct PointerMoveBatch {
     id: u64,
     generation: u64,
+    worker_epoch: u64,
     dx: i64,
     dy: i64,
 }
@@ -63,6 +64,7 @@ const POINTER_MOVE_BATCH_LIMIT: i64 = 2_048;
 static CONNECTION_STATE: AtomicU8 = AtomicU8::new(0);
 static SUBSCRIPTION_GENERATION: AtomicU64 = AtomicU64::new(0);
 static WORKER_STATE: AtomicU8 = AtomicU8::new(0);
+static WORKER_EPOCH: AtomicU64 = AtomicU64::new(0);
 
 const WORKER_STOPPED: u8 = 0;
 const WORKER_STARTING: u8 = 1;
@@ -101,6 +103,7 @@ fn worker_state_after_recovery(current_state: u8, release_succeeded: bool) -> u8
 }
 
 fn reset_worker_observables_after_disconnect() {
+    WORKER_EPOCH.fetch_add(1, Ordering::AcqRel);
     CONNECTION_STATE.store(0, Ordering::Release);
     SUBSCRIPTION_GENERATION.store(0, Ordering::Release);
     WORKER_STATE.store(WORKER_ERROR, Ordering::Release);
@@ -484,13 +487,26 @@ fn queue_pointer_move(dx: i16, dy: i16) -> Result<()> {
         return Ok(());
     }
     let generation = SUBSCRIPTION_GENERATION.load(Ordering::Acquire);
+    let worker_epoch = WORKER_EPOCH.load(Ordering::Acquire);
     let mut queue = pointer_moves()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
 
+    // A worker restart invalidates queued batch IDs even if the new phone
+    // subscription later reuses the same generation number.
+    queue.batches.retain(|batch| batch.worker_epoch == worker_epoch);
+    if queue.open_batch.is_some_and(|open_id| {
+        !queue.batches.iter().any(|batch| {
+            batch.id == open_id && batch.worker_epoch == worker_epoch
+        })
+    }) {
+        queue.open_batch = None;
+    }
+
     if let Some(open_id) = queue.open_batch
         && let Some(batch) = queue.batches.iter_mut().find(|batch| batch.id == open_id)
         && batch.generation == generation
+        && batch.worker_epoch == worker_epoch
     {
         accumulate_pointer_move(batch, dx, dy);
         return Ok(());
@@ -501,6 +517,7 @@ fn queue_pointer_move(dx: i16, dy: i16) -> Result<()> {
     queue.batches.push_back(PointerMoveBatch {
         id,
         generation,
+        worker_epoch,
         dx: dx as i64,
         dy: dy as i64,
     });
@@ -926,6 +943,34 @@ mod tests {
     }
 
     #[test]
+    fn pointer_move_batches_from_previous_worker_epoch_are_discarded() {
+        let mut queue = PointerMoveQueue {
+            next_id: 2,
+            open_batch: Some(2),
+            batches: std::collections::VecDeque::from([
+                PointerMoveBatch {
+                    id: 1,
+                    generation: 9,
+                    worker_epoch: 4,
+                    dx: 100,
+                    dy: 100,
+                },
+                PointerMoveBatch {
+                    id: 2,
+                    generation: 9,
+                    worker_epoch: 5,
+                    dx: 3,
+                    dy: 4,
+                },
+            ]),
+        };
+        queue.batches.retain(|batch| batch.worker_epoch == 5);
+        assert_eq!(queue.batches.len(), 1);
+        assert_eq!(queue.batches[0].id, 2);
+        assert_eq!(queue.open_batch, Some(2));
+    }
+
+    #[test]
     fn adjacent_pointer_moves_coalesce_with_bounded_accumulation() {
         let mut queue = PointerMoveQueue {
             next_id: 1,
@@ -933,6 +978,7 @@ mod tests {
             batches: std::collections::VecDeque::from([PointerMoveBatch {
                 id: 1,
                 generation: 7,
+                worker_epoch: 0,
                 dx: i16::MAX as i64,
                 dy: -4,
             }]),
@@ -952,6 +998,7 @@ mod tests {
         let mut batch = PointerMoveBatch {
             id: 1,
             generation: 1,
+            worker_epoch: 0,
             dx: 2_040,
             dy: -2_040,
         };
@@ -969,12 +1016,14 @@ mod tests {
                 PointerMoveBatch {
                     id: 1,
                     generation: 4,
+                    worker_epoch: 0,
                     dx: 12,
                     dy: -8,
                 },
                 PointerMoveBatch {
                     id: 2,
                     generation: 4,
+                    worker_epoch: 0,
                     dx: 5,
                     dy: 3,
                 },
@@ -995,6 +1044,7 @@ mod tests {
             batches: std::collections::VecDeque::from([PointerMoveBatch {
                 id: 1,
                 generation: 3,
+                worker_epoch: 0,
                 dx: 10,
                 dy: 5,
             }]),
@@ -1004,6 +1054,7 @@ mod tests {
         queue.batches.push_back(PointerMoveBatch {
             id: queue.next_id,
             generation: 3,
+            worker_epoch: 0,
             dx: 2,
             dy: 1,
         });
