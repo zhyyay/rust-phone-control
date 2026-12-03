@@ -1391,7 +1391,8 @@ pub(crate) fn upload_nv12_frame(
     data: &[u8],
     color_matrix: crate::airplay::AvcColorMatrix,
 ) -> anyhow::Result<RenderFrameTimings> {
-    mark_recovery_normal_after_followup_frame(&DEVICE_RECOVERY_STATE);
+    let recovery_was_completed_before_frame =
+        DEVICE_RECOVERY_STATE.load(Ordering::Acquire) == RECOVERY_STATE_RECOVERED;
     let initial_result = THREAD_RENDERER.with(|renderer| {
         let mut renderer = renderer.borrow_mut();
         let device = renderer
@@ -1586,6 +1587,12 @@ pub(crate) fn upload_nv12_frame(
     });
     stats_result?;
 
+    // A recovery frame must remain visibly marked as recovered. Only a later
+    // frame that also completes upload, draw, and Present may return to READY.
+    if recovery_was_completed_before_frame {
+        mark_recovery_normal_after_followup_frame(&DEVICE_RECOVERY_STATE);
+    }
+
     let child_raw = NATIVE_VIDEO_CHILD_HWND.with(Cell::get);
     if child_raw != 0 {
         // SAFETY: the native child is owned by this module and is revealed
@@ -1606,7 +1613,8 @@ pub(crate) fn upload_bgra_frame(
     stride: usize,
     data: &[u8],
 ) -> anyhow::Result<RenderFrameTimings> {
-    mark_recovery_normal_after_followup_frame(&DEVICE_RECOVERY_STATE);
+    let recovery_was_completed_before_frame =
+        DEVICE_RECOVERY_STATE.load(Ordering::Acquire) == RECOVERY_STATE_RECOVERED;
     let initial_result = THREAD_RENDERER.with(|renderer| {
         let mut renderer = renderer.borrow_mut();
         let device = renderer
@@ -1779,6 +1787,12 @@ pub(crate) fn upload_bgra_frame(
         Ok(())
     });
     stats_result?;
+
+    // A recovery frame must remain visibly marked as recovered. Only a later
+    // frame that also completes upload, draw, and Present may return to READY.
+    if recovery_was_completed_before_frame {
+        mark_recovery_normal_after_followup_frame(&DEVICE_RECOVERY_STATE);
+    }
 
     let child_raw = NATIVE_VIDEO_CHILD_HWND.with(Cell::get);
     if child_raw != 0 {
