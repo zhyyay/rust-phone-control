@@ -10640,6 +10640,45 @@ pub fn serve_with_fairplay_provider(
     let mut record_received = false;
     tracing::info!("AirPlay RTSP session started");
 
+    macro_rules! write_rtsp_response {
+        ($response:expr, $status:expr) => {
+            if let Err(error) = write_response(&mut stream, $response, $status) {
+                tracing::warn!(%error, error_kind = ?error.kind(), "AirPlay RTSP response write failed; invalidating connection context");
+                invalidate_rtsp_connection_context(
+                    &mut event_channel, &mut timing_client,
+                    &mut media_receiver, &mut audio_receiver,
+                    &mut fairplay_ekey, &mut fairplay_eiv,
+                    &mut fairplay_key_message, &mut fairplay_initial,
+                    &mut fairplay_challenge, &mut fairplay_session,
+                    &mut pair_verify_session, &mut pair_verify_shared_secret,
+                    &mut mix_pair_verify_shared_secret, &mut rtsp_session_id,
+                    &mut record_received, &mut pair_setup_srp,
+                    &mut pair_setup_session_key,
+                );
+                return Err(error);
+            }
+        };
+    }
+    macro_rules! write_rtsp_binary_response {
+        ($cseq:expr, $body:expr) => {
+            if let Err(error) = write_binary_response(&mut stream, $cseq, $body) {
+                tracing::warn!(%error, error_kind = ?error.kind(), "AirPlay RTSP binary response write failed; invalidating connection context");
+                invalidate_rtsp_connection_context(
+                    &mut event_channel, &mut timing_client,
+                    &mut media_receiver, &mut audio_receiver,
+                    &mut fairplay_ekey, &mut fairplay_eiv,
+                    &mut fairplay_key_message, &mut fairplay_initial,
+                    &mut fairplay_challenge, &mut fairplay_session,
+                    &mut pair_verify_session, &mut pair_verify_shared_secret,
+                    &mut mix_pair_verify_shared_secret, &mut rtsp_session_id,
+                    &mut record_received, &mut pair_setup_srp,
+                    &mut pair_setup_session_key,
+                );
+                return Err(error);
+            }
+        };
+    }
+
     loop {
         let request = match read_request(&mut stream, &mut pending) {
             Ok(Some(request)) => request,
@@ -10745,7 +10784,7 @@ pub fn serve_with_fairplay_provider(
                     "RTSP/1.0 200 OK\r\nCSeq: {}\r\nServer: RustPhoneControl/0.1\r\nPublic: OPTIONS, GET, POST, SETUP, RECORD, TEARDOWN, fp-setup\r\nContent-Length: 0\r\n\r\n",
                     request.cseq
                 );
-                write_response(&mut stream, &response, 200)?;
+                write_rtsp_response!(&response, 200);
             }
             ("GET", "/server-info", "HTTP/1.1") | ("GET", "/server-info", "RTSP/1.0") => {
                 let body = server_info_plist();
@@ -10754,7 +10793,7 @@ pub fn serve_with_fairplay_provider(
                     body.len(),
                     body
                 );
-                write_response(&mut stream, &response, 200)?;
+                write_rtsp_response!(&response, 200);
                 return Ok(());
             }
             ("POST", "/pair-setup", "RTSP/1.0") => {
@@ -10824,7 +10863,7 @@ pub fn serve_with_fairplay_provider(
                             "RTSP/1.0 {} {}\r\nCSeq: {}\r\nServer: RustPhoneControl/0.1\r\nContent-Length: 0\r\n\r\n",
                             error.status, reason, request.cseq
                         );
-                        write_response(&mut stream, &response, error.status)?;
+                        write_rtsp_response!(&response, error.status);
                     }
                 }
             }
@@ -10872,7 +10911,7 @@ pub fn serve_with_fairplay_provider(
                             tracing::warn!("FairPlay SAP unavailable: no provider configured");
                             let response =
                                 fairplay_error_response(503, "Service Unavailable", &request.cseq);
-                            write_response(&mut stream, &response, 503)?;
+                            write_rtsp_response!(&response, 503);
                             continue;
                         };
 
@@ -10891,7 +10930,7 @@ pub fn serve_with_fairplay_provider(
                                         "Internal Server Error",
                                         &request.cseq,
                                     );
-                                    write_response(&mut stream, &response, 500)?;
+                                    write_rtsp_response!(&response, 500);
                                     continue;
                                 }
 
@@ -10902,7 +10941,7 @@ pub fn serve_with_fairplay_provider(
                                 fairplay_session = Some(session);
                                 #[cfg(windows)]
                                 super::set_pipeline_stage(5);
-                                write_binary_response(&mut stream, &request.cseq, &response_body)?;
+                                write_rtsp_binary_response!(&request.cseq, &response_body);
                                 tracing::info!("FairPlay SAP provider produced an M2 challenge");
                             }
                             Err(error) => {
@@ -10913,7 +10952,7 @@ pub fn serve_with_fairplay_provider(
                                 let reason = reason_phrase(status);
                                 let response =
                                     fairplay_error_response(status, reason, &request.cseq);
-                                write_response(&mut stream, &response, status)?;
+                                write_rtsp_response!(&response, status);
                             }
                         }
                     }
@@ -10946,7 +10985,7 @@ pub fn serve_with_fairplay_provider(
                                 &mut record_received,
                             );
                             let response = fairplay_error_response(403, "Forbidden", &request.cseq);
-                            write_response(&mut stream, &response, 403)?;
+                            write_rtsp_response!(&response, 403);
                             continue;
                         };
 
@@ -10973,7 +11012,7 @@ pub fn serve_with_fairplay_provider(
                             );
                             let response =
                                 fairplay_error_response(400, "Bad Request", &request.cseq);
-                            write_response(&mut stream, &response, 400)?;
+                            write_rtsp_response!(&response, 400);
                             continue;
                         }
 
@@ -11001,7 +11040,7 @@ pub fn serve_with_fairplay_provider(
                                 fairplay_session = None;
                                 #[cfg(windows)]
                                 super::set_pipeline_stage(6);
-                                write_binary_response(&mut stream, &request.cseq, &response_body)?;
+                                write_rtsp_binary_response!(&request.cseq, &response_body);
                                 tracing::info!(
                                     has_fairplay_ekey = fairplay_ekey.is_some(),
                                     has_fairplay_eiv = fairplay_eiv.is_some(),
@@ -11034,7 +11073,7 @@ pub fn serve_with_fairplay_provider(
                                     reason_phrase(status),
                                     &request.cseq,
                                 );
-                                write_response(&mut stream, &response, status)?;
+                                write_rtsp_response!(&response, status);
                             }
                         }
                     }
@@ -11063,7 +11102,7 @@ pub fn serve_with_fairplay_provider(
                             &mut record_received,
                         );
                         let response = fairplay_error_response(400, "Bad Request", &request.cseq);
-                        write_response(&mut stream, &response, 400)?;
+                        write_rtsp_response!(&response, 400);
                     }
                     Err(error) => {
                         tracing::warn!(%error, "AirPlay FairPlay setup framing rejected");
@@ -11086,7 +11125,7 @@ pub fn serve_with_fairplay_provider(
                             &mut record_received,
                         );
                         let response = fairplay_error_response(400, "Bad Request", &request.cseq);
-                        write_response(&mut stream, &response, 400)?;
+                        write_rtsp_response!(&response, 400);
                     }
                 }
             }
@@ -11113,7 +11152,7 @@ pub fn serve_with_fairplay_provider(
                             &mut record_received,
                         );
                         let response = pair_verify::error_response();
-                        write_response(&mut stream, &response, 400)?;
+                        write_rtsp_response!(&response, 400);
                         continue;
                     }
                 };
@@ -11139,7 +11178,7 @@ pub fn serve_with_fairplay_provider(
                         &mut record_received,
                     );
                     let response = pair_verify::error_response();
-                    write_response(&mut stream, &response, 400)?;
+                    write_rtsp_response!(&response, 400);
                     continue;
                 }
                 // A new Pair-Verify M1 starts a fresh authenticated transport
@@ -11229,7 +11268,7 @@ pub fn serve_with_fairplay_provider(
                             "RTSP/1.0 400 Bad Request\r\nCSeq: {}\r\nServer: RustPhoneControl/0.1\r\nContent-Length: 0\r\n\r\n",
                             request.cseq
                         );
-                        write_response(&mut stream, &response, 400)?;
+                        write_rtsp_response!(&response, 400);
                     }
                 }
             }
@@ -11326,7 +11365,7 @@ pub fn serve_with_fairplay_provider(
                             "RTSP/1.0 {status} {reason_phrase}\r\nCSeq: {}\r\nServer: RustPhoneControl/0.1\r\nContent-Length: 0\r\n\r\n",
                             request.cseq
                         );
-                        write_response(&mut stream, &response, status)?;
+                        write_rtsp_response!(&response, status);
                     }
                 }
             }
@@ -11358,7 +11397,7 @@ pub fn serve_with_fairplay_provider(
                         "AirPlay RECORD accepted; awaiting stream-level SETUP before media reception"
                     );
                 }
-                write_response(&mut stream, &response, 200)?;
+                write_rtsp_response!(&response, 200);
             }
             ("SET_PARAMETER", _, "RTSP/1.0") => {
                 // iOS senders use SET_PARAMETER for runtime playback/stream
@@ -11375,14 +11414,14 @@ pub fn serve_with_fairplay_provider(
                     "RTSP/1.0 200 OK\r\nCSeq: {}\r\nServer: RustPhoneControl/0.1\r\n{session_header}Content-Length: 0\r\n\r\n",
                     request.cseq
                 );
-                write_response(&mut stream, &response, 200)?;
+                write_rtsp_response!(&response, 200);
             }
             ("POST", "/feedback", "RTSP/1.0") => {
                 let response = format!(
                     "RTSP/1.0 200 OK\r\nCSeq: {}\r\nServer: RustPhoneControl/0.1\r\nContent-Length: 0\r\n\r\n",
                     request.cseq
                 );
-                write_response(&mut stream, &response, 200)?;
+                write_rtsp_response!(&response, 200);
             }
             ("TEARDOWN", _, "RTSP/1.0") => {
                 let session_header = optional_session_header(rtsp_session_id.as_deref());
@@ -11409,7 +11448,7 @@ pub fn serve_with_fairplay_provider(
                     "RTSP/1.0 200 OK\r\nCSeq: {}\r\nServer: RustPhoneControl/0.1\r\n{session_header}Content-Length: 0\r\n\r\n",
                     request.cseq
                 );
-                write_response(&mut stream, &response, 200)?;
+                write_rtsp_response!(&response, 200);
                 return Ok(());
             }
             _ => {
@@ -11428,7 +11467,7 @@ pub fn serve_with_fairplay_provider(
                     "{protocol} 501 Not Implemented\r\nCSeq: {}\r\nServer: RustPhoneControl/0.1\r\nContent-Length: 0\r\n\r\n",
                     request.cseq
                 );
-                write_response(&mut stream, &response, 501)?;
+                write_rtsp_response!(&response, 501);
             }
         }
 
