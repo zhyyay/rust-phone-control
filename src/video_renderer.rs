@@ -2912,6 +2912,16 @@ mod viewport_tests {
     }
 
     #[test]
+    fn recovery_backoff_grows_exponentially_and_is_capped() {
+        assert_eq!(super::recovery_backoff_delay(0), std::time::Duration::from_secs(2));
+        assert_eq!(super::recovery_backoff_delay(1), std::time::Duration::from_secs(4));
+        assert_eq!(super::recovery_backoff_delay(2), std::time::Duration::from_secs(8));
+        assert_eq!(super::recovery_backoff_delay(3), std::time::Duration::from_secs(16));
+        assert_eq!(super::recovery_backoff_delay(4), std::time::Duration::from_secs(30));
+        assert_eq!(super::recovery_backoff_delay(20), std::time::Duration::from_secs(30));
+    }
+
+    #[test]
     fn recovery_cooldown_is_active_only_before_deadline() {
         let now = std::time::Instant::now();
         let deadline = now + std::time::Duration::from_secs(2);
