@@ -707,6 +707,32 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_adapter_shell_keeps_library_owned_and_validates_descriptor() {
+        let path = std::path::PathBuf::from(r"C:\Windows\System32\kernel32.dll");
+        let library = FairPlaySdkLibrary::load(path, &["GetCurrentProcessId"])
+            .expect("system DLL export should be discoverable");
+        let descriptor = FairPlaySdkDescriptor {
+            vendor: "test-vendor".into(),
+            product: "test-fairplay-sdk".into(),
+            version: "1.0".into(),
+            architecture: "x64".into(),
+            authorization: FairPlaySdkAuthorization::Authorized,
+            capabilities: FairPlaySdkCapabilities {
+                m1_m2_challenge: true,
+                m3_authentication: true,
+                provider_owned_stream_key_resolution: true,
+                ..Default::default()
+            },
+        };
+        let adapter = FairPlayWindowsSdkAdapter::new(library, descriptor)
+            .expect("descriptor is complete");
+        assert!(adapter.library().is_loaded());
+        assert!(adapter.library().has_export("GetCurrentProcessId"));
+        assert_eq!(adapter.descriptor().expect("descriptor").vendor, "test-vendor");
+    }
+
     #[test]
     fn rejects_relative_sdk_path_before_loading() {
         let error = FairPlaySdkLibrary::load("vendor-sdk.dll", &[])
