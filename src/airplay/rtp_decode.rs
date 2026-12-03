@@ -854,6 +854,46 @@ mod tests {
     }
 
     #[test]
+    fn h264_access_unit_with_multiple_slices_using_one_pps_is_accepted() {
+        let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
+        let pps_zero = [0, 0, 0, 1, 0x68, 0x4a];
+        let pps_one = [0, 0, 0, 1, 0x68, 0x50];
+        let slice_pps_one = [0, 0, 0, 1, 0x41, 0xd0];
+        let mut stager = H264ParameterSetStager::default();
+        let config = [
+            sps.as_slice(),
+            pps_zero.as_slice(),
+            pps_one.as_slice(),
+        ]
+        .concat();
+        let (_, active) = stager.push(&config, None);
+        let active = active.expect("initial configuration");
+
+        let access_unit = [
+            slice_pps_one.as_slice(),
+            slice_pps_one.as_slice(),
+        ]
+        .concat();
+        let (_, selected) = stager.push(&access_unit, Some(&active));
+        let selected = selected.expect("consistent slices should select their shared PPS");
+        assert_eq!(h264_pps_ids(&selected.1), Some((1, 0)));
+    }
+
+    #[test]
+    fn h264_slice_with_unknown_pps_does_not_fall_back_to_cached_pair() {
+        let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
+        let pps = [0, 0, 0, 1, 0x68, 0x4a];
+        // pic_parameter_set_id=2; no PPS with that identifier is cached.
+        let slice_unknown_pps = [0, 0, 0, 1, 0x41, 0xb0];
+        let mut stager = H264ParameterSetStager::default();
+        let (_, active) = stager.push(&[sps.as_slice(), pps.as_slice()].concat(), None);
+        let active = active.expect("initial configuration");
+
+        let (_, selected) = stager.push(&slice_unknown_pps, Some(&active));
+        assert!(selected.is_none(), "unknown PPS must not use an unrelated cached pair");
+    }
+
+    #[test]
     fn h264_access_unit_with_multiple_slice_pps_ids_is_rejected() {
         let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
         let pps_zero = [0, 0, 0, 1, 0x68, 0x4a];
