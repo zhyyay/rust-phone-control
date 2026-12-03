@@ -235,6 +235,40 @@ impl FairPlaySdkDescriptor {
 }
 
 
+/// RAII owner for one vendor SDK exchange/session handle.
+///
+/// Store the vendor's opaque per-client state inside this lease and return
+/// `Arc::clone(&lease)` as `FairPlayChallenge::session_context`. The RTSP
+/// connection retains that context through M3 authentication and stream-key
+/// resolution; when the final context reference is dropped (disconnect,
+/// failed exchange, or session replacement), the contained value is dropped
+/// and can release its native SDK handle. Never put process-global handles or
+/// another client's state in this lease.
+pub struct FairPlaySdkSessionLease {
+    state: Box<dyn std::any::Any + Send + Sync>,
+}
+
+impl FairPlaySdkSessionLease {
+    /// Create a lease around a vendor-owned state object. Its `Drop`
+    /// implementation should release native resources and zeroize secrets.
+    pub fn new<T: std::any::Any + Send + Sync>(state: T) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self { state: Box::new(state) })
+    }
+
+    /// Borrow the concrete vendor state without transferring ownership.
+    pub fn state<T: std::any::Any>(&self) -> Option<&T> {
+        self.state.downcast_ref::<T>()
+    }
+}
+
+impl fmt::Debug for FairPlaySdkSessionLease {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FairPlaySdkSessionLease")
+            .field("state", &"[OPAQUE]")
+            .finish()
+    }
+}
+
 /// Vendor-specific, ABI-independent operations required by the receiver.
 ///
 /// A concrete vendor adapter must implement these methods using only the
