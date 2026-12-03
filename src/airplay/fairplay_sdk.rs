@@ -1886,6 +1886,23 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
     };
 
+    #[cfg(windows)]
+    fn descriptor() -> FairPlaySdkDescriptor {
+        FairPlaySdkDescriptor {
+            vendor: "test-vendor".into(),
+            product: "test-fairplay-sdk".into(),
+            version: "1.0".into(),
+            architecture: "x64".into(),
+            authorization: FairPlaySdkAuthorization::Authorized,
+            capabilities: FairPlaySdkCapabilities {
+                m1_m2_challenge: true,
+                m3_authentication: true,
+                provider_owned_stream_key_resolution: true,
+                ..Default::default()
+            },
+        }
+    }
+
     #[test]
     fn owned_resource_executor_runs_release_once() {
         struct RecordingExecutor(std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>);
@@ -2453,7 +2470,7 @@ mod tests {
 
     #[test]
     fn sdk_status_mapping_uses_vendor_supplied_success_and_error_rules() {
-        use super::super::fairplay::FairPlayProviderError;
+        use super::super::super::fairplay::FairPlayProviderError;
         assert!(
             super::map_sdk_status(0x100_u32, 0x100_u32, |_| {
                 FairPlayProviderError::Unavailable
@@ -2704,7 +2721,7 @@ mod tests {
         let error = table.call_descriptor().expect_err("panic must fail closed");
         assert!(matches!(
             error,
-            super::super::fairplay::FairPlayProviderError::Internal(_)
+            super::super::super::fairplay::FairPlayProviderError::Internal(_)
         ));
     }
 
@@ -2829,7 +2846,7 @@ mod tests {
                 })
             }),
             resolve_stream_keys: Arc::new(|_, _, _, _, _, _, _| {
-                Err(super::super::fairplay::FairPlayProviderError::Unavailable)
+                Err(super::super::super::fairplay::FairPlayProviderError::Unavailable)
             }),
         };
         let adapter = super::FairPlayWindowsSdkAdapter::new_with_runtime(
@@ -2895,13 +2912,13 @@ mod tests {
                 move || Ok(descriptor.clone())
             }),
             begin: std::sync::Arc::new(|_| {
-                Err(super::super::fairplay::FairPlayProviderError::Unavailable)
+                Err(super::super::super::fairplay::FairPlayProviderError::Unavailable)
             }),
             finish: std::sync::Arc::new(|_, _, _| {
-                Err(super::fairplay::FairPlayProviderError::Unavailable)
+                Err(super::super::fairplay::FairPlayProviderError::Unavailable)
             }),
             resolve_stream_keys: std::sync::Arc::new(|_, _, _, _, _, _, _| {
-                Err(super::fairplay::FairPlayProviderError::Unavailable)
+                Err(super::super::fairplay::FairPlayProviderError::Unavailable)
             }),
         };
         let adapter = FairPlayWindowsSdkAdapter::new(library, descriptor, abi, functions)
@@ -3050,7 +3067,7 @@ mod tests {
     impl super::FairPlaySdkProviderAdapter for MockSdkAdapter {
         fn descriptor(
             &self,
-        ) -> Result<super::FairPlaySdkDescriptor, super::super::fairplay::FairPlayProviderError>
+        ) -> Result<super::FairPlaySdkDescriptor, super::super::super::fairplay::FairPlayProviderError>
         {
             if self.panic_descriptor {
                 panic!("mock descriptor panic");
@@ -3065,7 +3082,7 @@ mod tests {
             _initial: &super::super::fairplay::FairPlayMessage,
         ) -> Result<
             super::super::fairplay::FairPlayChallenge,
-            super::super::fairplay::FairPlayProviderError,
+            super::super::super::fairplay::FairPlayProviderError,
         > {
             if self.panic_begin {
                 panic!("mock begin panic");
@@ -3093,7 +3110,7 @@ mod tests {
             _key_message: &super::super::fairplay::FairPlayMessage,
         ) -> Result<
             super::super::fairplay::FairPlayKeys,
-            super::super::fairplay::FairPlayProviderError,
+            super::super::super::fairplay::FairPlayProviderError,
         > {
             self.finish_calls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -3101,7 +3118,7 @@ mod tests {
                 panic!("mock finish panic");
             }
             if self.fail_m3 {
-                return Err(super::super::fairplay::FairPlayProviderError::AuthenticationFailed);
+                return Err(super::super::super::fairplay::FairPlayProviderError::AuthenticationFailed);
             }
             let session_context = if self.return_foreign_context {
                 let foreign = super::FairPlaySdkSessionLease::new(MockVendorSession {
@@ -3127,7 +3144,7 @@ mod tests {
             stream_connection_id: u64,
         ) -> Result<
             super::super::fairplay::FairPlayStreamKeys,
-            super::super::fairplay::FairPlayProviderError,
+            super::super::super::fairplay::FairPlayProviderError,
         > {
             self.resolve_calls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -3135,7 +3152,7 @@ mod tests {
                 panic!("mock resolver panic");
             }
             if self.fail_resolve {
-                return Err(super::super::fairplay::FairPlayProviderError::Internal(
+                return Err(super::super::super::fairplay::FairPlayProviderError::Internal(
                     "mock resolver failure".to_owned(),
                 ));
             }
