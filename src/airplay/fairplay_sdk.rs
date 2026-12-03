@@ -473,6 +473,7 @@ pub struct FairPlaySdkOwnedResource<T: Send + Sync + 'static> {
     release: Option<Box<dyn FnOnce(T) + Send + Sync + 'static>>,
     executor: std::sync::Arc<dyn FairPlaySdkReleaseExecutor>,
     release_observation: Option<std::sync::Arc<FairPlaySdkReleaseObservation>>,
+    release_audit: Option<std::sync::Arc<dyn Fn(bool) + Send + Sync>>,
     diagnostic_label: String,
 }
 impl<T: Send + Sync + 'static> FairPlaySdkOwnedResource<T> {
@@ -505,6 +506,7 @@ impl<T: Send + Sync + 'static> FairPlaySdkOwnedResource<T> {
             release: Some(Box::new(release)),
             executor,
             release_observation: None,
+            release_audit: None,
             diagnostic_label: label,
         }
     }
@@ -517,6 +519,10 @@ impl<T: Send + Sync + 'static> FairPlaySdkOwnedResource<T> {
         Self::with_label_and_executor(resource, "unspecified", release, executor)
     }
     fn diagnostic_label(&self) -> &str { &self.diagnostic_label }
+
+    fn observe_release_audit(&mut self, audit: std::sync::Arc<dyn Fn(bool) + Send + Sync>) {
+        self.release_audit = Some(audit);
+    }
     fn observe_release(&mut self, observation: std::sync::Arc<FairPlaySdkReleaseObservation>) {
         self.release_observation = Some(observation);
     }
@@ -528,13 +534,18 @@ impl<T: Send + Sync + 'static> Drop for FairPlaySdkOwnedResource<T> {
     fn drop(&mut self) {
         if let (Some(resource), Some(release)) = (self.resource.take(), self.release.take()) {
             let release_observation = self.release_observation.take();
+            let release_audit = self.release_audit.take();
             let mut task = Some(Box::new(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| release(resource)));
+                let panicked = result.is_err();
                 if let Some(observation) = release_observation {
-                    if result.is_err() {
+                    if panicked {
                         observation.panicked.store(true, std::sync::atomic::Ordering::Release);
                     }
                     observation.completed.store(true, std::sync::atomic::Ordering::Release);
+                }
+                if let Some(audit) = release_audit {
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| audit(panicked)));
                 }
             }) as FairPlaySdkReleaseTask);
             // If dispatch rejects or panics before taking ownership, retain the
@@ -673,6 +684,32 @@ pub struct FairPlaySdkSessionCloseStats {
     pub elapsed_micros: u128,
 }
 
+/// Lifecycle event emitted by an optional per-session diagnostic sink.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FairPlaySdkSessionAuditEvent {
+    SessionCreated,
+    ResourceRegistered { label: String, retained_count: usize },
+    ResourceReleased { label: String, panicked: bool },
+    SessionClosed { resources_registered: usize, resources_released: usize, resources_panicked: usize, resources_pending: usize },
+}
+
+/// Receives non-sensitive session lifecycle events. Implementations must not
+/// re-enter the session while a callback is being processed.
+pub trait FairPlaySdkSessionAuditSink: Send + Sync + 'static {
+    fn record(&self, event: FairPlaySdkSessionAuditEvent);
+}
+
+fn resource_label_for_audit(
+    resources: &std::sync::Mutex<FairPlaySdkSessionResources>,
+    registration_order: u64,
+) -> String {
+    resources.lock().ok()
+        .and_then(|registry| registry.resources.iter()
+            .find(|entry| entry.registration_order == registration_order)
+            .map(|entry| entry.diagnostic_label.clone()))
+        .unwrap_or_else(|| "unknown".to_owned())
+}
+
 /// Count of session resources associated with one diagnostic label.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FairPlaySdkResourceLabelCount {
@@ -696,6 +733,7 @@ pub struct FairPlaySdkSessionLease {
     // Resource registry is closed atomically with respect to new registrations.
     resources: std::sync::Mutex<FairPlaySdkSessionResources>,
     close_stats: std::sync::Mutex<Option<FairPlaySdkSessionCloseStats>>,
+    audit_sink: Option<std::sync::Arc<dyn FairPlaySdkSessionAuditSink>>,
     // Runtime shutdown may call into the SDK, so release this lease before the module guard.
     runtime_lease: std::sync::Mutex<Option<FairPlaySdkRuntimeLease>>,
     module_guard: std::sync::Mutex<Option<FairPlaySdkModuleGuard>>,
@@ -721,7 +759,16 @@ impl FairPlaySdkSessionLease {
         state: T,
         cleanup: impl FnOnce() + Send + 'static,
     ) -> std::sync::Arc<Self> {
-        std::sync::Arc::new(Self {
+        Self::with_cleanup_and_audit(state, cleanup, None)
+    }
+
+    /// Create a session with an optional structured audit sink.
+    pub fn with_cleanup_and_audit<T: std::any::Any + Send + Sync>(
+        state: T,
+        cleanup: impl FnOnce() + Send + 'static,
+        audit_sink: Option<std::sync::Arc<dyn FairPlaySdkSessionAuditSink>>,
+    ) -> std::sync::Arc<Self> {
+        let session = std::sync::Arc::new(Self {
             state: Box::new(state),
             phase: std::sync::atomic::AtomicU8::new(Self::CHALLENGE_ISSUED),
             cleanup: std::sync::Mutex::new(Some(Box::new(cleanup))),
@@ -732,9 +779,16 @@ impl FairPlaySdkSessionLease {
                 resources: Vec::new(),
             }),
             close_stats: std::sync::Mutex::new(None),
+            audit_sink: audit_sink.clone(),
             runtime_lease: std::sync::Mutex::new(None),
             module_guard: std::sync::Mutex::new(None),
-        })
+        });
+        if let Some(sink) = audit_sink {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                sink.record(FairPlaySdkSessionAuditEvent::SessionCreated);
+            }));
+        }
+        session
     }
 
     /// Run native cleanup now. Repeated calls and the eventual Drop are no-ops.
@@ -793,6 +847,15 @@ impl FairPlaySdkSessionLease {
             elapsed_micros: started.elapsed().as_micros(),
         };
         *self.close_stats.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(stats);
+        if let Some(sink) = &self.audit_sink {
+            let event = FairPlaySdkSessionAuditEvent::SessionClosed {
+                resources_registered: stats.resources_registered,
+                resources_released: stats.resources_released,
+                resources_panicked: stats.resources_panicked,
+                resources_pending: stats.resources_pending,
+            };
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink.record(event)));
+        }
     }
 
     /// Return teardown statistics once close has completed.
@@ -841,6 +904,12 @@ impl FairPlaySdkSessionLease {
         });
         let mut resource = resource;
         resource.observe_release(release_observation.clone());
+        if let Some(sink) = self.audit_sink.clone() {
+            let label = resource.diagnostic_label().to_owned();
+            resource.observe_release_audit(std::sync::Arc::new(move |panicked| {
+                sink.record(FairPlaySdkSessionAuditEvent::ResourceReleased { label: label.clone(), panicked });
+            }));
+        }
         registry.resources.push(FairPlaySdkSessionResourceEntry {
             diagnostic_label: resource.diagnostic_label().to_owned(),
             release_order,
@@ -848,6 +917,13 @@ impl FairPlaySdkSessionLease {
             resource: Box::new(resource),
             release_observation,
         });
+        if let Some(sink) = &self.audit_sink {
+            let event = FairPlaySdkSessionAuditEvent::ResourceRegistered {
+                label: resource_label_for_audit(&self.resources, registration_order),
+                retained_count: registry.resources.len(),
+            };
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink.record(event)));
+        }
         Ok(())
     }
 
