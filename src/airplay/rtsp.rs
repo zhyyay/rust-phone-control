@@ -3698,6 +3698,137 @@ mod tests {
     use super::parse_pair_verify_mix_header;
     use std::time::Instant;
 
+    fn complete_pair_verify<F>(
+        reader: &mut std::io::BufReader<std::net::TcpStream>,
+        writer: &mut std::net::TcpStream,
+        first_cseq: u32,
+        mut exchange: F,
+    )
+    where
+        F: FnMut(
+            &mut std::io::BufReader<std::net::TcpStream>,
+            &mut std::net::TcpStream,
+            &str,
+            &str,
+            u32,
+            &[u8],
+        ) -> (String, Vec<u8>),
+    {
+        use chacha20poly1305::aead::{Aead, KeyInit};
+        use chacha20poly1305::{ChaCha20Poly1305, Nonce};
+        use ed25519_dalek::{Signer, SigningKey};
+        use hkdf::Hkdf;
+        use sha2::Sha512;
+        use x25519_dalek::{PublicKey, StaticSecret};
+
+        let controller_identity = SigningKey::generate(&mut rand::rngs::OsRng);
+        let controller_identifier = controller_identity.verifying_key().to_bytes();
+        crate::airplay::pair_setup::test_register_controller(
+            &controller_identifier,
+            controller_identity.verifying_key().to_bytes(),
+        );
+
+        let controller_ephemeral = StaticSecret::random_from_rng(rand::rngs::OsRng);
+        let controller_public = PublicKey::from(&controller_ephemeral);
+        let m1 = super::tlv8::encode(&[
+            super::Tlv { kind: 0x06, value: vec![0x01] },
+            super::Tlv {
+                kind: 0x03,
+                value: controller_public.as_bytes().to_vec(),
+            },
+        ]);
+        let (m2_status, m2) = exchange(
+            reader, writer, "POST", "/pair-verify", first_cseq, &m1,
+        );
+        assert!(m2_status.starts_with("RTSP/1.0 200"), "Pair-Verify M1: {m2_status}");
+
+        let fields = super::tlv8::decode(&m2).expect("decode Pair-Verify M2");
+        let accessory_public: [u8; 32] = fields
+            .iter()
+            .find(|field| field.kind == 0x03)
+            .expect("accessory ephemeral public key")
+            .value
+            .as_slice()
+            .try_into()
+            .expect("32-byte accessory ephemeral key");
+        let encrypted_m2 = &fields
+            .iter()
+            .find(|field| field.kind == 0x05)
+            .expect("encrypted Pair-Verify M2")
+            .value;
+        let shared = controller_ephemeral.diffie_hellman(&PublicKey::from(accessory_public));
+
+        let mut encryption_key = [0u8; 32];
+        Hkdf::<Sha512>::new(Some(b"Pair-Verify-Encrypt-Salt"), shared.as_bytes())
+            .expand(b"Pair-Verify-Encrypt-Info", &mut encryption_key)
+            .expect("derive Pair-Verify encryption key");
+        let m2_cipher = ChaCha20Poly1305::new_from_slice(&encryption_key)
+            .expect("Pair-Verify M2 cipher");
+        let plaintext = m2_cipher
+            .decrypt(Nonce::from_slice(b"PV-Msg02\0\0\0\0"), encrypted_m2)
+            .expect("decrypt Pair-Verify M2");
+        let inner = super::tlv8::decode(&plaintext).expect("decode Pair-Verify M2 payload");
+        let accessory_identifier = inner
+            .iter()
+            .find(|field| field.kind == 0x01)
+            .expect("accessory identifier")
+            .value
+            .clone();
+        let accessory_signature = inner
+            .iter()
+            .find(|field| field.kind == 0x0a)
+            .expect("accessory signature")
+            .value
+            .clone();
+
+        let mut controller_signing_key = [0u8; 32];
+        Hkdf::<Sha512>::new(
+            Some(b"Pair-Verify-Controller-Sign-Salt"),
+            shared.as_bytes(),
+        )
+        .expand(b"Pair-Verify-Controller-Sign-Info", &mut controller_signing_key)
+        .expect("derive controller signing key");
+        let mut signed = controller_signing_key.to_vec();
+        signed.extend_from_slice(controller_public.as_bytes());
+        signed.extend_from_slice(&controller_identifier);
+        signed.extend_from_slice(&accessory_public);
+        let signature = controller_identity.sign(&signed);
+        let m3_inner = super::tlv8::encode(&[
+            super::Tlv { kind: 0x01, value: controller_identifier.to_vec() },
+            super::Tlv { kind: 0x0a, value: signature.to_bytes().to_vec() },
+        ]);
+        let m3_key = {
+            let mut key = [0u8; 32];
+            Hkdf::<Sha512>::new(Some(b"Pair-Verify-Encrypt-Salt"), shared.as_bytes())
+                .expand(b"Pair-Verify-Encrypt-Info", &mut key)
+                .expect("derive Pair-Verify M3 key");
+            key
+        };
+        let m3_cipher = ChaCha20Poly1305::new_from_slice(&m3_key)
+            .expect("Pair-Verify M3 cipher");
+        let encrypted_m3 = m3_cipher
+            .encrypt(Nonce::from_slice(b"PV-Msg03\0\0\0\0"), m3_inner.as_ref())
+            .expect("encrypt Pair-Verify M3");
+        let m3 = super::tlv8::encode(&[
+            super::Tlv { kind: 0x06, value: vec![0x03] },
+            super::Tlv { kind: 0x05, value: encrypted_m3 },
+        ]);
+        let (m4_status, m4) = exchange(
+            reader, writer, "POST", "/pair-verify", first_cseq + 1, &m3,
+        );
+        assert!(m4_status.starts_with("RTSP/1.0 200"), "Pair-Verify M3: {m4_status}");
+        let m4_fields = super::tlv8::decode(&m4).expect("decode Pair-Verify M4");
+        assert!(
+            m4_fields.iter().any(|field| field.kind == 0x06 && field.value == [0x04]),
+            "Pair-Verify must complete with M4"
+        );
+
+        crate::airplay::pair_setup::test_unregister_controller(&controller_identifier);
+        let _ = accessory_identifier;
+        let _ = accessory_signature;
+    }
+
+
     #[test]
     fn session_header_is_echoed_only_after_session_setup() {
         assert_eq!(super::optional_session_header(None), "");
@@ -4305,6 +4436,12 @@ mod tests {
         finished.sort_unstable();
         assert_eq!(finished, vec![0x11, 0x22]);
 
+        // Pair-Verify is independent per RTSP connection and must complete
+        // before either session may request encrypted video stream keys.
+        for (writer, reader, _) in &mut clients {
+            complete_pair_verify(reader, writer, 3, exchange);
+        }
+
         // Continue both independent RTSP sessions through session SETUP and
         // video stream SETUP. The stream-key callback must receive the opaque
         // context returned by the matching M1/M2/M3 exchange.
@@ -4314,7 +4451,7 @@ mod tests {
             session.insert("ekey".into(), Value::Data(vec![0x31; 72]));
             session.insert("eiv".into(), Value::Data(vec![0x42; 16]));
             let session_body = plist::encode_binary(&Value::Dictionary(session)).unwrap();
-            let (status, _) = exchange(reader, writer, "SETUP", "/", 3, &session_body);
+            let (status, _) = exchange(reader, writer, "SETUP", "/", 5, &session_body);
             assert!(status.starts_with("RTSP/1.0 200"), "{status}");
 
             let mut stream = Dictionary::new();
@@ -4330,7 +4467,7 @@ mod tests {
                 Value::Array(vec![Value::Dictionary(stream)]),
             );
             let stream_body = plist::encode_binary(&Value::Dictionary(setup)).unwrap();
-            let (status, _) = exchange(reader, writer, "SETUP", "/", 4, &stream_body);
+            let (status, _) = exchange(reader, writer, "SETUP", "/", 6, &stream_body);
             assert!(status.starts_with("RTSP/1.0 200"), "{status}");
         }
 
@@ -5434,6 +5571,8 @@ mod tests {
             .expect("set RTSP response timeout");
 
         let sender = UdpSocket::bind("127.0.0.1:0").expect("bind timing sender");
+        complete_pair_verify(&mut reader, &mut writer, 3, exchange);
+
         let mut session = Dictionary::new();
         session.insert(
             "sessionUUID".into(),
@@ -7636,7 +7775,7 @@ mod tests {
             &mut writer,
             "SETUP",
             "/setup",
-            3,
+            5,
             &session_body,
         );
         assert!(
