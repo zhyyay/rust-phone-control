@@ -5793,6 +5793,24 @@ pub fn serve_with_fairplay_provider(
             return Ok(());
         };
 
+        // Media workers may terminate independently (for example after an
+        // unrecoverable CTR failure). Reap the dead listener and invalidate
+        // every RTSP/FairPlay object that could otherwise authorize reuse.
+        reap_failed_media_session(
+            &mut event_channel,
+            &mut timing_client,
+            &mut media_receiver,
+            &mut audio_receiver,
+            &mut fairplay_ekey,
+            &mut fairplay_eiv,
+            &mut fairplay_key_message,
+            &mut fairplay_initial,
+            &mut fairplay_challenge,
+            &mut fairplay_session,
+            &mut rtsp_session_id,
+            &mut record_received,
+        );
+
         tracing::info!(
             method = %request.method,
             path = %request.path,
@@ -6434,6 +6452,47 @@ fn reset_rtsp_control_session_state(session_id: &mut Option<String>, record_rece
     *session_id = None;
     *record_received = false;
 }
+
+fn reap_failed_media_session(
+    event_channel: &mut Option<EventChannel>,
+    timing_client: &mut Option<TimingClient>,
+    media_receiver: &mut Option<MediaSession>,
+    audio_receiver: &mut Option<AudioSession>,
+    fairplay_ekey: &mut Option<Zeroizing<[u8; 72]>>,
+    fairplay_eiv: &mut Option<Zeroizing<[u8; 16]>>,
+    fairplay_key_message: &mut Option<AuthenticatedFairPlayExchange>,
+    fairplay_initial: &mut Option<super::fairplay::FairPlayMessage>,
+    fairplay_challenge: &mut Option<super::fairplay::FairPlayChallenge>,
+    fairplay_session: &mut Option<super::fairplay::FairPlaySession>,
+    rtsp_session_id: &mut Option<String>,
+    record_received: &mut bool,
+) -> bool {
+    let failed = media_receiver
+        .as_ref()
+        .is_some_and(|session| !session.is_running());
+    if !failed {
+        return false;
+    }
+
+    tracing::warn!(
+        "AirPlay media worker exited; invalidating the owning RTSP session before processing another request"
+    );
+    stop_session_channels(
+        event_channel,
+        timing_client,
+        media_receiver,
+        audio_receiver,
+    );
+    *fairplay_ekey = None;
+    *fairplay_eiv = None;
+    *fairplay_key_message = None;
+    *fairplay_initial = None;
+    *fairplay_challenge = None;
+    *fairplay_session = None;
+    reset_rtsp_control_session_state(rtsp_session_id, record_received);
+    true
+}
+
 
 fn reset_rtsp_session_id_for_setup(session_id: &mut Option<String>, body: &[u8]) {
     if matches!(
@@ -8435,6 +8494,62 @@ mod tests {
 
         drop(client);
         server.join().expect("RTSP server thread exits");
+    }
+
+    #[test]
+    fn failed_media_worker_reaps_the_entire_rtsp_session() {
+        use std::sync::Arc;
+
+        let peer_ip = "127.0.0.1".parse().expect("loopback IP");
+        let mut media_receiver = Some(
+            super::MediaSession::start(peer_ip).expect("start media session"),
+        );
+        media_receiver.as_mut().expect("media session").stop();
+        let mut event_channel = None;
+        let mut timing_client = None;
+        let mut audio_receiver = None;
+        let mut fairplay_ekey = Some(Zeroizing::new([0x11; 72]));
+        let mut fairplay_eiv = Some(Zeroizing::new([0x22; 16]));
+        let mut fairplay_key_message = None;
+        let mut fairplay_initial = None;
+        let mut fairplay_challenge = None;
+        let mut fairplay_session = None;
+        let mut rtsp_session_id = Some("stale-session".to_owned());
+        let mut record_received = true;
+
+        assert!(super::reap_failed_media_session(
+            &mut event_channel,
+            &mut timing_client,
+            &mut media_receiver,
+            &mut audio_receiver,
+            &mut fairplay_ekey,
+            &mut fairplay_eiv,
+            &mut fairplay_key_message,
+            &mut fairplay_initial,
+            &mut fairplay_challenge,
+            &mut fairplay_session,
+            &mut rtsp_session_id,
+            &mut record_received,
+        ));
+        assert!(media_receiver.is_none());
+        assert!(fairplay_ekey.is_none());
+        assert!(fairplay_eiv.is_none());
+        assert!(rtsp_session_id.is_none());
+        assert!(!record_received);
+        assert!(!super::reap_failed_media_session(
+            &mut event_channel,
+            &mut timing_client,
+            &mut media_receiver,
+            &mut audio_receiver,
+            &mut fairplay_ekey,
+            &mut fairplay_eiv,
+            &mut fairplay_key_message,
+            &mut fairplay_initial,
+            &mut fairplay_challenge,
+            &mut fairplay_session,
+            &mut rtsp_session_id,
+            &mut record_received,
+        ));
     }
 
     #[test]
