@@ -2097,14 +2097,11 @@ mod tests {
 
     #[test]
     fn decoder_configuration_rejects_avcc_without_an_sps() {
-        let configuration = crate::airplay::video::AvcConfiguration::parse(&[
+        let error = crate::airplay::video::AvcConfiguration::parse(&[
             0x01, 0x64, 0xc0, 0x28, 0xff, 0xe0, 0x00, 0x00, 0x00,
         ])
-        .expect("valid avcC record without SPS");
-        assert!(matches!(
-            H264DecoderConfiguration::from_avc_configuration(&configuration),
-            Err(MediaFoundationError::MissingSps)
-        ));
+        .expect_err("avcC without SPS must be rejected during parsing");
+        assert_eq!(error, crate::airplay::video::AvcConfigError::MissingSps);
     }
 
     #[test]
