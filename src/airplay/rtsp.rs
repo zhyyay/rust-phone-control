@@ -4839,7 +4839,13 @@ fn process_media_packets(
                     decoder_pipeline_state.transition(DecoderPipelineStage::Recovering, "decoder recovery triggered");
                     decoder_recovery_stats.record_attempt(reason, succeeded, now);
                     decoder_pipeline_state.transition(
-                        if succeeded { DecoderPipelineStage::AwaitingIdr } else { DecoderPipelineStage::Backoff },
+                        if succeeded {
+                            DecoderPipelineStage::AwaitingIdr
+                        } else if decoder_recovery_policy.circuit_open {
+                            DecoderPipelineStage::CircuitOpen
+                        } else {
+                            DecoderPipelineStage::Backoff
+                        },
                         "decoder recovery attempt completed",
                     );
                     output_progress_watchdog.reset();
@@ -5307,7 +5313,15 @@ fn process_media_packets(
                                     DecoderPipelineStage::Recovering,
                                     "decoder rejected a submitted access unit",
                                 );
-                                let recovery = if cipher_state_lost {
+                                let recovery_started_at = Instant::now();
+                                let recovery_budget_allowed = !cipher_state_lost
+                                    && decoder_recovery_policy.allow_attempt(recovery_started_at);
+                                if recovery_budget_allowed {
+                                    // Submission failures and watchdog stalls share one
+                                    // budget; only a published frame clears consecutive failures.
+                                    decoder_recovery_policy.record_attempt(recovery_started_at);
+                                }
+                                let recovery = if cipher_state_lost || !recovery_budget_allowed {
                                     Err(super::decoder::MediaFoundationError::DecoderRecoveryLimitReached)
                                 } else if let Some(configuration) = processor.configuration() {
                                     match configuration.video_dimensions() {
@@ -5326,11 +5340,13 @@ fn process_media_packets(
                                     Err(super::decoder::MediaFoundationError::MissingSps)
                                 };
 
-                                decoder_recovery_stats.record_attempt(
-                                    "decoder_submission_error",
-                                    recovery.is_ok(),
-                                    Instant::now(),
-                                );
+                                if recovery_budget_allowed {
+                                    decoder_recovery_stats.record_attempt(
+                                        "decoder_submission_error",
+                                        recovery.is_ok(),
+                                        recovery_started_at,
+                                    );
+                                }
                                 match recovery {
                                     Ok(()) => {
                                         decoder_pipeline_state.transition(
@@ -5356,7 +5372,11 @@ fn process_media_packets(
                                             } else {
                                                 DecoderPipelineStage::Backoff
                                             },
-                                            "decoder recovery failed after access-unit submission error",
+                                            if recovery_budget_allowed {
+                                                "decoder recovery attempt failed after access-unit submission error"
+                                            } else {
+                                                "decoder recovery suppressed by shared retry budget"
+                                            },
                                         );
                                         output_progress_watchdog.reset();
                                         // A replacement decoder has no reference pictures.
