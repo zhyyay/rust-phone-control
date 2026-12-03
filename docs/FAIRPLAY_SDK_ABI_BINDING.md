@@ -96,3 +96,17 @@ Do not capture a bare function pointer whose DLL may already have been unloaded.
 owns its opaque state for the entire callback lifetime; keep native handles
 inside that state and release them in the documented order. Adapter teardown
 must not unload a module while any session cleanup callback can still execute.
+
+## Automatic module retention in the Windows adapter
+
+The Windows adapter's `begin()` now requires the vendor callback to return
+a `FairPlaySdkSessionLease` and automatically attaches a module guard from
+its own `FairPlaySdkLibrary`. A callback cannot accidentally expose a session
+without retaining the DLL. The lease runs its cleanup callback in its
+`Drop` body while the module guard is still held; only afterward are its
+fields dropped and the final module reference eligible for unload.
+
+The vendor callback should therefore put the native session handle in the
+lease state and provide the documented session destructor as its cleanup
+callback. It should not independently unload the DLL or destroy the same
+handle a second time.
