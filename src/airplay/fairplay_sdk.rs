@@ -113,6 +113,50 @@ impl FairPlaySdkLibrary {
         self.verified_exports.iter().any(|export| export == name)
     }
 
+    /// Resolve a vendor-documented symbol with its exact Rust FFI type.
+    ///
+    /// # Safety
+    ///
+    /// The caller must supply the exact ABI, parameter types, return type,
+    /// calling convention, and ownership contract documented by the SDK
+    /// vendor. A mismatched type is undefined behavior when called. The
+    /// returned `Symbol` borrows this library, so safe Rust cannot keep it
+    /// alive beyond the DLL owner. Never transmute an untyped address or guess
+    /// a FairPlay-private signature.
+    ///
+    /// This is a low-level binding primitive only; callers should wrap every
+    /// vendor call in a narrow adapter that validates inputs/outputs and
+    /// prevents unwinding across the FFI boundary.
+    pub unsafe fn symbol<T>(
+        &self,
+        name: &str,
+    ) -> Result<libloading::Symbol<'_, T>, FairPlaySdkLoadError>
+    where
+        T: Copy,
+    {
+        if name.is_empty() {
+            return Err(FairPlaySdkLoadError::EmptyExportName);
+        }
+        if name.as_bytes().contains(&0) {
+            return Err(FairPlaySdkLoadError::InvalidExportName(name.to_owned()));
+        }
+        if !self.has_export(name) {
+            return Err(FairPlaySdkLoadError::MissingExport(name.to_owned()));
+        }
+
+        let mut nul_terminated = name.as_bytes().to_vec();
+        nul_terminated.push(0);
+
+        // SAFETY: the method is unsafe because T's ABI must be supplied by
+        // the caller from vendor documentation. The returned Symbol keeps
+        // the borrow of self, and therefore the DLL, alive.
+        unsafe {
+            self.library
+                .get::<T>(&nul_terminated)
+                .map_err(|_| FairPlaySdkLoadError::MissingExport(name.to_owned()))
+        }
+    }
+
     /// Dropping this value unloads the DLL after all adapter-owned calls stop.
     pub fn is_loaded(&self) -> bool {
         let _ = &self.library;
