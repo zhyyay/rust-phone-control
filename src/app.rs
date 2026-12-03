@@ -983,6 +983,17 @@ impl Render for PhoneControlApp {
                                         "AirPlay D3D11 upload latency (1s window; histogram upper-bound percentiles)"
                                     );
                                 }
+                                if let Some(average_ms) = d3d11_present_latency.average_ms() {
+                                    tracing::info!(
+                                        samples = d3d11_present_latency.count,
+                                        average_ms,
+                                        p50_ms = d3d11_present_latency.percentile_ms(50).unwrap_or_default(),
+                                        p95_ms = d3d11_present_latency.percentile_ms(95).unwrap_or_default(),
+                                        p99_ms = d3d11_present_latency.percentile_ms(99).unwrap_or_default(),
+                                        max_ms = d3d11_present_latency.max_nanos as f64 / 1_000_000.0,
+                                        "AirPlay D3D11 Present-call latency (1s window; histogram upper-bound percentiles)"
+                                    );
+                                }
                                 if let Some(average_ms) = fallback_conversion_latency.average_ms() {
                                     tracing::info!(
                                         samples = fallback_conversion_latency.count,
