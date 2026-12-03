@@ -370,6 +370,39 @@ mod display_frame_stats_tests {
     }
 
     #[test]
+    fn matches_present_id_to_expected_refresh_and_counts_late_presentation() {
+        let now = Instant::now();
+        let mut telemetry = DisplayFrameStats::default();
+        telemetry.record_submission(Some(41), Some(100));
+        telemetry.record(&stats(41, 103, 104), Some(42), now);
+        assert_eq!(telemetry.matched_expected_presents, 1);
+        assert_eq!(telemetry.missed_refresh_samples, 1);
+        assert_eq!(telemetry.missed_refresh_total, 3);
+        assert_eq!(telemetry.missed_refresh_max, 3);
+    }
+
+    #[test]
+    fn ignores_expected_present_ids_that_were_skipped_by_dxgi() {
+        let now = Instant::now();
+        let mut telemetry = DisplayFrameStats::default();
+        telemetry.record_submission(Some(41), Some(100));
+        telemetry.record(&stats(42, 102, 103), Some(43), now);
+        assert_eq!(telemetry.matched_expected_presents, 0);
+        assert_eq!(telemetry.missed_refresh_samples, 0);
+        assert!(telemetry.expected_presents.is_empty());
+    }
+
+    #[test]
+    fn bounds_pending_expected_present_queue() {
+        let mut telemetry = DisplayFrameStats::default();
+        for id in 0..80 {
+            telemetry.record_submission(Some(id), Some(id + 100));
+        }
+        assert_eq!(telemetry.expected_presents.len(), 64);
+        assert_eq!(telemetry.expected_presents.front(), Some(&(16, 116)));
+    }
+
+    #[test]
     fn handles_present_id_counter_wraparound() {
         let now = Instant::now();
         let mut telemetry = DisplayFrameStats::default();
@@ -2072,6 +2105,7 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         let targets = [Some(target.clone())];
         let resources = [Some(y_view.clone()), Some(uv_view.clone())];
         let samplers = [Some(sampler.clone())];
+        let expected_refresh = self.expected_refresh_before_present();
         let present_started = Instant::now();
         // SAFETY: resources belong to this D3D11 device and its immediate
         // context is confined to the GPUI thread that created the device.
@@ -2145,6 +2179,7 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         let samplers = [Some(sampler.clone())];
         // SAFETY: all resources belong to this D3D11 device and the immediate
         // context is confined to its creating GPUI thread.
+        let expected_refresh = self.expected_refresh_before_present();
         let present_started = Instant::now();
         unsafe {
             self.immediate_context
