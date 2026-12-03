@@ -10383,6 +10383,13 @@ fn process_media_packets(
                 mailbox_consumed_per_sec = (mailbox_consumed.saturating_sub(last_mailbox_consumed) as f64 / elapsed) as u64,
                 mailbox_replaced_per_sec = (mailbox_replaced.saturating_sub(last_mailbox_replaced) as f64 / elapsed) as u64,
                 mailbox_pending = mailbox.map(|stats| stats.pending),
+                mailbox_consumed_age_avg_ms = mailbox.and_then(|stats| {
+                    (stats.consumed > 0).then_some(
+                        stats.consumed_age_total_nanos / stats.consumed / 1_000_000,
+                    )
+                }),
+                mailbox_consumed_age_max_ms = mailbox
+                    .map(|stats| stats.consumed_age_max_nanos / 1_000_000),
                 "AirPlay media pipeline throughput (1s window)"
             );
             last_received = received;
@@ -10428,6 +10435,13 @@ fn process_media_packets(
         mailbox_published = mailbox_stats.map(|stats| stats.published),
         mailbox_consumed = mailbox_stats.map(|stats| stats.consumed),
         mailbox_replaced = mailbox_stats.map(|stats| stats.replaced_before_consumption),
+        mailbox_consumed_age_avg_ms = mailbox_stats.and_then(|stats| {
+            (stats.consumed > 0).then_some(
+                stats.consumed_age_total_nanos / stats.consumed / 1_000_000,
+            )
+        }),
+        mailbox_consumed_age_max_ms = mailbox_stats
+            .map(|stats| stats.consumed_age_max_nanos / 1_000_000),
         "AirPlay media processing worker stopped with pipeline summary"
     );
 }
