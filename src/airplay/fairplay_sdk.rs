@@ -990,6 +990,48 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    fn sdk_output_validation_rejects_lengths_outside_initialized_buffer() {
+        let bytes = [1_u8, 2, 3, 4];
+        assert_eq!(
+            super::validate_sdk_output(&bytes, 3, 2, 4).expect("valid output"),
+            &[1, 2, 3]
+        );
+        assert!(matches!(
+            super::validate_sdk_output(&bytes, 5, 0, 8),
+            Err(super::FairPlaySdkBoundaryError::OutputExceedsCapacity {
+                reported: 5,
+                capacity: 4
+            })
+        ));
+        assert!(matches!(
+            super::validate_sdk_output(&bytes, 1, 2, 4),
+            Err(super::FairPlaySdkBoundaryError::OutputTooShort {
+                reported: 1,
+                minimum: 2
+            })
+        ));
+        assert!(matches!(
+            super::validate_sdk_output(&bytes, 4, 0, 3),
+            Err(super::FairPlaySdkBoundaryError::OutputTooLong {
+                reported: 4,
+                maximum: 3
+            })
+        ));
+    }
+
+    #[test]
+    fn sdk_status_mapping_uses_vendor_supplied_success_and_error_rules() {
+        use super::super::fairplay::FairPlayProviderError;
+        assert!(super::map_sdk_status(0x100_u32, 0x100_u32, |_| {
+            FairPlayProviderError::Unavailable
+        }).is_ok());
+        let error = super::map_sdk_status(0x200_u32, 0x100_u32, |status| {
+            FairPlayProviderError::Internal(format!("vendor status {status:#x}"))
+        }).expect_err("non-success vendor status must map to an error");
+        assert!(matches!(error, FairPlayProviderError::Internal(message) if message == "vendor status 0x200"));
+    }
+
+    #[test]
     fn owned_sdk_resource_releases_exactly_once() {
         use std::sync::{
             atomic::{AtomicUsize, Ordering},
