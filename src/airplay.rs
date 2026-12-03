@@ -131,6 +131,14 @@ static PIPELINE_STAGE: AtomicU8 = AtomicU8::new(0);
 static FAIRPLAY_PROVIDER_CONFIGURED: AtomicBool = AtomicBool::new(false);
 #[cfg(windows)]
 static PIPELINE_FRAME_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+#[cfg(windows)]
+static VIDEO_PREVIEW_CLEAR_EVENTS: AtomicU64 = AtomicU64::new(0);
+
+/// Monotonic process-wide preview teardown signal, independent of runtime ownership.
+#[cfg(windows)]
+pub fn video_preview_clear_events() -> u64 {
+    VIDEO_PREVIEW_CLEAR_EVENTS.load(Ordering::Acquire)
+}
 
 /// Current observed RTSP pipeline stage; this reports protocol events, not inferred readiness.
 /// Return one coherent-enough, lock-protected snapshot for the desktop UI.
@@ -951,6 +959,9 @@ pub fn stop() -> anyhow::Result<()> {
     let _lifecycle = receiver_lifecycle()
         .lock()
         .map_err(|_| anyhow::anyhow!("AirPlay lifecycle lock is poisoned"))?;
+    // Signal the desktop preview before detaching the runtime. The UI cannot
+    // read the mailbox's own clear counter after receiver_slot becomes empty.
+    VIDEO_PREVIEW_CLEAR_EVENTS.fetch_add(1, Ordering::AcqRel);
     // Detach the runtime while holding the global lock, then release the lock
     // before joining network workers. A client may still be finishing a
     // request that needs to inspect the runtime; joining while locked could
