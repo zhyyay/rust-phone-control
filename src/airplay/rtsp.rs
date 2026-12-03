@@ -8517,9 +8517,40 @@ mod tests {
         let mut fairplay_ekey = Some(Zeroizing::new([0x11; 72]));
         let mut fairplay_eiv = Some(Zeroizing::new([0x22; 16]));
         let mut fairplay_key_message = None;
-        let mut fairplay_initial = None;
-        let mut fairplay_challenge = None;
-        let mut fairplay_session = None;
+        // Populate a real pending FairPlay M1/M2 exchange. A syntactically
+        // valid old M3 must become unusable after this media session is reaped.
+        let mut m1 = vec![0u8; 16];
+        m1[..4].copy_from_slice(b"FPLY");
+        m1[4] = 3;
+        m1[5] = 1;
+        m1[6] = 1;
+        m1[8..12].copy_from_slice(&4u32.to_be_bytes());
+        m1[12..16].copy_from_slice(&[0x02, 0x00, 3, 0xbb]);
+        let fairplay_initial = super::super::fairplay::parse_message(&m1)
+            .expect("parse pending FairPlay M1");
+        let mut pending_fairplay_session = super::super::fairplay::FairPlaySession::new();
+        pending_fairplay_session
+            .accept(fairplay_initial.clone())
+            .expect("accept pending FairPlay M1");
+        pending_fairplay_session
+            .mark_challenge_sent(3, [0x55; 128])
+            .expect("record pending FairPlay M2");
+        let mut fairplay_initial = Some(fairplay_initial);
+        let mut fairplay_challenge = Some(super::super::fairplay::FairPlayChallenge {
+            mode: 3,
+            challenge: Zeroizing::new([0x55; 128]),
+            session_context: std::sync::Arc::new(()),
+        });
+        let mut fairplay_session = Some(pending_fairplay_session);
+        let mut old_m3 = vec![0u8; 164];
+        old_m3[..4].copy_from_slice(b"FPLY");
+        old_m3[4] = 3;
+        old_m3[5] = 1;
+        old_m3[6] = 3;
+        old_m3[8..12].copy_from_slice(&152u32.to_be_bytes());
+        old_m3[12] = 3;
+        let old_m3 = super::super::fairplay::parse_message(&old_m3)
+            .expect("parse structurally valid old FairPlay M3");
         // Model an in-flight HAP Pair-Verify M1: the ephemeral session must
         // be dropped along with the completed shared secret on media failure.
         let pair_verify_m1 = super::tlv8::encode(&[
@@ -8560,6 +8591,16 @@ mod tests {
         assert!(media_receiver.is_none());
         assert!(fairplay_ekey.is_none());
         assert!(fairplay_eiv.is_none());
+        assert!(fairplay_key_message.is_none());
+        assert!(fairplay_initial.is_none());
+        assert!(fairplay_challenge.is_none());
+        assert!(fairplay_session.is_none());
+        let mut replacement_fairplay_session =
+            super::super::fairplay::FairPlaySession::new();
+        assert!(
+            replacement_fairplay_session.accept(old_m3).is_err(),
+            "an M3 from the reaped M1/M2 exchange must not authenticate in a fresh session"
+        );
         assert!(pair_verify_session.is_none());
         assert!(pair_verify_shared_secret.is_none());
         assert!(!mix_pair_verify_shared_secret);
