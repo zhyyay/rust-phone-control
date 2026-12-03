@@ -369,3 +369,18 @@ publication. This measures the receiver-side path through queued media,
 configuration/decryption, decode, and frame handoff; it is not a network
 round-trip measurement and does not imply that the UI has presented the frame.
 No media payload, plaintext access unit, key, IV, or FairPlay message is logged.
+
+
+### Preview mailbox residence latency
+
+The latest-frame mailbox now measures how long a decoded frame remains queued
+between producer publication and consumer retrieval. Its statistics expose the
+cumulative consumed-frame count, cumulative residence-time total, and maximum
+observed residence time. The one-second media throughput event and final
+worker summary report cumulative average and maximum residence in milliseconds.
+
+This is a producer-to-mailbox-consumer handoff metric, not GPU presentation
+latency or display scan-out latency. Replaced frames are not counted as
+consumed; their effect remains visible in the existing replacement counter.
+The metric contains timing metadata only and never inspects or logs frame
+pixels.
