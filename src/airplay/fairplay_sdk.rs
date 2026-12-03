@@ -435,6 +435,75 @@ impl FairPlaySdkAbiContract {
     }
 }
 
+/// Typed, dependency-injected SDK operations.
+///
+/// A vendor integration can implement these callbacks using its documented
+/// ABI bindings. The callbacks receive the receiver's typed protocol objects,
+/// so no raw function pointer or guessed ABI is exposed to the RTSP layer.
+#[cfg(windows)]
+pub struct FairPlaySdkFunctionTable {
+    pub descriptor: std::sync::Arc<
+        dyn Fn() -> Result<FairPlaySdkDescriptor, super::fairplay::FairPlayProviderError>
+            + Send
+            + Sync,
+    >,
+    pub begin: std::sync::Arc<
+        dyn Fn(
+                &super::fairplay::FairPlayMessage,
+            ) -> Result<super::fairplay::FairPlayChallenge, super::fairplay::FairPlayProviderError>
+            + Send
+            + Sync,
+    >,
+    pub finish: std::sync::Arc<
+        dyn Fn(
+                &super::fairplay::FairPlayMessage,
+                &super::fairplay::FairPlayChallenge,
+                &super::fairplay::FairPlayMessage,
+            ) -> Result<super::fairplay::FairPlayKeys, super::fairplay::FairPlayProviderError>
+            + Send
+            + Sync,
+    >,
+    pub resolve_stream_keys: std::sync::Arc<
+        dyn Fn(
+                &[u8; 164],
+                &(dyn std::any::Any + Send + Sync),
+                Option<&[u8; 72]>,
+                Option<&[u8; 16]>,
+                Option<&[u8; 32]>,
+                bool,
+                u64,
+            ) -> Result<
+                super::fairplay::FairPlayStreamKeys,
+                super::fairplay::FairPlayProviderError,
+            > + Send
+            + Sync,
+    >,
+}
+
+#[cfg(windows)]
+impl std::fmt::Debug for FairPlaySdkFunctionTable {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FairPlaySdkFunctionTable")
+            .field("descriptor", &"[CALLBACK]")
+            .field("begin", &"[CALLBACK]")
+            .field("finish", &"[CALLBACK]")
+            .field("resolve_stream_keys", &"[CALLBACK]")
+            .finish()
+    }
+}
+
+#[cfg(windows)]
+impl FairPlaySdkFunctionTable {
+    pub fn validate(&self) -> Result<(), super::fairplay::FairPlayProviderError> {
+        let descriptor = (self.descriptor)()?;
+        descriptor
+            .validate_for_secure_mirroring()
+            .map_err(map_descriptor_error)?;
+        Ok(())
+    }
+}
+
 /// Windows-side adapter shell for a vendor-documented FairPlay SDK DLL.
 ///
 /// This type deliberately contains no guessed function pointers or proprietary
@@ -447,6 +516,7 @@ pub struct FairPlayWindowsSdkAdapter {
     library: FairPlaySdkLibrary,
     descriptor: FairPlaySdkDescriptor,
     abi: FairPlaySdkAbiContract,
+    functions: FairPlaySdkFunctionTable,
 }
 
 #[cfg(windows)]
@@ -455,13 +525,15 @@ impl FairPlayWindowsSdkAdapter {
         library: FairPlaySdkLibrary,
         descriptor: FairPlaySdkDescriptor,
         abi: FairPlaySdkAbiContract,
+        functions: FairPlaySdkFunctionTable,
     ) -> Result<Self, super::fairplay::FairPlayProviderError> {
         descriptor
             .validate_for_secure_mirroring()
             .map_err(map_descriptor_error)?;
         abi.verify(&library)
             .map_err(|_| super::fairplay::FairPlayProviderError::Unavailable)?;
-        Ok(Self { library, descriptor, abi })
+        functions.validate()?;
+        Ok(Self { library, descriptor, abi, functions })
     }
 
     pub fn library(&self) -> &FairPlaySdkLibrary {
@@ -476,36 +548,44 @@ impl FairPlayWindowsSdkAdapter {
 #[cfg(windows)]
 impl FairPlaySdkProviderAdapter for FairPlayWindowsSdkAdapter {
     fn descriptor(&self) -> Result<FairPlaySdkDescriptor, super::fairplay::FairPlayProviderError> {
-        Ok(self.descriptor.clone())
+        (self.functions.descriptor)()
     }
 
     fn begin(
         &self,
-        _: &super::fairplay::FairPlayMessage,
+        initial: &super::fairplay::FairPlayMessage,
     ) -> Result<super::fairplay::FairPlayChallenge, super::fairplay::FairPlayProviderError> {
-        Err(super::fairplay::FairPlayProviderError::Unavailable)
+        (self.functions.begin)(initial)
     }
 
     fn finish(
         &self,
-        _: &super::fairplay::FairPlayMessage,
-        _: &super::fairplay::FairPlayChallenge,
-        _: &super::fairplay::FairPlayMessage,
+        initial: &super::fairplay::FairPlayMessage,
+        challenge: &super::fairplay::FairPlayChallenge,
+        key_message: &super::fairplay::FairPlayMessage,
     ) -> Result<super::fairplay::FairPlayKeys, super::fairplay::FairPlayProviderError> {
-        Err(super::fairplay::FairPlayProviderError::Unavailable)
+        (self.functions.finish)(initial, challenge, key_message)
     }
 
     fn resolve_stream_keys(
         &self,
-        _: &[u8; 164],
-        _: &(dyn std::any::Any + Send + Sync),
-        _: Option<&[u8; 72]>,
-        _: Option<&[u8; 16]>,
-        _: Option<&[u8; 32]>,
-        _: bool,
-        _: u64,
+        key_message: &[u8; 164],
+        session_context: &(dyn std::any::Any + Send + Sync),
+        ekey: Option<&[u8; 72]>,
+        eiv: Option<&[u8; 16]>,
+        pair_verify_shared_secret: Option<&[u8; 32]>,
+        mix_pair_verify_shared_secret: bool,
+        stream_connection_id: u64,
     ) -> Result<super::fairplay::FairPlayStreamKeys, super::fairplay::FairPlayProviderError> {
-        Err(super::fairplay::FairPlayProviderError::Unavailable)
+        (self.functions.resolve_stream_keys)(
+            key_message,
+            session_context,
+            ekey,
+            eiv,
+            pair_verify_shared_secret,
+            mix_pair_verify_shared_secret,
+            stream_connection_id,
+        )
     }
 }
 
