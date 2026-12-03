@@ -3481,6 +3481,34 @@ mod viewport_tests {
         assert!(super::subclass_owner_matches(100, 100));
         assert!(!super::subclass_owner_matches(100, 200));
     }
+    #[test]
+    fn taking_native_preview_held_input_clears_all_state_once() {
+        super::NATIVE_PREVIEW_HELD_BUTTONS.with(|held| {
+            held.set(MouseButtons::LEFT | MouseButtons::RIGHT)
+        });
+        super::NATIVE_PREVIEW_HELD_MODIFIERS.with(|held| {
+            held.set(crate::input::KeyModifiers::LEFT_SHIFT)
+        });
+        super::NATIVE_PREVIEW_HELD_KEYS.with(|held| held.set([0x04, 0, 0, 0, 0, 0]));
+        super::NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(Some((12, 34))));
+
+        assert!(super::take_native_preview_held_input());
+        assert!(!super::take_native_preview_held_input());
+        assert_eq!(
+            super::NATIVE_PREVIEW_HELD_BUTTONS.with(Cell::get),
+            MouseButtons::NONE
+        );
+        assert_eq!(
+            super::NATIVE_PREVIEW_HELD_MODIFIERS.with(Cell::get),
+            crate::input::KeyModifiers::NONE
+        );
+        assert_eq!(
+            super::NATIVE_PREVIEW_HELD_KEYS.with(Cell::get),
+            [0; 6]
+        );
+        assert_eq!(super::NATIVE_PREVIEW_LAST_POINTER.with(Cell::get), None);
+    }
+
 
     #[test]
     fn parent_window_change_requires_native_surface_recreation() {
