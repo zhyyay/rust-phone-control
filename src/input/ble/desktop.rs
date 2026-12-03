@@ -129,12 +129,12 @@ fn publish_connection_state(controller: &Option<BleInputController>) {
     let state = controller
         .as_ref()
         .map(BleInputController::connection_state)
-        .unwrap_or(super::super::BleConnectionState::Disconnected);
+        .unwrap_or(crate::input::ble::BleConnectionState::Disconnected);
     let encoded = match state {
-        super::BleConnectionState::Disconnected => 0,
-        super::BleConnectionState::PartiallySubscribed => 1,
-        super::BleConnectionState::Suspended => 2,
-        super::BleConnectionState::Ready => 3,
+        crate::input::ble::BleConnectionState::Disconnected => 0,
+        crate::input::ble::BleConnectionState::PartiallySubscribed => 1,
+        crate::input::ble::BleConnectionState::Suspended => 2,
+        crate::input::ble::BleConnectionState::Ready => 3,
     };
     CONNECTION_STATE.store(encoded, Ordering::Release);
 }
@@ -146,12 +146,12 @@ pub fn subscription_generation() -> u64 {
 }
 
 /// Returns the most recently observed HID report subscription state without blocking the UI.
-pub fn connection_state() -> super::BleConnectionState {
+pub fn connection_state() -> crate::input::ble::BleConnectionState {
     match CONNECTION_STATE.load(Ordering::Acquire) {
-        1 => super::BleConnectionState::PartiallySubscribed,
-        2 => super::BleConnectionState::Suspended,
-        3 => super::BleConnectionState::Ready,
-        _ => super::BleConnectionState::Disconnected,
+        1 => crate::input::ble::BleConnectionState::PartiallySubscribed,
+        2 => crate::input::ble::BleConnectionState::Suspended,
+        3 => crate::input::ble::BleConnectionState::Ready,
+        _ => crate::input::ble::BleConnectionState::Disconnected,
     }
 }
 
@@ -901,7 +901,7 @@ mod tests {
 
         assert_eq!(
             super::connection_state(),
-            super::BleConnectionState::Disconnected
+            crate::input::ble::BleConnectionState::Disconnected
         );
         assert_eq!(super::subscription_generation(), 0);
         assert_eq!(super::lifecycle_status(), "蓝牙操作失败，请查看日志后重试");
