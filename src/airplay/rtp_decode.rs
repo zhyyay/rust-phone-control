@@ -173,10 +173,10 @@ impl H264ParameterSetStager {
         }
 
         let changed_sps = observed_sps.as_ref().is_some_and(|candidate| {
-            active.is_none_or(|(sps, _)| sps != candidate)
+            active.map_or(true, |(sps, _)| sps != candidate)
         });
         let changed_pps = observed_pps.as_ref().is_some_and(|candidate| {
-            active.is_none_or(|(_, pps)| pps != candidate)
+            active.map_or(true, |(_, pps)| pps != candidate)
         });
         let has_pending = self.pending_sps.is_some() || self.pending_pps.is_some();
         let saw_parameter_set = observed_sps.is_some() || observed_pps.is_some();
@@ -669,6 +669,18 @@ mod tests {
         );
         assert!(!saw_unchanged);
         assert!(unchanged_pair.is_none());
+
+        // The reverse case is also handled when only PPS changes and the
+        // unchanged SPS appears earlier in the same access unit.
+        let pps_c = [0, 0, 0, 1, 0x68, 0xbb];
+        let (saw_pps_change, pair_c) = stager.push(
+            &[sps_b.as_slice(), pps_c.as_slice()].concat(),
+            Some(&active_b),
+        );
+        assert!(saw_pps_change);
+        let active_c = pair_c.expect("PPS-only update still forms a complete pair");
+        assert_eq!(active_c.0, sps_b[4..]);
+        assert_eq!(active_c.1, pps_c[4..]);
     }
 
     #[test]
