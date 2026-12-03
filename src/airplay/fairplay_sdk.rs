@@ -669,6 +669,7 @@ mod tests {
     struct MockSdkAdapter {
         fail_m3: bool,
         return_foreign_context: bool,
+        mixed_pair_verify: bool,
         resolve_calls: std::sync::atomic::AtomicUsize,
         finish_calls: std::sync::atomic::AtomicUsize,
     }
@@ -677,7 +678,9 @@ mod tests {
         fn descriptor(
             &self,
         ) -> Result<super::FairPlaySdkDescriptor, super::super::fairplay::FairPlayProviderError> {
-            Ok(descriptor())
+            let mut descriptor = descriptor();
+            descriptor.capabilities.pair_verify_mixed_mode = self.mixed_pair_verify;
+            Ok(descriptor)
         }
 
         fn begin(
@@ -905,6 +908,92 @@ mod tests {
             1,
         );
         assert!(result.is_err(), "failed M3 cannot reach SETUP key resolution");
+    }
+
+
+    #[test]
+    fn bridge_rejects_setup_without_ekey_before_calling_sdk() {
+        use super::super::fairplay::FairPlaySapProvider;
+        let adapter = std::sync::Arc::new(MockSdkAdapter::default());
+        let bridge = super::FairPlaySdkProviderBridge::new(adapter.clone());
+        let m1 = test_m1();
+        let challenge = bridge.begin(&m1).expect("M1 accepted");
+        bridge.finish(&m1, &challenge, &test_m3()).expect("M3 accepted");
+        assert!(bridge.resolve_stream_keys(
+            &[0; 164], challenge.session_context.as_ref(), None,
+            Some(&[0; 16]), None, false, 7
+        ).is_err());
+        assert_eq!(adapter.resolve_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(challenge.session_context.downcast_ref::<super::FairPlaySdkSessionLease>().unwrap().phase(),
+            super::FairPlaySdkSessionPhase::Failed);
+    }
+
+    #[test]
+    fn bridge_rejects_setup_without_eiv_before_calling_sdk() {
+        use super::super::fairplay::FairPlaySapProvider;
+        let adapter = std::sync::Arc::new(MockSdkAdapter::default());
+        let bridge = super::FairPlaySdkProviderBridge::new(adapter.clone());
+        let m1 = test_m1();
+        let challenge = bridge.begin(&m1).expect("M1 accepted");
+        bridge.finish(&m1, &challenge, &test_m3()).expect("M3 accepted");
+        assert!(bridge.resolve_stream_keys(
+            &[0; 164], challenge.session_context.as_ref(), Some(&[0; 72]),
+            None, None, false, 8
+        ).is_err());
+        assert_eq!(adapter.resolve_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(challenge.session_context.downcast_ref::<super::FairPlaySdkSessionLease>().unwrap().phase(),
+            super::FairPlaySdkSessionPhase::Failed);
+    }
+
+    #[test]
+    fn bridge_rejects_mixed_pair_verify_without_secret_before_calling_sdk() {
+        use super::super::fairplay::FairPlaySapProvider;
+        let adapter = std::sync::Arc::new(MockSdkAdapter {
+            mixed_pair_verify: true, ..Default::default()
+        });
+        let bridge = super::FairPlaySdkProviderBridge::new(adapter.clone());
+        let m1 = test_m1();
+        let challenge = bridge.begin(&m1).expect("M1 accepted");
+        bridge.finish(&m1, &challenge, &test_m3()).expect("M3 accepted");
+        assert!(bridge.resolve_stream_keys(
+            &[0; 164], challenge.session_context.as_ref(), Some(&[0; 72]),
+            Some(&[0; 16]), None, true, 9
+        ).is_err());
+        assert_eq!(adapter.resolve_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(challenge.session_context.downcast_ref::<super::FairPlaySdkSessionLease>().unwrap().phase(),
+            super::FairPlaySdkSessionPhase::Failed);
+    }
+
+    #[test]
+    fn bridge_accepts_mixed_pair_verify_with_capability_and_secret() {
+        use super::super::fairplay::FairPlaySapProvider;
+        let adapter = std::sync::Arc::new(MockSdkAdapter {
+            mixed_pair_verify: true, ..Default::default()
+        });
+        let bridge = super::FairPlaySdkProviderBridge::new(adapter.clone());
+        let m1 = test_m1();
+        let challenge = bridge.begin(&m1).expect("M1 accepted");
+        bridge.finish(&m1, &challenge, &test_m3()).expect("M3 accepted");
+        bridge.resolve_stream_keys(
+            &[0; 164], challenge.session_context.as_ref(), Some(&[0; 72]),
+            Some(&[0; 16]), Some(&[0; 32]), true, 10
+        ).expect("mixed mode passes required secret to SDK adapter");
+        assert_eq!(adapter.resolve_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn bridge_keeps_legacy_pair_verify_valid_without_shared_secret() {
+        use super::super::fairplay::FairPlaySapProvider;
+        let adapter = std::sync::Arc::new(MockSdkAdapter::default());
+        let bridge = super::FairPlaySdkProviderBridge::new(adapter.clone());
+        let m1 = test_m1();
+        let challenge = bridge.begin(&m1).expect("M1 accepted");
+        bridge.finish(&m1, &challenge, &test_m3()).expect("M3 accepted");
+        bridge.resolve_stream_keys(
+            &[0; 164], challenge.session_context.as_ref(), Some(&[0; 72]),
+            Some(&[0; 16]), None, false, 11
+        ).expect("legacy mode does not require Pair-Verify secret");
+        assert_eq!(adapter.resolve_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     fn descriptor() -> super::FairPlaySdkDescriptor {
