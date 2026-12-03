@@ -110,6 +110,9 @@ pub fn stats() -> ExternalDecodeStats {
         mft_need_more_input,
         mft_output_samples,
         mft_output_without_sample,
+        mft_input_failures,
+        mft_output_failures,
+        mft_stream_changes,
         decoder_initializations: DECODER_INITS.load(Relaxed),
         decoder_reinitializations: DECODER_REINITS.load(Relaxed),
         decoder_initialization_failures: DECODER_INIT_FAILURES.load(Relaxed),
@@ -731,7 +734,7 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
                 );
                 pipeline = None;
                 active_configuration = None;
-                parameter_sets = CodecParameterSets::default();
+                parameter_set_stager = H264ParameterSetStager::default();
                 failed_configuration = None;
                 decoder_recovery_failures = 0;
                 decoder_init_retry_at = None;
@@ -811,14 +814,14 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
         let configuration_changed = active_configuration
             .as_ref()
             .map_or(true, |(active_sps, active_pps)| {
-                active_sps != sps || active_pps != pps
+                active_sps != &sps || active_pps != &pps
             });
 
         if configuration_changed {
             if decoder_retry_is_deferred(
                 failed_configuration
                     .as_ref()
-                    .is_some_and(|(failed_sps, failed_pps)| failed_sps == sps && failed_pps == pps),
+                    .is_some_and(|(failed_sps, failed_pps)| failed_sps == &sps && failed_pps == &pps),
                 decoder_init_retry_at,
                 std::time::Instant::now(),
             ) {
@@ -839,7 +842,7 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
                 OUTPUT_HEIGHT.store(0, Ordering::Relaxed);
                 LAST_FRAME_UNIX_MS.store(0, Ordering::Relaxed);
             }
-            let avcc = match build_avcc(sps, pps)
+            let avcc = match build_avcc(&sps, &pps)
                 .and_then(|bytes| AvcConfiguration::parse(&bytes).map_err(anyhow::Error::from))
             {
                 Ok(configuration) => configuration,
