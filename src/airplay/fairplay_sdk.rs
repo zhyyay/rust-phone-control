@@ -344,9 +344,7 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
         let descriptor = self.adapter.descriptor()?;
         descriptor
             .validate_for_mode(mix_pair_verify_shared_secret)
-            .map_err(|_| super::fairplay::FairPlayProviderError::UnsupportedMode(
-                u8::from(mix_pair_verify_shared_secret),
-            ))?;
+            .map_err(map_descriptor_error)?;
         if ekey.is_none() || eiv.is_none() {
             return Err(super::fairplay::FairPlayProviderError::InvalidMessage);
         }
@@ -479,6 +477,24 @@ mod tests {
         let mut descriptor = descriptor();
         descriptor.capabilities.pair_verify_mixed_mode = true;
         assert_eq!(descriptor.validate_for_mode(true), Ok(()));
+    }
+
+    #[test]
+    fn descriptor_authorization_rejection_maps_to_authentication_failure() {
+        assert!(matches!(
+            super::map_descriptor_error(super::FairPlaySdkDescriptorError::AuthorizationRejected),
+            super::super::fairplay::FairPlayProviderError::AuthenticationFailed
+        ));
+    }
+
+    #[test]
+    fn missing_mixed_mode_maps_to_unsupported_mode() {
+        assert!(matches!(
+            super::map_descriptor_error(
+                super::FairPlaySdkDescriptorError::MissingMixedPairVerifyCapability
+            ),
+            super::super::fairplay::FairPlayProviderError::UnsupportedMode(1)
+        ));
     }
 
     #[test]
