@@ -740,6 +740,10 @@ impl MediaSession {
         self.local_addr.port()
     }
 
+    fn is_running(&self) -> bool {
+        self.running.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     fn stop(&mut self) {
         use std::sync::atomic::Ordering;
 
@@ -6248,13 +6252,18 @@ pub fn serve_with_fairplay_provider(
                         // Session-level SETUP only negotiates event/timing
                         // channels. Advance the media stage only after the
                         // stream-level SETUP has actually created its listener.
-                        if media_receiver.is_some() {
+                        let media_listener_active = media_receiver
+                            .as_ref()
+                            .is_some_and(MediaSession::is_running);
+                        if media_listener_active {
                             #[cfg(windows)]
                             super::advance_pipeline_stage(if record_received { 8 } else { 7 });
                         } else {
                             // A successful session-level SETUP replaces the
                             // previous RTSP media session. RECORD from that
-                            // older session must not leak into this one.
+                            // older session must not leak into this one. A
+                            // listener that failed closed after a cipher error
+                            // is also inactive even while its owner is retained.
                             record_received = false;
                             #[cfg(windows)]
                             super::set_pipeline_stage(if fairplay_key_message.is_some() {
@@ -6296,7 +6305,10 @@ pub fn serve_with_fairplay_provider(
                     request.cseq
                 );
                 record_received = true;
-                if media_receiver.is_some() {
+                if media_receiver
+                    .as_ref()
+                    .is_some_and(MediaSession::is_running)
+                {
                     tracing::info!(
                         media_listener_active = true,
                         stream_setup_complete = true,
@@ -9039,7 +9051,12 @@ mod tests {
             "media listener must accept connections before stop"
         );
 
+        assert!(session.is_running(), "new media session must report active");
         session.stop();
+        assert!(
+            !session.is_running(),
+            "stopped media session must report inactive even while its owner remains"
+        );
         assert!(
             TcpListener::bind(("0.0.0.0", port)).is_ok(),
             "media listener port must be released after stop"
