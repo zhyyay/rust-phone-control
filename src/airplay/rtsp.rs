@@ -2089,17 +2089,6 @@ fn read_mirror_stream(
         let parsed = match parse_screen_mirror_packet(&packet_bytes) {
             Ok(packet) => packet,
             Err(error) => {
-                let header_prefix_hex = header[..32]
-                    .iter()
-                    .map(|byte| format!("{byte:02X}"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let payload_prefix_hex = packet_bytes[SCREEN_MIRROR_HEADER_SIZE..]
-                    .iter()
-                    .take(32)
-                    .map(|byte| format!("{byte:02X}"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
                 let raw_packet_type = u16::from_le_bytes([header[4], header[5]]);
                 let header_word = u16::from_le_bytes([header[6], header[7]]);
                 let packet_timestamp = u64::from_le_bytes([
@@ -2112,7 +2101,6 @@ fn read_mirror_stream(
                     raw_packet_type,
                     header_word,
                     packet_timestamp,
-                    header_prefix_hex,
                     declared_payload_bytes = payload_size,
                     "Discarding invalid AirPlay mirror TCP packet"
                 );
@@ -3406,17 +3394,6 @@ fn read_mirror_stream(
         let parsed = match parse_screen_mirror_packet(&packet_bytes) {
             Ok(packet) => packet,
             Err(error) => {
-                let header_prefix_hex = header[..32]
-                    .iter()
-                    .map(|byte| format!("{byte:02X}"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let payload_prefix_hex = packet_bytes[SCREEN_MIRROR_HEADER_SIZE..]
-                    .iter()
-                    .take(32)
-                    .map(|byte| format!("{byte:02X}"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
                 let raw_packet_type = u16::from_le_bytes([header[4], header[5]]);
                 let header_word = u16::from_le_bytes([header[6], header[7]]);
                 let packet_timestamp = u64::from_le_bytes([
@@ -3429,8 +3406,6 @@ fn read_mirror_stream(
                     raw_packet_type,
                     header_word,
                     packet_timestamp,
-                    header_prefix_hex,
-                    payload_prefix_hex,
                     declared_payload_bytes = payload_size,
                     "Discarding invalid AirPlay mirror TCP packet"
                 );
@@ -4557,17 +4532,6 @@ fn read_mirror_stream(
         let parsed = match parse_screen_mirror_packet(&packet_bytes) {
             Ok(packet) => packet,
             Err(error) => {
-                let header_prefix_hex = header[..32]
-                    .iter()
-                    .map(|byte| format!("{byte:02X}"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let payload_prefix_hex = packet_bytes[SCREEN_MIRROR_HEADER_SIZE..]
-                    .iter()
-                    .take(32)
-                    .map(|byte| format!("{byte:02X}"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
                 let raw_packet_type = u16::from_le_bytes([header[4], header[5]]);
                 let header_word = u16::from_le_bytes([header[6], header[7]]);
                 let packet_timestamp = u64::from_le_bytes([
@@ -4580,8 +4544,6 @@ fn read_mirror_stream(
                     raw_packet_type,
                     header_word,
                     packet_timestamp,
-                    header_prefix_hex,
-                    payload_prefix_hex,
                     declared_payload_bytes = payload_size,
                     "Discarding invalid AirPlay mirror TCP packet"
                 );
@@ -5225,7 +5187,6 @@ fn process_media_packets(
                     %error,
                     timestamp = packet.timestamp,
                     payload_bytes = packet.payload.len(),
-                    payload_prefix_hex,
                     "Rejected invalid AirPlay H.264 codec configuration"
                 );
             }
@@ -5585,18 +5546,10 @@ fn process_media_packets(
                 tracing::trace!(%packet.peer_addr, "AirPlay mirror heartbeat received");
             }
             super::video::MirrorPacketOutcome::ControlMetadata => {
-                let payload_prefix_hex = packet
-                    .payload
-                    .iter()
-                    .take(32)
-                    .map(|byte| format!("{byte:02X}"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
                 tracing::info!(
                     %packet.peer_addr,
                     timestamp = packet.timestamp,
                     payload_bytes = packet.payload.len(),
-                    payload_prefix_hex,
                     "AirPlay mirror control metadata packet received (payload kept opaque)"
                 );
             }
