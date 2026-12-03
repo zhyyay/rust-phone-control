@@ -1877,8 +1877,8 @@ impl fmt::Debug for FairPlaySdkLibrary {
 mod tests {
     use super::{
         FairPlaySdkAbiContract, FairPlaySdkAuthorization, FairPlaySdkCapabilities,
-        FairPlaySdkDescriptor, FairPlaySdkFunctionTable, FairPlaySdkLibrary,
-        FairPlaySdkLoadError, FairPlayWindowsSdkAdapter,
+        FairPlaySdkDescriptor, FairPlaySdkFunctionTable, FairPlaySdkLibrary, FairPlaySdkLoadError,
+        FairPlayWindowsSdkAdapter,
     };
 
     use std::sync::{
