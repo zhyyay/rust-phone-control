@@ -2580,7 +2580,7 @@ impl D3d11Device {
         Ok(())
     }
 
-    /// Compile a limited-range BT.601 NV12 conversion shader.
+    /// Compile an NV12 conversion shader for the selected matrix and range.
     fn ensure_nv12_pixel_shader(&mut self, width: u32, height: u32) -> anyhow::Result<()> {
         // Prefer SPS VUI colorimetry; retain resolution heuristic only when the stream omits it.
         let matrix_source = if self.nv12_color_matrix_override.is_some() {
