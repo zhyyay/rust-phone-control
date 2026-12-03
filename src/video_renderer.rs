@@ -663,17 +663,22 @@ fn recovery_state_value(snapshot: u64) -> u8 {
     (snapshot & RECOVERY_STATE_MASK) as u8
 }
 
-/// Store a phase without changing the generation that owns the transition.
-fn store_recovery_state(state: &AtomicU64, next_state: u8) {
-    let mut current = state.load(Ordering::Acquire);
-    loop {
-        let generation = current >> RECOVERY_STATE_BITS;
-        let next = pack_recovery_state(generation, next_state);
-        match state.compare_exchange_weak(current, next, Ordering::AcqRel, Ordering::Acquire) {
-            Ok(_) => return,
-            Err(observed) => current = observed,
-        }
-    }
+/// Update a phase only if the caller still owns the current recovery generation.
+fn store_recovery_state_for_generation(
+    state: &AtomicU64,
+    generation: u64,
+    next_state: u8,
+) -> bool {
+    state
+        .compare_exchange(
+            pack_recovery_state(generation, recovery_state_value(
+                state.load(Ordering::Acquire),
+            )),
+            pack_recovery_state(generation, next_state),
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .is_ok()
 }
 
 /// Start a new recovery epoch and return its generation token.
@@ -728,15 +733,26 @@ fn count_recovery_failure<T, E>(
 }
 
 fn reset_recovery_lifecycle_state() {
-    let current = DEVICE_RECOVERY_STATE.load(Ordering::Acquire);
-    let generation = (current >> RECOVERY_STATE_BITS).wrapping_add(1);
-    DEVICE_RECOVERY_STATE.store(pack_recovery_state(generation, RECOVERY_STATE_READY), Ordering::Release);
+    let mut current = DEVICE_RECOVERY_STATE.load(Ordering::Acquire);
+    loop {
+        let generation = (current >> RECOVERY_STATE_BITS).wrapping_add(1);
+        let next = pack_recovery_state(generation, RECOVERY_STATE_READY);
+        match DEVICE_RECOVERY_STATE.compare_exchange_weak(
+            current,
+            next,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => break,
+            Err(observed) => current = observed,
+        }
+    }
     DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
     DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| streak.set(0));
 }
 
 
-fn record_recovery_failure(error: anyhow::Error, stage: &'static str) -> anyhow::Error {
+fn record_recovery_failure(\n    error: anyhow::Error,\n    stage: &'static str,\n    generation: u64,\n) -> anyhow::Error {
     DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| {
         let next = streak.get().saturating_add(1);
         streak.set(next);
@@ -744,7 +760,7 @@ fn record_recovery_failure(error: anyhow::Error, stage: &'static str) -> anyhow:
         DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| {
             retry_after.set(Some(Instant::now() + delay));
         });
-        store_recovery_state(&DEVICE_RECOVERY_STATE, RECOVERY_STATE_BACKOFF);
+        store_recovery_state_for_generation(&DEVICE_RECOVERY_STATE, generation, RECOVERY_STATE_BACKOFF);
         tracing::warn!(
             failure_streak = next,
             retry_delay_secs = delay.as_secs(),
@@ -1480,9 +1496,10 @@ pub(crate) fn upload_nv12_frame(
     color_matrix: crate::airplay::AvcColorMatrix,
 ) -> anyhow::Result<RenderFrameTimings> {
     let recovery_snapshot = DEVICE_RECOVERY_STATE.load(Ordering::Acquire);
+    let frame_recovery_generation = recovery_snapshot >> RECOVERY_STATE_BITS;
     let recovery_generation_before_frame =
         (recovery_state_value(recovery_snapshot) == RECOVERY_STATE_RECOVERED)
-            .then_some(recovery_snapshot >> RECOVERY_STATE_BITS);
+            .then_some(frame_recovery_generation);
     let initial_result = THREAD_RENDERER.with(|renderer| {
         let mut renderer = renderer.borrow_mut();
         let device = renderer
@@ -1540,10 +1557,10 @@ pub(crate) fn upload_nv12_frame(
             let cooling_down = DEVICE_RECOVERY_RETRY_AFTER
                 .with(|retry_after| recovery_cooldown_active(now, retry_after.get()));
             if cooling_down {
-                store_recovery_state(&DEVICE_RECOVERY_STATE, RECOVERY_STATE_BACKOFF);
+                store_recovery_state_for_generation(&DEVICE_RECOVERY_STATE, frame_recovery_generation, RECOVERY_STATE_BACKOFF);
                 return Err(original_error);
             }
-            start_recovery_attempt(&DEVICE_RECOVERY_STATE);
+            let recovery_generation = start_recovery_attempt(&DEVICE_RECOVERY_STATE);
             let retry_delay = DEVICE_RECOVERY_FAILURE_STREAK
                 .with(|streak| recovery_backoff_delay(streak.get()));
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| {
@@ -1573,7 +1590,7 @@ pub(crate) fn upload_nv12_frame(
             );
             count_recovery_failure(&DEVICE_RECOVERY_FAILURES, recreate_result)
                 .map_err(|error| {
-                    record_recovery_failure(error, "D3D11 device recreation failed after device removal")
+                    record_recovery_failure(error, "D3D11 device recreation failed after device removal", recovery_generation)
                 })?;
             let retry_result = THREAD_RENDERER
                 .with(|renderer| {
@@ -1601,14 +1618,14 @@ pub(crate) fn upload_nv12_frame(
                 })
                 .map_err(|error| {
                     DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
-                    record_recovery_failure(error, "D3D11 NV12 preview retry failed after device recreation")
+                    record_recovery_failure(error, "D3D11 NV12 preview retry failed after device recreation", recovery_generation)
                 })?;
             // Keep the cooldown active if the first frame on the replacement
             // device also fails; otherwise a broken driver can trigger rebuilds
             // on every incoming frame.
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
             DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| streak.set(0));
-            store_recovery_state(&DEVICE_RECOVERY_STATE, RECOVERY_STATE_RECOVERED);
+            store_recovery_state_for_generation(&DEVICE_RECOVERY_STATE, recovery_generation, RECOVERY_STATE_RECOVERED);
             DEVICE_RECOVERIES.fetch_add(1, Ordering::Relaxed);
             tracing::info!(
                 width,
@@ -1706,9 +1723,10 @@ pub(crate) fn upload_bgra_frame(
     data: &[u8],
 ) -> anyhow::Result<RenderFrameTimings> {
     let recovery_snapshot = DEVICE_RECOVERY_STATE.load(Ordering::Acquire);
+    let frame_recovery_generation = recovery_snapshot >> RECOVERY_STATE_BITS;
     let recovery_generation_before_frame =
         (recovery_state_value(recovery_snapshot) == RECOVERY_STATE_RECOVERED)
-            .then_some(recovery_snapshot >> RECOVERY_STATE_BITS);
+            .then_some(frame_recovery_generation);
     let initial_result = THREAD_RENDERER.with(|renderer| {
         let mut renderer = renderer.borrow_mut();
         let device = renderer
@@ -1765,10 +1783,10 @@ pub(crate) fn upload_bgra_frame(
             let cooling_down = DEVICE_RECOVERY_RETRY_AFTER
                 .with(|retry_after| recovery_cooldown_active(now, retry_after.get()));
             if cooling_down {
-                store_recovery_state(&DEVICE_RECOVERY_STATE, RECOVERY_STATE_BACKOFF);
+                store_recovery_state_for_generation(&DEVICE_RECOVERY_STATE, frame_recovery_generation, RECOVERY_STATE_BACKOFF);
                 return Err(original_error);
             }
-            start_recovery_attempt(&DEVICE_RECOVERY_STATE);
+            let recovery_generation = start_recovery_attempt(&DEVICE_RECOVERY_STATE);
             let retry_delay = DEVICE_RECOVERY_FAILURE_STREAK
                 .with(|streak| recovery_backoff_delay(streak.get()));
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| {
@@ -1798,7 +1816,7 @@ pub(crate) fn upload_bgra_frame(
             );
             count_recovery_failure(&DEVICE_RECOVERY_FAILURES, recreate_result)
                 .map_err(|error| {
-                    record_recovery_failure(error, "D3D11 device recreation failed after device removal")
+                    record_recovery_failure(error, "D3D11 device recreation failed after device removal", recovery_generation)
                 })?;
             let retry_result = THREAD_RENDERER
                 .with(|renderer| {
@@ -1826,13 +1844,13 @@ pub(crate) fn upload_bgra_frame(
                 })
                 .map_err(|error| {
                     DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
-                    record_recovery_failure(error, "D3D11 BGRA preview retry failed after device recreation")
+                    record_recovery_failure(error, "D3D11 BGRA preview retry failed after device recreation", recovery_generation)
                 })?;
             // Do not clear the cooldown until the replacement has presented
             // a frame successfully; a failed retry must not cause rebuild churn.
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
             DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| streak.set(0));
-            store_recovery_state(&DEVICE_RECOVERY_STATE, RECOVERY_STATE_RECOVERED);
+            store_recovery_state_for_generation(&DEVICE_RECOVERY_STATE, recovery_generation, RECOVERY_STATE_RECOVERED);
             DEVICE_RECOVERIES.fetch_add(1, Ordering::Relaxed);
             tracing::info!(
                 width,
