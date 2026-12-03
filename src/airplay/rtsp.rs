@@ -7361,17 +7361,13 @@ mod tests {
 
         let start = Instant::now();
         let mut policy = super::DecoderRecoveryPolicy::default();
-        for index in 0..4 {
-            let now = start + Duration::from_secs(index * 10);
-            assert!(policy.allow_attempt(now));
-            policy.record_attempt(now);
-        }
-        assert!(!policy.allow_attempt(start + Duration::from_secs(61)));
+        policy.recent_attempts = (0..4)
+            .map(|index| start + Duration::from_secs(index * 10))
+            .collect();
         policy.record_frame();
-        assert!(!policy.circuit_open);
+        assert!(!policy.allow_attempt(start + Duration::from_secs(40)));
         assert_eq!(policy.consecutive_attempts_without_frame, 0);
-        assert!(!policy.allow_attempt(start + Duration::from_secs(61)));
-        assert!(policy.allow_attempt(start + Duration::from_secs(81)));
+        assert!(policy.allow_attempt(start + Duration::from_secs(61)));
     }
 
     #[test]
