@@ -2345,9 +2345,14 @@ float4 PSMain(VertexOutput input) : SV_Target {{
             bail!("BGRA upload exceeds the 128 MiB limit: {upload_bytes} bytes");
         }
 
-        // The immediate context unbinds the previous frame's SRVs after each
-        // draw. Release the inactive pixel format so format switches do not
-        // retain an entire second set of GPU textures and views.
+        // Explicitly unbind both pixel-shader slots before releasing or
+        // replacing textures. A failed Present or future early-return path
+        // must not leave the immediate context retaining an old SRV.
+        unsafe {
+            self.immediate_context
+                .PSSetShaderResources(0, Some(&[None, None]));
+        }
+        // Keep only the active frame format resident.
         self.nv12_y_texture = None;
         self.nv12_uv_texture = None;
         self._nv12_y_view = None;
@@ -2478,8 +2483,14 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         let uv_row_pitch =
             u32::try_from(uv_stride).context("NV12 UV row pitch exceeds the D3D11 limit")?;
 
-        // Drop the inactive BGRA resources after its SRV was unbound by the
-        // previous successful draw. Keep only the active frame format resident.
+        // Unbind both shader-resource slots before dropping the BGRA texture
+        // or replacing either NV12 plane. The immediate context owns references
+        // to bound SRVs independently of the renderer's Option fields.
+        unsafe {
+            self.immediate_context
+                .PSSetShaderResources(0, Some(&[None, None]));
+        }
+        // Keep only the active frame format resident.
         self.video_texture = None;
         self._video_shader_view = None;
         self.video_texture_size = None;
