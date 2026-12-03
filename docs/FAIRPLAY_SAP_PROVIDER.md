@@ -141,3 +141,8 @@ Until this record exists and real-device acceptance succeeds, the built-in recei
 The src/airplay/fairplay_sdk.rs module provides a narrow Windows DLL loader. It accepts an explicit absolute DLL path and a caller-supplied list of vendor-documented export names, verifies that each export exists, and retains the library handle for the lifetime of the loader object.
 
 This loader does not guess vendor function signatures, call undocumented exports, establish license validity, implement M1/M2/M3, unwrap ekeys, or implement FairPlaySapProvider. A real integration must add a vendor-documented ABI adapter that safely owns the loaded library, invokes documented functions with exact signatures, maps SDK authorization state, and implements the complete provider contract. A successfully loaded DLL means only that the file and requested symbols were found; it does not mean FairPlay is ready.
+
+
+## SDK identity, authorization, and capability contract
+
+The Windows loader is intentionally separate from SDK readiness. A vendor-specific adapter should populate `FairPlaySdkDescriptor` only from documented SDK identity, authorization, and capability APIs. `Unknown` authorization is a hard failure; DLL presence or export presence is not authorization. The `Authorized` value is an adapter-reported vendor state, not an independent proof, so qualification must retain the vendor's licensing evidence. Baseline secure mirroring requires M1/M2 challenge support, M3 authentication, and either authorized ekey unwrapping or provider-owned stream-key resolution. Mixed Pair-Verify sessions additionally require the explicit mixed-mode capability. Do not infer capabilities from symbol names alone.
