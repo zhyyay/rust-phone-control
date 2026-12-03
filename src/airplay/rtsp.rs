@@ -1211,6 +1211,7 @@ fn process_media_packets(
     let mut decrypted_access_units_submitted = 0u64;
     let mut decrypted_access_units_discarded = 0u64;
     let mut decoded_frames_published = 0u64;
+    let mut first_video_packet_at: Option<Instant> = None;
     let mut heartbeat_packets = 0u64;
     let mut throughput_window_started_at = Instant::now();
     let mut last_received = 0u64;
@@ -2480,6 +2481,11 @@ fn process_media_packets(
             }
         };
         received = received.saturating_add(1);
+        if packet.packet_type == super::media::ScreenMirrorPacketType::Video
+            && first_video_packet_at.is_none()
+        {
+            first_video_packet_at = Some(Instant::now());
+        }
         let packet_payload_bytes = packet.payload.len() as u64;
         received_payload_bytes = received_payload_bytes.saturating_add(packet_payload_bytes);
         if packet.packet_type == super::media::ScreenMirrorPacketType::CodecConfiguration {
@@ -5345,6 +5351,8 @@ fn process_media_packets(
                                     tracing::info!(
                                         published_frames,
                                         sequence,
+                                        first_video_to_frame_ms = first_video_packet_at
+                                            .map(|started| started.elapsed().as_millis() as u64),
                                         "First decoded AirPlay video frame published to preview mailbox"
                                     );
                                 }
@@ -5359,6 +5367,7 @@ fn process_media_packets(
                             }
                             Err(error) => {
                                 decode_errors = decode_errors.saturating_add(1);
+                                let error_stage = error.diagnostic_stage();
 
                                 // A cryptographic counter failure may have left
                                 // the stream cipher partially advanced. In that
@@ -5427,6 +5436,7 @@ fn process_media_packets(
                                         tracing::warn!(
                                         %packet.peer_addr,
                                         timestamp = packet.timestamp,
+                                        error_stage,
                                         %error,
                                         "AirPlay decoder failed; rebuilt Media Foundation pipeline and retained stream cipher; waiting for IDR"
                                         )
@@ -5466,6 +5476,7 @@ fn process_media_packets(
                                         tracing::warn!(
                                             %packet.peer_addr,
                                             timestamp = packet.timestamp,
+                                            error_stage,
                                             %error,
                                             %recovery_error,
                                             cipher_state_lost,
