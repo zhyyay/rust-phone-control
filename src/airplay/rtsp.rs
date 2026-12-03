@@ -4889,7 +4889,6 @@ fn process_media_packets(
         let mut packet = match message {
             MediaWorkerMessage::Packet(packet) => packet,
             MediaWorkerMessage::StreamDisconnected => {
-                decoder_pipeline_state.transition(DecoderPipelineStage::Recovering, "mirror TCP stream disconnected");
                 // Keep the negotiated cipher/configuration continuous across a
                 // TCP reconnect, but invalidate decoder references and all
                 // presentation state from the previous TCP peer.
@@ -4923,6 +4922,10 @@ fn process_media_packets(
                                         "Skipping decoder rebuild after mirror TCP reconnect; recovery budget is exhausted"
                                     );
                                 } else {
+                                    decoder_pipeline_state.transition(
+                                        DecoderPipelineStage::Recovering,
+                                        "mirror TCP reconnect decoder rebuild started",
+                                    );
                                     decoder_recovery_policy.record_attempt(recovery_started_at);
                                     let rebuild = frame_pipeline
                                         .as_mut()
