@@ -656,7 +656,37 @@ impl Render for PhoneControlApp {
                             }
                         }
                         if refresh_pairing {
-                            let status = crate::airplay::pipeline_status_label().to_owned();
+                            let status = match crate::airplay::airplay_diagnostics() {
+                                Ok(snapshot) => {
+                                    let receiver = if !snapshot.running {
+                                        "接收服务：未启动"
+                                    } else if snapshot.built_in_receiver {
+                                        "接收服务：内置 AirPlay"
+                                    } else {
+                                        "接收服务：外部模式"
+                                    };
+                                    let fairplay = if !snapshot.built_in_receiver {
+                                        "FairPlay：外部模式不适用"
+                                    } else if snapshot.fairplay_provider_configured {
+                                        "FairPlay：Provider 已配置（不代表授权已验证）"
+                                    } else {
+                                        "FairPlay：未配置授权 Provider，内置安全镜像不可用"
+                                    };
+                                    let decoder = if snapshot.media_foundation_available {
+                                        "Media Foundation：可用"
+                                    } else {
+                                        "Media Foundation：不可用"
+                                    };
+                                    format!(
+                                        "{}\n{}\n{}\n{}",
+                                        snapshot.pipeline_label, receiver, fairplay, decoder
+                                    )
+                                }
+                                Err(error) => format!(
+                                    "{}\n诊断读取失败：{error:#}",
+                                    crate::airplay::pipeline_status_label()
+                                ),
+                            };
                             if this.pipeline_status != status {
                                 this.pipeline_status = status;
                                 changed = true;
