@@ -169,18 +169,16 @@ fn spawn_worker() -> Result<WorkerSenders> {
             loop {
                 // Control commands use a separate reserved channel and are checked first,
                 // so Stop and ReleaseAll are not trapped behind pointer-motion traffic.
-                let command = match control_rx.try_recv() {
-                    Ok(command) => command,
-                    Err(mpsc::TryRecvError::Disconnected | mpsc::TryRecvError::Empty) => {
-                        match rx.recv_timeout(Duration::from_millis(20)) {
-                            Ok(command) => command,
-                            Err(RecvTimeoutError::Timeout) => {
-                                publish_connection_state(&controller);
-                                continue;
-                            }
-                            Err(RecvTimeoutError::Disconnected) => break,
+                let command = match try_recv_control_first(&control_rx, &rx) {
+                    Some(command) => command,
+                    None => match rx.recv_timeout(Duration::from_millis(20)) {
+                        Ok(command) => command,
+                        Err(RecvTimeoutError::Timeout) => {
+                            publish_connection_state(&controller);
+                            continue;
                         }
-                    }
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    },
                 };
                 // Refresh the generation immediately before consuming a queued command.
                 // Commands tagged by an earlier HID subscription must never leak into a
@@ -395,6 +393,18 @@ fn clear_pointer_moves() {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     clear_pointer_move_queue(&mut queue);
+}
+
+fn try_recv_control_first(
+    control: &mpsc::Receiver<Command>,
+    normal: &mpsc::Receiver<Command>,
+) -> Option<Command> {
+    match control.try_recv() {
+        Ok(command) => Some(command),
+        Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => {
+            normal.try_recv().ok()
+        }
+    }
 }
 
 fn discard_pending_commands(receiver: &mpsc::Receiver<Command>) -> usize {
@@ -729,6 +739,47 @@ mod tests {
         assert!(!super::input_is_ready(super::WORKER_ADVERTISING, 2));
         assert!(super::input_is_ready(super::WORKER_ADVERTISING, 3));
         assert!(!super::input_is_ready(super::WORKER_ERROR, 3));
+    }
+
+    #[test]
+    fn worker_selects_control_commands_before_waiting_normal_input() {
+        let (control_tx, control_rx) = std::sync::mpsc::channel();
+        let (normal_tx, normal_rx) = std::sync::mpsc::channel();
+        normal_tx.send(Command::PointerMove(1)).unwrap();
+        control_tx.send(Command::Stop).unwrap();
+        control_tx.send(Command::Start).unwrap();
+
+        assert!(matches!(
+            super::try_recv_control_first(&control_rx, &normal_rx),
+            Some(Command::Stop)
+        ));
+        assert!(matches!(
+            super::try_recv_control_first(&control_rx, &normal_rx),
+            Some(Command::Start)
+        ));
+        assert!(matches!(
+            super::try_recv_control_first(&control_rx, &normal_rx),
+            Some(Command::PointerMove(1))
+        ));
+    }
+
+    #[test]
+    fn stopping_does_not_consume_a_queued_restart_command() {
+        let (control_tx, control_rx) = std::sync::mpsc::channel();
+        let (normal_tx, normal_rx) = std::sync::mpsc::channel();
+        control_tx.send(Command::Stop).unwrap();
+        control_tx.send(Command::Start).unwrap();
+        normal_tx.send(Command::PointerMove(9)).unwrap();
+
+        assert!(matches!(
+            super::try_recv_control_first(&control_rx, &normal_rx),
+            Some(Command::Stop)
+        ));
+        assert_eq!(super::discard_pending_commands(&normal_rx), 1);
+        assert!(matches!(
+            super::try_recv_control_first(&control_rx, &normal_rx),
+            Some(Command::Start)
+        ));
     }
 
     #[test]
