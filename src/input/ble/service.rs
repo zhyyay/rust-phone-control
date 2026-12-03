@@ -285,30 +285,8 @@ impl BleHidService {
         // simultaneously may cause Windows to abort advertising on some adapters. Battery
         // Service can be restored after single-provider advertising is verified.
         let providers = vec![hid_provider];
-        for provider in &providers {
-            provider.AdvertisementStatusChanged(&TypedEventHandler::<
-                GattServiceProvider,
-                GattServiceProviderAdvertisementStatusChangedEventArgs,
-            >::new(move |_sender, args| {
-                if let Some(args) = args.cloned() {
-                    tracing::info!(
-                        status = ?args.Status(),
-                        error = ?args.Error(),
-                        "Windows BLE GATT advertising status changed"
-                    );
-                }
-                Ok(())
-            }))?;
-            let advertising = GattServiceProviderAdvertisingParameters::new()?;
-            advertising.SetIsDiscoverable(true)?;
-            advertising.SetIsConnectable(true)?;
-            if let Err(error) = provider.StartAdvertisingWithParameters(&advertising) {
-                for started_provider in &providers {
-                    let _ = started_provider.StopAdvertising();
-                }
-                return Err(error).context("starting Windows BLE GATT advertising");
-            }
-        }
+        start_advertising_providers(&providers)
+            .context("starting Windows BLE GATT advertising")?;
 
         tracing::info!(
             "Windows HID-over-GATT advertising request submitted (Report Host, single active controller)"
@@ -865,6 +843,49 @@ mod connection_state_tests {
             BleConnectionState::Disconnected
         );
     }
+}
+
+fn start_advertising_providers(providers: &[GattServiceProvider]) -> Result<()> {
+    let startup_result = (|| {
+        for provider in providers {
+            provider.AdvertisementStatusChanged(&TypedEventHandler::<
+                GattServiceProvider,
+                GattServiceProviderAdvertisementStatusChangedEventArgs,
+            >::new(move |_sender, args| {
+                if let Some(args) = args.cloned() {
+                    tracing::info!(
+                        status = ?args.Status(),
+                        error = ?args.Error(),
+                        "Windows BLE GATT advertising status changed"
+                    );
+                }
+                Ok(())
+            }))?;
+            let advertising = GattServiceProviderAdvertisingParameters::new()?;
+            advertising.SetIsDiscoverable(true)?;
+            advertising.SetIsConnectable(true)?;
+            provider.StartAdvertisingWithParameters(&advertising)?;
+        }
+        Ok::<(), windows_062::core::Error>(())
+    })();
+
+    if let Err(startup_error) = startup_result {
+        let mut cleanup_errors = Vec::new();
+        for provider in providers {
+            if let Err(error) = provider.StopAdvertising() {
+                cleanup_errors.push(error.to_string());
+            }
+        }
+        if !cleanup_errors.is_empty() {
+            tracing::error!(
+                errors = ?cleanup_errors,
+                "BLE advertising startup failed and rollback was incomplete"
+            );
+        }
+        return Err(startup_error).context("starting or configuring BLE GATT advertising");
+    }
+
+    Ok(())
 }
 
 async fn create_primary_service(
