@@ -1602,6 +1602,7 @@ mod tests {
         let path = PathBuf::from(r"C:\Windows\System32\kernel32.dll");
         let exports = ["GetCurrentProcessId", "GetCurrentThreadId", "GetTickCount", "GetModuleHandleW"];
         let library = FairPlaySdkLibrary::load(path, &exports).expect("system exports");
+        let weak_module = Arc::downgrade(&library.library);
         let abi = FairPlaySdkAbiContract::new(exports[0], exports[1], exports[2], exports[3]);
         let init = Arc::new(AtomicUsize::new(0));
         let stop = Arc::new(AtomicUsize::new(0));
@@ -1639,9 +1640,15 @@ mod tests {
         assert_eq!(runtime.active_leases().unwrap(), 1);
         assert_eq!(init.load(Ordering::SeqCst), 2);
         assert_eq!(stop.load(Ordering::SeqCst), 1);
+        // The adapter may be destroyed while an RTSP session is still active.
+        drop(adapter);
+        assert!(weak_module.upgrade().is_some(), "runtime/session ownership keeps DLL loaded");
         drop(challenge);
         assert_eq!(runtime.active_leases().unwrap(), 0);
         assert_eq!(stop.load(Ordering::SeqCst), 2);
+        // The runtime's module guard remains until its final owner is dropped.
+        drop(runtime);
+        assert!(weak_module.upgrade().is_none(), "final runtime drop releases the DLL");
     }
 
     #[cfg(windows)]
