@@ -1495,6 +1495,9 @@ pub(crate) fn upload_bgra_frame(
         Ok(timings) => timings,
         Err(original_error) => {
             RENDER_ERRORS.fetch_add(1, Ordering::Relaxed);
+            // Keep the native child from presenting a stale frame after any
+            // failed upload, draw, or Present, including recovery cooldowns.
+            hide_native_video_surface();
             // Rebuild only when the driver reports device removal/reset. Shader,
             // validation, and ordinary resize errors remain visible to the caller.
             let removed = THREAD_RENDERER.with(|renderer| {
