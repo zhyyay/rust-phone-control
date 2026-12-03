@@ -4889,33 +4889,74 @@ fn process_media_packets(
                     &mut last_idr_wait_warning,
                     Instant::now(),
                 );
-                if let (Some(pipeline), Some(configuration)) =
-                    (frame_pipeline.as_mut(), processor.configuration())
-                {
-                    match configuration.video_dimensions() {
-                        Ok(Some(dimensions)) => {
-                            if let Err(error) = pipeline.rebuild_decoder_after_reconnect(
-                                dimensions.width,
-                                dimensions.height,
-                            ) {
-                                decoder_pipeline_state.transition(DecoderPipelineStage::Backoff, "decoder rebuild after reconnect failed");
-                                tracing::warn!(%error, "Could not rebuild decoder after mirror TCP reconnect");
-                                frame_pipeline = None;
-                            } else {
-                                decoder_pipeline_state.transition(DecoderPipelineStage::AwaitingIdr, "decoder rebuilt after reconnect");
+                if let Some(configuration) = processor.configuration().cloned() {
+                    if frame_pipeline.is_some() {
+                        match configuration.video_dimensions() {
+                            Ok(Some(dimensions)) => {
+                                let recovery_started_at = Instant::now();
+                                if !decoder_recovery_policy.allow_attempt(recovery_started_at) {
+                                    decoder_pipeline_state.transition(
+                                        if decoder_recovery_policy.circuit_open {
+                                            DecoderPipelineStage::CircuitOpen
+                                        } else {
+                                            DecoderPipelineStage::Backoff
+                                        },
+                                        "reconnect decoder rebuild blocked by recovery policy",
+                                    );
+                                    frame_pipeline = None;
+                                    tracing::warn!(
+                                        circuit_open = decoder_recovery_policy.circuit_open,
+                                        "Skipping decoder rebuild after mirror TCP reconnect; recovery budget is exhausted"
+                                    );
+                                } else {
+                                    decoder_recovery_policy.record_attempt(recovery_started_at);
+                                    let rebuild = frame_pipeline
+                                        .as_mut()
+                                        .expect("decoder pipeline presence checked above")
+                                        .rebuild_decoder_after_reconnect(
+                                            dimensions.width,
+                                            dimensions.height,
+                                        );
+                                    let succeeded = rebuild.is_ok();
+                                    decoder_recovery_stats.record_attempt(
+                                        "mirror_tcp_reconnect",
+                                        succeeded,
+                                        recovery_started_at,
+                                    );
+                                    match rebuild {
+                                        Ok(()) => {
+                                            decoder_pipeline_state.transition(
+                                                DecoderPipelineStage::AwaitingIdr,
+                                                "decoder rebuilt after reconnect",
+                                            );
+                                        }
+                                        Err(error) => {
+                                            decoder_pipeline_state.transition(
+                                                if decoder_recovery_policy.circuit_open {
+                                                    DecoderPipelineStage::CircuitOpen
+                                                } else {
+                                                    DecoderPipelineStage::Backoff
+                                                },
+                                                "decoder rebuild after reconnect failed",
+                                            );
+                                            tracing::warn!(%error, "Could not rebuild decoder after mirror TCP reconnect");
+                                            frame_pipeline = None;
+                                        }
+                                    }
+                                }
                             }
-                        }
-                        Ok(None) => {
-                            decoder_pipeline_state.transition(DecoderPipelineStage::Backoff, "reconnect configuration has no SPS dimensions");
-                            frame_pipeline = None;
-                            tracing::warn!(
-                                "Cannot resume mirror preview after reconnect without SPS dimensions"
-                            );
-                        }
-                        Err(error) => {
-                            decoder_pipeline_state.transition(DecoderPipelineStage::Backoff, "reconnect configuration has invalid SPS");
-                            frame_pipeline = None;
-                            tracing::warn!(%error, "Cannot resume mirror preview after reconnect with invalid SPS");
+                            Ok(None) => {
+                                decoder_pipeline_state.transition(DecoderPipelineStage::Backoff, "reconnect configuration has no SPS dimensions");
+                                frame_pipeline = None;
+                                tracing::warn!(
+                                    "Cannot resume mirror preview after reconnect without SPS dimensions"
+                                );
+                            }
+                            Err(error) => {
+                                decoder_pipeline_state.transition(DecoderPipelineStage::Backoff, "reconnect configuration has invalid SPS");
+                                frame_pipeline = None;
+                                tracing::warn!(%error, "Cannot resume mirror preview after reconnect with invalid SPS");
+                            }
                         }
                     }
                 }
