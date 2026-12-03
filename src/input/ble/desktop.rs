@@ -91,6 +91,14 @@ fn shutdown_worker_state(release_succeeded: bool, stop_succeeded: bool) -> u8 {
     }
 }
 
+fn worker_state_after_recovery(current_state: u8, release_succeeded: bool) -> u8 {
+    if release_succeeded {
+        current_state
+    } else {
+        WORKER_ERROR
+    }
+}
+
 fn reset_worker_observables_after_disconnect() {
     CONNECTION_STATE.store(0, Ordering::Release);
     SUBSCRIPTION_GENERATION.store(0, Ordering::Release);
@@ -247,7 +255,12 @@ fn spawn_worker() -> Result<WorkerSenders> {
                                         WORKER_STATE.store(WORKER_STOPPED, Ordering::Release);
                                     }
                                     (Err(release_error), Ok(())) => {
-                                        WORKER_STATE.store(WORKER_STOPPED, Ordering::Release);
+                                        // Advertising stopped, but a failed release means
+                                        // held HID state could not be confirmed cleared.
+                                        WORKER_STATE.store(
+                                            shutdown_worker_state(false, true),
+                                            Ordering::Release,
+                                        );
                                         return Err(release_error);
                                     }
                                     (Ok(()), Err(stop_error)) => {
@@ -327,14 +340,24 @@ fn spawn_worker() -> Result<WorkerSenders> {
                 if let Err(error) = result {
                     tracing::error!(error = %format!("{error:#}"), "BLE desktop command failed");
                     if let Some(active) = controller.as_ref() {
-                        if let Err(release_error) =
-                            runtime.block_on(active.dispatch(InputEvent::ReleaseAll))
-                        {
-                            tracing::error!(
-                                error = %format!("{release_error:#}"),
-                                "Could not release BLE inputs after command failure"
-                            );
-                        }
+                        let release_succeeded =
+                            match runtime.block_on(active.dispatch(InputEvent::ReleaseAll)) {
+                                Ok(()) => true,
+                                Err(release_error) => {
+                                    tracing::error!(
+                                        error = %format!("{release_error:#}"),
+                                        "Could not release BLE inputs after command failure"
+                                    );
+                                    false
+                                }
+                            };
+                        WORKER_STATE.store(
+                            worker_state_after_recovery(
+                                WORKER_STATE.load(Ordering::Acquire),
+                                release_succeeded,
+                            ),
+                            Ordering::Release,
+                        );
                     }
                 }
             }
@@ -733,6 +756,18 @@ mod tests {
             super::shutdown_worker_state(false, false),
             super::WORKER_ERROR
         );
+    }
+
+    #[test]
+    fn failed_input_recovery_marks_worker_error_and_blocks_more_input() {
+        assert_eq!(
+            super::worker_state_after_recovery(super::WORKER_ADVERTISING, true),
+            super::WORKER_ADVERTISING
+        );
+        let state =
+            super::worker_state_after_recovery(super::WORKER_ADVERTISING, false);
+        assert_eq!(state, super::WORKER_ERROR);
+        assert!(!super::input_is_ready(state, 3));
     }
 
     #[test]
