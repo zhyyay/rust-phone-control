@@ -95,9 +95,6 @@ pub fn stats() -> ExternalDecodeStats {
         mft_input_failures,
         mft_output_failures,
         mft_stream_changes,
-        mft_input_failures,
-        mft_output_failures,
-        mft_stream_changes,
     ) = super::decoder::mft_diagnostics();
     ExternalDecodeStats {
         access_units_received: DECODE_AUS.load(Relaxed),
@@ -499,7 +496,7 @@ impl H264ParameterSetStager {
         let mut candidate_pps_ids = if observed_slice_pps_ids.is_empty() {
             observed_pps_ids
         } else {
-            observed_slice_pps_ids
+            observed_slice_pps_ids.clone()
         };
         if candidate_pps_ids.is_empty() && active.is_none() {
             if let Some((_, last_pps_id)) = self.last_pair_ids {
@@ -693,7 +690,7 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
                     }
                     pipeline = None;
                     active_configuration = None;
-                    parameter_sets = CodecParameterSets::default();
+                    parameter_set_stager = H264ParameterSetStager::default();
                     failed_configuration = None;
                     decoder_recovery_failures = 0;
                     decoder_init_retry_at = None;
