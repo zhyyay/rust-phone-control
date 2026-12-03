@@ -482,6 +482,7 @@ impl<T: Send + Sync + 'static> fmt::Debug for FairPlaySdkOwnedResource<T> {
 }
 
 /// Shared SDK initialization owner. Vendor callbacks must not re-enter this runtime.
+#[derive(Clone)]
 pub struct FairPlaySdkRuntime { inner: std::sync::Arc<FairPlaySdkRuntimeInner> }
 struct FairPlaySdkRuntimeInner {
     state: std::sync::Mutex<FairPlaySdkRuntimeState>,
@@ -936,6 +937,7 @@ pub struct FairPlayWindowsSdkAdapter {
     descriptor: FairPlaySdkDescriptor,
     abi: FairPlaySdkAbiContract,
     functions: FairPlaySdkFunctionTable,
+    runtime: Option<FairPlaySdkRuntime>,
 }
 
 #[cfg(windows)]
@@ -952,7 +954,21 @@ impl FairPlayWindowsSdkAdapter {
         abi.verify(&library)
             .map_err(|_| super::fairplay::FairPlayProviderError::Unavailable)?;
         functions.validate()?;
-        Ok(Self { library, descriptor, abi, functions })
+        Ok(Self { library, descriptor, abi, functions, runtime: None })
+    }
+
+    /// Construct an adapter that automatically acquires one shared SDK
+    /// runtime lease for every newly-created native session.
+    pub fn new_with_runtime(
+        library: FairPlaySdkLibrary,
+        descriptor: FairPlaySdkDescriptor,
+        abi: FairPlaySdkAbiContract,
+        functions: FairPlaySdkFunctionTable,
+        runtime: FairPlaySdkRuntime,
+    ) -> Result<Self, super::fairplay::FairPlayProviderError> {
+        let mut adapter = Self::new(library, descriptor, abi, functions)?;
+        adapter.runtime = Some(runtime);
+        Ok(adapter)
     }
 
     pub fn library(&self) -> &FairPlaySdkLibrary {
@@ -974,6 +990,11 @@ impl FairPlaySdkProviderAdapter for FairPlayWindowsSdkAdapter {
         &self,
         initial: &super::fairplay::FairPlayMessage,
     ) -> Result<super::fairplay::FairPlayChallenge, super::fairplay::FairPlayProviderError> {
+        // Acquire before entering the vendor begin callback so SDK initialization
+        // is complete before any per-session native object is created.
+        let runtime_lease = self.runtime.as_ref().map(FairPlaySdkRuntime::acquire)
+            .transpose()
+            .map_err(|error| super::fairplay::FairPlayProviderError::Internal(error))?;
         let challenge = self.functions.call_begin(initial)?;
         let lease = challenge.session_context
             .downcast_ref::<FairPlaySdkSessionLease>()
@@ -981,6 +1002,9 @@ impl FairPlaySdkProviderAdapter for FairPlayWindowsSdkAdapter {
                 "Windows FairPlay SDK callback must return a session lease".to_owned(),
             ))?;
         lease.retain_module(self.library.module_guard())?;
+        if let Some(runtime_lease) = runtime_lease {
+            lease.retain_runtime(runtime_lease)?;
+        }
         Ok(challenge)
     }
 
