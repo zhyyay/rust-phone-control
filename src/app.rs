@@ -489,7 +489,7 @@ impl Render for PhoneControlApp {
                             tracing::warn!(%error, "Could not read decoded AirPlay frame");
                             None
                         }
-                    };
+                    }
                     };
 
                     if mailbox_stats_log_at.elapsed() >= Duration::from_secs(1) {
