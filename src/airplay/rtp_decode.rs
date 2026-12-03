@@ -22,8 +22,8 @@ const STREAM_IDLE_RESET_AFTER: Duration = Duration::from_secs(2);
 /// scanning Annex-B start codes or allocating parameter-set candidates.
 const MAX_EXTERNAL_ACCESS_UNIT_BYTES: usize = 64 * 1024 * 1024;
 
-fn access_unit_exceeds_decode_limit(bytes: &[u8]) -> bool {
-    bytes.len() > MAX_EXTERNAL_ACCESS_UNIT_BYTES
+fn access_unit_exceeds_decode_limit(byte_len: usize) -> bool {
+    byte_len > MAX_EXTERNAL_ACCESS_UNIT_BYTES
 }
 
 
@@ -715,7 +715,7 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
         last_access_unit_at = Some(std::time::Instant::now());
         DECODE_AUS.fetch_add(1, Ordering::Relaxed);
         DECODE_BYTES.fetch_add(access_unit.bytes.len() as u64, Ordering::Relaxed);
-        if access_unit_exceeds_decode_limit(&access_unit.bytes) {
+        if access_unit_exceeds_decode_limit(access_unit.bytes.len()) {
             DECODE_ERRORS.fetch_add(1, Ordering::Relaxed);
             tracing::warn!(
                 access_unit_bytes = access_unit.bytes.len(),
@@ -1479,14 +1479,8 @@ mod tests {
 
     #[test]
     fn external_access_unit_limit_matches_decoder_boundary() {
-        assert!(!access_unit_exceeds_decode_limit(&vec![
-            0;
-            MAX_EXTERNAL_ACCESS_UNIT_BYTES
-        ]));
-        assert!(access_unit_exceeds_decode_limit(&vec![
-            0;
-            MAX_EXTERNAL_ACCESS_UNIT_BYTES + 1
-        ]));
+        assert!(!access_unit_exceeds_decode_limit(MAX_EXTERNAL_ACCESS_UNIT_BYTES));
+        assert!(access_unit_exceeds_decode_limit(MAX_EXTERNAL_ACCESS_UNIT_BYTES + 1));
     }
 
     #[test]
