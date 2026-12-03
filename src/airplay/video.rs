@@ -3693,6 +3693,35 @@ mod tests {
             FrameConversionError::DimensionTooLarge
         );
     }
+
+    #[test]
+    fn idr_recovery_gate_stays_closed_until_idr_and_distinguishes_first_frame() {
+        let mut gate = IdrRecoveryGate::default();
+
+        // A new decoder must not receive delta pictures before it has an IDR.
+        gate.begin_wait();
+        assert!(gate.is_waiting());
+        assert!(!gate.is_awaiting_first_frame());
+        assert!(!gate.should_submit(false));
+        assert!(gate.should_submit(true));
+
+        // Merely seeing an IDR is insufficient: only a successful decoder
+        // submission opens the gate for following reference pictures.
+        assert!(gate.is_waiting());
+        gate.record_idr_submitted();
+        assert!(!gate.is_waiting());
+        assert!(gate.is_awaiting_first_frame());
+        assert!(gate.should_submit(false));
+
+        // The first published frame completes recovery. A later failure
+        // closes the gate again and requires another IDR.
+        gate.record_frame_published();
+        assert!(!gate.is_awaiting_first_frame());
+        gate.begin_wait();
+        assert!(gate.is_waiting());
+        assert!(!gate.should_submit(false));
+    }
+
 }
 
 #[cfg(test)]
