@@ -259,3 +259,25 @@ helps identify resources that were not registered with the session; a zero
 live count after close confirms the registry was drained, not that the vendor
 SDK has no internal allocations. Counts are diagnostic and do not replace
 vendor-specific leak instrumentation.
+
+
+### Structured session audit events
+
+Adapters may provide a `FairPlaySdkSessionAuditSink` through
+`FairPlaySdkSessionLease::with_cleanup_and_audit`. The sink receives
+`SessionCreated`, `ResourceRegistered`, `ResourceReleased`, and
+`SessionClosed` events. Resource release events are emitted by the actual
+release task, so asynchronous executors report completion on the thread that
+performs the release; the close event remains a snapshot of work pending when
+close returned.
+
+Audit callbacks are best-effort and isolated from Rust panics: a faulty sink
+must not interrupt resource release or session teardown. Callbacks are invoked
+without the resource registry mutex held. Implementations should nevertheless
+avoid re-entering the same session from a callback. Event payloads contain only
+the caller-supplied non-sensitive resource label, counts, and panic outcome;
+never add pointers, opaque handles, device identifiers, challenge data, or
+key material. The tests
+`session_audit_sink_receives_ordered_lifecycle_events` and
+`panicking_session_audit_sink_does_not_interrupt_cleanup` cover event order
+and panic isolation.
