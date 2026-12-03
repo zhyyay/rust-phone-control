@@ -251,35 +251,49 @@ impl H264ParameterSetStager {
         let mut changed = false;
         let mut observed_sps_ids = Vec::new();
         let mut observed_pps_ids = Vec::new();
+        let mut sps_candidates = Vec::new();
+        let mut pps_candidates = Vec::new();
 
+        // Collect first, then apply SPS updates before PPS updates. This makes
+        // invalidation independent of NAL order within the access unit.
         for unit in split_annex_b(bytes) {
             match classify_nal(VideoCodec::H264, unit.bytes) {
                 NalUnitKind::H264Sps if unit.bytes.len() <= MAX_PARAMETER_SET_BYTES => {
                     if let Some(id) = h264_sps_id(unit.bytes) {
-                        let candidate = unit.bytes.to_vec();
-                        if self.sps_by_id.get(&id) != Some(&candidate) {
-                            changed |= active.map_or(true, |(sps, _)| sps != &candidate);
-                            self.sps_by_id.insert(id, candidate);
-                        }
-                        observed_sps_ids.push(id);
+                        sps_candidates.push((id, unit.bytes.to_vec()));
                     }
                 }
                 NalUnitKind::H264Pps if unit.bytes.len() <= MAX_PARAMETER_SET_BYTES => {
                     if let Some((pps_id, sps_id)) = h264_pps_ids(unit.bytes) {
-                        let candidate = unit.bytes.to_vec();
-                        let differs = self.pps_by_id.get(&pps_id)
-                            .map_or(true, |(old_sps_id, old_pps)| {
-                                *old_sps_id != sps_id || old_pps != &candidate
-                            });
-                        if differs {
-                            changed |= active.map_or(true, |(_, pps)| pps != &candidate);
-                            self.pps_by_id.insert(pps_id, (sps_id, candidate));
-                        }
-                        observed_pps_ids.push(pps_id);
+                        pps_candidates.push((pps_id, sps_id, unit.bytes.to_vec()));
                     }
                 }
                 _ => {}
             }
+        }
+
+        for (id, candidate) in sps_candidates {
+            if self.sps_by_id.get(&id) != Some(&candidate) {
+                changed |= active.map_or(true, |(sps, _)| sps != &candidate);
+                self.sps_by_id.insert(id, candidate);
+                // A PPS parsed against the previous contents of this SPS ID
+                // must be observed again before it can be paired with the new
+                // SPS. Do not let an old cached PPS silently become active.
+                self.pps_by_id.retain(|_, (referenced_sps_id, _)| *referenced_sps_id != id);
+            }
+            observed_sps_ids.push(id);
+        }
+
+        for (pps_id, sps_id, candidate) in pps_candidates {
+            let differs = self.pps_by_id.get(&pps_id)
+                .map_or(true, |(old_sps_id, old_pps)| {
+                    *old_sps_id != sps_id || old_pps != &candidate
+                });
+            if differs {
+                changed |= active.map_or(true, |(_, pps)| pps != &candidate);
+                self.pps_by_id.insert(pps_id, (sps_id, candidate));
+            }
+            observed_pps_ids.push(pps_id);
         }
 
         // Only consider pairs touched by this access unit: either its PPS
