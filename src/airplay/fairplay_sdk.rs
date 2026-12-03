@@ -371,6 +371,72 @@ pub trait FairPlaySdkProviderAdapter: Send + Sync {
     ) -> Result<super::fairplay::FairPlayStreamKeys, super::fairplay::FairPlayProviderError>;
 }
 
+/// Windows-side adapter shell for a vendor-documented FairPlay SDK DLL.
+///
+/// This type deliberately contains no guessed function pointers or proprietary
+/// FairPlay implementation. It proves the safe ownership/wiring boundary:
+/// the DLL stays loaded for the adapter lifetime and the descriptor must be
+/// supplied by a vendor-specific integration that has independently verified
+/// authorization and capabilities.
+#[cfg(windows)]
+pub struct FairPlayWindowsSdkAdapter {
+    library: FairPlaySdkLibrary,
+    descriptor: FairPlaySdkDescriptor,
+}
+
+#[cfg(windows)]
+impl FairPlayWindowsSdkAdapter {
+    pub fn new(
+        library: FairPlaySdkLibrary,
+        descriptor: FairPlaySdkDescriptor,
+    ) -> Result<Self, super::fairplay::FairPlayProviderError> {
+        descriptor
+            .validate_for_secure_mirroring()
+            .map_err(map_descriptor_error)?;
+        Ok(Self { library, descriptor })
+    }
+
+    pub fn library(&self) -> &FairPlaySdkLibrary {
+        &self.library
+    }
+}
+
+#[cfg(windows)]
+impl FairPlaySdkProviderAdapter for FairPlayWindowsSdkAdapter {
+    fn descriptor(&self) -> Result<FairPlaySdkDescriptor, super::fairplay::FairPlayProviderError> {
+        Ok(self.descriptor.clone())
+    }
+
+    fn begin(
+        &self,
+        _: &super::fairplay::FairPlayMessage,
+    ) -> Result<super::fairplay::FairPlayChallenge, super::fairplay::FairPlayProviderError> {
+        Err(super::fairplay::FairPlayProviderError::Unavailable)
+    }
+
+    fn finish(
+        &self,
+        _: &super::fairplay::FairPlayMessage,
+        _: &super::fairplay::FairPlayChallenge,
+        _: &super::fairplay::FairPlayMessage,
+    ) -> Result<super::fairplay::FairPlayKeys, super::fairplay::FairPlayProviderError> {
+        Err(super::fairplay::FairPlayProviderError::Unavailable)
+    }
+
+    fn resolve_stream_keys(
+        &self,
+        _: &[u8; 164],
+        _: &(dyn std::any::Any + Send + Sync),
+        _: Option<&[u8; 72]>,
+        _: Option<&[u8; 16]>,
+        _: Option<&[u8; 32]>,
+        _: bool,
+        _: u64,
+    ) -> Result<super::fairplay::FairPlayStreamKeys, super::fairplay::FairPlayProviderError> {
+        Err(super::fairplay::FairPlayProviderError::Unavailable)
+    }
+}
+
 /// Bridges a vendor-documented SDK adapter into the receiver's provider trait.
 ///
 /// This is an integration seam, not a production FairPlay implementation.
