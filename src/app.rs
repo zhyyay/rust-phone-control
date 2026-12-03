@@ -168,7 +168,7 @@ fn preview_frame_rate_is_lagging(decoded_fps: f64, presented_fps: f64) -> bool {
 
 #[cfg(test)]
 mod preview_lag_tests {
-    use super::preview_frame_rate_is_lagging;
+    use super::{preview_frame_rate_is_lagging, preview_output_frame_count};
 
     #[test]
     fn preview_fps_includes_native_and_gpui_fallback_outputs() {
