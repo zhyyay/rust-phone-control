@@ -279,6 +279,58 @@ impl FairPlaySdkDescriptor {
 }
 
 
+/// RAII wrapper for one opaque resource allocated by a vendor SDK.
+///
+/// The release closure must call the vendor's documented destructor with the
+/// matching allocator/ownership contract. The resource is not cloneable and
+/// is released exactly once when this wrapper is dropped. A release panic is
+/// contained so it cannot unwind through a Rust destructor.
+pub struct FairPlaySdkOwnedResource<T: Send + Sync + 'static> {
+    resource: Option<T>,
+    release: Option<Box<dyn FnOnce(T) + Send + Sync + 'static>>,
+}
+
+impl<T: Send + Sync + 'static> FairPlaySdkOwnedResource<T> {
+    pub fn new(
+        resource: T,
+        release: impl FnOnce(T) + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            resource: Some(resource),
+            release: Some(Box::new(release)),
+        }
+    }
+
+    /// Borrow the opaque resource without transferring ownership.
+    pub fn get(&self) -> &T {
+        self.resource
+            .as_ref()
+            .expect("owned SDK resource is present until drop")
+    }
+}
+
+impl<T: Send + Sync + 'static> Drop for FairPlaySdkOwnedResource<T> {
+    fn drop(&mut self) {
+        if let (Some(resource), Some(release)) =
+            (self.resource.take(), self.release.take())
+        {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                release(resource);
+            }));
+        }
+    }
+}
+
+impl<T: Send + Sync + 'static> fmt::Debug for FairPlaySdkOwnedResource<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("FairPlaySdkOwnedResource")
+            .field("resource", &"[OPAQUE]")
+            .field("release", &self.release.is_some())
+            .finish()
+    }
+}
+
 /// One-way lifecycle of a single SDK-backed FairPlay exchange.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FairPlaySdkSessionPhase {
