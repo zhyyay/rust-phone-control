@@ -1447,6 +1447,28 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn session_cleanup_runs_before_its_retained_module_is_unloaded() {
+        let path = PathBuf::from(r"C:\Windows\System32\kernel32.dll");
+        let library = FairPlaySdkLibrary::load(path, &["GetCurrentProcessId"])
+            .expect("known system export should be discoverable");
+        let weak_module = std::sync::Arc::downgrade(&library.library);
+        let cleanup_weak = weak_module.clone();
+        let lease = super::FairPlaySdkSessionLease::with_cleanup((), move || {
+            assert!(
+                cleanup_weak.upgrade().is_some(),
+                "SDK module must remain loaded while native session cleanup runs"
+            );
+        });
+        lease.retain_module(library.module_guard())
+            .expect("session retains SDK module");
+        drop(library);
+        assert!(weak_module.upgrade().is_some(), "session guard keeps module loaded");
+        drop(lease);
+        assert!(weak_module.upgrade().is_none(), "module unloads after cleanup and final guard drop");
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn module_guard_keeps_sdk_loaded_after_loader_owner_drops() {
         let path = PathBuf::from(r"C:\Windows\System32\kernel32.dll");
         let library = FairPlaySdkLibrary::load(path, &["GetCurrentProcessId"])
