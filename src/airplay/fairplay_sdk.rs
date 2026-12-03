@@ -668,12 +668,27 @@ mod tests {
     #[derive(Default)]
     struct MockSdkAdapter {
         fail_m3: bool,
+        fail_resolve: bool,
+        drop_counter: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
         return_foreign_context: bool,
         mixed_pair_verify: bool,
         resolve_calls: std::sync::atomic::AtomicUsize,
         next_session_id: std::sync::atomic::AtomicUsize,
         resolve_records: std::sync::Mutex<Vec<(usize, [u8; 72], [u8; 16], Option<[u8; 32]>, bool, u64)>>,
         finish_calls: std::sync::atomic::AtomicUsize,
+    }
+
+
+    struct MockVendorSession {
+        id: usize,
+        drop_counter: Option<std::sync::Arc<std::sync::atomic::AtomicUsize>>,
+    }
+    impl Drop for MockVendorSession {
+        fn drop(&mut self) {
+            if let Some(counter) = &self.drop_counter {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
     }
 
     impl super::FairPlaySdkProviderAdapter for MockSdkAdapter {
@@ -693,7 +708,7 @@ mod tests {
             super::super::fairplay::FairPlayProviderError,
         > {
             let session_id = self.next_session_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-            let lease = super::FairPlaySdkSessionLease::new(session_id);
+            let lease = super::FairPlaySdkSessionLease::new(MockVendorSession { id: session_id, drop_counter: self.drop_counter.clone() });
             let session_context: std::sync::Arc<dyn std::any::Any + Send + Sync> = lease;
             Ok(super::super::fairplay::FairPlayChallenge {
                 mode: 0,
@@ -717,7 +732,7 @@ mod tests {
                 return Err(super::super::fairplay::FairPlayProviderError::AuthenticationFailed);
             }
             let session_context = if self.return_foreign_context {
-                let foreign = super::FairPlaySdkSessionLease::new(());
+                let foreign = super::FairPlaySdkSessionLease::new(MockVendorSession { id: 0, drop_counter: None });
                 let context: std::sync::Arc<dyn std::any::Any + Send + Sync> = foreign;
                 context
             } else {
@@ -741,9 +756,14 @@ mod tests {
         > {
             self.resolve_calls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.fail_resolve {
+                return Err(super::super::fairplay::FairPlayProviderError::Internal(
+                    "mock resolver failure".to_owned()
+                ));
+            }
             let lease = session_context.downcast_ref::<super::FairPlaySdkSessionLease>()
                 .expect("bridge supplies a lease");
-            let session_id = *lease.state::<usize>().expect("mock session id");
+            let session_id = lease.state::<MockVendorSession>().expect("mock session").id;
             self.resolve_records.lock().expect("record lock")
                 .push((session_id, *ekey.expect("validated ekey"), *eiv.expect("validated eiv"),
                     pair_verify_shared_secret.copied(), mix_pair_verify_shared_secret, stream_connection_id));
@@ -1057,6 +1077,50 @@ mod tests {
         assert_eq!(phone_17_record.2, [0x71; 16]);
         assert_eq!(phone_17_record.3, Some([0x37; 32]));
         assert!(phone_17_record.4);
+    }
+
+
+    #[test]
+    fn failed_m3_exchange_releases_vendor_session_after_last_context_drop() {
+        use super::super::fairplay::FairPlaySapProvider;
+        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+        let dropped = Arc::new(AtomicUsize::new(0));
+        let adapter = Arc::new(MockSdkAdapter {
+            fail_m3: true, drop_counter: Some(Arc::clone(&dropped)), ..Default::default()
+        });
+        let bridge = super::FairPlaySdkProviderBridge::new(adapter);
+        let m1 = test_m1();
+        let challenge = bridge.begin(&m1).expect("M1 creates vendor session");
+        assert!(bridge.finish(&m1, &challenge, &test_m3()).is_err());
+        assert_eq!(dropped.load(Ordering::SeqCst), 0);
+        assert_eq!(challenge.session_context.downcast_ref::<super::FairPlaySdkSessionLease>()
+            .expect("session lease").phase(), super::FairPlaySdkSessionPhase::Failed);
+        drop(challenge);
+        assert_eq!(dropped.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn setup_resolver_failure_poisoning_releases_vendor_session_on_drop() {
+        use super::super::fairplay::FairPlaySapProvider;
+        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+        let dropped = Arc::new(AtomicUsize::new(0));
+        let adapter = Arc::new(MockSdkAdapter {
+            fail_resolve: true, drop_counter: Some(Arc::clone(&dropped)), ..Default::default()
+        });
+        let bridge = super::FairPlaySdkProviderBridge::new(adapter);
+        let m1 = test_m1();
+        let challenge = bridge.begin(&m1).expect("M1 creates vendor session");
+        let keys = bridge.finish(&m1, &challenge, &test_m3()).expect("M3 authenticates");
+        assert!(bridge.resolve_stream_keys(
+            &[0; 164], keys.session_context.as_ref(), Some(&[0; 72]),
+            Some(&[0; 16]), None, false, 99
+        ).is_err());
+        assert_eq!(keys.session_context.downcast_ref::<super::FairPlaySdkSessionLease>()
+            .expect("session lease").phase(), super::FairPlaySdkSessionPhase::Failed);
+        assert_eq!(dropped.load(Ordering::SeqCst), 0);
+        drop(challenge);
+        drop(keys);
+        assert_eq!(dropped.load(Ordering::SeqCst), 1);
     }
 
     fn descriptor() -> super::FairPlaySdkDescriptor {
