@@ -429,6 +429,29 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    fn sdk_session_lease_releases_vendor_state_after_last_reference() {
+        use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+
+        struct VendorSession(Arc<AtomicBool>);
+        impl Drop for VendorSession {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+
+        let released = Arc::new(AtomicBool::new(false));
+        let lease = super::FairPlaySdkSessionLease::new(VendorSession(Arc::clone(&released)));
+        let context: Arc<dyn std::any::Any + Send + Sync> = lease.clone();
+        let retained = Arc::clone(&context);
+        drop(lease);
+        drop(context);
+        assert!(!released.load(Ordering::SeqCst));
+        assert!(retained.downcast_ref::<super::FairPlaySdkSessionLease>().is_some());
+        drop(retained);
+        assert!(released.load(Ordering::SeqCst));
+    }
+
+    #[test]
     fn rejects_relative_sdk_path_before_loading() {
         let error = FairPlaySdkLibrary::load("vendor-sdk.dll", &[])
             .expect_err("relative paths must not be searched");
