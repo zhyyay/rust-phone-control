@@ -4855,6 +4855,7 @@ fn process_media_packets(
         let mut packet = match message {
             MediaWorkerMessage::Packet(packet) => packet,
             MediaWorkerMessage::StreamDisconnected => {
+                decoder_pipeline_state.transition(DecoderPipelineStage::Recovering, "mirror TCP stream disconnected");
                 // Keep the negotiated cipher/configuration continuous across a
                 // TCP reconnect, but invalidate decoder references and all
                 // presentation state from the previous TCP peer.
@@ -4878,17 +4879,22 @@ fn process_media_packets(
                                 dimensions.width,
                                 dimensions.height,
                             ) {
+                                decoder_pipeline_state.transition(DecoderPipelineStage::Backoff, "decoder rebuild after reconnect failed");
                                 tracing::warn!(%error, "Could not rebuild decoder after mirror TCP reconnect");
                                 frame_pipeline = None;
+                            } else {
+                                decoder_pipeline_state.transition(DecoderPipelineStage::AwaitingIdr, "decoder rebuilt after reconnect");
                             }
                         }
                         Ok(None) => {
+                            decoder_pipeline_state.transition(DecoderPipelineStage::Backoff, "reconnect configuration has no SPS dimensions");
                             frame_pipeline = None;
                             tracing::warn!(
                                 "Cannot resume mirror preview after reconnect without SPS dimensions"
                             );
                         }
                         Err(error) => {
+                            decoder_pipeline_state.transition(DecoderPipelineStage::Backoff, "reconnect configuration has invalid SPS");
                             frame_pipeline = None;
                             tracing::warn!(%error, "Cannot resume mirror preview after reconnect with invalid SPS");
                         }
