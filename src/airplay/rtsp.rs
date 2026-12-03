@@ -6264,6 +6264,10 @@ pub fn serve_with_fairplay_provider(
                 }
             }
             ("SETUP", _, "RTSP/1.0") => {
+                let _setup_span = tracing::info_span!(
+                    "airplay_rtsp_setup",
+                    cseq = %request.cseq
+                ).entered();
                 tracing::info!(
                     cseq = %request.cseq,
                     request_body_bytes = request.body.len(),
