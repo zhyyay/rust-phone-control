@@ -446,6 +446,7 @@ impl FairPlaySdkAbiContract {
 pub struct FairPlayWindowsSdkAdapter {
     library: FairPlaySdkLibrary,
     descriptor: FairPlaySdkDescriptor,
+    abi: FairPlaySdkAbiContract,
 }
 
 #[cfg(windows)]
@@ -453,15 +454,22 @@ impl FairPlayWindowsSdkAdapter {
     pub fn new(
         library: FairPlaySdkLibrary,
         descriptor: FairPlaySdkDescriptor,
+        abi: FairPlaySdkAbiContract,
     ) -> Result<Self, super::fairplay::FairPlayProviderError> {
         descriptor
             .validate_for_secure_mirroring()
             .map_err(map_descriptor_error)?;
-        Ok(Self { library, descriptor })
+        abi.verify(&library)
+            .map_err(|_| super::fairplay::FairPlayProviderError::Unavailable)?;
+        Ok(Self { library, descriptor, abi })
     }
 
     pub fn library(&self) -> &FairPlaySdkLibrary {
         &self.library
+    }
+
+    pub fn abi(&self) -> &FairPlaySdkAbiContract {
+        &self.abi
     }
 }
 
