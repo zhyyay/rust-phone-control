@@ -269,15 +269,21 @@ impl H264ParameterSetStager {
         let mut observed_sps_ids = Vec::new();
         let mut observed_pps_ids = Vec::new();
         let mut observed_slice_pps_ids = Vec::new();
+        let mut has_unparsed_primary_slice = false;
         let mut sps_candidates = Vec::new();
         let mut pps_candidates = Vec::new();
 
         // Collect first, then apply SPS updates before PPS updates. This makes
         // invalidation independent of NAL order within the access unit.
         for unit in split_annex_b(bytes) {
-            if let Some(pps_id) = h264_slice_pps_id(unit.bytes) {
-                if !observed_slice_pps_ids.contains(&pps_id) {
-                    observed_slice_pps_ids.push(pps_id);
+            let nal_type = unit.bytes.first().map(|header| header & 0x1f);
+            if matches!(nal_type, Some(1 | 2 | 5)) {
+                match h264_slice_pps_id(unit.bytes) {
+                    Some(pps_id) if !observed_slice_pps_ids.contains(&pps_id) => {
+                        observed_slice_pps_ids.push(pps_id);
+                    }
+                    Some(_) => {}
+                    None => has_unparsed_primary_slice = true,
                 }
             }
             match classify_nal(VideoCodec::H264, unit.bytes) {
@@ -325,6 +331,12 @@ impl H264ParameterSetStager {
         // Only consider pairs touched by this access unit: either its PPS
         // arrived now, or its referenced SPS arrived now. This avoids reviving
         // an unrelated stale cached pair after a partial configuration update.
+        // Every primary slice in an access unit must resolve to the same PPS.
+        // A mixed or malformed slice header makes the whole AU ambiguous; do
+        // not select whichever configuration happened to be visited first.
+        if has_unparsed_primary_slice || observed_slice_pps_ids.len() > 1 {
+            return (changed, None);
+        }
         // A coded slice names the PPS it actually uses. When present, do
         // not fall back to a different cached PPS if that identifier is absent.
         let mut candidate_pps_ids = if observed_slice_pps_ids.is_empty() {
@@ -839,6 +851,46 @@ mod tests {
         let sps_two = [0, 0, 0, 1, 0x67, 0x64, 0, 0x32, 0x60, 0xa8, 0x14, 0x01];
         let (_, no_pair) = stager.push(&sps_two, Some(&second));
         assert!(no_pair.is_none());
+    }
+
+    #[test]
+    fn h264_access_unit_with_multiple_slice_pps_ids_is_rejected() {
+        let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
+        let pps_zero = [0, 0, 0, 1, 0x68, 0x4a];
+        let pps_one = [0, 0, 0, 1, 0x68, 0x50];
+        // Both slices are valid but reference different PPS identifiers.
+        let slice_pps_zero = [0, 0, 0, 1, 0x41, 0xe0];
+        let slice_pps_one = [0, 0, 0, 1, 0x41, 0xd0];
+        let mut stager = H264ParameterSetStager::default();
+        let config = [
+            sps.as_slice(),
+            pps_zero.as_slice(),
+            pps_one.as_slice(),
+        ]
+        .concat();
+        let (_, active) = stager.push(&config, None);
+        let active = active.expect("initial configuration");
+
+        let access_unit = [
+            slice_pps_zero.as_slice(),
+            slice_pps_one.as_slice(),
+        ]
+        .concat();
+        let (_, selected) = stager.push(&access_unit, Some(&active));
+        assert!(selected.is_none(), "mixed PPS references must not select a decoder configuration");
+    }
+
+    #[test]
+    fn h264_access_unit_with_unparseable_primary_slice_is_rejected() {
+        let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
+        let pps = [0, 0, 0, 1, 0x68, 0x4a];
+        let malformed_slice = [0, 0, 0, 1, 0x41, 0x00];
+        let mut stager = H264ParameterSetStager::default();
+        let (_, active) = stager.push(&[sps.as_slice(), pps.as_slice()].concat(), None);
+        let active = active.expect("initial configuration");
+
+        let (_, selected) = stager.push(&malformed_slice, Some(&active));
+        assert!(selected.is_none(), "malformed slice header must not guess a PPS");
     }
 
     #[test]
