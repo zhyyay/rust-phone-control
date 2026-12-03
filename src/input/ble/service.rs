@@ -83,6 +83,7 @@ impl BleHidService {
         .context("creating HID Report Map characteristic")?;
 
         let suspended = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::new(AtomicBool::new(false));
         let mouse_state = Arc::new(Mutex::new(vec![0; MOUSE_REPORT_LEN]));
         let keyboard_state = Arc::new(Mutex::new(vec![0; KEYBOARD_REPORT_LEN]));
         let subscription_generation = Arc::new(AtomicU64::new(0));
@@ -297,7 +298,7 @@ impl BleHidService {
             mouse_report,
             keyboard_report,
             suspended,
-            stopped: Arc::new(AtomicBool::new(false)),
+            stopped,
             advertising_stopped: AtomicBool::new(false),
             mouse_state,
             keyboard_state,
