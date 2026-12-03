@@ -1,0 +1,38 @@
+name: Temporary Rust Format Repair
+
+on:
+  push:
+    branches: ["feature/phase1-foundation"]
+
+permissions:
+  contents: write
+
+jobs:
+  format-and-verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Apply rustfmt and commit formatting
+        shell: pwsh
+        run: |
+          cargo fmt --all
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- '*.rs'
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m "style: format Rust sources"
+            git push origin HEAD:feature/phase1-foundation
+          }
+      - name: Verify formatting
+        run: cargo fmt --all -- --check
+      - name: Test
+        run: cargo test --all-targets
+      - name: Check
+        run: cargo check --all-targets
