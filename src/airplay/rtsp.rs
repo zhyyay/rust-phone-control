@@ -7753,6 +7753,10 @@ mod tests {
             .unwrap();
         let mut reader = BufReader::new(writer.try_clone().unwrap());
 
+        // Pair-Verify must establish the authenticated transport context
+        // before the independent FairPlay SAP exchange begins.
+        complete_pair_verify(&mut reader, &mut writer, 1, exchange);
+
         let mut m1 = vec![0u8; 16];
         m1[..4].copy_from_slice(b"FPLY");
         m1[4..8].copy_from_slice(&[3, 1, 1, 0]);
@@ -7816,7 +7820,7 @@ mod tests {
         let stream_body =
             plist::encode_binary(&Value::Dictionary(root)).expect("encode video stream SETUP");
         let (stream_status, stream_response) =
-            exchange(&mut reader, &mut writer, "SETUP", "/setup", 4, &stream_body);
+            exchange(&mut reader, &mut writer, "SETUP", "/setup", 6, &stream_body);
         assert!(stream_status.starts_with("RTSP/1.0 200"), "{stream_status}");
         assert!(
             !stream_response.is_empty(),
@@ -7837,7 +7841,7 @@ mod tests {
             "SETUP must receive the same opaque context created by M3 authentication"
         );
 
-        let teardown = b"TEARDOWN / RTSP/1.0\r\nCSeq: 5\r\nContent-Length: 0\r\n\r\n";
+        let teardown = b"TEARDOWN / RTSP/1.0\r\nCSeq: 7\r\nContent-Length: 0\r\n\r\n";
         writer.write_all(teardown).unwrap();
         writer.flush().unwrap();
         let mut response = String::new();
