@@ -170,9 +170,15 @@ impl DecoderRecoveryStats {
             }
             _ => {}
         }
+        let success_rate_percent = if self.attempts == 0 {
+            0.0
+        } else {
+            self.successes as f64 * 100.0 / self.attempts as f64
+        };
         tracing::info!(
             recovery_reason = reason,
             succeeded,
+            success_rate_percent,
             attempts = self.attempts,
             successes = self.successes,
             failures = self.failures,
@@ -180,6 +186,10 @@ impl DecoderRecoveryStats {
             first_frame_timeout_attempts = self.first_frame_timeout_attempts,
             "AirPlay decoder recovery attempt recorded"
         );
+    }
+
+    fn cancel_pending_first_frame(&mut self) {
+        self.pending_first_frame_since = None;
     }
 
     fn record_first_frame(&mut self, published_frames: usize, now: Instant) {
@@ -1065,6 +1075,7 @@ fn process_media_packets(
                 // TCP reconnect, but invalidate decoder references and all
                 // presentation state from the previous TCP peer.
                 output_progress_watchdog.reset();
+                decoder_recovery_stats.cancel_pending_first_frame();
                 reset_after_mirror_stream_reset(
                     &frames,
                     &mut idr_recovery_gate,
@@ -1195,6 +1206,7 @@ fn process_media_packets(
                 // otherwise a delta frame would be submitted against an empty
                 // reference state and the preview could remain blank.
                 output_progress_watchdog.reset();
+                decoder_recovery_stats.cancel_pending_first_frame();
                 idr_recovery_gate.begin_wait();
                 idr_wait_started_at = Some(Instant::now());
                 first_frame_wait_started_at = None;
@@ -1540,6 +1552,7 @@ fn process_media_packets(
                             mirror_cipher = None;
                             frame_pipeline = None;
                             output_progress_watchdog.reset();
+                            decoder_recovery_stats.cancel_pending_first_frame();
                             reset_after_mirror_stream_reset(
                                 &frames,
                                 &mut idr_recovery_gate,
