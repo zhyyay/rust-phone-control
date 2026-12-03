@@ -256,6 +256,58 @@ impl DecoderInitializationRetryPolicy {
     }
 }
 
+/// Single source of truth for the decoder's externally meaningful lifecycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DecoderPipelineStage {
+    AwaitingConfiguration,
+    Initializing,
+    AwaitingIdr,
+    AwaitingFirstFrame,
+    Decoding,
+    Recovering,
+    Backoff,
+    CircuitOpen,
+    Unavailable,
+}
+
+#[derive(Debug)]
+struct DecoderPipelineState {
+    stage: DecoderPipelineStage,
+}
+
+impl Default for DecoderPipelineState {
+    fn default() -> Self {
+        Self { stage: DecoderPipelineStage::AwaitingConfiguration }
+    }
+}
+
+impl DecoderPipelineState {
+    fn stage(&self) -> DecoderPipelineStage {
+        self.stage
+    }
+
+    fn transition(&mut self, next: DecoderPipelineStage, reason: &'static str) {
+        if self.stage == next {
+            return;
+        }
+        let previous = self.stage;
+        self.stage = next;
+        tracing::debug!(
+            previous = ?previous,
+            next = ?next,
+            reason,
+            "AirPlay decoder pipeline stage changed"
+        );
+    }
+
+    fn initialization_failed(&mut self, circuit_open: bool) {
+        self.transition(
+            if circuit_open { DecoderPipelineStage::CircuitOpen } else { DecoderPipelineStage::Backoff },
+            "decoder initialization failed",
+        );
+    }
+}
+
 impl DecoderRecoveryStats {
     fn record_attempt(&mut self, reason: &'static str, succeeded: bool, now: Instant) {
         self.attempts = self.attempts.saturating_add(1);
@@ -1144,6 +1196,7 @@ fn process_media_packets(
     let mut decoder_recovery_policy = DecoderRecoveryPolicy::default();
     let mut decoder_init_policy = super::video::DecoderInitializationPolicy::default();
     let mut decoder_init_retry_policy = DecoderInitializationRetryPolicy::default();
+    let mut decoder_pipeline_state = DecoderPipelineState::default();
     let mut processor = super::video::MirrorStreamProcessor::new();
     let mut presentation_clock = super::video::MirrorPresentationClock::new();
     let mut last_presentation_timestamp_report = Instant::now();
@@ -1172,6 +1225,10 @@ fn process_media_packets(
                     &mut decoder_recovery_policy,
                 ) {
                     decoder_recovery_stats.record_attempt(reason, succeeded, now);
+                    decoder_pipeline_state.transition(
+                        if succeeded { DecoderPipelineStage::AwaitingIdr } else { DecoderPipelineStage::Backoff },
+                        "decoder recovery attempt completed",
+                    );
                     output_progress_watchdog.reset();
                 }
                 continue;
@@ -1185,6 +1242,7 @@ fn process_media_packets(
         let mut packet = match message {
             MediaWorkerMessage::Packet(packet) => packet,
             MediaWorkerMessage::StreamDisconnected => {
+                decoder_pipeline_state.transition(DecoderPipelineStage::AwaitingIdr, "mirror TCP stream disconnected");
                 // Keep the negotiated cipher/configuration continuous across a
                 // TCP reconnect, but invalidate decoder references and all
                 // presentation state from the previous TCP peer.
@@ -2465,6 +2523,7 @@ fn process_media_packets(
                 sps_count,
                 pps_count,
             } => {
+                decoder_pipeline_state.transition(DecoderPipelineStage::Initializing, "valid AVC configuration accepted");
                 codec_configurations = codec_configurations.saturating_add(1);
                 // A newly accepted avcC record supersedes the previous decoder
                 // configuration. Never keep decoding with stale dimensions or
@@ -4942,6 +5001,7 @@ fn process_media_packets(
                                         decoder_initialization_successes.saturating_add(1);
                                     decoder_init_policy.record_success();
                                     decoder_init_retry_policy.record_success();
+                                    decoder_pipeline_state.transition(DecoderPipelineStage::AwaitingIdr, "decoder initialized");
                                     frame_pipeline = Some(pipeline);
                                     tracing::info!(
                                         "Windows H.264 decoder pipeline initialized from stream SPS"
@@ -4949,6 +5009,7 @@ fn process_media_packets(
                                 }
                                 Err(error) => {
                                     decoder_init_retry_policy.record_failure(Instant::now());
+                                    decoder_pipeline_state.initialization_failed(decoder_init_retry_policy.circuit_open);
                                     decoder_initialization_failures =
                                         decoder_initialization_failures.saturating_add(1);
                                     tracing::warn!(
@@ -4960,6 +5021,7 @@ fn process_media_packets(
                             }
                         } else {
                             decoder_init_retry_policy.record_failure(Instant::now());
+                            decoder_pipeline_state.transition(DecoderPipelineStage::Unavailable, "Media Foundation runtime unavailable");
                             tracing::warn!(
                                 attempts = decoder_init_policy.attempts(),
                                 "Media Foundation is unavailable; decoded-frame preview cannot start"
@@ -4969,6 +5031,7 @@ fn process_media_packets(
                 }
             }
             super::video::MirrorPacketOutcome::InvalidCodecConfiguration(error) => {
+                decoder_pipeline_state.transition(DecoderPipelineStage::AwaitingConfiguration, "invalid AVC configuration rejected");
                 invalid_codec_configurations = invalid_codec_configurations.saturating_add(1);
                 // An invalid replacement configuration must not leave the
                 // previous decoder or its last frame visible as if it still
@@ -5072,6 +5135,7 @@ fn process_media_packets(
                                         // when this first keyframe is rejected by the MFT.
                                         let published = pipeline.submit_access_unit_at_time(&access_unit, presentation_time_100ns)?;
                                         idr_recovery_gate.record_idr_submitted();
+                                        decoder_pipeline_state.transition(DecoderPipelineStage::AwaitingFirstFrame, "IDR accepted by decoder");
                                         idr_wait_started_at = None;
                                         first_frame_wait_started_at = Some(Instant::now());
                                         last_idr_wait_warning = None;
@@ -5122,6 +5186,7 @@ fn process_media_packets(
                                     && idr_recovery_gate.is_awaiting_first_frame()
                                 {
                                     idr_recovery_gate.record_frame_published();
+                                    decoder_pipeline_state.transition(DecoderPipelineStage::Decoding, "first decoded frame published");
                                     first_frame_wait_started_at = None;
                                     tracing::info!(
                                         %packet.peer_addr,
@@ -7285,6 +7350,34 @@ fn txt_airplay_dictionary() -> Dictionary {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn decoder_pipeline_state_tracks_initialization_recovery_and_first_frame() {
+        let mut state = DecoderPipelineState::default();
+        assert_eq!(state.stage(), DecoderPipelineStage::AwaitingConfiguration);
+
+        state.transition(DecoderPipelineStage::Initializing, "valid config");
+        assert_eq!(state.stage(), DecoderPipelineStage::Initializing);
+
+        state.initialization_failed(false);
+        assert_eq!(state.stage(), DecoderPipelineStage::Backoff);
+
+        state.transition(DecoderPipelineStage::Initializing, "retry");
+        state.transition(DecoderPipelineStage::AwaitingIdr, "initialized");
+        state.transition(DecoderPipelineStage::AwaitingFirstFrame, "IDR accepted");
+        state.transition(DecoderPipelineStage::Decoding, "frame published");
+        assert_eq!(state.stage(), DecoderPipelineStage::Decoding);
+
+        state.transition(DecoderPipelineStage::Recovering, "output stalled");
+        state.transition(DecoderPipelineStage::AwaitingIdr, "rebuild succeeded");
+        state.transition(DecoderPipelineStage::CircuitOpen, "retry budget exhausted");
+        assert_eq!(state.stage(), DecoderPipelineStage::CircuitOpen);
+
+        state.transition(DecoderPipelineStage::Unavailable, "runtime missing");
+        assert_eq!(state.stage(), DecoderPipelineStage::Unavailable);
+        state.transition(DecoderPipelineStage::AwaitingConfiguration, "new session");
+        assert_eq!(state.stage(), DecoderPipelineStage::AwaitingConfiguration);
+    }
+
     #[test]
     fn session_header_is_echoed_only_after_session_setup() {
         assert_eq!(super::optional_session_header(None), "");
