@@ -8498,8 +8498,6 @@ mod tests {
 
     #[test]
     fn failed_media_worker_reaps_the_entire_rtsp_session() {
-        use std::sync::Arc;
-
         let peer_ip = "127.0.0.1".parse().expect("loopback IP");
         let mut media_receiver = Some(
             super::MediaSession::start(peer_ip).expect("start media session"),
