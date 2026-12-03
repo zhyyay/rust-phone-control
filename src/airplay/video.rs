@@ -340,9 +340,18 @@ pub struct AvcVideoDimensions {
 /// H.264 VUI matrix coefficients relevant to NV12-to-RGB conversion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AvcColorMatrix {
+    /// BT.601 matrix with studio/limited-range luma.
     Bt601,
+    /// BT.709 matrix with studio/limited-range luma.
     Bt709,
+    /// BT.601 matrix with full-range luma.
+    Bt601Full,
+    /// BT.709 matrix with full-range luma.
+    Bt709Full,
+    /// Matrix unspecified; renderer may use its resolution-based fallback.
     Unspecified,
+    /// Full-range signal with unspecified matrix; renderer may infer only the matrix.
+    UnspecifiedFull,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -563,6 +572,17 @@ fn parse_h264_sps_info(sps: &[u8]) -> Result<AvcSpsInfo, AvcConfigError> {
     })
 }
 
+fn avc_color_matrix_from_vui(matrix_coefficients: u32, full_range: bool) -> AvcColorMatrix {
+    match (matrix_coefficients, full_range) {
+        (1, false) => AvcColorMatrix::Bt709,
+        (5 | 6, false) => AvcColorMatrix::Bt601,
+        (1, true) => AvcColorMatrix::Bt709Full,
+        (5 | 6, true) => AvcColorMatrix::Bt601Full,
+        (_, false) => AvcColorMatrix::Unspecified,
+        (_, true) => AvcColorMatrix::UnspecifiedFull,
+    }
+}
+
 fn parse_h264_vui_color_matrix(
     bits: &mut H264BitReader<'_>,
 ) -> Result<AvcColorMatrix, AvcConfigError> {
@@ -579,15 +599,13 @@ fn parse_h264_vui_color_matrix(
     let mut matrix = AvcColorMatrix::Unspecified;
     if bits.read_bit()? {
         bits.read_bits(3)?; // video_format
-        bits.read_bit()?; // video_full_range_flag
+        let full_range = bits.read_bit()?;
         if bits.read_bit()? {
             let _colour_primaries = bits.read_bits(8)?;
             let _transfer_characteristics = bits.read_bits(8)?;
-            matrix = match bits.read_bits(8)? {
-                1 => AvcColorMatrix::Bt709,
-                5 | 6 => AvcColorMatrix::Bt601,
-                _ => AvcColorMatrix::Unspecified,
-            };
+            matrix = avc_color_matrix_from_vui(bits.read_bits(8)?, full_range);
+        } else if full_range {
+            matrix = AvcColorMatrix::UnspecifiedFull;
         }
     }
     if bits.read_bit()? {
