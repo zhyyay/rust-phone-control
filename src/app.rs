@@ -456,7 +456,14 @@ impl Render for PhoneControlApp {
                     // Keep decoder output in its native format. Do not spend CPU
                     // converting every frame into a GPUI bitmap: the bitmap is
                     // created only if native D3D11 presentation actually fails.
-                    let prepared_frame = match crate::airplay::take_latest_video_frame() {
+                    // A stop/reconnect can happen between UI polls. If a teardown
+                    // signal is observed, leave any newly published frame in the mailbox
+                    // until the old preview surface has been cleared below. Otherwise this
+                    // tick could consume the new session's first frame and then erase it.
+                    let prepared_frame = if mailbox_cleared {
+                        None
+                    } else {
+                        match crate::airplay::take_latest_video_frame() {
                         Ok(Some(snapshot)) => {
                             latest_observed_frame_sequence =
                                 latest_observed_frame_sequence.max(snapshot.sequence);
@@ -482,6 +489,7 @@ impl Render for PhoneControlApp {
                             tracing::warn!(%error, "Could not read decoded AirPlay frame");
                             None
                         }
+                    };
                     };
 
                     if mailbox_stats_log_at.elapsed() >= Duration::from_secs(1) {
