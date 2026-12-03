@@ -412,12 +412,16 @@ struct DecoderTimestampTelemetry {
     output_duplicates: u64,
     output_backwards: u64,
     last_output_pts: Option<i64>,
+    max_input_pts: Option<i64>,
+    max_output_pts: Option<i64>,
 }
 
 impl DecoderTimestampTelemetry {
     fn record_input(&mut self, pts: Option<i64>) {
         self.input_samples = self.input_samples.saturating_add(1);
-        if pts.is_none() {
+        if let Some(value) = pts {
+            self.max_input_pts = Some(self.max_input_pts.map_or(value, |max| max.max(value)));
+        } else {
             self.input_missing = self.input_missing.saturating_add(1);
         }
         self.maybe_report();
@@ -436,9 +440,18 @@ impl DecoderTimestampTelemetry {
                     }
                 }
                 self.last_output_pts = Some(value);
+                self.max_output_pts =
+                    Some(self.max_output_pts.map_or(value, |max| max.max(value)));
             }
         }
         self.maybe_report();
+    }
+
+    /// Positive means the greatest submitted input PTS is ahead of the greatest
+    /// decoded output PTS. This is a timestamp high-watermark lag estimate,
+    /// not an input/output frame pairing or a wall-clock decoder latency.
+    fn presentation_watermark_lag_100ns(&self) -> Option<i64> {
+        Some(self.max_input_pts?.checked_sub(self.max_output_pts?)?)
     }
 
     fn maybe_report(&mut self) {
@@ -455,6 +468,9 @@ impl DecoderTimestampTelemetry {
                 output_missing_pts = self.output_missing,
                 output_duplicate_pts = self.output_duplicates,
                 output_backwards_pts = self.output_backwards,
+                max_input_pts_100ns = ?self.max_input_pts,
+                max_output_pts_100ns = ?self.max_output_pts,
+                presentation_watermark_lag_100ns = ?self.presentation_watermark_lag_100ns(),
                 "Media Foundation H.264 input/output timestamp diagnostics (1s window)"
             );
         }
