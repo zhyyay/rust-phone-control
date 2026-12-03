@@ -8,7 +8,11 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 
-use super::{config, fairplay::{FairPlayProviderBackend, FairPlayProviderRuntime, FairPlaySapProvider}, rtsp};
+use super::{
+    config,
+    fairplay::{FairPlayProviderBackend, FairPlayProviderRuntime, FairPlaySapProvider},
+    rtsp,
+};
 
 pub struct ControlServer {
     stop: Arc<AtomicBool>,
@@ -25,17 +29,20 @@ impl ControlServer {
     /// Start the listener with an explicitly supplied authorized FairPlay SAP
     /// provider. The default start() path remains fail-closed.
     pub fn start_with_fairplay_provider(provider: Arc<dyn FairPlaySapProvider>) -> Result<Self> {
-        let runtime = Arc::new(FairPlayProviderRuntime::initialize(provider)
-            .context("FairPlay SAP provider is not ready for complete stream-key negotiation")?);
+        let runtime =
+            Arc::new(FairPlayProviderRuntime::initialize(provider).context(
+                "FairPlay SAP provider is not ready for complete stream-key negotiation",
+            )?);
         Self::start_inner(Some(runtime))
     }
 
     /// Start with an SDK backend whose lifetime is tied to this server.
-    pub fn start_with_fairplay_backend(
-        backend: Arc<dyn FairPlayProviderBackend>,
-    ) -> Result<Self> {
-        let runtime = Arc::new(FairPlayProviderRuntime::initialize_with_backend(backend)
-            .context("FairPlay SAP SDK backend failed initialization or readiness validation")?);
+    pub fn start_with_fairplay_backend(backend: Arc<dyn FairPlayProviderBackend>) -> Result<Self> {
+        let runtime = Arc::new(
+            FairPlayProviderRuntime::initialize_with_backend(backend).context(
+                "FairPlay SAP SDK backend failed initialization or readiness validation",
+            )?,
+        );
         Self::start_inner(Some(runtime))
     }
 

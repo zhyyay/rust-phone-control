@@ -37,21 +37,22 @@ use windows_062::Win32::{
                 DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8_UNORM,
                 DXGI_FORMAT_R8G8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
             },
-            DXGI_FRAME_STATISTICS, DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG,
-            DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter,
-            IDXGIDevice, IDXGIFactory2, IDXGISwapChain1,
+            DXGI_FRAME_STATISTICS, DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
+            DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+            DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter, IDXGIDevice, IDXGIFactory2,
+            IDXGISwapChain1,
         },
     },
     UI::{
         Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture, SetFocus},
         WindowsAndMessaging::{
-            CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_WNDPROC, SW_HIDE,
-            SW_SHOW, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOZORDER,
-            SetWindowLongPtrW, SetWindowPos, ShowWindow, IsWindow, WINDOW_EX_STYLE, WM_CAPTURECHANGED,
-            WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN,
-            WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
-            WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN,
-            WM_XBUTTONUP, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+            CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_WNDPROC,
+            IsWindow, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW,
+            SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_EX_STYLE,
+            WM_CAPTURECHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK,
+            WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+            WM_NCDESTROY, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDBLCLK,
+            WM_XBUTTONDOWN, WM_XBUTTONUP, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
         },
     },
 };
@@ -73,12 +74,12 @@ static DEVICE_REMOVAL_HRESULT: std::sync::atomic::AtomicU32 = std::sync::atomic:
 static DEVICE_RECOVERY_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
 /// Generation-tagged recovery phase. Packing both values into one atomic
 /// prevents an older frame from clearing the state of a newer recovery.
-static DEVICE_RECOVERY_STATE: AtomicU64 = AtomicU64::new(pack_recovery_state(0, RECOVERY_STATE_READY));
+static DEVICE_RECOVERY_STATE: AtomicU64 =
+    AtomicU64::new(pack_recovery_state(0, RECOVERY_STATE_READY));
 const RECOVERY_STATE_READY: u8 = 0;
 const RECOVERY_STATE_IN_PROGRESS: u8 = 1;
 const RECOVERY_STATE_BACKOFF: u8 = 2;
 const RECOVERY_STATE_RECOVERED: u8 = 3;
-
 
 /// Per-frame CPU-side D3D11 upload and swap-chain Present durations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,7 +97,9 @@ struct RenderStageHistogram {
 impl RenderStageHistogram {
     fn record(&mut self, duration: Duration) {
         let nanos = duration.as_nanos().min(u64::MAX as u128) as u64;
-        let bucket = if nanos <= 1 { 0 } else {
+        let bucket = if nanos <= 1 {
+            0
+        } else {
             (u64::BITS - nanos.leading_zeros() - 1) as usize
         };
         self.buckets[bucket] = self.buckets[bucket].saturating_add(1);
@@ -104,13 +107,17 @@ impl RenderStageHistogram {
     }
 
     fn percentile_upper_ms(&self, percentile: u32) -> f64 {
-        if self.count == 0 { return 0.0; }
+        if self.count == 0 {
+            return 0.0;
+        }
         let rank = (self.count as u128 * percentile as u128 + 99) / 100;
         let mut cumulative = 0u128;
         for (index, count) in self.buckets.iter().enumerate() {
             cumulative += *count as u128;
             if cumulative >= rank {
-                let upper = if index == 63 { u64::MAX } else {
+                let upper = if index == 63 {
+                    u64::MAX
+                } else {
                     (1u64 << (index + 1)).saturating_sub(1)
                 };
                 return upper as f64 / 1_000_000.0;
@@ -165,15 +172,21 @@ impl PresentIntervalStats {
         if let Some(previous) = self.last_present_returned_at.replace(now) {
             let elapsed = now.saturating_duration_since(previous);
             let nanos = elapsed.as_nanos().min(u64::MAX as u128) as u64;
-            let bucket = if nanos <= 1 { 0 } else {
+            let bucket = if nanos <= 1 {
+                0
+            } else {
                 (u64::BITS - nanos.leading_zeros() - 1) as usize
             };
             self.buckets[bucket] = self.buckets[bucket].saturating_add(1);
             self.count = self.count.saturating_add(1);
             self.total_nanos = self.total_nanos.saturating_add(nanos as u128);
             self.max_nanos = self.max_nanos.max(nanos);
-            self.over_50ms = self.over_50ms.saturating_add(if nanos > 50_000_000 { 1 } else { 0 });
-            self.over_100ms = self.over_100ms.saturating_add(if nanos > 100_000_000 { 1 } else { 0 });
+            self.over_50ms = self
+                .over_50ms
+                .saturating_add(if nanos > 50_000_000 { 1 } else { 0 });
+            self.over_100ms =
+                self.over_100ms
+                    .saturating_add(if nanos > 100_000_000 { 1 } else { 0 });
         }
         let started = self.window_started_at.get_or_insert(now);
         if now.duration_since(*started) >= Duration::from_secs(1) {
@@ -201,13 +214,17 @@ impl PresentIntervalStats {
     }
 
     fn percentile_upper_ms(&self, percentile: u32) -> f64 {
-        if self.count == 0 { return 0.0; }
+        if self.count == 0 {
+            return 0.0;
+        }
         let rank = (self.count as u128 * percentile as u128 + 99) / 100;
         let mut cumulative = 0u128;
         for (index, count) in self.buckets.iter().enumerate() {
             cumulative += *count as u128;
             if cumulative >= rank {
-                let upper = if index == 63 { u64::MAX } else {
+                let upper = if index == 63 {
+                    u64::MAX
+                } else {
                     (1u64 << (index + 1)).saturating_sub(1)
                 };
                 return upper as f64 / 1_000_000.0;
@@ -247,7 +264,6 @@ mod present_interval_stats_tests {
     }
 }
 
-
 /// Windowed flip-model display statistics returned by DXGI.
 /// These counters describe display presentation/v-blank observations, not CPU Present calls.
 #[derive(Default)]
@@ -282,7 +298,8 @@ impl DisplayFrameStats {
         if self.expected_presents.len() == MAX_PENDING_EXPECTATIONS {
             self.expected_presents.pop_front();
         }
-        self.expected_presents.push_back((present_id, expected_refresh));
+        self.expected_presents
+            .push_back((present_id, expected_refresh));
     }
 
     fn record(
@@ -291,14 +308,19 @@ impl DisplayFrameStats {
         submitted_present_id: Option<u32>,
         now: Instant,
     ) {
-        let current = (stats.PresentCount, stats.PresentRefreshCount, stats.SyncRefreshCount);
+        let current = (
+            stats.PresentCount,
+            stats.PresentRefreshCount,
+            stats.SyncRefreshCount,
+        );
         self.last_displayed_present_id = Some(current.0);
         while let Some((expected_id, expected_refresh)) = self.expected_presents.front().copied() {
             if expected_id == current.0 {
                 let delay = current.1.wrapping_sub(expected_refresh);
                 if delay > 0 && delay < (1u32 << 31) {
                     self.missed_refresh_samples = self.missed_refresh_samples.saturating_add(1);
-                    self.missed_refresh_total = self.missed_refresh_total.saturating_add(delay as u64);
+                    self.missed_refresh_total =
+                        self.missed_refresh_total.saturating_add(delay as u64);
                     self.missed_refresh_max = self.missed_refresh_max.max(delay);
                 }
                 self.matched_expected_presents = self.matched_expected_presents.saturating_add(1);
@@ -327,11 +349,14 @@ impl DisplayFrameStats {
             self.present_id_lag_max = self.present_id_lag_max.max(lag);
         }
         if let Some(previous) = self.previous.replace(current) {
-            self.presented_delta = self.presented_delta
+            self.presented_delta = self
+                .presented_delta
                 .saturating_add(current.0.wrapping_sub(previous.0) as u64);
-            self.present_refresh_delta = self.present_refresh_delta
+            self.present_refresh_delta = self
+                .present_refresh_delta
                 .saturating_add(current.1.wrapping_sub(previous.1) as u64);
-            self.sync_refresh_delta = self.sync_refresh_delta
+            self.sync_refresh_delta = self
+                .sync_refresh_delta
                 .saturating_add(current.2.wrapping_sub(previous.2) as u64);
             self.samples = self.samples.saturating_add(1);
         }
@@ -349,7 +374,9 @@ impl DisplayFrameStats {
                     present_id_lag_last = self.present_id_lag_last,
                     present_id_lag_avg = if self.present_id_lag_samples > 0 {
                         self.present_id_lag_total as f64 / self.present_id_lag_samples as f64
-                    } else { 0.0 },
+                    } else {
+                        0.0
+                    },
                     present_id_lag_max = self.present_id_lag_max,
                     submission_id_unavailable = self.submission_id_unavailable,
                     matched_expected_presents = self.matched_expected_presents,
@@ -408,10 +435,9 @@ impl DisplayFrameStats {
     }
 }
 
-
 #[cfg(test)]
 mod display_frame_stats_tests {
-    use super::{DisplayFrameStats, DXGI_FRAME_STATISTICS};
+    use super::{DXGI_FRAME_STATISTICS, DisplayFrameStats};
     use std::time::{Duration, Instant};
 
     fn stats(present: u32, presented_refresh: u32, sync_refresh: u32) -> DXGI_FRAME_STATISTICS {
@@ -428,7 +454,11 @@ mod display_frame_stats_tests {
         let now = Instant::now();
         let mut telemetry = DisplayFrameStats::default();
         telemetry.record(&stats(10, 20, 22), Some(10), now);
-        telemetry.record(&stats(12, 23, 24), Some(14), now + Duration::from_millis(16));
+        telemetry.record(
+            &stats(12, 23, 24),
+            Some(14),
+            now + Duration::from_millis(16),
+        );
         assert_eq!(telemetry.samples, 1);
         assert_eq!(telemetry.presented_delta, 2);
         assert_eq!(telemetry.present_refresh_delta, 3);
@@ -445,10 +475,18 @@ mod display_frame_stats_tests {
         let mut telemetry = DisplayFrameStats::default();
         telemetry.record(&stats(10, 20, 22), Some(10), now);
         telemetry.record_unavailable(now + Duration::from_millis(8));
-        telemetry.record(&stats(100, 200, 202), Some(100), now + Duration::from_millis(16));
+        telemetry.record(
+            &stats(100, 200, 202),
+            Some(100),
+            now + Duration::from_millis(16),
+        );
         assert_eq!(telemetry.samples, 0);
         assert_eq!(telemetry.presented_delta, 0);
-        telemetry.record(&stats(101, 201, 203), Some(102), now + Duration::from_millis(32));
+        telemetry.record(
+            &stats(101, 201, 203),
+            Some(102),
+            now + Duration::from_millis(32),
+        );
         assert_eq!(telemetry.samples, 1);
         assert_eq!(telemetry.presented_delta, 1);
         assert_eq!(telemetry.present_id_lag_last, Some(1));
@@ -502,7 +540,11 @@ mod display_frame_stats_tests {
         let now = Instant::now();
         let mut telemetry = DisplayFrameStats::default();
         telemetry.record(&stats(100, 20, 22), Some(100), now);
-        telemetry.record(&stats(110, 23, 24), Some(90), now + Duration::from_millis(16));
+        telemetry.record(
+            &stats(110, 23, 24),
+            Some(90),
+            now + Duration::from_millis(16),
+        );
         assert_eq!(telemetry.present_id_lag_last, None);
     }
 }
@@ -689,11 +731,7 @@ fn recovery_state_value(snapshot: u64) -> u8 {
 }
 
 /// Update a phase only if the caller still owns the current recovery generation.
-fn store_recovery_state_for_generation(
-    state: &AtomicU64,
-    generation: u64,
-    next_state: u8,
-) -> bool {
+fn store_recovery_state_for_generation(state: &AtomicU64, generation: u64, next_state: u8) -> bool {
     let current = state.load(Ordering::Acquire);
     if current >> RECOVERY_STATE_BITS != generation {
         return false;
@@ -749,10 +787,7 @@ fn finish_recovery_followup_frame<T, E>(
 
 /// Count one failed recovery operation at its outer boundary.
 /// Inner helpers return errors without touching global recovery counters.
-fn count_recovery_failure<T, E>(
-    counter: &AtomicU64,
-    result: Result<T, E>,
-) -> Result<T, E> {
+fn count_recovery_failure<T, E>(counter: &AtomicU64, result: Result<T, E>) -> Result<T, E> {
     if result.is_err() {
         counter.fetch_add(1, Ordering::Relaxed);
     }
@@ -777,7 +812,6 @@ fn reset_recovery_lifecycle_state() {
     DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
     DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| streak.set(0));
 }
-
 
 fn record_recovery_failure(
     error: anyhow::Error,
@@ -809,7 +843,6 @@ fn record_recovery_failure(
     });
     error.context(stage)
 }
-
 
 /// Calculate a centered aspect-fit viewport in surface pixel coordinates.
 fn fit_video_viewport(
@@ -946,9 +979,7 @@ unsafe extern "system" fn native_preview_wndproc(
         // A new GATT subscription starts from neutral HID state. Release any
         // state held by the previous subscription before resetting local tracking.
         if take_native_preview_held_input() {
-            if let Err(error) =
-                crate::input::ble::desktop::dispatch_event(InputEvent::ReleaseAll)
-            {
+            if let Err(error) = crate::input::ble::desktop::dispatch_event(InputEvent::ReleaseAll) {
                 tracing::warn!(error = %error, "Could not release preview input after BLE subscription change");
             }
         }
@@ -1189,14 +1220,10 @@ fn install_native_preview_input(hwnd: HWND) -> anyhow::Result<()> {
     let hwnd_raw = hwnd.0 as isize;
     let existing_owner = NATIVE_PREVIEW_SUBCLASS_HWND.with(Cell::get);
     if existing_owner != 0 {
-        if existing_owner == hwnd_raw
-            && NATIVE_PREVIEW_ORIGINAL_WNDPROC.with(Cell::get) != 0
-        {
+        if existing_owner == hwnd_raw && NATIVE_PREVIEW_ORIGINAL_WNDPROC.with(Cell::get) != 0 {
             return Ok(());
         }
-        bail!(
-            "native preview input subclass is already owned by HWND {existing_owner:#x}"
-        );
+        bail!("native preview input subclass is already owned by HWND {existing_owner:#x}");
     }
 
     let previous = unsafe {
@@ -1216,12 +1243,14 @@ fn install_native_preview_input(hwnd: HWND) -> anyhow::Result<()> {
 
 /// Clear every locally tracked input state and report whether a remote release is needed.
 fn take_native_preview_held_input() -> bool {
-    let had_buttons = NATIVE_PREVIEW_HELD_BUTTONS
-        .with(|held| held.replace(crate::input::MouseButtons::NONE) != crate::input::MouseButtons::NONE);
-    let had_modifiers = NATIVE_PREVIEW_HELD_MODIFIERS
-        .with(|held| held.replace(crate::input::KeyModifiers::NONE) != crate::input::KeyModifiers::NONE);
-    let had_keys = NATIVE_PREVIEW_HELD_KEYS
-        .with(|held| held.replace([0; 6]).iter().any(|key| *key != 0));
+    let had_buttons = NATIVE_PREVIEW_HELD_BUTTONS.with(|held| {
+        held.replace(crate::input::MouseButtons::NONE) != crate::input::MouseButtons::NONE
+    });
+    let had_modifiers = NATIVE_PREVIEW_HELD_MODIFIERS.with(|held| {
+        held.replace(crate::input::KeyModifiers::NONE) != crate::input::KeyModifiers::NONE
+    });
+    let had_keys =
+        NATIVE_PREVIEW_HELD_KEYS.with(|held| held.replace([0; 6]).iter().any(|key| *key != 0));
     NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
     had_buttons || had_modifiers || had_keys
 }
@@ -1305,7 +1334,9 @@ pub(crate) fn sync_native_video_surface(
             destroy_native_video_surface();
             child_raw = child_cell.get();
             if child_raw != 0 {
-                bail!("could not destroy the native video child attached to the previous GPUI window");
+                bail!(
+                    "could not destroy the native video child attached to the previous GPUI window"
+                );
             }
         }
         if child_raw == 0 {
@@ -1444,8 +1475,8 @@ fn ensure_swap_chain_with_recovery(hwnd: HWND, width: u32, height: u32) -> anyho
     // A resize-triggered rebuild is a full recovery attempt too: assign it a
     // generation so stale frames and late failures cannot mutate its state.
     let recovery_generation = start_recovery_attempt(&DEVICE_RECOVERY_STATE);
-    let retry_delay = DEVICE_RECOVERY_FAILURE_STREAK
-        .with(|streak| recovery_backoff_delay(streak.get()));
+    let retry_delay =
+        DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| recovery_backoff_delay(streak.get()));
     DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| {
         retry_after.set(Some(now + retry_delay));
     });
@@ -1672,19 +1703,21 @@ pub(crate) fn upload_nv12_frame(
 ) -> anyhow::Result<RenderFrameTimings> {
     let recovery_snapshot = DEVICE_RECOVERY_STATE.load(Ordering::Acquire);
     let frame_recovery_generation = recovery_snapshot >> RECOVERY_STATE_BITS;
-    let recovery_generation_before_frame =
-        (recovery_state_value(recovery_snapshot) == RECOVERY_STATE_RECOVERED)
-            .then_some(frame_recovery_generation);
+    let recovery_generation_before_frame = (recovery_state_value(recovery_snapshot)
+        == RECOVERY_STATE_RECOVERED)
+        .then_some(frame_recovery_generation);
     let initial_result = THREAD_RENDERER.with(|renderer| {
         let mut renderer = renderer.borrow_mut();
         let device = renderer
             .as_mut()
             .ok_or_else(|| anyhow!("D3D11 renderer has not been initialized for a GPUI window"))?;
         let upload_started = Instant::now();
-        device.upload_nv12(width, height, y_stride, uv_stride, data, color_matrix).map_err(|error| {
-            RENDER_UPLOAD_FAILURES.fetch_add(1, Ordering::Relaxed);
-            error.context("D3D11 frame upload stage failed")
-        })?;
+        device
+            .upload_nv12(width, height, y_stride, uv_stride, data, color_matrix)
+            .map_err(|error| {
+                RENDER_UPLOAD_FAILURES.fetch_add(1, Ordering::Relaxed);
+                error.context("D3D11 frame upload stage failed")
+            })?;
         device
             .validate_uploaded_frame_resources(width, height, true)
             .context("NV12 GPU resource validation failed")?;
@@ -1740,8 +1773,8 @@ pub(crate) fn upload_nv12_frame(
                 return Err(original_error);
             }
             let recovery_generation = start_recovery_attempt(&DEVICE_RECOVERY_STATE);
-            let retry_delay = DEVICE_RECOVERY_FAILURE_STREAK
-                .with(|streak| recovery_backoff_delay(streak.get()));
+            let retry_delay =
+                DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| recovery_backoff_delay(streak.get()));
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| {
                 retry_after.set(Some(now + retry_delay));
             });
@@ -1767,14 +1800,15 @@ pub(crate) fn upload_nv12_frame(
                 surface_height,
                 &reason,
             );
-            count_recovery_failure(&DEVICE_RECOVERY_FAILURES, recreate_result)
-                .map_err(|error| {
+            count_recovery_failure(&DEVICE_RECOVERY_FAILURES, recreate_result).map_err(
+                |error| {
                     record_recovery_failure(
                         error,
                         "D3D11 device recreation failed after device removal",
                         recovery_generation,
                     )
-                })?;
+                },
+            )?;
             let retry_result = THREAD_RENDERER
                 .with(|renderer| {
                     let mut renderer = renderer.borrow_mut();
@@ -1782,13 +1816,15 @@ pub(crate) fn upload_nv12_frame(
                         .as_mut()
                         .ok_or_else(|| anyhow!("replacement D3D11 device is unavailable"))?;
                     let upload_started = Instant::now();
-                    device.upload_nv12(width, height, y_stride, uv_stride, data, color_matrix).map_err(|error| {
-            RENDER_UPLOAD_FAILURES.fetch_add(1, Ordering::Relaxed);
-            error.context("D3D11 frame upload stage failed")
-        })?;
-        device
-            .validate_uploaded_frame_resources(width, height, true)
-            .context("NV12 GPU resource validation failed")?;
+                    device
+                        .upload_nv12(width, height, y_stride, uv_stride, data, color_matrix)
+                        .map_err(|error| {
+                            RENDER_UPLOAD_FAILURES.fetch_add(1, Ordering::Relaxed);
+                            error.context("D3D11 frame upload stage failed")
+                        })?;
+                    device
+                        .validate_uploaded_frame_resources(width, height, true)
+                        .context("NV12 GPU resource validation failed")?;
                     let upload_time = upload_started.elapsed();
                     UPLOADED_FRAMES.fetch_add(1, Ordering::Relaxed);
                     device
@@ -1899,7 +1935,10 @@ pub(crate) fn upload_nv12_frame(
         // only after its NV12 frame has been successfully presented.
         unsafe { ShowWindow(HWND(child_raw as *mut c_void), SW_SHOW) };
     }
-    Ok(RenderFrameTimings { upload: upload_time, present: present_time })
+    Ok(RenderFrameTimings {
+        upload: upload_time,
+        present: present_time,
+    })
 }
 
 /// Upload one decoded BGRA frame into a shader-readable D3D11 texture.
@@ -1915,19 +1954,21 @@ pub(crate) fn upload_bgra_frame(
 ) -> anyhow::Result<RenderFrameTimings> {
     let recovery_snapshot = DEVICE_RECOVERY_STATE.load(Ordering::Acquire);
     let frame_recovery_generation = recovery_snapshot >> RECOVERY_STATE_BITS;
-    let recovery_generation_before_frame =
-        (recovery_state_value(recovery_snapshot) == RECOVERY_STATE_RECOVERED)
-            .then_some(frame_recovery_generation);
+    let recovery_generation_before_frame = (recovery_state_value(recovery_snapshot)
+        == RECOVERY_STATE_RECOVERED)
+        .then_some(frame_recovery_generation);
     let initial_result = THREAD_RENDERER.with(|renderer| {
         let mut renderer = renderer.borrow_mut();
         let device = renderer
             .as_mut()
             .ok_or_else(|| anyhow!("D3D11 renderer has not been initialized for a GPUI window"))?;
         let upload_started = Instant::now();
-        device.upload_bgra(width, height, stride, data).map_err(|error| {
-            RENDER_UPLOAD_FAILURES.fetch_add(1, Ordering::Relaxed);
-            error.context("D3D11 frame upload stage failed")
-        })?;
+        device
+            .upload_bgra(width, height, stride, data)
+            .map_err(|error| {
+                RENDER_UPLOAD_FAILURES.fetch_add(1, Ordering::Relaxed);
+                error.context("D3D11 frame upload stage failed")
+            })?;
         device
             .validate_uploaded_frame_resources(width, height, false)
             .context("BGRA GPU resource validation failed")?;
@@ -1974,12 +2015,16 @@ pub(crate) fn upload_bgra_frame(
             let cooling_down = DEVICE_RECOVERY_RETRY_AFTER
                 .with(|retry_after| recovery_cooldown_active(now, retry_after.get()));
             if cooling_down {
-                store_recovery_state_for_generation(&DEVICE_RECOVERY_STATE, frame_recovery_generation, RECOVERY_STATE_BACKOFF);
+                store_recovery_state_for_generation(
+                    &DEVICE_RECOVERY_STATE,
+                    frame_recovery_generation,
+                    RECOVERY_STATE_BACKOFF,
+                );
                 return Err(original_error);
             }
             let recovery_generation = start_recovery_attempt(&DEVICE_RECOVERY_STATE);
-            let retry_delay = DEVICE_RECOVERY_FAILURE_STREAK
-                .with(|streak| recovery_backoff_delay(streak.get()));
+            let retry_delay =
+                DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| recovery_backoff_delay(streak.get()));
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| {
                 retry_after.set(Some(now + retry_delay));
             });
@@ -2005,10 +2050,15 @@ pub(crate) fn upload_bgra_frame(
                 surface_height,
                 &reason,
             );
-            count_recovery_failure(&DEVICE_RECOVERY_FAILURES, recreate_result)
-                .map_err(|error| {
-                    record_recovery_failure(error, "D3D11 device recreation failed after device removal", recovery_generation)
-                })?;
+            count_recovery_failure(&DEVICE_RECOVERY_FAILURES, recreate_result).map_err(
+                |error| {
+                    record_recovery_failure(
+                        error,
+                        "D3D11 device recreation failed after device removal",
+                        recovery_generation,
+                    )
+                },
+            )?;
             let retry_result = THREAD_RENDERER
                 .with(|renderer| {
                     let mut renderer = renderer.borrow_mut();
@@ -2016,13 +2066,15 @@ pub(crate) fn upload_bgra_frame(
                         .as_mut()
                         .ok_or_else(|| anyhow!("replacement D3D11 device is unavailable"))?;
                     let upload_started = Instant::now();
-                    device.upload_bgra(width, height, stride, data).map_err(|error| {
-            RENDER_UPLOAD_FAILURES.fetch_add(1, Ordering::Relaxed);
-            error.context("D3D11 frame upload stage failed")
-        })?;
-        device
-            .validate_uploaded_frame_resources(width, height, false)
-            .context("BGRA GPU resource validation failed")?;
+                    device
+                        .upload_bgra(width, height, stride, data)
+                        .map_err(|error| {
+                            RENDER_UPLOAD_FAILURES.fetch_add(1, Ordering::Relaxed);
+                            error.context("D3D11 frame upload stage failed")
+                        })?;
+                    device
+                        .validate_uploaded_frame_resources(width, height, false)
+                        .context("BGRA GPU resource validation failed")?;
                     let upload_time = upload_started.elapsed();
                     UPLOADED_FRAMES.fetch_add(1, Ordering::Relaxed);
                     device
@@ -2045,7 +2097,11 @@ pub(crate) fn upload_bgra_frame(
             // a frame successfully; a failed retry must not cause rebuild churn.
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
             DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| streak.set(0));
-            store_recovery_state_for_generation(&DEVICE_RECOVERY_STATE, recovery_generation, RECOVERY_STATE_RECOVERED);
+            store_recovery_state_for_generation(
+                &DEVICE_RECOVERY_STATE,
+                recovery_generation,
+                RECOVERY_STATE_RECOVERED,
+            );
             DEVICE_RECOVERIES.fetch_add(1, Ordering::Relaxed);
             tracing::info!(
                 width,
@@ -2109,7 +2165,10 @@ pub(crate) fn upload_bgra_frame(
         // a successful draw and Present on the same UI thread.
         unsafe { ShowWindow(HWND(child_raw as *mut c_void), SW_SHOW) };
     }
-    Ok(RenderFrameTimings { upload: upload_time, present: present_time })
+    Ok(RenderFrameTimings {
+        upload: upload_time,
+        present: present_time,
+    })
 }
 
 /// Owns D3D11 objects on the thread that created them.
@@ -2588,13 +2647,13 @@ impl D3d11Device {
         } else {
             "resolution fallback"
         };
-        let use_bt709 = select_nv12_color_matrix(
-            self.nv12_color_matrix_override,
-            width,
-            height,
-        );
+        let use_bt709 = select_nv12_color_matrix(self.nv12_color_matrix_override, width, height);
         let full_range = self.nv12_full_range_override;
-        let range_source = if full_range { "SPS VUI full-range" } else { "limited-range" };
+        let range_source = if full_range {
+            "SPS VUI full-range"
+        } else {
+            "limited-range"
+        };
         if self.nv12_pixel_shader.is_some()
             && self.nv12_shader_uses_bt709 == Some(use_bt709)
             && self.nv12_shader_uses_full_range == Some(full_range)
@@ -2628,8 +2687,7 @@ float4 PSMain(VertexOutput input) : SV_Target {{
     return float4(saturate(rgb), 1.0);
 }}
 "#,
-            parameters.0, parameters.1, parameters.2, parameters.3,
-            parameters.4, parameters.5
+            parameters.0, parameters.1, parameters.2, parameters.3, parameters.4, parameters.5
         );
         let source = source.as_bytes();
         let mut bytecode: Option<ID3DBlob> = None;
@@ -2684,27 +2742,35 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         let swap_chain = self.swap_chain.as_ref()?;
         let mut stats = DXGI_FRAME_STATISTICS::default();
         // SAFETY: the swap chain is valid and the output structure is initialized.
-        unsafe { swap_chain.GetFrameStatistics(&mut stats).ok()?; }
+        unsafe {
+            swap_chain.GetFrameStatistics(&mut stats).ok()?;
+        }
         Some(stats.SyncRefreshCount.wrapping_add(1))
     }
 
     /// Associate a successful Present ID with its pre-submit expected refresh.
     fn record_submitted_present(&mut self, expected_refresh: Option<u32>) {
-        let Some(swap_chain) = self.swap_chain.as_ref() else { return; };
+        let Some(swap_chain) = self.swap_chain.as_ref() else {
+            return;
+        };
         // SAFETY: the swap chain is valid and the method reads its presentation counter.
         let present_id = unsafe { swap_chain.GetLastPresentCount().ok() };
-        self.display_frame_stats.record_submission(present_id, expected_refresh);
+        self.display_frame_stats
+            .record_submission(present_id, expected_refresh);
     }
 
     /// Sample actual monitor-presentation statistics and match any observed Present ID.
     fn record_display_frame_statistics(&mut self) {
-        let Some(swap_chain) = self.swap_chain.as_ref() else { return; };
+        let Some(swap_chain) = self.swap_chain.as_ref() else {
+            return;
+        };
         let mut stats = DXGI_FRAME_STATISTICS::default();
         // SAFETY: the swap chain is valid and the output structure is initialized.
         match unsafe { swap_chain.GetFrameStatistics(&mut stats) } {
             Ok(()) => {
                 let submitted_present_id = unsafe { swap_chain.GetLastPresentCount().ok() };
-                self.display_frame_stats.record(&stats, submitted_present_id, Instant::now());
+                self.display_frame_stats
+                    .record(&stats, submitted_present_id, Instant::now());
             }
             Err(_) => self.display_frame_stats.record_unavailable(Instant::now()),
         }
@@ -2962,8 +3028,7 @@ float4 PSMain(VertexOutput input) : SV_Target {{
                 // SAFETY: desc is fully initialized and the output slot is valid.
                 unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut texture)) }
                     .context("could not create the D3D11 BGRA video texture")?;
-                let texture =
-                    texture.ok_or_else(|| anyhow!("D3D11 returned no video texture"))?;
+                let texture = texture.ok_or_else(|| anyhow!("D3D11 returned no video texture"))?;
 
                 let mut shader_view = None;
                 // SAFETY: texture is a valid shader-resource texture created above.
@@ -3338,20 +3403,18 @@ mod viewport_tests {
     #[test]
     fn fullscreen_video_shader_maps_top_down_frame_rows_without_vertical_flip() {
         let source = std::str::from_utf8(super::VIDEO_VERTEX_PIXEL_SHADER_SOURCE).unwrap();
-        assert!(source.contains(
-            "output.uv = float2((position.x + 1.0) * 0.5, (1.0 - position.y) * 0.5);"
-        ));
+        assert!(
+            source.contains(
+                "output.uv = float2((position.x + 1.0) * 0.5, (1.0 - position.y) * 0.5);"
+            )
+        );
     }
 
     #[test]
     fn fullscreen_video_shader_uses_single_fullscreen_triangle() {
         let source = std::str::from_utf8(super::VIDEO_VERTEX_PIXEL_SHADER_SOURCE).unwrap();
-        assert!(source.contains(
-            "float2 position = float2((vertex_id == 2) ? 3.0 : -1.0,"
-        ));
-        assert!(source.contains(
-            "(vertex_id == 1) ? 3.0 : -1.0);"
-        ));
+        assert!(source.contains("float2 position = float2((vertex_id == 2) ? 3.0 : -1.0,"));
+        assert!(source.contains("(vertex_id == 1) ? 3.0 : -1.0);"));
         assert!(source.contains("video_frame.Sample(video_sampler, input.uv)"));
     }
 
@@ -3458,11 +3521,23 @@ mod viewport_tests {
     #[test]
     fn held_key_tracking_ignores_auto_repeat_and_unmatched_release() {
         let mut keys = [0; 6];
-        assert_eq!(super::update_held_key_state(&mut keys, 0x04, true), Some(true));
-        assert_eq!(super::update_held_key_state(&mut keys, 0x04, true), Some(false));
+        assert_eq!(
+            super::update_held_key_state(&mut keys, 0x04, true),
+            Some(true)
+        );
+        assert_eq!(
+            super::update_held_key_state(&mut keys, 0x04, true),
+            Some(false)
+        );
         assert_eq!(keys, [0x04, 0, 0, 0, 0, 0]);
-        assert_eq!(super::update_held_key_state(&mut keys, 0x05, false), Some(false));
-        assert_eq!(super::update_held_key_state(&mut keys, 0x04, false), Some(true));
+        assert_eq!(
+            super::update_held_key_state(&mut keys, 0x05, false),
+            Some(false)
+        );
+        assert_eq!(
+            super::update_held_key_state(&mut keys, 0x04, false),
+            Some(true)
+        );
         assert_eq!(keys, [0; 6]);
     }
 
@@ -3471,8 +3546,14 @@ mod viewport_tests {
         let mut keys = [0x04, 0x05, 0x06, 0x07, 0x08, 0x09];
         assert_eq!(super::update_held_key_state(&mut keys, 0x0A, true), None);
         assert_eq!(keys, [0x04, 0x05, 0x06, 0x07, 0x08, 0x09]);
-        assert_eq!(super::update_held_key_state(&mut keys, 0x07, false), Some(true));
-        assert_eq!(super::update_held_key_state(&mut keys, 0x0A, true), Some(true));
+        assert_eq!(
+            super::update_held_key_state(&mut keys, 0x07, false),
+            Some(true)
+        );
+        assert_eq!(
+            super::update_held_key_state(&mut keys, 0x0A, true),
+            Some(true)
+        );
         assert!(keys.contains(&0x0A));
     }
 
@@ -3569,11 +3650,18 @@ mod viewport_tests {
             generation,
             super::RECOVERY_STATE_RECOVERED,
         ));
-        assert!(super::mark_recovery_normal_after_followup_frame(&state, generation));
+        assert!(super::mark_recovery_normal_after_followup_frame(
+            &state, generation
+        ));
         let snapshot = state.load(std::sync::atomic::Ordering::Acquire);
-        assert_eq!(super::recovery_state_value(snapshot), super::RECOVERY_STATE_READY);
+        assert_eq!(
+            super::recovery_state_value(snapshot),
+            super::RECOVERY_STATE_READY
+        );
         assert_eq!(snapshot >> super::RECOVERY_STATE_BITS, generation);
-        assert!(!super::mark_recovery_normal_after_followup_frame(&state, generation));
+        assert!(!super::mark_recovery_normal_after_followup_frame(
+            &state, generation
+        ));
     }
 
     #[test]
@@ -3642,7 +3730,10 @@ mod viewport_tests {
         assert_eq!(result, Ok(()));
         let snapshot = state.load(std::sync::atomic::Ordering::Acquire);
         assert_eq!(snapshot >> super::RECOVERY_STATE_BITS, new_generation);
-        assert_eq!(super::recovery_state_value(snapshot), super::RECOVERY_STATE_RECOVERED);
+        assert_eq!(
+            super::recovery_state_value(snapshot),
+            super::RECOVERY_STATE_RECOVERED
+        );
     }
 
     #[test]
@@ -3658,7 +3749,10 @@ mod viewport_tests {
         ));
         let snapshot = state.load(std::sync::atomic::Ordering::Acquire);
         assert_eq!(snapshot >> super::RECOVERY_STATE_BITS, 12);
-        assert_eq!(super::recovery_state_value(snapshot), super::RECOVERY_STATE_IN_PROGRESS);
+        assert_eq!(
+            super::recovery_state_value(snapshot),
+            super::RECOVERY_STATE_IN_PROGRESS
+        );
     }
 
     #[test]
@@ -3670,7 +3764,10 @@ mod viewport_tests {
         assert_eq!(super::start_recovery_attempt(&state), 3);
         let snapshot = state.load(std::sync::atomic::Ordering::Acquire);
         assert_eq!(snapshot >> super::RECOVERY_STATE_BITS, 3);
-        assert_eq!(super::recovery_state_value(snapshot), super::RECOVERY_STATE_IN_PROGRESS);
+        assert_eq!(
+            super::recovery_state_value(snapshot),
+            super::RECOVERY_STATE_IN_PROGRESS
+        );
     }
 
     #[test]
@@ -3692,12 +3789,30 @@ mod viewport_tests {
 
     #[test]
     fn recovery_backoff_grows_exponentially_and_is_capped() {
-        assert_eq!(super::recovery_backoff_delay(0), std::time::Duration::from_secs(2));
-        assert_eq!(super::recovery_backoff_delay(1), std::time::Duration::from_secs(4));
-        assert_eq!(super::recovery_backoff_delay(2), std::time::Duration::from_secs(8));
-        assert_eq!(super::recovery_backoff_delay(3), std::time::Duration::from_secs(16));
-        assert_eq!(super::recovery_backoff_delay(4), std::time::Duration::from_secs(30));
-        assert_eq!(super::recovery_backoff_delay(20), std::time::Duration::from_secs(30));
+        assert_eq!(
+            super::recovery_backoff_delay(0),
+            std::time::Duration::from_secs(2)
+        );
+        assert_eq!(
+            super::recovery_backoff_delay(1),
+            std::time::Duration::from_secs(4)
+        );
+        assert_eq!(
+            super::recovery_backoff_delay(2),
+            std::time::Duration::from_secs(8)
+        );
+        assert_eq!(
+            super::recovery_backoff_delay(3),
+            std::time::Duration::from_secs(16)
+        );
+        assert_eq!(
+            super::recovery_backoff_delay(4),
+            std::time::Duration::from_secs(30)
+        );
+        assert_eq!(
+            super::recovery_backoff_delay(20),
+            std::time::Duration::from_secs(30)
+        );
     }
 
     #[test]
@@ -3762,12 +3877,10 @@ mod viewport_tests {
     }
     #[test]
     fn taking_native_preview_held_input_clears_all_state_once() {
-        super::NATIVE_PREVIEW_HELD_BUTTONS.with(|held| {
-            held.set(MouseButtons::LEFT | MouseButtons::RIGHT)
-        });
-        super::NATIVE_PREVIEW_HELD_MODIFIERS.with(|held| {
-            held.set(crate::input::KeyModifiers::LEFT_SHIFT)
-        });
+        super::NATIVE_PREVIEW_HELD_BUTTONS
+            .with(|held| held.set(MouseButtons::LEFT | MouseButtons::RIGHT));
+        super::NATIVE_PREVIEW_HELD_MODIFIERS
+            .with(|held| held.set(crate::input::KeyModifiers::LEFT_SHIFT));
         super::NATIVE_PREVIEW_HELD_KEYS.with(|held| held.set([0x04, 0, 0, 0, 0, 0]));
         super::NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(Some((12, 34))));
 
@@ -3785,9 +3898,11 @@ mod viewport_tests {
             super::NATIVE_PREVIEW_HELD_KEYS.with(|held| held.get()),
             [0; 6]
         );
-        assert_eq!(super::NATIVE_PREVIEW_LAST_POINTER.with(|last| last.get()), None);
+        assert_eq!(
+            super::NATIVE_PREVIEW_LAST_POINTER.with(|last| last.get()),
+            None
+        );
     }
-
 
     #[test]
     fn parent_window_change_requires_native_surface_recreation() {

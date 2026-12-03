@@ -470,9 +470,10 @@ fn retain_pointer_moves_for_worker_epoch(queue: &mut PointerMoveQueue, worker_ep
         .batches
         .retain(|batch| batch.worker_epoch == worker_epoch);
     if queue.open_batch.is_some_and(|open_id| {
-        !queue.batches.iter().any(|batch| {
-            batch.id == open_id && batch.worker_epoch == worker_epoch
-        })
+        !queue
+            .batches
+            .iter()
+            .any(|batch| batch.id == open_id && batch.worker_epoch == worker_epoch)
     }) {
         queue.open_batch = None;
     }
@@ -491,9 +492,7 @@ fn try_recv_control_first(
 ) -> Option<Command> {
     match control.try_recv() {
         Ok(command) => Some(command),
-        Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => {
-            normal.try_recv().ok()
-        }
+        Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => normal.try_recv().ok(),
     }
 }
 
@@ -887,8 +886,7 @@ mod tests {
             super::worker_state_after_recovery(super::WORKER_ADVERTISING, true),
             super::WORKER_ADVERTISING
         );
-        let state =
-            super::worker_state_after_recovery(super::WORKER_ADVERTISING, false);
+        let state = super::worker_state_after_recovery(super::WORKER_ADVERTISING, false);
         assert_eq!(state, super::WORKER_ERROR);
         assert!(!super::input_is_ready(state, 3));
     }
@@ -901,7 +899,10 @@ mod tests {
 
         super::reset_worker_observables_after_disconnect();
 
-        assert_eq!(super::connection_state(), super::BleConnectionState::Disconnected);
+        assert_eq!(
+            super::connection_state(),
+            super::BleConnectionState::Disconnected
+        );
         assert_eq!(super::subscription_generation(), 0);
         assert_eq!(super::lifecycle_status(), "蓝牙操作失败，请查看日志后重试");
     }
@@ -919,7 +920,14 @@ mod tests {
         let current_epoch = 8;
         for command in [
             Command::ReleaseAll(3, current_epoch),
-            Command::Dispatch(InputEvent::Scroll { horizontal: 0, vertical: 1 }, 3, current_epoch),
+            Command::Dispatch(
+                InputEvent::Scroll {
+                    horizontal: 0,
+                    vertical: 1,
+                },
+                3,
+                current_epoch,
+            ),
             Command::LeftClick(3, current_epoch),
             Command::TypeText("fresh".into(), 3, current_epoch),
         ] {
@@ -927,24 +935,46 @@ mod tests {
         }
         for command in [
             Command::ReleaseAll(3, 7),
-            Command::Dispatch(InputEvent::Scroll { horizontal: 0, vertical: 1 }, 3, 7),
+            Command::Dispatch(
+                InputEvent::Scroll {
+                    horizontal: 0,
+                    vertical: 1,
+                },
+                3,
+                7,
+            ),
             Command::LeftClick(3, 7),
             Command::TypeText("stale".into(), 3, 7),
         ] {
             assert!(!super::input_command_epoch_matches(&command, current_epoch));
         }
-        assert!(!super::input_command_epoch_matches(&Command::PointerMove(1), current_epoch));
-        assert!(super::input_command_epoch_matches(&Command::Start, current_epoch));
-        assert!(super::input_command_epoch_matches(&Command::Stop, current_epoch));
+        assert!(!super::input_command_epoch_matches(
+            &Command::PointerMove(1),
+            current_epoch
+        ));
+        assert!(super::input_command_epoch_matches(
+            &Command::Start,
+            current_epoch
+        ));
+        assert!(super::input_command_epoch_matches(
+            &Command::Stop,
+            current_epoch
+        ));
     }
 
     #[test]
     fn only_lifecycle_commands_survive_worker_restart() {
         assert!(super::command_survives_worker_restart(&Command::Start));
         assert!(super::command_survives_worker_restart(&Command::Stop));
-        assert!(!super::command_survives_worker_restart(&Command::ReleaseAll(3, 0)));
-        assert!(!super::command_survives_worker_restart(&Command::PointerMove(1)));
-        assert!(!super::command_survives_worker_restart(&Command::LeftClick(3, 0)));
+        assert!(!super::command_survives_worker_restart(
+            &Command::ReleaseAll(3, 0)
+        ));
+        assert!(!super::command_survives_worker_restart(
+            &Command::PointerMove(1)
+        ));
+        assert!(!super::command_survives_worker_restart(
+            &Command::LeftClick(3, 0)
+        ));
         assert!(!super::command_survives_worker_restart(&Command::TypeText(
             "stale".into(),
             3,

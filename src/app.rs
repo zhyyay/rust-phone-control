@@ -35,7 +35,12 @@ struct PreviewLatencyHistogram {
 #[cfg(windows)]
 impl Default for PreviewLatencyHistogram {
     fn default() -> Self {
-        Self { buckets: [0; 64], count: 0, total_nanos: 0, max_nanos: 0 }
+        Self {
+            buckets: [0; 64],
+            count: 0,
+            total_nanos: 0,
+            max_nanos: 0,
+        }
     }
 }
 
@@ -43,7 +48,9 @@ impl Default for PreviewLatencyHistogram {
 impl PreviewLatencyHistogram {
     fn record(&mut self, duration: Duration) {
         let nanos = duration.as_nanos().min(u64::MAX as u128) as u64;
-        let index = if nanos <= 1 { 0 } else {
+        let index = if nanos <= 1 {
+            0
+        } else {
             (u64::BITS - nanos.leading_zeros() - 1) as usize
         };
         self.buckets[index] = self.buckets[index].saturating_add(1);
@@ -53,13 +60,19 @@ impl PreviewLatencyHistogram {
     }
 
     fn percentile_ms(&self, percentile: u32) -> Option<f64> {
-        if self.count == 0 || !(1..=100).contains(&percentile) { return None; }
+        if self.count == 0 || !(1..=100).contains(&percentile) {
+            return None;
+        }
         let rank = (self.count as u128 * percentile as u128 + 99) / 100;
         let mut cumulative = 0u128;
         for (index, count) in self.buckets.iter().enumerate() {
             cumulative += *count as u128;
             if cumulative >= rank {
-                let upper = if index == 63 { u64::MAX } else { (1u64 << (index + 1)).saturating_sub(1) };
+                let upper = if index == 63 {
+                    u64::MAX
+                } else {
+                    (1u64 << (index + 1)).saturating_sub(1)
+                };
                 return Some(upper as f64 / 1_000_000.0);
             }
         }
@@ -337,7 +350,9 @@ impl Render for PhoneControlApp {
 
                 // GPUI invokes quit observers before clearing its window map,
                 if !crate::video_renderer::destroy_native_video_surface() {
-                    tracing::error!("Native preview child could not be destroyed during application quit");
+                    tracing::error!(
+                        "Native preview child could not be destroyed during application quit"
+                    );
                 }
                 // but awaits their returned futures only after the windows have
                 // been cleared. Release window-backed preview resources now,

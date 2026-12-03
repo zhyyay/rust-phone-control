@@ -37,26 +37,20 @@ const MF_E_TRANSFORM_NEED_MORE_INPUT_HR: i32 = 0xC00D_6D72u32 as i32;
 const MF_E_NO_SAMPLE_TIMESTAMP_HR: i32 = 0xC00D_36C8u32 as i32;
 
 #[cfg(windows)]
-static MFT_INPUT_ACCEPTED: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+static MFT_INPUT_ACCEPTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 #[cfg(windows)]
-static MFT_NEED_MORE_INPUT: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+static MFT_NEED_MORE_INPUT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 #[cfg(windows)]
-static MFT_OUTPUT_SAMPLES: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+static MFT_OUTPUT_SAMPLES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 #[cfg(windows)]
 static MFT_OUTPUT_WITHOUT_SAMPLE: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 #[cfg(windows)]
-static MFT_INPUT_FAILURES: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+static MFT_INPUT_FAILURES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 #[cfg(windows)]
-static MFT_OUTPUT_FAILURES: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+static MFT_OUTPUT_FAILURES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 #[cfg(windows)]
-static MFT_STREAM_CHANGES: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
+static MFT_STREAM_CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[cfg(windows)]
 pub(super) fn mft_diagnostics() -> (u64, u64, u64, u64, u64, u64, u64) {
@@ -362,7 +356,6 @@ impl Drop for ProcessOutputBufferGuard {
     }
 }
 
-
 /// Fixed-memory latency histogram used by the synchronous Media Foundation path.
 #[derive(Default)]
 struct DecoderLatencyHistogram {
@@ -513,8 +506,7 @@ impl DecoderTimestampTelemetry {
                     }
                 }
                 self.last_output_pts = Some(value);
-                self.max_output_pts =
-                    Some(self.max_output_pts.map_or(value, |max| max.max(value)));
+                self.max_output_pts = Some(self.max_output_pts.map_or(value, |max| max.max(value)));
             }
         }
         self.maybe_report();
@@ -533,7 +525,10 @@ impl DecoderTimestampTelemetry {
             self.last_reported_lag = None;
             return PresentationLagTrend::Unknown;
         };
-        let trend = match self.last_reported_lag.and_then(|previous| current.checked_sub(previous)) {
+        let trend = match self
+            .last_reported_lag
+            .and_then(|previous| current.checked_sub(previous))
+        {
             None => PresentationLagTrend::Unknown,
             Some(delta) if delta > PRESENTATION_LAG_TREND_DEADBAND_100NS => {
                 self.growing_lag_windows = self.growing_lag_windows.saturating_add(1);
@@ -852,8 +847,10 @@ impl<'runtime> H264Decoder<'runtime> {
                 .map_err(|error| MediaFoundationError::SampleTimeFailed(error.code().0))?;
         }
         let process_input_started = Instant::now();
-        let process_input_result = unsafe { self.transform.ProcessInput(self.input_stream, &sample, 0) };
-        self.latency.record("process_input", process_input_started.elapsed());
+        let process_input_result =
+            unsafe { self.transform.ProcessInput(self.input_stream, &sample, 0) };
+        self.latency
+            .record("process_input", process_input_started.elapsed());
         if let Err(error) = process_input_result {
             MFT_INPUT_FAILURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return Err(MediaFoundationError::ProcessInputFailed(error.code().0));
@@ -1012,7 +1009,8 @@ impl<'runtime> H264Decoder<'runtime> {
                     }
                     let publish_started = Instant::now();
                     publish(frame)?;
-                    self.latency.record("frame_publish", publish_started.elapsed());
+                    self.latency
+                        .record("frame_publish", publish_started.elapsed());
                     *published = published.saturating_add(1);
                 }
                 None => break,
@@ -1131,7 +1129,8 @@ impl<'runtime> H264Decoder<'runtime> {
                 self.transform
                     .ProcessOutput(0, std::slice::from_mut(&mut output), &mut status)
             };
-            self.latency.record("process_output", process_output_started.elapsed());
+            self.latency
+                .record("process_output", process_output_started.elapsed());
             let (sample, events) = output_guard.take();
             drop(events);
 
@@ -1288,7 +1287,8 @@ impl<'runtime> H264Decoder<'runtime> {
                 crate::airplay::video::normalize_nv12_bottom_up(&mut data, width, height, stride)
                     .map_err(MediaFoundationError::FrameConversion)?;
             }
-            self.latency.record("nv12_copy", output_copy_started.elapsed());
+            self.latency
+                .record("nv12_copy", output_copy_started.elapsed());
 
             if (width, height) != (self.width, self.height) {
                 tracing::info!(
@@ -1585,11 +1585,7 @@ impl<'runtime> H264FramePipeline<'runtime> {
         configuration: &crate::airplay::video::AvcConfiguration,
     ) -> Result<bool, MediaFoundationError> {
         let next = H264DecoderConfiguration::from_avc_configuration(configuration)?;
-        if next.matches_pipeline(
-            self.dimensions,
-            self.color_matrix,
-            &self.parameter_sets,
-        ) {
+        if next.matches_pipeline(self.dimensions, self.color_matrix, &self.parameter_sets) {
             return Ok(false);
         }
         let H264DecoderConfiguration {
@@ -1664,9 +1660,10 @@ impl<'runtime> H264FramePipeline<'runtime> {
         let frames = std::sync::Arc::clone(&self.frames);
         let running = std::sync::Arc::clone(&self.running);
         let color_matrix = self.color_matrix;
-        let published = self
-            .decoder
-            .submit_access_unit_and_drain_with_timestamp(access_unit, presentation_time_100ns, |frame| {
+        let published = self.decoder.submit_access_unit_and_drain_with_timestamp(
+            access_unit,
+            presentation_time_100ns,
+            |frame| {
                 frames
                     .publish_nv12_if_running(
                         crate::airplay::video::OwnedNv12Frame {
@@ -1690,7 +1687,8 @@ impl<'runtime> H264FramePipeline<'runtime> {
                         crate::airplay::mark_video_decoded(sequence);
                     })
                     .map_err(MediaFoundationError::FrameMailbox)
-            })?;
+            },
+        )?;
         if published > 0 {
             self.recovery.record_decoded_frame();
         }
@@ -1721,16 +1719,19 @@ impl<'runtime> H264FramePipeline<'runtime> {
         let access_unit_started = Instant::now();
         let decrypt_started = Instant::now();
         let decrypt_result = processor.decrypt_video_packet(cipher, encrypted_payload);
-        self.latency.record("video_decrypt", decrypt_started.elapsed());
+        self.latency
+            .record("video_decrypt", decrypt_started.elapsed());
         let annex_b = match decrypt_result {
             Ok(annex_b) => annex_b,
             Err(error) => {
-                self.latency.record("access_unit_total", access_unit_started.elapsed());
+                self.latency
+                    .record("access_unit_total", access_unit_started.elapsed());
                 return Err(MediaFoundationError::VideoDecryption(error));
             }
         };
         let result = self.submit_access_unit_at_time(&annex_b, presentation_time_100ns);
-        self.latency.record("access_unit_total", access_unit_started.elapsed());
+        self.latency
+            .record("access_unit_total", access_unit_started.elapsed());
         result
     }
 
@@ -1828,9 +1829,9 @@ impl MediaFoundationError {
             Self::VideoDecryption(crate::airplay::video::EncryptedAccessUnitError::Avc(_)) => {
                 "h264_access_unit_parse"
             }
-            Self::VideoDecryption(crate::airplay::video::EncryptedAccessUnitError::MissingConfiguration) => {
-                "media_decryption_configuration"
-            }
+            Self::VideoDecryption(
+                crate::airplay::video::EncryptedAccessUnitError::MissingConfiguration,
+            ) => "media_decryption_configuration",
             Self::FrameConversion(_) => "decoded_frame_conversion",
             Self::FrameMailbox(_) => "frame_mailbox_publish",
             Self::ProcessInputFailed(_) => "decoder_input",
@@ -1987,27 +1988,42 @@ mod tests {
         use crate::airplay::video::{AvcColorMatrix, AvcVideoDimensions};
 
         let base = H264DecoderConfiguration {
-            dimensions: AvcVideoDimensions { width: 1920, height: 1080 },
+            dimensions: AvcVideoDimensions {
+                width: 1920,
+                height: 1080,
+            },
             color_matrix: AvcColorMatrix::Bt709,
             parameter_sets: vec![0, 0, 0, 1, 0x67, 0x64],
         };
         assert!(base.matches_pipeline(
-            AvcVideoDimensions { width: 1920, height: 1080 },
+            AvcVideoDimensions {
+                width: 1920,
+                height: 1080
+            },
             AvcColorMatrix::Bt709,
             &[0, 0, 0, 1, 0x67, 0x64],
         ));
         assert!(!base.matches_pipeline(
-            AvcVideoDimensions { width: 1280, height: 720 },
+            AvcVideoDimensions {
+                width: 1280,
+                height: 720
+            },
             AvcColorMatrix::Bt709,
             &[0, 0, 0, 1, 0x67, 0x64],
         ));
         assert!(!base.matches_pipeline(
-            AvcVideoDimensions { width: 1920, height: 1080 },
+            AvcVideoDimensions {
+                width: 1920,
+                height: 1080
+            },
             AvcColorMatrix::Bt601,
             &[0, 0, 0, 1, 0x67, 0x64],
         ));
         assert!(!base.matches_pipeline(
-            AvcVideoDimensions { width: 1920, height: 1080 },
+            AvcVideoDimensions {
+                width: 1920,
+                height: 1080
+            },
             AvcColorMatrix::Bt709,
             &[0, 0, 0, 1, 0x67, 0x65],
         ));
@@ -2018,7 +2034,10 @@ mod tests {
         use crate::airplay::video::{AvcColorMatrix, AvcVideoDimensions};
 
         let original = H264DecoderConfiguration {
-            dimensions: AvcVideoDimensions { width: 1920, height: 1080 },
+            dimensions: AvcVideoDimensions {
+                width: 1920,
+                height: 1080,
+            },
             color_matrix: AvcColorMatrix::Bt709,
             parameter_sets: vec![0, 0, 0, 1, 0x67, 0x64],
         };
@@ -2037,12 +2056,18 @@ mod tests {
         use crate::airplay::video::{AvcColorMatrix, AvcVideoDimensions};
 
         let mut active = H264DecoderConfiguration {
-            dimensions: AvcVideoDimensions { width: 1920, height: 1080 },
+            dimensions: AvcVideoDimensions {
+                width: 1920,
+                height: 1080,
+            },
             color_matrix: AvcColorMatrix::Bt709,
             parameter_sets: vec![0, 0, 0, 1, 0x67, 0x64],
         };
         let replacement = H264DecoderConfiguration {
-            dimensions: AvcVideoDimensions { width: 1280, height: 720 },
+            dimensions: AvcVideoDimensions {
+                width: 1280,
+                height: 720,
+            },
             color_matrix: AvcColorMatrix::Bt601,
             parameter_sets: vec![0, 0, 0, 1, 0x67, 0x65],
         };
@@ -2149,8 +2174,7 @@ mod tests {
             "frame_mailbox_publish"
         );
         assert_eq!(
-            MediaFoundationError::ProcessInputFailed(0x80004005u32 as i32)
-                .diagnostic_stage(),
+            MediaFoundationError::ProcessInputFailed(0x80004005u32 as i32).diagnostic_stage(),
             "decoder_input"
         );
     }
@@ -2292,12 +2316,24 @@ mod tests {
     #[test]
     fn timestamp_lag_trend_warns_only_after_three_growing_windows() {
         let mut telemetry = DecoderTimestampTelemetry::default();
-        assert_eq!(telemetry.update_lag_trend(Some(100_000)), PresentationLagTrend::Unknown);
-        assert_eq!(telemetry.update_lag_trend(Some(250_000)), PresentationLagTrend::Growing);
+        assert_eq!(
+            telemetry.update_lag_trend(Some(100_000)),
+            PresentationLagTrend::Unknown
+        );
+        assert_eq!(
+            telemetry.update_lag_trend(Some(250_000)),
+            PresentationLagTrend::Growing
+        );
         assert_eq!(telemetry.growing_lag_windows, 1);
-        assert_eq!(telemetry.update_lag_trend(Some(400_000)), PresentationLagTrend::Growing);
+        assert_eq!(
+            telemetry.update_lag_trend(Some(400_000)),
+            PresentationLagTrend::Growing
+        );
         assert_eq!(telemetry.growing_lag_windows, 2);
-        assert_eq!(telemetry.update_lag_trend(Some(550_000)), PresentationLagTrend::Growing);
+        assert_eq!(
+            telemetry.update_lag_trend(Some(550_000)),
+            PresentationLagTrend::Growing
+        );
         assert_eq!(
             telemetry.growing_lag_windows,
             PRESENTATION_LAG_GROWTH_WINDOWS_FOR_WARNING
@@ -2312,13 +2348,22 @@ mod tests {
         telemetry.update_lag_trend(Some(400_000));
         assert_eq!(telemetry.growing_lag_windows, 2);
 
-        assert_eq!(telemetry.update_lag_trend(Some(405_000)), PresentationLagTrend::Stable);
+        assert_eq!(
+            telemetry.update_lag_trend(Some(405_000)),
+            PresentationLagTrend::Stable
+        );
         assert_eq!(telemetry.growing_lag_windows, 0);
         telemetry.update_lag_trend(Some(550_000));
         assert_eq!(telemetry.growing_lag_windows, 1);
-        assert_eq!(telemetry.update_lag_trend(Some(300_000)), PresentationLagTrend::Recovering);
+        assert_eq!(
+            telemetry.update_lag_trend(Some(300_000)),
+            PresentationLagTrend::Recovering
+        );
         assert_eq!(telemetry.growing_lag_windows, 0);
-        assert_eq!(telemetry.update_lag_trend(None), PresentationLagTrend::Unknown);
+        assert_eq!(
+            telemetry.update_lag_trend(None),
+            PresentationLagTrend::Unknown
+        );
         assert_eq!(telemetry.last_reported_lag, None);
     }
 

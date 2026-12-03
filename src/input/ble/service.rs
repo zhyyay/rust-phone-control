@@ -140,9 +140,8 @@ impl BleHidService {
                         let control_point_value = reader.ReadByte()?;
                         match control_point_value {
                             0x00 | 0x01 => {
-                                let _transition = transition_lock
-                                    .lock()
-                                    .unwrap_or_else(|p| p.into_inner());
+                                let _transition =
+                                    transition_lock.lock().unwrap_or_else(|p| p.into_inner());
                                 apply_control_point_transition_if_active(
                                     control_point_value,
                                     &stopped,
@@ -178,26 +177,24 @@ impl BleHidService {
             Ok(())
         }))?;
 
-        let mouse_report =
-            create_input_report_characteristic(
-                &hid_service,
-                Arc::clone(&mouse_state),
-                Arc::clone(&stopped),
-                Arc::clone(&subscription_transition_lock),
-            )
-                .await
-                .context("creating mouse input Report characteristic")?;
+        let mouse_report = create_input_report_characteristic(
+            &hid_service,
+            Arc::clone(&mouse_state),
+            Arc::clone(&stopped),
+            Arc::clone(&subscription_transition_lock),
+        )
+        .await
+        .context("creating mouse input Report characteristic")?;
         add_report_reference(&mouse_report, 1).await?;
 
-        let keyboard_report =
-            create_input_report_characteristic(
-                &hid_service,
-                Arc::clone(&keyboard_state),
-                Arc::clone(&stopped),
-                Arc::clone(&subscription_transition_lock),
-            )
-                .await
-                .context("creating keyboard input Report characteristic")?;
+        let keyboard_report = create_input_report_characteristic(
+            &hid_service,
+            Arc::clone(&keyboard_state),
+            Arc::clone(&stopped),
+            Arc::clone(&subscription_transition_lock),
+        )
+        .await
+        .context("creating keyboard input Report characteristic")?;
         add_report_reference(&keyboard_report, 2).await?;
 
         // A BLE link can be connected without the HID host subscribing to input reports.
@@ -285,8 +282,7 @@ impl BleHidService {
         // simultaneously may cause Windows to abort advertising on some adapters. Battery
         // Service can be restored after single-provider advertising is verified.
         let providers = vec![hid_provider];
-        start_advertising_providers(&providers)
-            .context("starting Windows BLE GATT advertising")?;
+        start_advertising_providers(&providers).context("starting Windows BLE GATT advertising")?;
 
         tracing::info!(
             "Windows HID-over-GATT advertising request submitted (Report Host, single active controller)"
@@ -381,7 +377,10 @@ impl BleHidService {
             if !self.delivery_generation_is_current(expected_generation) {
                 return Ok(());
             }
-            *self.keyboard_state.lock().unwrap_or_else(|p| p.into_inner()) = report_bytes.to_vec();
+            *self
+                .keyboard_state
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = report_bytes.to_vec();
             self.keyboard_report.NotifyValueAsync(&buffer)?
         };
         let results = match notification.await {
@@ -422,7 +421,8 @@ impl BleHidService {
             bail!("BLE HID service has stopped");
         }
         let generation = self.subscription_generation();
-        self.send_mouse_report_for_generation(report, generation).await
+        self.send_mouse_report_for_generation(report, generation)
+            .await
     }
 
     /// Sends an eight-byte keyboard input report using the currently observed subscription.
@@ -431,7 +431,8 @@ impl BleHidService {
             bail!("BLE HID service has stopped");
         }
         let generation = self.subscription_generation();
-        self.send_keyboard_report_for_generation(report, generation).await
+        self.send_keyboard_report_for_generation(report, generation)
+            .await
     }
 
     fn delivery_generation_is_current(&self, expected_generation: u64) -> bool {
@@ -534,10 +535,7 @@ impl Drop for BleHidService {
     }
 }
 
-fn report_bytes_for_read(
-    stopped: &AtomicBool,
-    current_report: &Mutex<Vec<u8>>,
-) -> Vec<u8> {
+fn report_bytes_for_read(stopped: &AtomicBool, current_report: &Mutex<Vec<u8>>) -> Vec<u8> {
     let current_report = current_report.lock().unwrap_or_else(|p| p.into_inner());
     if stopped.load(Ordering::Acquire) {
         vec![0; current_report.len()]
@@ -683,7 +681,11 @@ mod connection_state_tests {
         let generation = AtomicU64::new(4);
 
         assert!(super::apply_control_point_transition(
-            0x00, &suspended, &mouse, &keyboard, &generation
+            0x00,
+            &suspended,
+            &mouse,
+            &keyboard,
+            &generation
         ));
         assert!(suspended.load(Ordering::Acquire));
         assert_eq!(*mouse.lock().unwrap(), vec![0; MOUSE_REPORT_LEN]);
@@ -692,23 +694,39 @@ mod connection_state_tests {
 
         // Repeated suspend writes must not churn generations or report state.
         assert!(!super::apply_control_point_transition(
-            0x00, &suspended, &mouse, &keyboard, &generation
+            0x00,
+            &suspended,
+            &mouse,
+            &keyboard,
+            &generation
         ));
         assert_eq!(generation.load(Ordering::Acquire), 5);
 
         assert!(super::apply_control_point_transition(
-            0x01, &suspended, &mouse, &keyboard, &generation
+            0x01,
+            &suspended,
+            &mouse,
+            &keyboard,
+            &generation
         ));
         assert!(!suspended.load(Ordering::Acquire));
         assert_eq!(generation.load(Ordering::Acquire), 6);
 
         // Repeated resume writes are also no-ops.
         assert!(!super::apply_control_point_transition(
-            0x01, &suspended, &mouse, &keyboard, &generation
+            0x01,
+            &suspended,
+            &mouse,
+            &keyboard,
+            &generation
         ));
         assert_eq!(generation.load(Ordering::Acquire), 6);
         assert!(!super::apply_control_point_transition(
-            0x7F, &suspended, &mouse, &keyboard, &generation
+            0x7F,
+            &suspended,
+            &mouse,
+            &keyboard,
+            &generation
         ));
     }
 
@@ -726,7 +744,12 @@ mod connection_state_tests {
         let generation = AtomicU64::new(12);
 
         assert!(!super::apply_control_point_transition_if_active(
-            0x01, &stopped, &suspended, &mouse, &keyboard, &generation
+            0x01,
+            &stopped,
+            &suspended,
+            &mouse,
+            &keyboard,
+            &generation
         ));
         assert!(suspended.load(Ordering::Acquire));
         assert_eq!(generation.load(Ordering::Acquire), 12);
@@ -746,7 +769,12 @@ mod connection_state_tests {
         let generation = AtomicU64::new(21);
 
         assert!(!super::apply_subscription_change_if_active(
-            1, &stopped, &subscribers, &mouse, &keyboard, &generation
+            1,
+            &stopped,
+            &subscribers,
+            &mouse,
+            &keyboard,
+            &generation
         ));
         assert_eq!(subscribers.load(Ordering::Acquire), 0);
         assert_eq!(*mouse.lock().unwrap(), vec![1; MOUSE_REPORT_LEN]);
@@ -768,7 +796,12 @@ mod connection_state_tests {
         let generation = AtomicU64::new(21);
 
         assert!(super::apply_subscription_change_if_active(
-            1, &stopped, &subscribers, &mouse, &keyboard, &generation
+            1,
+            &stopped,
+            &subscribers,
+            &mouse,
+            &keyboard,
+            &generation
         ));
         assert_eq!(subscribers.load(Ordering::Acquire), 1);
         assert_eq!(*mouse.lock().unwrap(), vec![0; MOUSE_REPORT_LEN]);
@@ -981,9 +1014,7 @@ async fn create_input_report_characteristic(
             runtime.spawn(async move {
                 let result = async {
                     let request = args.GetRequestAsync()?.await?;
-                    let _transition = transition_lock
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner());
+                    let _transition = transition_lock.lock().unwrap_or_else(|p| p.into_inner());
                     let report = report_bytes_for_read(&stopped, &current_report);
                     let writer = DataWriter::new()?;
                     writer.WriteBytes(&report)?;

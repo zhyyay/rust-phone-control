@@ -787,7 +787,9 @@ pub struct MirrorPresentationClock {
 }
 
 impl MirrorPresentationClock {
-    pub fn new() -> Self { Self::default() }
+    pub fn new() -> Self {
+        Self::default()
+    }
 
     pub fn diagnostics(&self) -> MirrorTimestampDiagnostics {
         self.diagnostics
@@ -804,11 +806,15 @@ impl MirrorPresentationClock {
                 self.diagnostics.duplicate_timestamps =
                     self.diagnostics.duplicate_timestamps.saturating_add(1);
             } else if step > i64::MAX as u64 {
-                self.diagnostics.backwards_or_ambiguous_steps =
-                    self.diagnostics.backwards_or_ambiguous_steps.saturating_add(1);
+                self.diagnostics.backwards_or_ambiguous_steps = self
+                    .diagnostics
+                    .backwards_or_ambiguous_steps
+                    .saturating_add(1);
             } else if step > (1u64 << 32) {
-                self.diagnostics.forward_gaps_over_one_second =
-                    self.diagnostics.forward_gaps_over_one_second.saturating_add(1);
+                self.diagnostics.forward_gaps_over_one_second = self
+                    .diagnostics
+                    .forward_gaps_over_one_second
+                    .saturating_add(1);
             }
         }
         self.previous = Some(timestamp);
@@ -1325,7 +1331,10 @@ impl CodecParameterSets {
             let minimum_len = match (codec, kind) {
                 (VideoCodec::H264, NalUnitKind::H264Sps) => 4,
                 (VideoCodec::H264, NalUnitKind::H264Pps) => 2,
-                (VideoCodec::Hevc, NalUnitKind::HevcVps | NalUnitKind::HevcSps | NalUnitKind::HevcPps) => 3,
+                (
+                    VideoCodec::Hevc,
+                    NalUnitKind::HevcVps | NalUnitKind::HevcSps | NalUnitKind::HevcPps,
+                ) => 3,
                 _ => continue,
             };
             if unit.bytes.len() < minimum_len {
@@ -1892,10 +1901,26 @@ impl<'a> Nv12Frame<'a> {
             AvcColorMatrix::UnspecifiedFull => (self.width >= 1280 || self.height >= 720, true),
         };
         let (coefficients, y_offset, y_scale) = match (use_bt709, full_range) {
-            (false, false) => ((1.596027_f32, -0.391762_f32, -0.812968_f32, 2.017232_f32), 16.0, 1.164383),
-            (true, false) => ((1.792741_f32, -0.213249_f32, -0.532909_f32, 2.112402_f32), 16.0, 1.164383),
-            (false, true) => ((1.402000_f32, -0.344136_f32, -0.714136_f32, 1.772000_f32), 0.0, 1.0),
-            (true, true) => ((1.574800_f32, -0.187324_f32, -0.468124_f32, 1.855600_f32), 0.0, 1.0),
+            (false, false) => (
+                (1.596027_f32, -0.391762_f32, -0.812968_f32, 2.017232_f32),
+                16.0,
+                1.164383,
+            ),
+            (true, false) => (
+                (1.792741_f32, -0.213249_f32, -0.532909_f32, 2.112402_f32),
+                16.0,
+                1.164383,
+            ),
+            (false, true) => (
+                (1.402000_f32, -0.344136_f32, -0.714136_f32, 1.772000_f32),
+                0.0,
+                1.0,
+            ),
+            (true, true) => (
+                (1.574800_f32, -0.187324_f32, -0.468124_f32, 1.855600_f32),
+                0.0,
+                1.0,
+            ),
         };
 
         for row in 0..height {
@@ -1924,8 +1949,7 @@ impl<'a> Nv12Frame<'a> {
                     let cr = v as f32;
                     (
                         (luma + coefficients.0 * cr).clamp(0.0, 255.0) as u8,
-                        (luma + coefficients.1 * cb + coefficients.2 * cr)
-                            .clamp(0.0, 255.0) as u8,
+                        (luma + coefficients.1 * cb + coefficients.2 * cr).clamp(0.0, 255.0) as u8,
                         (luma + coefficients.3 * cb).clamp(0.0, 255.0) as u8,
                     )
                 };
@@ -1956,8 +1980,14 @@ mod tests {
         let mut clock = MirrorPresentationClock::new();
         let origin = (100u64 << 32) | 0x4000_0000;
         assert_eq!(clock.to_media_time_100ns(origin), Some(0));
-        assert_eq!(clock.to_media_time_100ns(origin + 0x8000_0000), Some(2_500_000));
-        assert_eq!(clock.to_media_time_100ns(origin + (2u64 << 32)), Some(20_000_000));
+        assert_eq!(
+            clock.to_media_time_100ns(origin + 0x8000_0000),
+            Some(2_500_000)
+        );
+        assert_eq!(
+            clock.to_media_time_100ns(origin + (2u64 << 32)),
+            Some(20_000_000)
+        );
     }
 
     #[test]
@@ -1965,7 +1995,10 @@ mod tests {
         let mut clock = MirrorPresentationClock::new();
         let origin = u64::MAX - 0x7fff_ffff;
         assert_eq!(clock.to_media_time_100ns(origin), Some(0));
-        assert_eq!(clock.to_media_time_100ns(origin.wrapping_add(0x4000_0000)), Some(2_500_000));
+        assert_eq!(
+            clock.to_media_time_100ns(origin.wrapping_add(0x4000_0000)),
+            Some(2_500_000)
+        );
         let mut ambiguous = MirrorPresentationClock::new();
         assert_eq!(ambiguous.to_media_time_100ns(0), Some(0));
         assert_eq!(ambiguous.to_media_time_100ns(1u64 << 63), None);
@@ -1976,12 +2009,24 @@ mod tests {
         let mut clock = MirrorPresentationClock::new();
         let origin = 100u64 << 32;
         assert_eq!(clock.to_media_time_100ns(origin), Some(0));
-        assert_eq!(clock.to_media_time_100ns(origin + (1u64 << 31)), Some(5_000_000));
-        assert_eq!(clock.to_media_time_100ns(origin + (1u64 << 31)), Some(5_000_000));
+        assert_eq!(
+            clock.to_media_time_100ns(origin + (1u64 << 31)),
+            Some(5_000_000)
+        );
+        assert_eq!(
+            clock.to_media_time_100ns(origin + (1u64 << 31)),
+            Some(5_000_000)
+        );
         // A presentation-time regression is recorded, not rejected.
-        assert_eq!(clock.to_media_time_100ns(origin + (1u64 << 30)), Some(2_500_000));
+        assert_eq!(
+            clock.to_media_time_100ns(origin + (1u64 << 30)),
+            Some(2_500_000)
+        );
         // A forward jump greater than one second is observable.
-        assert_eq!(clock.to_media_time_100ns(origin + (3u64 << 32)), Some(30_000_000));
+        assert_eq!(
+            clock.to_media_time_100ns(origin + (3u64 << 32)),
+            Some(30_000_000)
+        );
         // A timestamp before the stream origin is ambiguous relative to this
         // stream epoch and is the only case rejected by the conversion.
         assert_eq!(clock.to_media_time_100ns(origin - 1), None);
@@ -2343,9 +2388,15 @@ mod tests {
     #[test]
     fn maps_sps_vui_matrix_and_full_range_flag() {
         assert_eq!(avc_color_matrix_from_vui(1, false), AvcColorMatrix::Bt709);
-        assert_eq!(avc_color_matrix_from_vui(1, true), AvcColorMatrix::Bt709Full);
+        assert_eq!(
+            avc_color_matrix_from_vui(1, true),
+            AvcColorMatrix::Bt709Full
+        );
         assert_eq!(avc_color_matrix_from_vui(6, false), AvcColorMatrix::Bt601);
-        assert_eq!(avc_color_matrix_from_vui(6, true), AvcColorMatrix::Bt601Full);
+        assert_eq!(
+            avc_color_matrix_from_vui(6, true),
+            AvcColorMatrix::Bt601Full
+        );
         assert_eq!(
             avc_color_matrix_from_vui(2, false),
             AvcColorMatrix::Unspecified
@@ -2963,20 +3014,13 @@ mod tests {
 
     #[test]
     fn annex_b_empty_nal_is_detected_between_start_codes() {
-        let stream = [
-            0, 0, 0, 1, 0x67, 0x42, 0,
-            0, 0, 1,
-            0, 0, 0, 1, 0x68, 0xce,
-        ];
+        let stream = [0, 0, 0, 1, 0x67, 0x42, 0, 0, 0, 1, 0, 0, 0, 1, 0x68, 0xce];
         assert!(annex_b_has_empty_nal(&stream));
     }
 
     #[test]
     fn annex_b_nonempty_nals_are_not_reported_as_empty() {
-        let stream = [
-            0, 0, 0, 1, 0x67, 0x42, 0,
-            0, 0, 1, 0x68, 0xce,
-        ];
+        let stream = [0, 0, 0, 1, 0x67, 0x42, 0, 0, 0, 1, 0x68, 0xce];
         assert!(!annex_b_has_empty_nal(&stream));
     }
 
@@ -3041,14 +3085,8 @@ mod tests {
 
     #[test]
     fn truncated_parameter_sets_do_not_replace_valid_cached_sets() {
-        let valid = [
-            0, 0, 1, 0x67, 0x42, 0x00, 0x1e,
-            0, 0, 1, 0x68, 0xce,
-        ];
-        let truncated = [
-            0, 0, 1, 0x67,
-            0, 0, 1, 0x68,
-        ];
+        let valid = [0, 0, 1, 0x67, 0x42, 0x00, 0x1e, 0, 0, 1, 0x68, 0xce];
+        let truncated = [0, 0, 1, 0x67, 0, 0, 1, 0x68];
         let mut sets = CodecParameterSets::default();
         assert_eq!(sets.update_from_annex_b(VideoCodec::H264, &valid), 2);
         let original_sps = sets.sps.clone();
@@ -3614,7 +3652,9 @@ mod tests {
         let mut joined_ciphertext = first_ciphertext.to_vec();
         joined_ciphertext.extend_from_slice(&second_ciphertext);
         let mut joined_cipher = MirrorStreamCipher::new(&material);
-        joined_cipher.decrypt_packet(&mut joined_ciphertext).unwrap();
+        joined_cipher
+            .decrypt_packet(&mut joined_ciphertext)
+            .unwrap();
         let mut expected_joined = first_plaintext.to_vec();
         expected_joined.extend_from_slice(&second_plaintext);
         assert_eq!(joined_ciphertext, expected_joined);
@@ -3721,7 +3761,6 @@ mod tests {
         assert!(gate.is_waiting());
         assert!(!gate.should_submit(false));
     }
-
 }
 
 #[cfg(test)]

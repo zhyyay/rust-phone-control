@@ -32,7 +32,9 @@ impl fmt::Display for FairPlaySdkLoadError {
             Self::DuplicateExport(name) => write!(f, "duplicate FairPlay SDK export: {name}"),
             Self::InvalidExportName(name) => write!(f, "invalid FairPlay SDK export name: {name}"),
             Self::LibraryLoad(message) => write!(f, "could not load FairPlay SDK DLL: {message}"),
-            Self::MissingExport(name) => write!(f, "FairPlay SDK is missing required export: {name}"),
+            Self::MissingExport(name) => {
+                write!(f, "FairPlay SDK is missing required export: {name}")
+            }
         }
     }
 }
@@ -65,7 +67,9 @@ impl FairPlaySdkModuleGuard {
 
 impl fmt::Debug for FairPlaySdkModuleGuard {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("FairPlaySdkModuleGuard").finish_non_exhaustive()
+        formatter
+            .debug_struct("FairPlaySdkModuleGuard")
+            .finish_non_exhaustive()
     }
 }
 
@@ -93,7 +97,9 @@ impl FairPlaySdkLibrary {
                 return Err(FairPlaySdkLoadError::EmptyExportName);
             }
             if export.as_bytes().contains(&0) {
-                return Err(FairPlaySdkLoadError::InvalidExportName((*export).to_owned()));
+                return Err(FairPlaySdkLoadError::InvalidExportName(
+                    (*export).to_owned(),
+                ));
             }
             if !seen.insert(*export) {
                 return Err(FairPlaySdkLoadError::DuplicateExport((*export).to_owned()));
@@ -119,7 +125,10 @@ impl FairPlaySdkLibrary {
         Ok(Self {
             library: std::sync::Arc::new(library),
             path: path.to_path_buf(),
-            verified_exports: required_exports.iter().map(|name| (*name).to_owned()).collect(),
+            verified_exports: required_exports
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect(),
         })
     }
 
@@ -195,7 +204,6 @@ impl FairPlaySdkLibrary {
         true
     }
 }
-
 
 /// Errors detected while validating data returned by a native SDK.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -375,13 +383,26 @@ pub enum FairPlaySdkDescriptorError {
 impl fmt::Display for FairPlaySdkDescriptorError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::MissingIdentity(field) => write!(f, "FairPlay SDK identity field is missing: {field}"),
-            Self::AuthorizationUnknown => write!(f, "FairPlay SDK authorization has not been verified"),
+            Self::MissingIdentity(field) => {
+                write!(f, "FairPlay SDK identity field is missing: {field}")
+            }
+            Self::AuthorizationUnknown => {
+                write!(f, "FairPlay SDK authorization has not been verified")
+            }
             Self::AuthorizationRejected => write!(f, "FairPlay SDK authorization was rejected"),
-            Self::MissingM1M2Capability => write!(f, "FairPlay SDK does not provide M1/M2 challenge support"),
-            Self::MissingM3Authentication => write!(f, "FairPlay SDK does not provide M3 authentication"),
-            Self::MissingStreamKeyCapability => write!(f, "FairPlay SDK does not provide a complete stream-key path"),
-            Self::MissingMixedPairVerifyCapability => write!(f, "FairPlay SDK does not support mixed Pair-Verify mode"),
+            Self::MissingM1M2Capability => {
+                write!(f, "FairPlay SDK does not provide M1/M2 challenge support")
+            }
+            Self::MissingM3Authentication => {
+                write!(f, "FairPlay SDK does not provide M3 authentication")
+            }
+            Self::MissingStreamKeyCapability => write!(
+                f,
+                "FairPlay SDK does not provide a complete stream-key path"
+            ),
+            Self::MissingMixedPairVerifyCapability => {
+                write!(f, "FairPlay SDK does not support mixed Pair-Verify mode")
+            }
         }
     }
 }
@@ -413,8 +434,12 @@ impl FairPlaySdkDescriptor {
         }
 
         match self.authorization {
-            FairPlaySdkAuthorization::Unknown => return Err(FairPlaySdkDescriptorError::AuthorizationUnknown),
-            FairPlaySdkAuthorization::Rejected => return Err(FairPlaySdkDescriptorError::AuthorizationRejected),
+            FairPlaySdkAuthorization::Unknown => {
+                return Err(FairPlaySdkDescriptorError::AuthorizationUnknown);
+            }
+            FairPlaySdkAuthorization::Rejected => {
+                return Err(FairPlaySdkDescriptorError::AuthorizationRejected);
+            }
             FairPlaySdkAuthorization::Authorized => {}
         }
 
@@ -433,7 +458,6 @@ impl FairPlaySdkDescriptor {
         Ok(())
     }
 }
-
 
 /// A single native-resource release task. Rejected tasks are returned intact.
 pub type FairPlaySdkReleaseTask = Box<dyn FnOnce() + Send + 'static>;
@@ -454,7 +478,9 @@ pub trait FairPlaySdkReleaseExecutor: Send + Sync + 'static {
 pub struct FairPlaySdkInlineReleaseExecutor;
 impl FairPlaySdkReleaseExecutor for FairPlaySdkInlineReleaseExecutor {
     fn dispatch(&self, task: &mut Option<FairPlaySdkReleaseTask>) -> Result<(), ()> {
-        if let Some(task) = task.take() { task(); }
+        if let Some(task) = task.take() {
+            task();
+        }
         Ok(())
     }
 }
@@ -488,7 +514,9 @@ impl<T: Send + Sync + 'static> FairPlaySdkOwnedResource<T> {
         release: impl FnOnce(T) + Send + Sync + 'static,
     ) -> Self {
         Self::with_label_and_executor(
-            resource, diagnostic_label, release,
+            resource,
+            diagnostic_label,
+            release,
             std::sync::Arc::new(FairPlaySdkInlineReleaseExecutor),
         )
     }
@@ -499,8 +527,14 @@ impl<T: Send + Sync + 'static> FairPlaySdkOwnedResource<T> {
         release: impl FnOnce(T) + Send + Sync + 'static,
         executor: std::sync::Arc<dyn FairPlaySdkReleaseExecutor>,
     ) -> Self {
-        let mut label = diagnostic_label.as_ref().chars().take(64).collect::<String>();
-        if label.trim().is_empty() { label = "unspecified".to_owned(); }
+        let mut label = diagnostic_label
+            .as_ref()
+            .chars()
+            .take(64)
+            .collect::<String>();
+        if label.trim().is_empty() {
+            label = "unspecified".to_owned();
+        }
         Self {
             resource: Some(resource),
             release: Some(Box::new(release)),
@@ -518,7 +552,9 @@ impl<T: Send + Sync + 'static> FairPlaySdkOwnedResource<T> {
     ) -> Self {
         Self::with_label_and_executor(resource, "unspecified", release, executor)
     }
-    fn diagnostic_label(&self) -> &str { &self.diagnostic_label }
+    fn diagnostic_label(&self) -> &str {
+        &self.diagnostic_label
+    }
 
     fn observe_release_audit(&mut self, audit: std::sync::Arc<dyn Fn(bool) + Send + Sync>) {
         self.release_audit = Some(audit);
@@ -528,7 +564,11 @@ impl<T: Send + Sync + 'static> FairPlaySdkOwnedResource<T> {
     }
 
     /// Borrow the opaque resource without transferring ownership.
-    pub fn get(&self) -> &T { self.resource.as_ref().expect("owned SDK resource is present until drop") }
+    pub fn get(&self) -> &T {
+        self.resource
+            .as_ref()
+            .expect("owned SDK resource is present until drop")
+    }
 }
 impl<T: Send + Sync + 'static> Drop for FairPlaySdkOwnedResource<T> {
     fn drop(&mut self) {
@@ -536,16 +576,22 @@ impl<T: Send + Sync + 'static> Drop for FairPlaySdkOwnedResource<T> {
             let release_observation = self.release_observation.take();
             let release_audit = self.release_audit.take();
             let mut task = Some(Box::new(move || {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| release(resource)));
+                let result =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| release(resource)));
                 let panicked = result.is_err();
                 if let Some(observation) = release_observation {
                     if panicked {
-                        observation.panicked.store(true, std::sync::atomic::Ordering::Release);
+                        observation
+                            .panicked
+                            .store(true, std::sync::atomic::Ordering::Release);
                     }
-                    observation.completed.store(true, std::sync::atomic::Ordering::Release);
+                    observation
+                        .completed
+                        .store(true, std::sync::atomic::Ordering::Release);
                 }
                 if let Some(audit) = release_audit {
-                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| audit(panicked)));
+                    let _ =
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| audit(panicked)));
                 }
             }) as FairPlaySdkReleaseTask);
             // If dispatch rejects or panics before taking ownership, retain the
@@ -561,7 +607,8 @@ impl<T: Send + Sync + 'static> Drop for FairPlaySdkOwnedResource<T> {
 }
 impl<T: Send + Sync + 'static> fmt::Debug for FairPlaySdkOwnedResource<T> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("FairPlaySdkOwnedResource")
+        formatter
+            .debug_struct("FairPlaySdkOwnedResource")
             .field("resource", &"[OPAQUE]")
             .field("release", &self.release.is_some())
             .field("diagnostic_label", &self.diagnostic_label)
@@ -570,7 +617,9 @@ impl<T: Send + Sync + 'static> fmt::Debug for FairPlaySdkOwnedResource<T> {
 }
 /// Shared SDK initialization owner. Vendor callbacks must not re-enter this runtime.
 #[derive(Clone)]
-pub struct FairPlaySdkRuntime { inner: std::sync::Arc<FairPlaySdkRuntimeInner> }
+pub struct FairPlaySdkRuntime {
+    inner: std::sync::Arc<FairPlaySdkRuntimeInner>,
+}
 struct FairPlaySdkRuntimeInner {
     state: std::sync::Mutex<FairPlaySdkRuntimeState>,
     initialize: Box<dyn Fn() -> Result<(), String> + Send + Sync>,
@@ -580,26 +629,39 @@ struct FairPlaySdkRuntimeInner {
     module_guard: std::sync::Mutex<Option<FairPlaySdkModuleGuard>>,
 }
 #[derive(Default)]
-struct FairPlaySdkRuntimeState { active_leases: usize, initialized: bool }
+struct FairPlaySdkRuntimeState {
+    active_leases: usize,
+    initialized: bool,
+}
 
 impl FairPlaySdkRuntime {
-    pub fn new(initialize: impl Fn() -> Result<(), String> + Send + Sync + 'static,
-               shutdown: impl Fn() + Send + Sync + 'static) -> Self {
-        Self { inner: std::sync::Arc::new(FairPlaySdkRuntimeInner {
-            state: std::sync::Mutex::new(FairPlaySdkRuntimeState::default()),
-            initialize: Box::new(initialize), shutdown: Box::new(shutdown),
-            module_guard: std::sync::Mutex::new(None),
-        }) }
+    pub fn new(
+        initialize: impl Fn() -> Result<(), String> + Send + Sync + 'static,
+        shutdown: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            inner: std::sync::Arc::new(FairPlaySdkRuntimeInner {
+                state: std::sync::Mutex::new(FairPlaySdkRuntimeState::default()),
+                initialize: Box::new(initialize),
+                shutdown: Box::new(shutdown),
+                module_guard: std::sync::Mutex::new(None),
+            }),
+        }
     }
 
     /// Keep the module containing lifecycle callbacks loaded for this runtime.
     /// Reattaching the same module is harmless; mixing SDK modules is rejected.
     pub fn retain_module(&self, guard: FairPlaySdkModuleGuard) -> Result<(), String> {
-        let mut slot = self.inner.module_guard.lock()
+        let mut slot = self
+            .inner
+            .module_guard
+            .lock()
             .map_err(|_| "FairPlay SDK runtime module lock was poisoned".to_owned())?;
         match slot.as_ref() {
             Some(existing) if existing.refers_to_same_module(&guard) => Ok(()),
-            Some(_) => Err("FairPlay SDK runtime is already bound to a different module".to_owned()),
+            Some(_) => {
+                Err("FairPlay SDK runtime is already bound to a different module".to_owned())
+            }
             None => {
                 *slot = Some(guard);
                 Ok(())
@@ -609,29 +671,49 @@ impl FairPlaySdkRuntime {
 
     /// Initialize once on demand. Lifecycle callbacks are serialized and must not re-enter acquire().
     pub fn acquire(&self) -> Result<FairPlaySdkRuntimeLease, String> {
-        let mut state = self.inner.state.lock()
+        let mut state = self
+            .inner
+            .state
+            .lock()
             .map_err(|_| "FairPlay SDK runtime state lock was poisoned".to_owned())?;
         if !state.initialized {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.inner.initialize)()))
-                .map_err(|_| "FairPlay SDK initialization callback panicked".to_owned())?;
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                (self.inner.initialize)()
+            }))
+            .map_err(|_| "FairPlay SDK initialization callback panicked".to_owned())?;
             result?;
             state.initialized = true;
         }
-        state.active_leases = state.active_leases.checked_add(1)
+        state.active_leases = state
+            .active_leases
+            .checked_add(1)
             .ok_or_else(|| "FairPlay SDK runtime lease count overflowed".to_owned())?;
-        Ok(FairPlaySdkRuntimeLease { inner: Some(self.inner.clone()) })
+        Ok(FairPlaySdkRuntimeLease {
+            inner: Some(self.inner.clone()),
+        })
     }
     pub fn active_leases(&self) -> Result<usize, String> {
-        self.inner.state.lock().map(|s| s.active_leases)
+        self.inner
+            .state
+            .lock()
+            .map(|s| s.active_leases)
             .map_err(|_| "FairPlay SDK runtime state lock was poisoned".to_owned())
     }
 }
-pub struct FairPlaySdkRuntimeLease { inner: Option<std::sync::Arc<FairPlaySdkRuntimeInner>> }
+pub struct FairPlaySdkRuntimeLease {
+    inner: Option<std::sync::Arc<FairPlaySdkRuntimeInner>>,
+}
 impl Drop for FairPlaySdkRuntimeLease {
     fn drop(&mut self) {
-        let Some(inner) = self.inner.take() else { return; };
-        let Ok(mut state) = inner.state.lock() else { return; };
-        if state.active_leases == 0 { return; }
+        let Some(inner) = self.inner.take() else {
+            return;
+        };
+        let Ok(mut state) = inner.state.lock() else {
+            return;
+        };
+        if state.active_leases == 0 {
+            return;
+        }
         state.active_leases -= 1;
         if state.active_leases == 0 && state.initialized {
             state.initialized = false;
@@ -641,7 +723,8 @@ impl Drop for FairPlaySdkRuntimeLease {
 }
 impl fmt::Debug for FairPlaySdkRuntimeLease {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("FairPlaySdkRuntimeLease").finish_non_exhaustive()
+        f.debug_struct("FairPlaySdkRuntimeLease")
+            .finish_non_exhaustive()
     }
 }
 
@@ -688,14 +771,27 @@ pub struct FairPlaySdkSessionCloseStats {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FairPlaySdkSessionAuditEvent {
     SessionCreated,
-    SessionPhaseChanged { phase: FairPlaySdkSessionPhase },
+    SessionPhaseChanged {
+        phase: FairPlaySdkSessionPhase,
+    },
     StreamKeyResolutionStarted,
     StreamKeyResolutionFinished {
         failure: Option<super::fairplay::FairPlayProviderFailureClass>,
     },
-    ResourceRegistered { label: String, retained_count: usize },
-    ResourceReleased { label: String, panicked: bool },
-    SessionClosed { resources_registered: usize, resources_released: usize, resources_panicked: usize, resources_pending: usize },
+    ResourceRegistered {
+        label: String,
+        retained_count: usize,
+    },
+    ResourceReleased {
+        label: String,
+        panicked: bool,
+    },
+    SessionClosed {
+        resources_registered: usize,
+        resources_released: usize,
+        resources_panicked: usize,
+        resources_pending: usize,
+    },
 }
 
 /// Receives non-sensitive session lifecycle events. Implementations must not
@@ -715,36 +811,39 @@ impl FairPlaySdkSessionAuditSink for TracingFairPlaySdkSessionAuditSink {
             FairPlaySdkSessionAuditEvent::SessionCreated => {
                 tracing::info!(target: "airplay::fairplay_sdk", "FairPlay SDK session created");
             }
-            FairPlaySdkSessionAuditEvent::SessionPhaseChanged { phase } => {
-                match phase {
-                    FairPlaySdkSessionPhase::ChallengeIssued => {
-                        tracing::debug!(target: "airplay::fairplay_sdk", phase = "challenge_issued", "FairPlay SDK session phase changed");
-                    }
-                    FairPlaySdkSessionPhase::Authenticating => {
-                        tracing::info!(target: "airplay::fairplay_sdk", phase = "authenticating", "FairPlay SDK session phase changed");
-                    }
-                    FairPlaySdkSessionPhase::Authenticated => {
-                        tracing::info!(target: "airplay::fairplay_sdk", phase = "authenticated", "FairPlay SDK session phase changed");
-                    }
-                    FairPlaySdkSessionPhase::Failed => {
-                        tracing::warn!(target: "airplay::fairplay_sdk", phase = "failed", "FairPlay SDK session phase changed");
-                    }
+            FairPlaySdkSessionAuditEvent::SessionPhaseChanged { phase } => match phase {
+                FairPlaySdkSessionPhase::ChallengeIssued => {
+                    tracing::debug!(target: "airplay::fairplay_sdk", phase = "challenge_issued", "FairPlay SDK session phase changed");
                 }
-            }
+                FairPlaySdkSessionPhase::Authenticating => {
+                    tracing::info!(target: "airplay::fairplay_sdk", phase = "authenticating", "FairPlay SDK session phase changed");
+                }
+                FairPlaySdkSessionPhase::Authenticated => {
+                    tracing::info!(target: "airplay::fairplay_sdk", phase = "authenticated", "FairPlay SDK session phase changed");
+                }
+                FairPlaySdkSessionPhase::Failed => {
+                    tracing::warn!(target: "airplay::fairplay_sdk", phase = "failed", "FairPlay SDK session phase changed");
+                }
+            },
             FairPlaySdkSessionAuditEvent::StreamKeyResolutionStarted => {
                 tracing::info!(target: "airplay::fairplay_sdk", "FairPlay stream-key resolution started");
             }
             FairPlaySdkSessionAuditEvent::StreamKeyResolutionFinished { failure: None } => {
                 tracing::info!(target: "airplay::fairplay_sdk", "FairPlay stream-key resolution succeeded");
             }
-            FairPlaySdkSessionAuditEvent::StreamKeyResolutionFinished { failure: Some(class) } => {
+            FairPlaySdkSessionAuditEvent::StreamKeyResolutionFinished {
+                failure: Some(class),
+            } => {
                 tracing::warn!(
                     target: "airplay::fairplay_sdk",
                     failure_class = ?class,
                     "FairPlay stream-key resolution failed"
                 );
             }
-            FairPlaySdkSessionAuditEvent::ResourceRegistered { label, retained_count } => {
+            FairPlaySdkSessionAuditEvent::ResourceRegistered {
+                label,
+                retained_count,
+            } => {
                 tracing::debug!(
                     target: "airplay::fairplay_sdk",
                     resource_label = %label,
@@ -752,14 +851,20 @@ impl FairPlaySdkSessionAuditSink for TracingFairPlaySdkSessionAuditSink {
                     "FairPlay SDK session resource registered"
                 );
             }
-            FairPlaySdkSessionAuditEvent::ResourceReleased { label, panicked: true } => {
+            FairPlaySdkSessionAuditEvent::ResourceReleased {
+                label,
+                panicked: true,
+            } => {
                 tracing::warn!(
                     target: "airplay::fairplay_sdk",
                     resource_label = %label,
                     "FairPlay SDK session resource release panicked"
                 );
             }
-            FairPlaySdkSessionAuditEvent::ResourceReleased { label, panicked: false } => {
+            FairPlaySdkSessionAuditEvent::ResourceReleased {
+                label,
+                panicked: false,
+            } => {
                 tracing::debug!(
                     target: "airplay::fairplay_sdk",
                     resource_label = %label,
@@ -884,24 +989,37 @@ impl FairPlaySdkSessionLease {
         let started = std::time::Instant::now();
         // Keep concurrent close callers serialized until cleanup has completed
         // and all registered resources have been drained.
-        let _close_guard = self.close_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _close_guard = self
+            .close_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         {
-            let mut registry = self.resources.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut registry = self
+                .resources
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if registry.closed {
                 return;
             }
             registry.closed = true;
         }
-        let cleanup_panicked = self.cleanup.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        let cleanup_panicked = self
+            .cleanup
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take()
             .map(|cleanup| std::panic::catch_unwind(std::panic::AssertUnwindSafe(cleanup)).is_err())
             .unwrap_or(false);
         let mut resources = {
-            let mut registry = self.resources.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut registry = self
+                .resources
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             std::mem::take(&mut registry.resources)
         };
         resources.sort_by(|left, right| {
-            left.release_order.cmp(&right.release_order)
+            left.release_order
+                .cmp(&right.release_order)
                 .then_with(|| right.registration_order.cmp(&left.registration_order))
         });
         let resources_registered = resources.len();
@@ -910,12 +1028,24 @@ impl FairPlaySdkSessionLease {
         let mut resources_pending = 0;
         let mut resources_by_label = std::collections::BTreeMap::<String, usize>::new();
         for entry in resources {
-            *resources_by_label.entry(entry.diagnostic_label.clone()).or_default() += 1;
+            *resources_by_label
+                .entry(entry.diagnostic_label.clone())
+                .or_default() += 1;
             let outer_panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 drop(entry.resource);
-            })).is_err();
-            let completed = entry.release_observation.completed.load(std::sync::atomic::Ordering::Acquire);
-            if outer_panic || (completed && entry.release_observation.panicked.load(std::sync::atomic::Ordering::Acquire)) {
+            }))
+            .is_err();
+            let completed = entry
+                .release_observation
+                .completed
+                .load(std::sync::atomic::Ordering::Acquire);
+            if outer_panic
+                || (completed
+                    && entry
+                        .release_observation
+                        .panicked
+                        .load(std::sync::atomic::Ordering::Acquire))
+            {
                 resources_panicked += 1;
             } else if completed {
                 resources_released += 1;
@@ -929,12 +1059,16 @@ impl FairPlaySdkSessionLease {
             resources_released,
             resources_panicked,
             resources_pending,
-            resources_by_label: resources_by_label.into_iter()
+            resources_by_label: resources_by_label
+                .into_iter()
                 .map(|(label, count)| FairPlaySdkResourceLabelCount { label, count })
                 .collect(),
             elapsed_micros: started.elapsed().as_micros(),
         };
-        *self.close_stats.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(stats);
+        *self
+            .close_stats
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(stats);
         if let Some(sink) = &self.audit_sink {
             let event = FairPlaySdkSessionAuditEvent::SessionClosed {
                 resources_registered: stats.resources_registered,
@@ -948,7 +1082,10 @@ impl FairPlaySdkSessionLease {
 
     /// Return teardown statistics once close has completed.
     pub fn close_stats(&self) -> Option<FairPlaySdkSessionCloseStats> {
-        *self.close_stats.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        *self
+            .close_stats
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Register an owned native resource with this session. It is released
@@ -982,10 +1119,14 @@ impl FairPlaySdkSessionLease {
             ));
         }
         let registration_order = registry.next_registration_order;
-        registry.next_registration_order = registry.next_registration_order.checked_add(1)
-            .ok_or_else(|| super::fairplay::FairPlayProviderError::Internal(
-                "FairPlay SDK session resource registration counter exhausted".to_owned(),
-            ))?;
+        registry.next_registration_order = registry
+            .next_registration_order
+            .checked_add(1)
+            .ok_or_else(|| {
+                super::fairplay::FairPlayProviderError::Internal(
+                    "FairPlay SDK session resource registration counter exhausted".to_owned(),
+                )
+            })?;
         let release_observation = std::sync::Arc::new(FairPlaySdkReleaseObservation {
             panicked: std::sync::atomic::AtomicBool::new(false),
             completed: std::sync::atomic::AtomicBool::new(false),
@@ -995,7 +1136,10 @@ impl FairPlaySdkSessionLease {
         if let Some(sink) = self.audit_sink.clone() {
             let label = resource.diagnostic_label().to_owned();
             resource.observe_release_audit(std::sync::Arc::new(move |panicked| {
-                sink.record(FairPlaySdkSessionAuditEvent::ResourceReleased { label: label.clone(), panicked });
+                sink.record(FairPlaySdkSessionAuditEvent::ResourceReleased {
+                    label: label.clone(),
+                    panicked,
+                });
             }));
         }
         let diagnostic_label = resource.diagnostic_label().to_owned();
@@ -1020,17 +1164,23 @@ impl FairPlaySdkSessionLease {
 
     /// Number of currently registered resources, intended for diagnostics/tests.
     pub fn retained_resource_count(&self) -> usize {
-        self.resources.lock().map(|registry| registry.resources.len()).unwrap_or(0)
+        self.resources
+            .lock()
+            .map(|registry| registry.resources.len())
+            .unwrap_or(0)
     }
 
     /// Snapshot currently retained resource counts by non-sensitive label.
     pub fn retained_resource_counts_by_label(&self) -> Vec<FairPlaySdkResourceLabelCount> {
-        let Ok(registry) = self.resources.lock() else { return Vec::new(); };
+        let Ok(registry) = self.resources.lock() else {
+            return Vec::new();
+        };
         let mut counts = std::collections::BTreeMap::<String, usize>::new();
         for entry in &registry.resources {
             *counts.entry(entry.diagnostic_label.clone()).or_default() += 1;
         }
-        counts.into_iter()
+        counts
+            .into_iter()
             .map(|(label, count)| FairPlaySdkResourceLabelCount { label, count })
             .collect()
     }
@@ -1058,14 +1208,19 @@ impl FairPlaySdkSessionLease {
     }
 
     /// Retain the initialized SDK until this session's native cleanup completes.
-    pub fn retain_runtime(&self, lease: FairPlaySdkRuntimeLease)
-        -> Result<(), super::fairplay::FairPlayProviderError>
-    {
+    pub fn retain_runtime(
+        &self,
+        lease: FairPlaySdkRuntimeLease,
+    ) -> Result<(), super::fairplay::FairPlayProviderError> {
         let mut slot = self.runtime_lease.lock().map_err(|_| {
-            super::fairplay::FairPlayProviderError::Internal("FairPlay SDK runtime lease lock was poisoned".to_owned())
+            super::fairplay::FairPlayProviderError::Internal(
+                "FairPlay SDK runtime lease lock was poisoned".to_owned(),
+            )
         })?;
         if slot.is_some() {
-            return Err(super::fairplay::FairPlayProviderError::Internal("FairPlay SDK session already owns a runtime lease".to_owned()));
+            return Err(super::fairplay::FairPlayProviderError::Internal(
+                "FairPlay SDK session already owns a runtime lease".to_owned(),
+            ));
         }
         *slot = Some(lease);
         Ok(())
@@ -1086,33 +1241,37 @@ impl FairPlaySdkSessionLease {
     }
 
     fn begin_authentication(&self) -> Result<(), super::fairplay::FairPlayProviderError> {
-        self.phase.compare_exchange(
-            Self::CHALLENGE_ISSUED,
-            Self::AUTHENTICATING,
-            std::sync::atomic::Ordering::AcqRel,
-            std::sync::atomic::Ordering::Acquire,
-        )
-        .map(|_| {
-            self.record_phase(FairPlaySdkSessionPhase::Authenticating);
-        })
-        .map_err(|_| super::fairplay::FairPlayProviderError::AuthenticationFailed)
+        self.phase
+            .compare_exchange(
+                Self::CHALLENGE_ISSUED,
+                Self::AUTHENTICATING,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            )
+            .map(|_| {
+                self.record_phase(FairPlaySdkSessionPhase::Authenticating);
+            })
+            .map_err(|_| super::fairplay::FairPlayProviderError::AuthenticationFailed)
     }
 
     fn mark_authenticated(&self) -> Result<(), super::fairplay::FairPlayProviderError> {
-        self.phase.compare_exchange(
-            Self::AUTHENTICATING,
-            Self::AUTHENTICATED,
-            std::sync::atomic::Ordering::AcqRel,
-            std::sync::atomic::Ordering::Acquire,
-        )
-        .map(|_| {
-            self.record_phase(FairPlaySdkSessionPhase::Authenticated);
-        })
-        .map_err(|_| super::fairplay::FairPlayProviderError::AuthenticationFailed)
+        self.phase
+            .compare_exchange(
+                Self::AUTHENTICATING,
+                Self::AUTHENTICATED,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            )
+            .map(|_| {
+                self.record_phase(FairPlaySdkSessionPhase::Authenticated);
+            })
+            .map_err(|_| super::fairplay::FairPlayProviderError::AuthenticationFailed)
     }
 
     fn mark_failed(&self) {
-        let previous = self.phase.swap(Self::FAILED, std::sync::atomic::Ordering::AcqRel);
+        let previous = self
+            .phase
+            .swap(Self::FAILED, std::sync::atomic::Ordering::AcqRel);
         if previous != Self::FAILED {
             self.record_phase(FairPlaySdkSessionPhase::Failed);
         }
@@ -1292,7 +1451,8 @@ pub struct FairPlaySdkFunctionTable {
     pub begin: std::sync::Arc<
         dyn Fn(
                 &super::fairplay::FairPlayMessage,
-            ) -> Result<super::fairplay::FairPlayChallenge, super::fairplay::FairPlayProviderError>
+            )
+                -> Result<super::fairplay::FairPlayChallenge, super::fairplay::FairPlayProviderError>
             + Send
             + Sync,
     >,
@@ -1301,7 +1461,8 @@ pub struct FairPlaySdkFunctionTable {
                 &super::fairplay::FairPlayMessage,
                 &super::fairplay::FairPlayChallenge,
                 &super::fairplay::FairPlayMessage,
-            ) -> Result<super::fairplay::FairPlayKeys, super::fairplay::FairPlayProviderError>
+            )
+                -> Result<super::fairplay::FairPlayKeys, super::fairplay::FairPlayProviderError>
             + Send
             + Sync,
     >,
@@ -1423,7 +1584,13 @@ impl FairPlayWindowsSdkAdapter {
         abi.verify(&library)
             .map_err(|_| super::fairplay::FairPlayProviderError::Unavailable)?;
         functions.validate()?;
-        Ok(Self { library, descriptor, abi, functions, runtime: None })
+        Ok(Self {
+            library,
+            descriptor,
+            abi,
+            functions,
+            runtime: None,
+        })
     }
 
     /// Construct an adapter that automatically acquires one shared SDK
@@ -1437,12 +1604,14 @@ impl FairPlayWindowsSdkAdapter {
     ) -> Result<Self, super::fairplay::FairPlayProviderError> {
         // Runtime init/shutdown callbacks may be code pointers into this DLL.
         // Bind the module to the shared runtime before invoking either callback.
-        runtime.retain_module(library.module_guard())
+        runtime
+            .retain_module(library.module_guard())
             .map_err(super::fairplay::FairPlayProviderError::Internal)?;
 
         let adapter = Self::new(library, descriptor, abi, functions)?;
         // Keep construction-time validation under an initialized SDK lease.
-        let validation_lease = runtime.acquire()
+        let validation_lease = runtime
+            .acquire()
             .map_err(super::fairplay::FairPlayProviderError::Internal)?;
         drop(validation_lease);
 
@@ -1472,11 +1641,15 @@ impl FairPlaySdkProviderAdapter for FairPlayWindowsSdkAdapter {
     ) -> Result<super::fairplay::FairPlayChallenge, super::fairplay::FairPlayProviderError> {
         // Acquire before entering the vendor begin callback so SDK initialization
         // is complete before any per-session native object is created.
-        let runtime_lease = self.runtime.as_ref().map(FairPlaySdkRuntime::acquire)
+        let runtime_lease = self
+            .runtime
+            .as_ref()
+            .map(FairPlaySdkRuntime::acquire)
             .transpose()
             .map_err(|error| super::fairplay::FairPlayProviderError::Internal(error))?;
         let challenge = self.functions.call_begin(initial)?;
-        let lease = challenge.session_context
+        let lease = challenge
+            .session_context
             .downcast_ref::<FairPlaySdkSessionLease>()
             .ok_or(super::fairplay::FairPlayProviderError::Internal(
                 "Windows FairPlay SDK callback must return a session lease".to_owned(),
@@ -1575,9 +1748,7 @@ fn map_descriptor_error(
 }
 
 impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
-    fn validate_configuration(
-        &self,
-    ) -> Result<(), super::fairplay::FairPlayProviderError> {
+    fn validate_configuration(&self) -> Result<(), super::fairplay::FairPlayProviderError> {
         let _guard = self.lock_adapter()?;
         let descriptor = catch_adapter_panic(|| self.adapter.descriptor())?;
         descriptor
@@ -1591,7 +1762,8 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
     ) -> Result<super::fairplay::FairPlayChallenge, super::fairplay::FairPlayProviderError> {
         let _guard = self.lock_adapter()?;
         let challenge = catch_adapter_panic(|| self.adapter.begin(initial))?;
-        let lease = challenge.session_context
+        let lease = challenge
+            .session_context
             .downcast_ref::<FairPlaySdkSessionLease>()
             .ok_or(super::fairplay::FairPlayProviderError::Internal(
                 "FairPlay SDK adapter must return a session lease".to_owned(),
@@ -1610,7 +1782,8 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
         key_message: &super::fairplay::FairPlayMessage,
     ) -> Result<super::fairplay::FairPlayKeys, super::fairplay::FairPlayProviderError> {
         let _guard = self.lock_adapter()?;
-        let lease = challenge.session_context
+        let lease = challenge
+            .session_context
             .downcast_ref::<FairPlaySdkSessionLease>()
             .ok_or(super::fairplay::FairPlayProviderError::AuthenticationFailed)?;
         if let Err(error) = lease.begin_authentication() {
@@ -1618,13 +1791,14 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
             return Err(error);
         }
 
-        let keys = match catch_adapter_panic(|| self.adapter.finish(initial, challenge, key_message)) {
-            Ok(keys) => keys,
-            Err(error) => {
-                lease.mark_failed();
-                return Err(error);
-            }
-        };
+        let keys =
+            match catch_adapter_panic(|| self.adapter.finish(initial, challenge, key_message)) {
+                Ok(keys) => keys,
+                Err(error) => {
+                    lease.mark_failed();
+                    return Err(error);
+                }
+            };
         if !std::sync::Arc::ptr_eq(&challenge.session_context, &keys.session_context) {
             lease.mark_failed();
             return Err(super::fairplay::FairPlayProviderError::AuthenticationFailed);
@@ -1697,14 +1871,16 @@ impl fmt::Debug for FairPlaySdkLibrary {
             .field("loaded", &true)
             .finish()
     }
-
 }
 
 #[cfg(test)]
 mod tests {
     use super::{FairPlaySdkLibrary, FairPlaySdkLoadError};
 
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     #[test]
     fn owned_resource_executor_runs_release_once() {
@@ -1712,15 +1888,22 @@ mod tests {
         impl super::FairPlaySdkReleaseExecutor for RecordingExecutor {
             fn dispatch(&self, task: &mut Option<super::FairPlaySdkReleaseTask>) -> Result<(), ()> {
                 self.0.lock().unwrap().push("dispatch");
-                if let Some(task) = task.take() { task(); }
+                if let Some(task) = task.take() {
+                    task();
+                }
                 Ok(())
             }
         }
         let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let release_events = events.clone();
-        let resource = super::FairPlaySdkOwnedResource::with_executor(17_u32, move |value| {
-            assert_eq!(value, 17); release_events.lock().unwrap().push("release");
-        }, std::sync::Arc::new(RecordingExecutor(events.clone())));
+        let resource = super::FairPlaySdkOwnedResource::with_executor(
+            17_u32,
+            move |value| {
+                assert_eq!(value, 17);
+                release_events.lock().unwrap().push("release");
+            },
+            std::sync::Arc::new(RecordingExecutor(events.clone())),
+        );
         drop(resource);
         assert_eq!(*events.lock().unwrap(), vec!["dispatch", "release"]);
     }
@@ -1728,13 +1911,22 @@ mod tests {
     fn owned_resource_rejection_falls_back_inline_once() {
         struct RejectingExecutor;
         impl super::FairPlaySdkReleaseExecutor for RejectingExecutor {
-            fn dispatch(&self, _task: &mut Option<super::FairPlaySdkReleaseTask>) -> Result<(), ()> { Err(()) }
+            fn dispatch(
+                &self,
+                _task: &mut Option<super::FairPlaySdkReleaseTask>,
+            ) -> Result<(), ()> {
+                Err(())
+            }
         }
         let released = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let count = released.clone();
-        let resource = super::FairPlaySdkOwnedResource::with_executor(23_u32, move |_| {
-            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        }, std::sync::Arc::new(RejectingExecutor));
+        let resource = super::FairPlaySdkOwnedResource::with_executor(
+            23_u32,
+            move |_| {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            },
+            std::sync::Arc::new(RejectingExecutor),
+        );
         drop(resource);
         assert_eq!(released.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
@@ -1742,7 +1934,10 @@ mod tests {
     fn owned_resource_executor_panic_before_acceptance_falls_back_inline() {
         struct PanickingExecutor;
         impl super::FairPlaySdkReleaseExecutor for PanickingExecutor {
-            fn dispatch(&self, _task: &mut Option<super::FairPlaySdkReleaseTask>) -> Result<(), ()> {
+            fn dispatch(
+                &self,
+                _task: &mut Option<super::FairPlaySdkReleaseTask>,
+            ) -> Result<(), ()> {
                 panic!("simulated executor failure before accepting task");
             }
         }
@@ -1750,7 +1945,9 @@ mod tests {
         let count = released.clone();
         let resource = super::FairPlaySdkOwnedResource::with_executor(
             31_u32,
-            move |_| { count.fetch_add(1, std::sync::atomic::Ordering::SeqCst); },
+            move |_| {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            },
             std::sync::Arc::new(PanickingExecutor),
         );
         drop(resource);
@@ -1765,9 +1962,11 @@ mod tests {
             cleanup_events.lock().unwrap().push("cleanup");
         });
         let release_events = events.clone();
-        session.retain_resource(super::FairPlaySdkOwnedResource::new(41_u32, move |_| {
-            release_events.lock().unwrap().push("resource");
-        })).unwrap();
+        session
+            .retain_resource(super::FairPlaySdkOwnedResource::new(41_u32, move |_| {
+                release_events.lock().unwrap().push("resource");
+            }))
+            .unwrap();
         assert_eq!(session.retained_resource_count(), 1);
         session.close();
         session.close();
@@ -1781,12 +1980,14 @@ mod tests {
         let session = super::FairPlaySdkSessionLease::new(());
         for (value, order) in [(1_u8, 20_i32), (2, 10), (3, 20)] {
             let events = events.clone();
-            session.retain_resource_with_order(
-                super::FairPlaySdkOwnedResource::new(value, move |value| {
-                    events.lock().unwrap().push(value);
-                }),
-                order,
-            ).unwrap();
+            session
+                .retain_resource_with_order(
+                    super::FairPlaySdkOwnedResource::new(value, move |value| {
+                        events.lock().unwrap().push(value);
+                    }),
+                    order,
+                )
+                .unwrap();
         }
         session.close();
         // Lower documented order first; ties use reverse registration order.
@@ -1799,21 +2000,25 @@ mod tests {
         let session = super::FairPlaySdkSessionLease::new(());
 
         let panic_events = events.clone();
-        session.retain_resource_with_order(
-            super::FairPlaySdkOwnedResource::new(1_u8, move |_| {
-                panic_events.lock().unwrap().push(1);
-                panic!("simulated vendor destructor panic");
-            }),
-            0,
-        ).unwrap();
+        session
+            .retain_resource_with_order(
+                super::FairPlaySdkOwnedResource::new(1_u8, move |_| {
+                    panic_events.lock().unwrap().push(1);
+                    panic!("simulated vendor destructor panic");
+                }),
+                0,
+            )
+            .unwrap();
 
         let later_events = events.clone();
-        session.retain_resource_with_order(
-            super::FairPlaySdkOwnedResource::new(2_u8, move |_| {
-                later_events.lock().unwrap().push(2);
-            }),
-            1,
-        ).unwrap();
+        session
+            .retain_resource_with_order(
+                super::FairPlaySdkOwnedResource::new(2_u8, move |_| {
+                    later_events.lock().unwrap().push(2);
+                }),
+                1,
+            )
+            .unwrap();
 
         session.close();
         assert_eq!(*events.lock().unwrap(), vec![1, 2]);
@@ -1830,25 +2035,37 @@ mod tests {
         }
         let sink = std::sync::Arc::new(RecordingSink(std::sync::Mutex::new(Vec::new())));
         let audit: std::sync::Arc<dyn super::FairPlaySdkSessionAuditSink> = sink.clone();
-        let session = super::FairPlaySdkSessionLease::with_cleanup_and_audit((), || {}, Some(audit));
-        session.retain_resource(super::FairPlaySdkOwnedResource::with_label(
-            17_u8, "sap-state", |_| {},
-        )).unwrap();
+        let session =
+            super::FairPlaySdkSessionLease::with_cleanup_and_audit((), || {}, Some(audit));
+        session
+            .retain_resource(super::FairPlaySdkOwnedResource::with_label(
+                17_u8,
+                "sap-state",
+                |_| {},
+            ))
+            .unwrap();
         session.close();
 
         let events = sink.0.lock().unwrap();
-        assert!(matches!(events.first(), Some(super::FairPlaySdkSessionAuditEvent::SessionCreated)));
+        assert!(matches!(
+            events.first(),
+            Some(super::FairPlaySdkSessionAuditEvent::SessionCreated)
+        ));
         assert!(matches!(events.get(1),
             Some(super::FairPlaySdkSessionAuditEvent::ResourceRegistered { label, retained_count: 1 })
                 if label == "sap-state"));
         assert!(matches!(events.get(2),
             Some(super::FairPlaySdkSessionAuditEvent::ResourceReleased { label, panicked: false })
                 if label == "sap-state"));
-        assert!(matches!(events.get(3),
+        assert!(matches!(
+            events.get(3),
             Some(super::FairPlaySdkSessionAuditEvent::SessionClosed {
-                resources_registered: 1, resources_released: 1,
-                resources_panicked: 0, resources_pending: 0,
-            })));
+                resources_registered: 1,
+                resources_released: 1,
+                resources_panicked: 0,
+                resources_pending: 0,
+            })
+        ));
     }
 
     #[test]
@@ -1862,24 +2079,36 @@ mod tests {
 
         let sink = std::sync::Arc::new(RecordingSink(std::sync::Mutex::new(Vec::new())));
         let audit: std::sync::Arc<dyn super::FairPlaySdkSessionAuditSink> = sink.clone();
-        let session = super::FairPlaySdkSessionLease::with_cleanup_and_audit((), || {}, Some(audit));
+        let session =
+            super::FairPlaySdkSessionLease::with_cleanup_and_audit((), || {}, Some(audit));
 
-        session.begin_authentication().expect("M3 authentication starts");
-        session.mark_authenticated().expect("M3 authentication succeeds");
+        session
+            .begin_authentication()
+            .expect("M3 authentication starts");
+        session
+            .mark_authenticated()
+            .expect("M3 authentication succeeds");
         session.mark_failed();
         session.mark_failed();
 
-        let phases: Vec<_> = sink.0.lock().unwrap().iter().filter_map(|event| {
-            match event {
+        let phases: Vec<_> = sink
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|event| match event {
                 super::FairPlaySdkSessionAuditEvent::SessionPhaseChanged { phase } => Some(*phase),
                 _ => None,
-            }
-        }).collect();
-        assert_eq!(phases, vec![
-            super::FairPlaySdkSessionPhase::Authenticating,
-            super::FairPlaySdkSessionPhase::Authenticated,
-            super::FairPlaySdkSessionPhase::Failed,
-        ]);
+            })
+            .collect();
+        assert_eq!(
+            phases,
+            vec![
+                super::FairPlaySdkSessionPhase::Authenticating,
+                super::FairPlaySdkSessionPhase::Authenticated,
+                super::FairPlaySdkSessionPhase::Failed,
+            ]
+        );
         session.close();
     }
 
@@ -1894,7 +2123,8 @@ mod tests {
 
         let sink = std::sync::Arc::new(RecordingSink(std::sync::Mutex::new(Vec::new())));
         let audit: std::sync::Arc<dyn super::FairPlaySdkSessionAuditSink> = sink.clone();
-        let session = super::FairPlaySdkSessionLease::with_cleanup_and_audit((), || {}, Some(audit));
+        let session =
+            super::FairPlaySdkSessionLease::with_cleanup_and_audit((), || {}, Some(audit));
 
         session.record_stream_key_resolution_started();
         session.record_stream_key_resolution_finished(None);
@@ -1904,16 +2134,30 @@ mod tests {
         ));
 
         let events = sink.0.lock().unwrap();
-        assert!(matches!(events.get(1),
-            Some(super::FairPlaySdkSessionAuditEvent::StreamKeyResolutionStarted)));
-        assert!(matches!(events.get(2),
-            Some(super::FairPlaySdkSessionAuditEvent::StreamKeyResolutionFinished { failure: None })));
-        assert!(matches!(events.get(3),
-            Some(super::FairPlaySdkSessionAuditEvent::StreamKeyResolutionStarted)));
-        assert!(matches!(events.get(4),
-            Some(super::FairPlaySdkSessionAuditEvent::StreamKeyResolutionFinished {
-                failure: Some(super::super::fairplay::FairPlayProviderFailureClass::InvalidPeerMessage)
-            })));
+        assert!(matches!(
+            events.get(1),
+            Some(super::FairPlaySdkSessionAuditEvent::StreamKeyResolutionStarted)
+        ));
+        assert!(matches!(
+            events.get(2),
+            Some(
+                super::FairPlaySdkSessionAuditEvent::StreamKeyResolutionFinished { failure: None }
+            )
+        ));
+        assert!(matches!(
+            events.get(3),
+            Some(super::FairPlaySdkSessionAuditEvent::StreamKeyResolutionStarted)
+        ));
+        assert!(matches!(
+            events.get(4),
+            Some(
+                super::FairPlaySdkSessionAuditEvent::StreamKeyResolutionFinished {
+                    failure: Some(
+                        super::super::fairplay::FairPlayProviderFailureClass::InvalidPeerMessage
+                    )
+                }
+            )
+        ));
         drop(events);
         session.close();
     }
@@ -1929,13 +2173,18 @@ mod tests {
         let audit: std::sync::Arc<dyn super::FairPlaySdkSessionAuditSink> =
             std::sync::Arc::new(PanickingSink);
         let released = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let session = super::FairPlaySdkSessionLease::with_cleanup_and_audit((), || {}, Some(audit));
+        let session =
+            super::FairPlaySdkSessionLease::with_cleanup_and_audit((), || {}, Some(audit));
         let counter = released.clone();
-        session.retain_resource(super::FairPlaySdkOwnedResource::with_label(
-            18_u8, "session-buffer", move |_| {
-                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            },
-        )).unwrap();
+        session
+            .retain_resource(super::FairPlaySdkOwnedResource::with_label(
+                18_u8,
+                "session-buffer",
+                move |_| {
+                    counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                },
+            ))
+            .unwrap();
         session.close();
         assert_eq!(released.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(session.close_stats().unwrap().resources_released, 1);
@@ -1944,22 +2193,40 @@ mod tests {
     #[test]
     fn session_resource_diagnostics_track_labels_before_and_after_close() {
         let session = super::FairPlaySdkSessionLease::new(());
-        session.retain_resource(super::FairPlaySdkOwnedResource::with_label(
-            11_u8, "client-context", |_| {},
-        )).unwrap();
-        session.retain_resource(super::FairPlaySdkOwnedResource::with_label(
-            12_u8, "client-context", |_| {},
-        )).unwrap();
-        session.retain_resource(super::FairPlaySdkOwnedResource::with_label(
-            13_u8, "sap-state", |_| {},
-        )).unwrap();
+        session
+            .retain_resource(super::FairPlaySdkOwnedResource::with_label(
+                11_u8,
+                "client-context",
+                |_| {},
+            ))
+            .unwrap();
+        session
+            .retain_resource(super::FairPlaySdkOwnedResource::with_label(
+                12_u8,
+                "client-context",
+                |_| {},
+            ))
+            .unwrap();
+        session
+            .retain_resource(super::FairPlaySdkOwnedResource::with_label(
+                13_u8,
+                "sap-state",
+                |_| {},
+            ))
+            .unwrap();
 
         assert_eq!(session.retained_resource_count(), 3);
         assert_eq!(
             session.retained_resource_counts_by_label(),
             vec![
-                super::FairPlaySdkResourceLabelCount { label: "client-context".into(), count: 2 },
-                super::FairPlaySdkResourceLabelCount { label: "sap-state".into(), count: 1 },
+                super::FairPlaySdkResourceLabelCount {
+                    label: "client-context".into(),
+                    count: 2
+                },
+                super::FairPlaySdkResourceLabelCount {
+                    label: "sap-state".into(),
+                    count: 1
+                },
             ],
         );
         session.close();
@@ -1969,8 +2236,14 @@ mod tests {
         assert_eq!(
             stats.resources_by_label,
             vec![
-                super::FairPlaySdkResourceLabelCount { label: "client-context".into(), count: 2 },
-                super::FairPlaySdkResourceLabelCount { label: "sap-state".into(), count: 1 },
+                super::FairPlaySdkResourceLabelCount {
+                    label: "client-context".into(),
+                    count: 2
+                },
+                super::FairPlaySdkResourceLabelCount {
+                    label: "sap-state".into(),
+                    count: 1
+                },
             ],
         );
         assert_eq!(session.retained_resource_count(), 0);
@@ -1980,14 +2253,20 @@ mod tests {
     #[test]
     fn session_close_stats_count_successful_and_panicking_resources() {
         let session = super::FairPlaySdkSessionLease::new(());
-        session.retain_resource(super::FairPlaySdkOwnedResource::new(1_u8, |_| {})).unwrap();
-        session.retain_resource(super::FairPlaySdkOwnedResource::new(2_u8, |_| {
-            panic!("simulated native release panic");
-        })).unwrap();
+        session
+            .retain_resource(super::FairPlaySdkOwnedResource::new(1_u8, |_| {}))
+            .unwrap();
+        session
+            .retain_resource(super::FairPlaySdkOwnedResource::new(2_u8, |_| {
+                panic!("simulated native release panic");
+            }))
+            .unwrap();
 
         assert!(session.close_stats().is_none());
         session.close();
-        let stats = session.close_stats().expect("close stats should be available");
+        let stats = session
+            .close_stats()
+            .expect("close stats should be available");
         assert!(!stats.cleanup_panicked);
         assert_eq!(stats.resources_released, 1);
         assert_eq!(stats.resources_panicked, 1);
@@ -2007,10 +2286,15 @@ mod tests {
         }
         let executor = std::sync::Arc::new(DeferredExecutor(std::sync::Mutex::new(None)));
         let session = super::FairPlaySdkSessionLease::new(());
-        let release_executor: std::sync::Arc<dyn super::FairPlaySdkReleaseExecutor> = executor.clone();
-        session.retain_resource(super::FairPlaySdkOwnedResource::with_executor(
-            3_u8, |_| {}, release_executor,
-        )).unwrap();
+        let release_executor: std::sync::Arc<dyn super::FairPlaySdkReleaseExecutor> =
+            executor.clone();
+        session
+            .retain_resource(super::FairPlaySdkOwnedResource::with_executor(
+                3_u8,
+                |_| {},
+                release_executor,
+            ))
+            .unwrap();
 
         session.close();
         let stats = session.close_stats().unwrap();
@@ -2031,12 +2315,16 @@ mod tests {
             panic!("simulated session cleanup panic");
         });
         let resource_released = released.clone();
-        session.retain_resource(super::FairPlaySdkOwnedResource::new(9_u8, move |_| {
-            resource_released.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        })).unwrap();
+        session
+            .retain_resource(super::FairPlaySdkOwnedResource::new(9_u8, move |_| {
+                resource_released.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }))
+            .unwrap();
 
         session.close();
-        let stats = session.close_stats().expect("close stats should be available");
+        let stats = session
+            .close_stats()
+            .expect("close stats should be available");
         assert!(stats.cleanup_panicked);
         assert_eq!(stats.resources_released, 1);
         assert_eq!(stats.resources_panicked, 0);
@@ -2049,9 +2337,10 @@ mod tests {
         let count = released.clone();
         let session = super::FairPlaySdkSessionLease::new(());
         session.close();
-        let result = session.retain_resource(super::FairPlaySdkOwnedResource::new(7_u8, move |_| {
-            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        }));
+        let result =
+            session.retain_resource(super::FairPlaySdkOwnedResource::new(7_u8, move |_| {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }));
         assert!(result.is_err());
         assert_eq!(released.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(session.retained_resource_count(), 0);
@@ -2073,8 +2362,13 @@ mod tests {
         let stop = Arc::new(AtomicUsize::new(0));
         let (ic, sc) = (init.clone(), stop.clone());
         let runtime = super::FairPlaySdkRuntime::new(
-            move || { ic.fetch_add(1, Ordering::SeqCst); Ok(()) },
-            move || { sc.fetch_add(1, Ordering::SeqCst); },
+            move || {
+                ic.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+            move || {
+                sc.fetch_add(1, Ordering::SeqCst);
+            },
         );
         let a = runtime.acquire().unwrap();
         let b = runtime.acquire().unwrap();
@@ -2096,7 +2390,9 @@ mod tests {
         let sc = stop.clone();
         let runtime = super::FairPlaySdkRuntime::new(
             || Err("init rejected".to_owned()),
-            move || { sc.fetch_add(1, Ordering::SeqCst); },
+            move || {
+                sc.fetch_add(1, Ordering::SeqCst);
+            },
         );
         assert!(runtime.acquire().is_err());
         assert_eq!(runtime.active_leases().unwrap(), 0);
@@ -2107,7 +2403,12 @@ mod tests {
     fn runtime_lease_keeps_owner_alive_after_manager_drop() {
         let stop = Arc::new(AtomicUsize::new(0));
         let sc = stop.clone();
-        let runtime = super::FairPlaySdkRuntime::new(|| Ok(()), move || { sc.fetch_add(1, Ordering::SeqCst); });
+        let runtime = super::FairPlaySdkRuntime::new(
+            || Ok(()),
+            move || {
+                sc.fetch_add(1, Ordering::SeqCst);
+            },
+        );
         let lease = runtime.acquire().unwrap();
         drop(runtime);
         assert_eq!(stop.load(Ordering::SeqCst), 0);
@@ -2149,13 +2450,19 @@ mod tests {
     #[test]
     fn sdk_status_mapping_uses_vendor_supplied_success_and_error_rules() {
         use super::super::fairplay::FairPlayProviderError;
-        assert!(super::map_sdk_status(0x100_u32, 0x100_u32, |_| {
-            FairPlayProviderError::Unavailable
-        }).is_ok());
+        assert!(
+            super::map_sdk_status(0x100_u32, 0x100_u32, |_| {
+                FairPlayProviderError::Unavailable
+            })
+            .is_ok()
+        );
         let error = super::map_sdk_status(0x200_u32, 0x100_u32, |status| {
             FairPlayProviderError::Internal(format!("vendor status {status:#x}"))
-        }).expect_err("non-success vendor status must map to an error");
-        assert!(matches!(error, FairPlayProviderError::Internal(message) if message == "vendor status 0x200"));
+        })
+        .expect_err("non-success vendor status must map to an error");
+        assert!(
+            matches!(error, FairPlayProviderError::Internal(message) if message == "vendor status 0x200")
+        );
     }
 
     #[test]
@@ -2169,7 +2476,9 @@ mod tests {
     #[test]
     fn sdk_output_buffer_rejects_invalid_length_and_is_consumed() {
         let output = super::FairPlaySdkOutputBuffer::new(vec![0; 4]);
-        let error = output.finish(5, 0, 8).expect_err("reported length exceeds buffer");
+        let error = output
+            .finish(5, 0, 8)
+            .expect_err("reported length exceeds buffer");
         assert!(matches!(
             error,
             super::FairPlaySdkBoundaryError::OutputExceedsCapacity {
@@ -2204,7 +2513,9 @@ mod tests {
         let session = super::FairPlaySdkSessionLease::with_cleanup(state, move || {
             cleanup_order.lock().unwrap().push("cleanup");
         });
-        session.retain_runtime(runtime_lease).expect("retain runtime");
+        session
+            .retain_runtime(runtime_lease)
+            .expect("retain runtime");
 
         drop(session);
         assert_eq!(
@@ -2244,21 +2555,18 @@ mod tests {
     #[test]
     fn owned_sdk_resource_releases_exactly_once() {
         use std::sync::{
-            atomic::{AtomicUsize, Ordering},
             Arc,
+            atomic::{AtomicUsize, Ordering},
         };
 
         let released = Arc::new(AtomicUsize::new(0));
-        let resource = super::FairPlaySdkOwnedResource::new(
-            String::from("opaque-handle"),
-            {
-                let released = Arc::clone(&released);
-                move |handle| {
-                    assert_eq!(handle, "opaque-handle");
-                    released.fetch_add(1, Ordering::SeqCst);
-                }
-            },
-        );
+        let resource = super::FairPlaySdkOwnedResource::new(String::from("opaque-handle"), {
+            let released = Arc::clone(&released);
+            move |handle| {
+                assert_eq!(handle, "opaque-handle");
+                released.fetch_add(1, Ordering::SeqCst);
+            }
+        });
         assert_eq!(resource.get(), "opaque-handle");
         drop(resource);
         assert_eq!(released.load(Ordering::SeqCst), 1);
@@ -2274,7 +2582,10 @@ mod tests {
 
     #[test]
     fn sdk_session_lease_releases_vendor_state_after_last_reference() {
-        use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
 
         struct VendorSession(Arc<AtomicBool>);
         impl Drop for VendorSession {
@@ -2290,7 +2601,11 @@ mod tests {
         drop(lease);
         drop(context);
         assert!(!released.load(Ordering::SeqCst));
-        assert!(retained.downcast_ref::<super::FairPlaySdkSessionLease>().is_some());
+        assert!(
+            retained
+                .downcast_ref::<super::FairPlaySdkSessionLease>()
+                .is_some()
+        );
         drop(retained);
         assert!(released.load(Ordering::SeqCst));
     }
@@ -2300,7 +2615,9 @@ mod tests {
         use std::sync::{Arc, Barrier};
 
         #[derive(Debug, PartialEq, Eq)]
-        struct VendorSession { client_id: u8 }
+        struct VendorSession {
+            client_id: u8,
+        }
 
         let phone_12 = super::FairPlaySdkSessionLease::new(VendorSession { client_id: 12 });
         let phone_17 = super::FairPlaySdkSessionLease::new(VendorSession { client_id: 17 });
@@ -2314,7 +2631,8 @@ mod tests {
                 let lease = context
                     .downcast_ref::<super::FairPlaySdkSessionLease>()
                     .expect("context must retain its SDK lease");
-                lease.state::<VendorSession>()
+                lease
+                    .state::<VendorSession>()
                     .expect("context must retain its vendor session")
                     .client_id
             })
@@ -2344,7 +2662,9 @@ mod tests {
             .mark_authenticated()
             .expect("successful M3 completes exchange");
         assert_eq!(lease.phase(), FairPlaySdkSessionPhase::Authenticated);
-        lease.require_authenticated().expect("SETUP follows authenticated M3");
+        lease
+            .require_authenticated()
+            .expect("SETUP follows authenticated M3");
         lease.mark_failed();
         assert_eq!(lease.phase(), FairPlaySdkSessionPhase::Failed);
         assert!(
@@ -2363,7 +2683,7 @@ mod tests {
         );
     }
 
-#[cfg(windows)]
+    #[cfg(windows)]
     #[test]
     fn function_table_contains_a_panic_boundary_for_vendor_callbacks() {
         use std::sync::Arc;
@@ -2387,12 +2707,16 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn runtime_keeps_callback_module_loaded_until_shutdown_finishes() {
-        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
 
         let library = FairPlaySdkLibrary::load(
             PathBuf::from(r"C:\Windows\System32\kernel32.dll"),
             &["GetCurrentProcessId"],
-        ).expect("system DLL export");
+        )
+        .expect("system DLL export");
         let weak_module = Arc::downgrade(&library.library);
         let shutdown_saw_loaded_module = Arc::new(AtomicBool::new(false));
         let shutdown_flag = shutdown_saw_loaded_module.clone();
@@ -2402,14 +2726,21 @@ mod tests {
                 shutdown_flag.store(weak_module.upgrade().is_some(), Ordering::SeqCst);
             },
         );
-        runtime.retain_module(library.module_guard()).expect("bind callback module");
+        runtime
+            .retain_module(library.module_guard())
+            .expect("bind callback module");
         // Rebinding the same module is idempotent.
-        runtime.retain_module(library.module_guard()).expect("same module is accepted");
+        runtime
+            .retain_module(library.module_guard())
+            .expect("same module is accepted");
 
         let lease = runtime.acquire().expect("runtime initializes");
         drop(library);
         drop(runtime);
-        assert!(weak_module.upgrade().is_some(), "lease retains runtime and module");
+        assert!(
+            weak_module.upgrade().is_some(),
+            "lease retains runtime and module"
+        );
         drop(lease);
 
         assert!(
@@ -2428,13 +2759,17 @@ mod tests {
         let first = FairPlaySdkLibrary::load(
             PathBuf::from(r"C:\Windows\System32\kernel32.dll"),
             &["GetCurrentProcessId"],
-        ).expect("kernel32");
+        )
+        .expect("kernel32");
         let second = FairPlaySdkLibrary::load(
             PathBuf::from(r"C:\Windows\System32\user32.dll"),
             &["MessageBoxW"],
-        ).expect("user32");
+        )
+        .expect("user32");
         let runtime = super::FairPlaySdkRuntime::new(|| Ok(()), || {});
-        runtime.retain_module(first.module_guard()).expect("first module binds");
+        runtime
+            .retain_module(first.module_guard())
+            .expect("first module binds");
         assert!(
             runtime.retain_module(second.module_guard()).is_err(),
             "a runtime must not mix callback modules"
@@ -2445,9 +2780,17 @@ mod tests {
     #[test]
     fn windows_adapter_binds_runtime_lease_to_each_session() {
         use super::super::fairplay::FairPlaySdkProviderAdapter;
-        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
         let path = PathBuf::from(r"C:\Windows\System32\kernel32.dll");
-        let exports = ["GetCurrentProcessId", "GetCurrentThreadId", "GetTickCount", "GetModuleHandleW"];
+        let exports = [
+            "GetCurrentProcessId",
+            "GetCurrentThreadId",
+            "GetTickCount",
+            "GetModuleHandleW",
+        ];
         let library = FairPlaySdkLibrary::load(path, &exports).expect("system exports");
         let weak_module = Arc::downgrade(&library.library);
         let abi = FairPlaySdkAbiContract::new(exports[0], exports[1], exports[2], exports[3]);
@@ -2455,8 +2798,13 @@ mod tests {
         let stop = Arc::new(AtomicUsize::new(0));
         let (ic, sc) = (init.clone(), stop.clone());
         let runtime = super::FairPlaySdkRuntime::new(
-            move || { ic.fetch_add(1, Ordering::SeqCst); Ok(()) },
-            move || { sc.fetch_add(1, Ordering::SeqCst); },
+            move || {
+                ic.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            },
+            move || {
+                sc.fetch_add(1, Ordering::SeqCst);
+            },
         );
         let sdk_descriptor = descriptor();
         let functions = super::FairPlaySdkFunctionTable {
@@ -2470,16 +2818,23 @@ mod tests {
                     session_context: context,
                 })
             }),
-            finish: Arc::new(|_, challenge, _| Ok(super::super::fairplay::FairPlayKeys {
-                session_context: Arc::clone(&challenge.session_context),
-            })),
-            resolve_stream_keys: Arc::new(|_, _, _, _, _, _, _| Err(
-                super::super::fairplay::FairPlayProviderError::Unavailable
-            )),
+            finish: Arc::new(|_, challenge, _| {
+                Ok(super::super::fairplay::FairPlayKeys {
+                    session_context: Arc::clone(&challenge.session_context),
+                })
+            }),
+            resolve_stream_keys: Arc::new(|_, _, _, _, _, _, _| {
+                Err(super::super::fairplay::FairPlayProviderError::Unavailable)
+            }),
         };
         let adapter = super::FairPlayWindowsSdkAdapter::new_with_runtime(
-            library, descriptor(), abi, functions, runtime.clone()
-        ).expect("adapter with managed runtime");
+            library,
+            descriptor(),
+            abi,
+            functions,
+            runtime.clone(),
+        )
+        .expect("adapter with managed runtime");
         // Construction-time runtime initialization is balanced by shutdown.
         assert_eq!(init.load(Ordering::SeqCst), 1);
         assert_eq!(stop.load(Ordering::SeqCst), 1);
@@ -2489,13 +2844,19 @@ mod tests {
         assert_eq!(stop.load(Ordering::SeqCst), 1);
         // The adapter may be destroyed while an RTSP session is still active.
         drop(adapter);
-        assert!(weak_module.upgrade().is_some(), "runtime/session ownership keeps DLL loaded");
+        assert!(
+            weak_module.upgrade().is_some(),
+            "runtime/session ownership keeps DLL loaded"
+        );
         drop(challenge);
         assert_eq!(runtime.active_leases().unwrap(), 0);
         assert_eq!(stop.load(Ordering::SeqCst), 2);
         // The runtime's module guard remains until its final owner is dropped.
         drop(runtime);
-        assert!(weak_module.upgrade().is_none(), "final runtime drop releases the DLL");
+        assert!(
+            weak_module.upgrade().is_none(),
+            "final runtime drop releases the DLL"
+        );
     }
 
     #[cfg(windows)]
@@ -2510,7 +2871,7 @@ mod tests {
             "GetTickCount",
             "GetModuleHandleW",
         );
-                let descriptor = FairPlaySdkDescriptor {
+        let descriptor = FairPlaySdkDescriptor {
             vendor: "test-vendor".into(),
             product: "test-fairplay-sdk".into(),
             version: "1.0".into(),
@@ -2543,7 +2904,10 @@ mod tests {
         assert!(adapter.library().is_loaded());
         assert_eq!(adapter.abi().export_names().len(), 4);
         assert!(adapter.library().has_export("GetCurrentProcessId"));
-        assert_eq!(adapter.descriptor().expect("descriptor").vendor, "test-vendor");
+        assert_eq!(
+            adapter.descriptor().expect("descriptor").vendor,
+            "test-vendor"
+        );
     }
 
     #[test]
@@ -2560,8 +2924,8 @@ mod tests {
         } else {
             PathBuf::from("/system/not-used.dll")
         };
-        let error = FairPlaySdkLibrary::load(path, &[""])
-            .expect_err("empty export names must be rejected");
+        let error =
+            FairPlaySdkLibrary::load(path, &[""]).expect_err("empty export names must be rejected");
         assert_eq!(error, FairPlaySdkLoadError::EmptyExportName);
     }
 
@@ -2573,9 +2937,7 @@ mod tests {
             .expect_err("missing required vendor export must fail closed");
         assert_eq!(
             error,
-            FairPlaySdkLoadError::MissingExport(
-                "__rust_phone_control_missing_export__".to_owned()
-            )
+            FairPlaySdkLoadError::MissingExport("__rust_phone_control_missing_export__".to_owned())
         );
     }
 
@@ -2587,7 +2949,10 @@ mod tests {
             .expect("known system export should be discoverable");
         assert!(library.is_loaded());
         assert!(library.has_export("GetCurrentProcessId"));
-        assert_eq!(library.verified_exports(), &["GetCurrentProcessId".to_owned()]);
+        assert_eq!(
+            library.verified_exports(),
+            &["GetCurrentProcessId".to_owned()]
+        );
     }
 
     #[cfg(windows)]
@@ -2604,12 +2969,19 @@ mod tests {
                 "SDK module must remain loaded while native session cleanup runs"
             );
         });
-        lease.retain_module(library.module_guard())
+        lease
+            .retain_module(library.module_guard())
             .expect("session retains SDK module");
         drop(library);
-        assert!(weak_module.upgrade().is_some(), "session guard keeps module loaded");
+        assert!(
+            weak_module.upgrade().is_some(),
+            "session guard keeps module loaded"
+        );
         drop(lease);
-        assert!(weak_module.upgrade().is_none(), "module unloads after cleanup and final guard drop");
+        assert!(
+            weak_module.upgrade().is_none(),
+            "module unloads after cleanup and final guard drop"
+        );
     }
 
     #[cfg(windows)]
@@ -2653,10 +3025,10 @@ mod tests {
         mixed_pair_verify: bool,
         resolve_calls: std::sync::atomic::AtomicUsize,
         next_session_id: std::sync::atomic::AtomicUsize,
-        resolve_records: std::sync::Mutex<Vec<(usize, [u8; 72], [u8; 16], Option<[u8; 32]>, bool, u64)>>,
+        resolve_records:
+            std::sync::Mutex<Vec<(usize, [u8; 72], [u8; 16], Option<[u8; 32]>, bool, u64)>>,
         finish_calls: std::sync::atomic::AtomicUsize,
     }
-
 
     struct MockVendorSession {
         id: usize,
@@ -2673,8 +3045,11 @@ mod tests {
     impl super::FairPlaySdkProviderAdapter for MockSdkAdapter {
         fn descriptor(
             &self,
-        ) -> Result<super::FairPlaySdkDescriptor, super::super::fairplay::FairPlayProviderError> {
-            if self.panic_descriptor { panic!("mock descriptor panic"); }
+        ) -> Result<super::FairPlaySdkDescriptor, super::super::fairplay::FairPlayProviderError>
+        {
+            if self.panic_descriptor {
+                panic!("mock descriptor panic");
+            }
             let mut descriptor = descriptor();
             descriptor.capabilities.pair_verify_mixed_mode = self.mixed_pair_verify;
             Ok(descriptor)
@@ -2687,9 +3062,17 @@ mod tests {
             super::super::fairplay::FairPlayChallenge,
             super::super::fairplay::FairPlayProviderError,
         > {
-            if self.panic_begin { panic!("mock begin panic"); }
-            let session_id = self.next_session_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-            let lease = super::FairPlaySdkSessionLease::new(MockVendorSession { id: session_id, drop_counter: self.drop_counter.clone() });
+            if self.panic_begin {
+                panic!("mock begin panic");
+            }
+            let session_id = self
+                .next_session_id
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1;
+            let lease = super::FairPlaySdkSessionLease::new(MockVendorSession {
+                id: session_id,
+                drop_counter: self.drop_counter.clone(),
+            });
             let session_context: std::sync::Arc<dyn std::any::Any + Send + Sync> = lease;
             Ok(super::super::fairplay::FairPlayChallenge {
                 mode: 0,
@@ -2709,12 +3092,17 @@ mod tests {
         > {
             self.finish_calls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            if self.panic_finish { panic!("mock finish panic"); }
+            if self.panic_finish {
+                panic!("mock finish panic");
+            }
             if self.fail_m3 {
                 return Err(super::super::fairplay::FairPlayProviderError::AuthenticationFailed);
             }
             let session_context = if self.return_foreign_context {
-                let foreign = super::FairPlaySdkSessionLease::new(MockVendorSession { id: 0, drop_counter: None });
+                let foreign = super::FairPlaySdkSessionLease::new(MockVendorSession {
+                    id: 0,
+                    drop_counter: None,
+                });
                 let context: std::sync::Arc<dyn std::any::Any + Send + Sync> = foreign;
                 context
             } else {
@@ -2738,18 +3126,26 @@ mod tests {
         > {
             self.resolve_calls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            if self.panic_resolve { panic!("mock resolver panic"); }
+            if self.panic_resolve {
+                panic!("mock resolver panic");
+            }
             if self.fail_resolve {
                 return Err(super::super::fairplay::FairPlayProviderError::Internal(
-                    "mock resolver failure".to_owned()
+                    "mock resolver failure".to_owned(),
                 ));
             }
-            let lease = session_context.downcast_ref::<super::FairPlaySdkSessionLease>()
+            let lease = session_context
+                .downcast_ref::<super::FairPlaySdkSessionLease>()
                 .expect("bridge supplies a lease");
             let session_id = lease.state::<MockVendorSession>().expect("mock session").id;
-            self.resolve_records.lock().expect("record lock")
-                .push((session_id, *ekey.expect("validated ekey"), *eiv.expect("validated eiv"),
-                    pair_verify_shared_secret.copied(), mix_pair_verify_shared_secret, stream_connection_id));
+            self.resolve_records.lock().expect("record lock").push((
+                session_id,
+                *ekey.expect("validated ekey"),
+                *eiv.expect("validated eiv"),
+                pair_verify_shared_secret.copied(),
+                mix_pair_verify_shared_secret,
+                stream_connection_id,
+            ));
             Ok(super::super::fairplay::FairPlayStreamKeys {
                 key: zeroize::Zeroizing::new([0x11; 16]),
                 iv: zeroize::Zeroizing::new([0x22; 16]),
@@ -2775,60 +3171,99 @@ mod tests {
         super::super::fairplay::parse_message(&bytes).expect("valid M3 fixture")
     }
 
-    fn test_bridge(
-        adapter: MockSdkAdapter,
-    ) -> super::FairPlaySdkProviderBridge {
+    fn test_bridge(adapter: MockSdkAdapter) -> super::FairPlaySdkProviderBridge {
         super::FairPlaySdkProviderBridge::new(std::sync::Arc::new(adapter))
     }
-
 
     #[test]
     fn adapter_panics_are_contained_and_do_not_poison_call_gate() {
         use super::super::fairplay::FairPlaySapProvider;
         let bridge = test_bridge(MockSdkAdapter {
-            panic_descriptor: true, panic_begin: true, ..Default::default()
+            panic_descriptor: true,
+            panic_begin: true,
+            ..Default::default()
         });
         assert!(bridge.validate_configuration().is_err());
         assert!(bridge.begin(&test_m1()).is_err());
-        assert!(bridge.lock_adapter().is_ok(), "caught panics must not poison the same call gate");
+        assert!(
+            bridge.lock_adapter().is_ok(),
+            "caught panics must not poison the same call gate"
+        );
     }
 
     #[test]
     fn finish_panic_fails_exchange_closed_without_poisoning_bridge() {
         use super::super::fairplay::FairPlaySapProvider;
-        let bridge = test_bridge(MockSdkAdapter { panic_finish: true, ..Default::default() });
+        let bridge = test_bridge(MockSdkAdapter {
+            panic_finish: true,
+            ..Default::default()
+        });
         let m1 = test_m1();
         let challenge = bridge.begin(&m1).expect("M1 creates session");
         assert!(bridge.finish(&m1, &challenge, &test_m3()).is_err());
         assert_eq!(
-            challenge.session_context.downcast_ref::<super::FairPlaySdkSessionLease>()
-                .expect("lease").phase(),
+            challenge
+                .session_context
+                .downcast_ref::<super::FairPlaySdkSessionLease>()
+                .expect("lease")
+                .phase(),
             super::FairPlaySdkSessionPhase::Failed
         );
-        assert!(bridge.resolve_stream_keys(
-            &[0; 164], challenge.session_context.as_ref(), Some(&[0; 72]),
-            Some(&[0; 16]), None, false, 8
-        ).is_err());
-        assert!(bridge.validate_configuration().is_ok(), "panic must not poison call gate");
+        assert!(
+            bridge
+                .resolve_stream_keys(
+                    &[0; 164],
+                    challenge.session_context.as_ref(),
+                    Some(&[0; 72]),
+                    Some(&[0; 16]),
+                    None,
+                    false,
+                    8
+                )
+                .is_err()
+        );
+        assert!(
+            bridge.validate_configuration().is_ok(),
+            "panic must not poison call gate"
+        );
     }
 
     #[test]
     fn resolver_panic_fails_exchange_closed_without_poisoning_bridge() {
         use super::super::fairplay::FairPlaySapProvider;
-        let bridge = test_bridge(MockSdkAdapter { panic_resolve: true, ..Default::default() });
+        let bridge = test_bridge(MockSdkAdapter {
+            panic_resolve: true,
+            ..Default::default()
+        });
         let m1 = test_m1();
         let challenge = bridge.begin(&m1).expect("M1 creates session");
-        let keys = bridge.finish(&m1, &challenge, &test_m3()).expect("M3 authenticates");
-        assert!(bridge.resolve_stream_keys(
-            &[0; 164], keys.session_context.as_ref(), Some(&[0; 72]),
-            Some(&[0; 16]), None, false, 9
-        ).is_err());
+        let keys = bridge
+            .finish(&m1, &challenge, &test_m3())
+            .expect("M3 authenticates");
+        assert!(
+            bridge
+                .resolve_stream_keys(
+                    &[0; 164],
+                    keys.session_context.as_ref(),
+                    Some(&[0; 72]),
+                    Some(&[0; 16]),
+                    None,
+                    false,
+                    9
+                )
+                .is_err()
+        );
         assert_eq!(
-            keys.session_context.downcast_ref::<super::FairPlaySdkSessionLease>()
-                .expect("lease").phase(),
+            keys.session_context
+                .downcast_ref::<super::FairPlaySdkSessionLease>()
+                .expect("lease")
+                .phase(),
             super::FairPlaySdkSessionPhase::Failed
         );
-        assert!(bridge.validate_configuration().is_ok(), "panic must not poison call gate");
+        assert!(
+            bridge.validate_configuration().is_ok(),
+            "panic must not poison call gate"
+        );
     }
 
     #[test]
@@ -2837,12 +3272,16 @@ mod tests {
 
         let adapter = std::sync::Arc::new(MockSdkAdapter::default());
         let bridge = super::FairPlaySdkProviderBridge::new(adapter.clone());
-        bridge.validate_configuration().expect("SDK descriptor is valid");
+        bridge
+            .validate_configuration()
+            .expect("SDK descriptor is valid");
         let m1 = test_m1();
         let m3 = test_m3();
         let challenge = bridge.begin(&m1).expect("M1 produces M2 challenge");
         assert_eq!(challenge.mode, 0);
-        let keys = bridge.finish(&m1, &challenge, &m3).expect("M3 authenticates");
+        let keys = bridge
+            .finish(&m1, &challenge, &m3)
+            .expect("M3 authenticates");
         assert!(std::sync::Arc::ptr_eq(
             &challenge.session_context,
             &keys.session_context
@@ -2865,7 +3304,9 @@ mod tests {
                 .expect("authenticated exchange resolves stream keys");
         }
         assert_eq!(
-            adapter.resolve_calls.load(std::sync::atomic::Ordering::SeqCst),
+            adapter
+                .resolve_calls
+                .load(std::sync::atomic::Ordering::SeqCst),
             2,
             "both stream IDs must be independently resolved"
         );

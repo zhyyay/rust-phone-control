@@ -26,7 +26,6 @@ fn access_unit_exceeds_decode_limit(byte_len: usize) -> bool {
     byte_len > MAX_EXTERNAL_ACCESS_UNIT_BYTES
 }
 
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ExternalDecodeStats {
     pub access_units_received: u64,
@@ -72,8 +71,10 @@ static PPS_NALS_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU6
 static IDR_AUS_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static AUS_WAITING_FOR_IDR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DECODER_INPUT_AUS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static DECODER_AUS_WITHOUT_OUTPUT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static DECODER_NO_OUTPUT_STREAK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DECODER_AUS_WITHOUT_OUTPUT: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+static DECODER_NO_OUTPUT_STREAK: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 static DECODER_INITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DECODER_REINITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DECODER_INIT_FAILURES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -199,7 +200,10 @@ struct H264BitReader<'a> {
 
 impl<'a> H264BitReader<'a> {
     fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes, bit_offset: 0 }
+        Self {
+            bytes,
+            bit_offset: 0,
+        }
     }
 
     fn read_bit(&mut self) -> Option<u32> {
@@ -452,8 +456,12 @@ impl H264ParameterSetStager {
                 // A PPS parsed against the previous contents of this SPS ID
                 // must be observed again before it can be paired with the new
                 // SPS. Do not let an old cached PPS silently become active.
-                self.pps_by_id.retain(|_, (referenced_sps_id, _)| *referenced_sps_id != id);
-                if self.last_pair_ids.is_some_and(|(_, pps_id)| !self.pps_by_id.contains_key(&pps_id)) {
+                self.pps_by_id
+                    .retain(|_, (referenced_sps_id, _)| *referenced_sps_id != id);
+                if self
+                    .last_pair_ids
+                    .is_some_and(|(_, pps_id)| !self.pps_by_id.contains_key(&pps_id))
+                {
                     self.last_pair_ids = None;
                 }
             }
@@ -461,7 +469,9 @@ impl H264ParameterSetStager {
         }
 
         for (pps_id, sps_id, candidate) in pps_candidates {
-            let differs = self.pps_by_id.get(&pps_id)
+            let differs = self
+                .pps_by_id
+                .get(&pps_id)
                 .map_or(true, |(old_sps_id, old_pps)| {
                     *old_sps_id != sps_id || old_pps != &candidate
                 });
@@ -493,7 +503,9 @@ impl H264ParameterSetStager {
         };
         if candidate_pps_ids.is_empty() && active.is_none() {
             if let Some((_, last_pps_id)) = self.last_pair_ids {
-                if self.pps_by_id.contains_key(&last_pps_id) && !candidate_pps_ids.contains(&last_pps_id) {
+                if self.pps_by_id.contains_key(&last_pps_id)
+                    && !candidate_pps_ids.contains(&last_pps_id)
+                {
                     candidate_pps_ids.push(last_pps_id);
                 }
             }
@@ -513,9 +525,8 @@ impl H264ParameterSetStager {
             let Some(sps) = self.sps_by_id.get(sps_id) else {
                 continue;
             };
-            if active.is_some_and(|(active_sps, active_pps)| {
-                active_sps == sps && active_pps == pps
-            }) {
+            if active.is_some_and(|(active_sps, active_pps)| active_sps == sps && active_pps == pps)
+            {
                 continue;
             }
             pair = Some((sps.clone(), pps.clone()));
@@ -1029,20 +1040,11 @@ mod tests {
         let pps_one = [0, 0, 0, 1, 0x68, 0x50];
         let slice_pps_one = [0, 0, 0, 1, 0x41, 0xd0];
         let mut stager = H264ParameterSetStager::default();
-        let config = [
-            sps.as_slice(),
-            pps_zero.as_slice(),
-            pps_one.as_slice(),
-        ]
-        .concat();
+        let config = [sps.as_slice(), pps_zero.as_slice(), pps_one.as_slice()].concat();
         let (_, active) = stager.push(&config, None);
         let active = active.expect("initial configuration");
 
-        let access_unit = [
-            slice_pps_one.as_slice(),
-            slice_pps_one.as_slice(),
-        ]
-        .concat();
+        let access_unit = [slice_pps_one.as_slice(), slice_pps_one.as_slice()].concat();
         let (_, selected) = stager.push(&access_unit, Some(&active));
         let selected = selected.expect("consistent slices should select their shared PPS");
         assert_eq!(h264_pps_ids(&selected.1), Some((1, 0)));
@@ -1059,7 +1061,10 @@ mod tests {
         let active = active.expect("initial configuration");
 
         let (_, selected) = stager.push(&slice_unknown_pps, Some(&active));
-        assert!(selected.is_none(), "unknown PPS must not use an unrelated cached pair");
+        assert!(
+            selected.is_none(),
+            "unknown PPS must not use an unrelated cached pair"
+        );
     }
 
     #[test]
@@ -1071,22 +1076,16 @@ mod tests {
         let slice_pps_zero = [0, 0, 0, 1, 0x41, 0xe0];
         let slice_pps_one = [0, 0, 0, 1, 0x41, 0xd0];
         let mut stager = H264ParameterSetStager::default();
-        let config = [
-            sps.as_slice(),
-            pps_zero.as_slice(),
-            pps_one.as_slice(),
-        ]
-        .concat();
+        let config = [sps.as_slice(), pps_zero.as_slice(), pps_one.as_slice()].concat();
         let (_, active) = stager.push(&config, None);
         let active = active.expect("initial configuration");
 
-        let access_unit = [
-            slice_pps_zero.as_slice(),
-            slice_pps_one.as_slice(),
-        ]
-        .concat();
+        let access_unit = [slice_pps_zero.as_slice(), slice_pps_one.as_slice()].concat();
         let (_, selected) = stager.push(&access_unit, Some(&active));
-        assert!(selected.is_none(), "mixed PPS references must not select a decoder configuration");
+        assert!(
+            selected.is_none(),
+            "mixed PPS references must not select a decoder configuration"
+        );
     }
 
     #[test]
@@ -1103,7 +1102,10 @@ mod tests {
 
         let access_unit = [p_slice.as_slice(), b_slice.as_slice()].concat();
         let (_, selected) = stager.push(&access_unit, Some(&active));
-        assert!(selected.is_none(), "mixed slice classes must not be accepted");
+        assert!(
+            selected.is_none(),
+            "mixed slice classes must not be accepted"
+        );
     }
 
     #[test]
@@ -1118,7 +1120,10 @@ mod tests {
 
         let access_unit = [non_idr.as_slice(), idr.as_slice()].concat();
         let (_, selected) = stager.push(&access_unit, Some(&active));
-        assert!(selected.is_none(), "IDR and non-IDR slices must not be mixed");
+        assert!(
+            selected.is_none(),
+            "IDR and non-IDR slices must not be mixed"
+        );
     }
 
     #[test]
@@ -1135,7 +1140,10 @@ mod tests {
 
         let access_unit = [reference_one.as_slice(), reference_two.as_slice()].concat();
         let (_, selected) = stager.push(&access_unit, Some(&active));
-        assert!(selected.is_none(), "inconsistent nal_ref_idc values must be rejected");
+        assert!(
+            selected.is_none(),
+            "inconsistent nal_ref_idc values must be rejected"
+        );
     }
 
     #[test]
@@ -1156,12 +1164,7 @@ mod tests {
         let pps = [0, 0, 0, 1, 0x68, 0x4a];
         let mut stager = H264ParameterSetStager::default();
 
-        let malformed = [
-            sps.as_slice(),
-            empty_nal.as_slice(),
-            pps.as_slice(),
-        ]
-        .concat();
+        let malformed = [sps.as_slice(), empty_nal.as_slice(), pps.as_slice()].concat();
         let (changed, pair) = stager.push(&malformed, None);
         assert!(!changed);
         assert!(pair.is_none());
@@ -1179,7 +1182,10 @@ mod tests {
         let active = active.expect("initial configuration");
 
         let (_, selected) = stager.push(&malformed_slice, Some(&active));
-        assert!(selected.is_none(), "malformed slice header must not guess a PPS");
+        assert!(
+            selected.is_none(),
+            "malformed slice header must not guess a PPS"
+        );
     }
 
     #[test]
@@ -1310,12 +1316,7 @@ mod tests {
         let slice_pps_one = [0, 0, 0, 1, 0x41, 0xd0];
         let mut stager = H264ParameterSetStager::default();
 
-        let config = [
-            sps.as_slice(),
-            pps_zero.as_slice(),
-            pps_one.as_slice(),
-        ]
-        .concat();
+        let config = [sps.as_slice(), pps_zero.as_slice(), pps_one.as_slice()].concat();
         let (_, first_pair) = stager.push(&config, None);
         let first_pair = first_pair.expect("first complete configuration");
         assert_eq!(h264_pps_ids(&first_pair.1), Some((0, 0)));
@@ -1342,7 +1343,10 @@ mod tests {
         let (_, incomplete) = stager.push(&replacement_sps, Some(&active));
         assert!(incomplete.is_none());
         let (_, after_invalidation) = stager.push(&slice, None);
-        assert!(after_invalidation.is_none(), "invalidated PPS must not be reused");
+        assert!(
+            after_invalidation.is_none(),
+            "invalidated PPS must not be reused"
+        );
     }
 
     #[test]
@@ -1380,10 +1384,7 @@ mod tests {
             [pps.as_slice(), sps_new.as_slice()].concat(),
         ] {
             let mut stager = H264ParameterSetStager::default();
-            let (_, initial) = stager.push(
-                &[sps_old.as_slice(), pps.as_slice()].concat(),
-                None,
-            );
+            let (_, initial) = stager.push(&[sps_old.as_slice(), pps.as_slice()].concat(), None);
             let active = initial.expect("initial pair");
             let (_, updated) = stager.push(&access_unit, Some(&active));
             let updated = updated.expect("same-AU replacement pair");
@@ -1419,10 +1420,7 @@ mod tests {
         let pps_b = [0, 0, 0, 1, 0x68, 0xaa];
         let mut stager = H264ParameterSetStager::default();
 
-        let (_, pair_a) = stager.push(
-            &[sps_a.as_slice(), pps_a.as_slice()].concat(),
-            None,
-        );
+        let (_, pair_a) = stager.push(&[sps_a.as_slice(), pps_a.as_slice()].concat(), None);
         let active_a = pair_a.expect("initial pair");
         assert_eq!(active_a.0, sps_a[4..]);
         assert_eq!(active_a.1, pps_a[4..]);
@@ -1532,8 +1530,12 @@ mod tests {
 
     #[test]
     fn external_access_unit_limit_matches_decoder_boundary() {
-        assert!(!access_unit_exceeds_decode_limit(MAX_EXTERNAL_ACCESS_UNIT_BYTES));
-        assert!(access_unit_exceeds_decode_limit(MAX_EXTERNAL_ACCESS_UNIT_BYTES + 1));
+        assert!(!access_unit_exceeds_decode_limit(
+            MAX_EXTERNAL_ACCESS_UNIT_BYTES
+        ));
+        assert!(access_unit_exceeds_decode_limit(
+            MAX_EXTERNAL_ACCESS_UNIT_BYTES + 1
+        ));
     }
 
     #[test]

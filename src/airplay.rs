@@ -149,8 +149,8 @@ pub fn airplay_diagnostics() -> anyhow::Result<AirPlayDiagnostics> {
         .map_err(|_| anyhow::anyhow!("AirPlay runtime lock is poisoned"))?;
     let runtime = slot.as_ref();
     let stage = PIPELINE_STAGE.load(Ordering::Acquire);
-    let media_foundation_available = runtime
-        .is_some_and(|runtime| runtime._media_foundation.is_some());
+    let media_foundation_available =
+        runtime.is_some_and(|runtime| runtime._media_foundation.is_some());
     Ok(AirPlayDiagnostics {
         running: runtime.is_some(),
         built_in_receiver: runtime.is_some_and(|runtime| runtime.server.is_some()),

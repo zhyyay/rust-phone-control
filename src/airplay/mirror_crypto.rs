@@ -60,7 +60,6 @@ pub fn derive_mirror_stream_key_material(
     MirrorStreamKeyMaterial { key, iv }
 }
 
-
 /// Derive legacy type-110 stream key material when Pair-Verify/ECDH mixing
 /// is not negotiated.
 ///
@@ -271,21 +270,11 @@ mod tests {
             *byte = (index + 32) as u8;
         }
 
-        let material = derive_mirror_stream_key_material(
-            &fairplay_key,
-            &shared_secret,
-            0x1234_5678_9ABC_DEF0,
-        );
-        assert_eq!(
-            material.key(),
-            &hex("1c6d4d16d1633cb6d4bee09c265478f4")
-        );
-        assert_eq!(
-            material.iv(),
-            &hex("ff218b20afecfb9080fb49c44599e014")
-        );
+        let material =
+            derive_mirror_stream_key_material(&fairplay_key, &shared_secret, 0x1234_5678_9ABC_DEF0);
+        assert_eq!(material.key(), &hex("1c6d4d16d1633cb6d4bee09c265478f4"));
+        assert_eq!(material.iv(), &hex("ff218b20afecfb9080fb49c44599e014"));
     }
-
 
     #[test]
     fn derives_legacy_stream_key_material_without_pair_verify_mix() {
@@ -297,23 +286,14 @@ mod tests {
         // Independent SHA-512 vector for the legacy KDF:
         // key = SHA512("AirPlayStreamKey" + decimal(id) + aeskey)[0..16]
         // iv  = SHA512("AirPlayStreamIV"  + decimal(id) + aeskey)[0..16]
-        assert_eq!(
-            material.key(),
-            &hex("22a3bf674cf5a5a88899d6ffcd381d68")
-        );
-        assert_eq!(
-            material.iv(),
-            &hex("cc0a414d74b109201a12fff7d3b2aa42")
-        );
+        assert_eq!(material.key(), &hex("22a3bf674cf5a5a88899d6ffcd381d68"));
+        assert_eq!(material.iv(), &hex("cc0a414d74b109201a12fff7d3b2aa42"));
     }
 
     #[test]
     fn stream_key_derivation_uses_unsigned_decimal_stream_connection_id() {
-        let material = derive_mirror_stream_key_material(
-            &[0x11; AES_BLOCK_BYTES],
-            &[0x22; 32],
-            u64::MAX,
-        );
+        let material =
+            derive_mirror_stream_key_material(&[0x11; AES_BLOCK_BYTES], &[0x22; 32], u64::MAX);
         let expected = derive_mirror_stream_key_material(
             &[0x11; AES_BLOCK_BYTES],
             &[0x22; 32],
@@ -375,9 +355,8 @@ mod tests {
         // Decrypt the same 32-byte ciphertext as one payload and as 7+25
         // bytes. A stream cipher must produce identical plaintext regardless
         // of how the TCP receiver partitions the encrypted byte stream.
-        let ciphertext = hex::<32>(
-            "874d6191b620e3261bef6864990db6ceae1e5f7b7d5a2d2c5e5f4c8d9a0b1c2d",
-        );
+        let ciphertext =
+            hex::<32>("874d6191b620e3261bef6864990db6ceae1e5f7b7d5a2d2c5e5f4c8d9a0b1c2d");
 
         let mut whole = ciphertext;
         let mut whole_cipher = MirrorStreamCipher::new(&material);
