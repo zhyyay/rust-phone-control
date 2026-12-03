@@ -63,6 +63,13 @@ static DEVICE_RECOVERIES: AtomicU64 = AtomicU64::new(0);
 static DEVICE_RECOVERY_FAILURES: AtomicU64 = AtomicU64::new(0);
 static RENDER_ERRORS: AtomicU64 = AtomicU64::new(0);
 
+/// Per-frame CPU-side D3D11 upload and swap-chain Present durations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RenderFrameTimings {
+    pub upload: Duration,
+    pub present: Duration,
+}
+
 #[derive(Default)]
 struct RenderStageHistogram {
     buckets: [u64; 64],
@@ -1308,7 +1315,7 @@ pub(crate) fn upload_nv12_frame(
     uv_stride: usize,
     data: &[u8],
     color_matrix: crate::airplay::AvcColorMatrix,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<RenderFrameTimings> {
     let initial_result = THREAD_RENDERER.with(|renderer| {
         let mut renderer = renderer.borrow_mut();
         let device = renderer
@@ -1452,7 +1459,7 @@ pub(crate) fn upload_nv12_frame(
         // only after its NV12 frame has been successfully presented.
         unsafe { ShowWindow(HWND(child_raw as *mut c_void), SW_SHOW) };
     }
-    Ok(())
+    Ok(RenderFrameTimings { upload: upload_time, present: present_time })
 }
 
 /// Upload one decoded BGRA frame into a shader-readable D3D11 texture.
@@ -1465,7 +1472,7 @@ pub(crate) fn upload_bgra_frame(
     height: u32,
     stride: usize,
     data: &[u8],
-) -> anyhow::Result<()> {
+) -> anyhow::Result<RenderFrameTimings> {
     let initial_result = THREAD_RENDERER.with(|renderer| {
         let mut renderer = renderer.borrow_mut();
         let device = renderer
@@ -1590,7 +1597,7 @@ pub(crate) fn upload_bgra_frame(
         // a successful draw and Present on the same UI thread.
         unsafe { ShowWindow(HWND(child_raw as *mut c_void), SW_SHOW) };
     }
-    Ok(())
+    Ok(RenderFrameTimings { upload: upload_time, present: present_time })
 }
 
 /// Owns D3D11 objects on the thread that created them.
