@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use super::decoder::{H264FramePipeline, MediaFoundationRuntime};
 use super::video::{
-    AvcConfiguration, NalUnitKind, VideoCodec, access_unit_contains_h264_idr, classify_nal,
-    split_annex_b,
+    AvcConfiguration, NalUnitKind, VideoCodec, access_unit_contains_h264_idr,
+    annex_b_has_empty_nal, classify_nal, split_annex_b,
 };
 
 const IDLE_SLEEP: Duration = Duration::from_millis(3);
@@ -320,6 +320,13 @@ impl H264ParameterSetStager {
         bytes: &[u8],
         active: Option<&(Vec<u8>, Vec<u8>)>,
     ) -> (bool, Option<(Vec<u8>, Vec<u8>)>) {
+        // split_annex_b intentionally skips empty NALs for general parsing;
+        // the decoder configuration path must reject such malformed AUs
+        // rather than silently accepting the remaining parameter sets.
+        if annex_b_has_empty_nal(bytes) {
+            return (false, None);
+        }
+
         let mut changed = false;
         let mut observed_sps_ids = Vec::new();
         let mut observed_pps_ids = Vec::new();
@@ -1058,6 +1065,26 @@ mod tests {
         let access_unit = [reference_one.as_slice(), reference_two.as_slice()].concat();
         let (_, selected) = stager.push(&access_unit, Some(&active));
         assert!(selected.is_none(), "inconsistent nal_ref_idc values must be rejected");
+    }
+
+    #[test]
+    fn h264_parameter_set_stager_rejects_empty_annex_b_nal() {
+        let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
+        let empty_nal = [0, 0, 1];
+        let pps = [0, 0, 0, 1, 0x68, 0x4a];
+        let mut stager = H264ParameterSetStager::default();
+
+        let malformed = [
+            sps.as_slice(),
+            empty_nal.as_slice(),
+            pps.as_slice(),
+        ]
+        .concat();
+        let (changed, pair) = stager.push(&malformed, None);
+        assert!(!changed);
+        assert!(pair.is_none());
+        assert!(stager.sps_by_id.is_empty());
+        assert!(stager.pps_by_id.is_empty());
     }
 
     #[test]
