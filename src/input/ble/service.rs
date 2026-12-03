@@ -52,6 +52,7 @@ pub struct BleHidService {
     mouse_state: Arc<Mutex<Vec<u8>>>,
     keyboard_state: Arc<Mutex<Vec<u8>>>,
     subscription_generation: Arc<AtomicU64>,
+    subscription_transition_lock: Arc<Mutex<()>>,
     mouse_subscribers: Arc<AtomicUsize>,
     keyboard_subscribers: Arc<AtomicUsize>,
 }
@@ -85,6 +86,7 @@ impl BleHidService {
         let mouse_state = Arc::new(Mutex::new(vec![0; MOUSE_REPORT_LEN]));
         let keyboard_state = Arc::new(Mutex::new(vec![0; KEYBOARD_REPORT_LEN]));
         let subscription_generation = Arc::new(AtomicU64::new(0));
+        let subscription_transition_lock = Arc::new(Mutex::new(()));
         let mouse_subscribers = Arc::new(AtomicUsize::new(0));
         let keyboard_subscribers = Arc::new(AtomicUsize::new(0));
         let control_point = create_characteristic(
@@ -101,6 +103,7 @@ impl BleHidService {
         let control_point_mouse_state = Arc::clone(&mouse_state);
         let control_point_keyboard_state = Arc::clone(&keyboard_state);
         let control_point_subscription_generation = Arc::clone(&subscription_generation);
+        let control_point_transition_lock = Arc::clone(&subscription_transition_lock);
         control_point.WriteRequested(&TypedEventHandler::<
             GattLocalCharacteristic,
             GattWriteRequestedEventArgs,
@@ -111,6 +114,7 @@ impl BleHidService {
                 let mouse_state = Arc::clone(&control_point_mouse_state);
                 let keyboard_state = Arc::clone(&control_point_keyboard_state);
                 let subscription_generation = Arc::clone(&control_point_subscription_generation);
+                let transition_lock = Arc::clone(&control_point_transition_lock);
                 let runtime = callback_runtime.clone();
                 runtime.spawn(async move {
                     let result = async {
@@ -132,6 +136,7 @@ impl BleHidService {
 
                         match reader.ReadByte()? {
                             0x00 => {
+                                let _transition = transition_lock.lock().unwrap_or_else(|p| p.into_inner());
                                 suspended.store(true, Ordering::Release);
                                 reset_cached_reports(
                                     &mouse_state,
@@ -140,6 +145,7 @@ impl BleHidService {
                                 );
                             }
                             0x01 => {
+                                let _transition = transition_lock.lock().unwrap_or_else(|p| p.into_inner());
                                 suspended.store(false, Ordering::Release);
                                 subscription_generation.fetch_add(1, Ordering::AcqRel);
                             }
@@ -185,6 +191,7 @@ impl BleHidService {
         // Reset cached reports on every CCCD transition so a newly subscribed host never
         // inherits stale held buttons or modifiers from an earlier connection.
         let mouse_subscription_state = Arc::clone(&mouse_state);
+        let mouse_transition_lock = Arc::clone(&subscription_transition_lock);
         let mouse_subscription_generation = Arc::clone(&subscription_generation);
         let mouse_subscription_count = Arc::clone(&mouse_subscribers);
         mouse_report.SubscribedClientsChanged(&TypedEventHandler::<
@@ -194,6 +201,7 @@ impl BleHidService {
             let sender = sender.ok()?;
             match sender.SubscribedClients() {
                 Ok(clients) => {
+                    let _transition = mouse_transition_lock.lock().unwrap_or_else(|p| p.into_inner());
                     let count = clients.Size().unwrap_or(0);
                     mouse_subscription_count.store(count as usize, Ordering::Release);
                     tracing::info!(count, "iPhone mouse HID report subscription count changed");
@@ -209,6 +217,7 @@ impl BleHidService {
             Ok(())
         }))?;
         let keyboard_subscription_state = Arc::clone(&keyboard_state);
+        let keyboard_transition_lock = Arc::clone(&subscription_transition_lock);
         let keyboard_subscription_generation = Arc::clone(&subscription_generation);
         let keyboard_subscription_count = Arc::clone(&keyboard_subscribers);
         keyboard_report.SubscribedClientsChanged(&TypedEventHandler::<
@@ -218,6 +227,7 @@ impl BleHidService {
             let sender = sender.ok()?;
             match sender.SubscribedClients() {
                 Ok(clients) => {
+                    let _transition = keyboard_transition_lock.lock().unwrap_or_else(|p| p.into_inner());
                     let count = clients.Size().unwrap_or(0);
                     keyboard_subscription_count.store(count as usize, Ordering::Release);
                     tracing::info!(
@@ -282,6 +292,7 @@ impl BleHidService {
             mouse_state,
             keyboard_state,
             subscription_generation,
+            subscription_transition_lock,
             mouse_subscribers,
             keyboard_subscribers,
         })
@@ -298,16 +309,18 @@ impl BleHidService {
         report: MouseReport,
         expected_generation: u64,
     ) -> Result<()> {
-        if !self.delivery_generation_is_current(expected_generation) {
-            return Ok(());
-        }
         let report_bytes = report.as_bytes();
-        *self.mouse_state.lock().unwrap_or_else(|p| p.into_inner()) = report_bytes.to_vec();
-        if !self.delivery_generation_is_current(expected_generation) {
-            return Ok(());
-        }
         let buffer = buffer_from_bytes(&report_bytes)?;
-        let notification = self.mouse_report.NotifyValueAsync(&buffer)?;
+        let notification = {
+            let _transition = self.subscription_transition_lock.lock().unwrap_or_else(|p| p.into_inner());
+            if !self.delivery_generation_is_current(expected_generation) {
+                return Ok(());
+            }
+            *self.mouse_state.lock().unwrap_or_else(|p| p.into_inner()) = report_bytes.to_vec();
+            // Start the native operation while transitions are excluded. The lock is
+            // released before awaiting so WinRT callbacks can make progress.
+            self.mouse_report.NotifyValueAsync(&buffer)?
+        };
         let results = match notification.await {
             Ok(results) => results,
             Err(error) if !self.delivery_generation_is_current(expected_generation) => {
@@ -342,16 +355,16 @@ impl BleHidService {
         report: KeyboardReport,
         expected_generation: u64,
     ) -> Result<()> {
-        if !self.delivery_generation_is_current(expected_generation) {
-            return Ok(());
-        }
         let report_bytes = report.as_bytes();
-        *self.keyboard_state.lock().unwrap_or_else(|p| p.into_inner()) = report_bytes.to_vec();
-        if !self.delivery_generation_is_current(expected_generation) {
-            return Ok(());
-        }
         let buffer = buffer_from_bytes(&report_bytes)?;
-        let notification = self.keyboard_report.NotifyValueAsync(&buffer)?;
+        let notification = {
+            let _transition = self.subscription_transition_lock.lock().unwrap_or_else(|p| p.into_inner());
+            if !self.delivery_generation_is_current(expected_generation) {
+                return Ok(());
+            }
+            *self.keyboard_state.lock().unwrap_or_else(|p| p.into_inner()) = report_bytes.to_vec();
+            self.keyboard_report.NotifyValueAsync(&buffer)?
+        };
         let results = match notification.await {
             Ok(results) => results,
             Err(error) if !self.delivery_generation_is_current(expected_generation) => {
@@ -433,6 +446,7 @@ impl BleHidService {
     pub fn stop(&self) -> Result<()> {
         self.stopped.store(true, Ordering::Release);
         self.suspended.store(true, Ordering::Release);
+        let _transition = self.subscription_transition_lock.lock().unwrap_or_else(|p| p.into_inner());
         reset_cached_reports(
             &self.mouse_state,
             &self.keyboard_state,
