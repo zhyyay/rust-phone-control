@@ -7,6 +7,7 @@ use anyhow::{Context as _, anyhow, bail};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     cell::{Cell, RefCell},
+    collections::VecDeque,
     ffi::c_void,
     marker::PhantomData,
     rc::Rc,
@@ -179,10 +180,26 @@ struct DisplayFrameStats {
     present_id_lag_max: u32,
     present_id_lag_last: Option<u32>,
     submission_id_unavailable: u64,
+    expected_presents: VecDeque<(u32, u32)>,
+    matched_expected_presents: u64,
+    missed_refresh_samples: u64,
+    missed_refresh_total: u64,
+    missed_refresh_max: u32,
     window_started_at: Option<Instant>,
 }
 
 impl DisplayFrameStats {
+    fn record_submission(&mut self, present_id: Option<u32>, expected_refresh: Option<u32>) {
+        let (Some(present_id), Some(expected_refresh)) = (present_id, expected_refresh) else {
+            return;
+        };
+        const MAX_PENDING_EXPECTATIONS: usize = 64;
+        if self.expected_presents.len() == MAX_PENDING_EXPECTATIONS {
+            self.expected_presents.pop_front();
+        }
+        self.expected_presents.push_back((present_id, expected_refresh));
+    }
+
     fn record(
         &mut self,
         stats: &DXGI_FRAME_STATISTICS,
@@ -191,6 +208,26 @@ impl DisplayFrameStats {
     ) {
         let current = (stats.PresentCount, stats.PresentRefreshCount, stats.SyncRefreshCount);
         self.last_displayed_present_id = Some(current.0);
+        while let Some((expected_id, expected_refresh)) = self.expected_presents.front().copied() {
+            if expected_id == current.0 {
+                let delay = current.1.wrapping_sub(expected_refresh);
+                if delay > 0 && delay < (1u32 << 31) {
+                    self.missed_refresh_samples = self.missed_refresh_samples.saturating_add(1);
+                    self.missed_refresh_total = self.missed_refresh_total.saturating_add(delay as u64);
+                    self.missed_refresh_max = self.missed_refresh_max.max(delay);
+                }
+                self.matched_expected_presents = self.matched_expected_presents.saturating_add(1);
+                self.expected_presents.pop_front();
+                break;
+            }
+            let passed = current.0.wrapping_sub(expected_id);
+            if passed > 0 && passed < (1u32 << 31) {
+                // DXGI advanced past this ID; it was not independently observed.
+                self.expected_presents.pop_front();
+            } else {
+                break;
+            }
+        }
         if let Some(submitted_id) = submitted_present_id {
             self.last_submitted_present_id = Some(submitted_id);
             let lag = submitted_id.wrapping_sub(current.0);
@@ -230,7 +267,11 @@ impl DisplayFrameStats {
                     } else { 0.0 },
                     present_id_lag_max = self.present_id_lag_max,
                     submission_id_unavailable = self.submission_id_unavailable,
-                    "DXGI display frame statistics and submitted/displayed Present ID lag"
+                    matched_expected_presents = self.matched_expected_presents,
+                    missed_refresh_samples = self.missed_refresh_samples,
+                    missed_refresh_total = self.missed_refresh_total,
+                    missed_refresh_max = self.missed_refresh_max,
+                    "DXGI display frame statistics, Present ID lag, and expected-refresh misses"
                 );
             }
             self.samples = 0;
@@ -243,6 +284,10 @@ impl DisplayFrameStats {
             self.present_id_lag_max = 0;
             self.present_id_lag_last = None;
             self.submission_id_unavailable = 0;
+            self.matched_expected_presents = 0;
+            self.missed_refresh_samples = 0;
+            self.missed_refresh_total = 0;
+            self.missed_refresh_max = 0;
             self.window_started_at = Some(now);
         }
     }
@@ -268,6 +313,11 @@ impl DisplayFrameStats {
             self.present_id_lag_max = 0;
             self.present_id_lag_last = None;
             self.submission_id_unavailable = 0;
+            self.expected_presents.clear();
+            self.matched_expected_presents = 0;
+            self.missed_refresh_samples = 0;
+            self.missed_refresh_total = 0;
+            self.missed_refresh_max = 0;
             self.window_started_at = Some(now);
         }
     }
@@ -1741,6 +1791,7 @@ impl D3d11Device {
             .as_ref()
             .ok_or_else(|| anyhow!("swap chain is not initialized"))?;
 
+        let expected_refresh = self.expected_refresh_before_present();
         // SAFETY: target belongs to this device; the immediate context is
         // confined to the current GPUI thread.
         unsafe {
@@ -1749,6 +1800,7 @@ impl D3d11Device {
             swap_chain.Present(1, DXGI_PRESENT(0)).ok()
         }
         .context("IDXGISwapChain::Present failed during renderer bootstrap")?;
+        self.record_submitted_present(expected_refresh);
         Ok(())
     }
 
@@ -1939,21 +1991,34 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         Ok(())
     }
 
-    /// Sample DXGI's monitor-presentation counters for this flip-model swap chain.
-    /// The first call may return DXGI_ERROR_FRAME_STATISTICS_DISJOINT; treat it as a baseline reset.
+    /// Estimate the next refresh target immediately before a sync-interval-1 Present.
+    /// This is a diagnostic estimate, not a guarantee of the compositor's scheduling decision.
+    fn expected_refresh_before_present(&self) -> Option<u32> {
+        let swap_chain = self.swap_chain.as_ref()?;
+        let mut stats = DXGI_FRAME_STATISTICS::default();
+        // SAFETY: the swap chain is valid and the output structure is initialized.
+        unsafe { swap_chain.GetFrameStatistics(&mut stats).ok()?; }
+        Some(stats.SyncRefreshCount.wrapping_add(1))
+    }
+
+    /// Associate a successful Present ID with its pre-submit expected refresh.
+    fn record_submitted_present(&mut self, expected_refresh: Option<u32>) {
+        let Some(swap_chain) = self.swap_chain.as_ref() else { return; };
+        // SAFETY: the swap chain is valid and the method reads its presentation counter.
+        let present_id = unsafe { swap_chain.GetLastPresentCount().ok() };
+        self.display_frame_stats.record_submission(present_id, expected_refresh);
+    }
+
+    /// Sample actual monitor-presentation statistics and match any observed Present ID.
     fn record_display_frame_statistics(&mut self) {
         let Some(swap_chain) = self.swap_chain.as_ref() else { return; };
-        // GetLastPresentCount returns the ID of the most recently successful Present.
-        // SAFETY: the swap chain is valid and the method only reads its presentation counter.
-        let submitted_present_id = unsafe { swap_chain.GetLastPresentCount().ok() };
         let mut stats = DXGI_FRAME_STATISTICS::default();
         // SAFETY: the swap chain is valid and the output structure is initialized.
         match unsafe { swap_chain.GetFrameStatistics(&mut stats) } {
-            Ok(()) => self.display_frame_stats.record(
-                &stats,
-                submitted_present_id,
-                Instant::now(),
-            ),
+            Ok(()) => {
+                let submitted_present_id = unsafe { swap_chain.GetLastPresentCount().ok() };
+                self.display_frame_stats.record(&stats, submitted_present_id, Instant::now());
+            }
             Err(_) => self.display_frame_stats.record_unavailable(Instant::now()),
         }
     }
@@ -2031,6 +2096,7 @@ float4 PSMain(VertexOutput input) : SV_Target {{
             swap_chain.Present(1, DXGI_PRESENT(0)).ok()
         }
         .context("D3D11 NV12 draw or IDXGISwapChain::Present failed")?;
+        self.record_submitted_present(expected_refresh);
         self.record_display_frame_statistics();
         self.present_interval_stats.record_success(Instant::now());
         Ok(present_started.elapsed())
@@ -2101,6 +2167,7 @@ float4 PSMain(VertexOutput input) : SV_Target {{
             swap_chain.Present(1, DXGI_PRESENT(0)).ok()
         }
         .context("D3D11 video draw or IDXGISwapChain::Present failed")?;
+        self.record_submitted_present(expected_refresh);
         self.record_display_frame_statistics();
         self.present_interval_stats.record_success(Instant::now());
         Ok(present_started.elapsed())
