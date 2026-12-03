@@ -65,6 +65,8 @@ static RENDER_ERRORS: AtomicU64 = AtomicU64::new(0);
 static RENDER_UPLOAD_FAILURES: AtomicU64 = AtomicU64::new(0);
 static RENDER_DRAW_FAILURES: AtomicU64 = AtomicU64::new(0);
 static RENDER_DEVICE_REMOVALS: AtomicU64 = AtomicU64::new(0);
+static PRESENT_FAILURES: AtomicU64 = AtomicU64::new(0);
+static LAST_PRESENT_HRESULT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Per-frame CPU-side D3D11 upload and swap-chain Present durations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -662,7 +664,7 @@ fn fit_video_viewport(
 }
 
 /// Process-wide D3D11 counters; safe to read from the GPUI diagnostics poll.
-pub(crate) fn preview_metrics() -> (u64, u64, u64, u64, u64, u64, u64, u64) {
+pub(crate) fn preview_metrics() -> (u64, u64, u64, u64, u64, u64, u64, u64, u64, u32) {
     (
         PRESENTED_FRAMES.load(Ordering::Relaxed),
         UPLOADED_FRAMES.load(Ordering::Relaxed),
@@ -672,6 +674,8 @@ pub(crate) fn preview_metrics() -> (u64, u64, u64, u64, u64, u64, u64, u64) {
         RENDER_UPLOAD_FAILURES.load(Ordering::Relaxed),
         RENDER_DRAW_FAILURES.load(Ordering::Relaxed),
         RENDER_DEVICE_REMOVALS.load(Ordering::Relaxed),
+        PRESENT_FAILURES.load(Ordering::Relaxed),
+        LAST_PRESENT_HRESULT.load(Ordering::Relaxed),
     )
 }
 
@@ -2258,9 +2262,19 @@ float4 PSMain(VertexOutput input) : SV_Target {{
             self.immediate_context.Draw(3, 0);
             self.immediate_context
                 .PSSetShaderResources(0, Some(&[None, None]));
-            swap_chain.Present(1, DXGI_PRESENT(0)).ok()
+            swap_chain.Present(1, DXGI_PRESENT(0)).map_err(|error| {
+                let hresult = error.code().0 as u32;
+                PRESENT_FAILURES.fetch_add(1, Ordering::Relaxed);
+                LAST_PRESENT_HRESULT.store(hresult, Ordering::Relaxed);
+                tracing::error!(
+                    hresult = format!("0x{hresult:08X}"),
+                    "IDXGISwapChain::Present failed for NV12 frame"
+                );
+                error
+            })?;
+            Ok::<(), windows_062::core::Error>(())
         }
-        .context("D3D11 NV12 draw or IDXGISwapChain::Present failed")?;
+        .context("D3D11 NV12 draw completed but Present failed")?;
         self.record_submitted_present(expected_refresh);
         self.record_display_frame_statistics();
         self.present_interval_stats.record_success(Instant::now());
@@ -2330,9 +2344,19 @@ float4 PSMain(VertexOutput input) : SV_Target {{
             self.immediate_context.Draw(3, 0);
             self.immediate_context
                 .PSSetShaderResources(0, Some(&[None]));
-            swap_chain.Present(1, DXGI_PRESENT(0)).ok()
+            swap_chain.Present(1, DXGI_PRESENT(0)).map_err(|error| {
+                let hresult = error.code().0 as u32;
+                PRESENT_FAILURES.fetch_add(1, Ordering::Relaxed);
+                LAST_PRESENT_HRESULT.store(hresult, Ordering::Relaxed);
+                tracing::error!(
+                    hresult = format!("0x{hresult:08X}"),
+                    "IDXGISwapChain::Present failed for BGRA frame"
+                );
+                error
+            })?;
+            Ok::<(), windows_062::core::Error>(())
         }
-        .context("D3D11 video draw or IDXGISwapChain::Present failed")?;
+        .context("D3D11 BGRA draw completed but Present failed")?;
         self.record_submitted_present(expected_refresh);
         self.record_display_frame_statistics();
         self.present_interval_stats.record_success(Instant::now());
