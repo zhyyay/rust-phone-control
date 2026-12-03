@@ -481,7 +481,7 @@ impl<T: Send + Sync + 'static> FairPlaySdkOwnedResource<T> {
 impl<T: Send + Sync + 'static> Drop for FairPlaySdkOwnedResource<T> {
     fn drop(&mut self) {
         if let (Some(resource), Some(release)) = (self.resource.take(), self.release.take()) {
-            let task: FairPlaySdkReleaseTask = Box::new(move || release(resource));
+            let task: FairPlaySdkReleaseTask = Box::new(move || { let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| release(resource))); });
             match self.executor.dispatch(task) {
                 Ok(()) => {}
                 Err(task) => { let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(task)); }
@@ -1258,6 +1258,15 @@ impl fmt::Debug for FairPlaySdkLibrary {
             .field("loaded", &true)
             .finish()
     }
+
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FairPlaySdkLibrary, FairPlaySdkLoadError};
+
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
     #[test]
     fn owned_resource_executor_runs_release_once() {
         struct RecordingExecutor(std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>);
@@ -1297,13 +1306,6 @@ impl fmt::Debug for FairPlaySdkLibrary {
         }));
         assert_eq!(released.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{FairPlaySdkLibrary, FairPlaySdkLoadError};
-
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
 
     #[test]
     fn shared_runtime_initializes_once_and_shuts_down_after_last_lease() {
