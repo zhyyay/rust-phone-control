@@ -2206,6 +2206,71 @@ mod tests {
     }
 
     #[test]
+    fn parses_sps_vui_full_range_flag_with_bt709_matrix() {
+        fn push_bits(bits: &mut Vec<bool>, value: u32, count: usize) {
+            for shift in (0..count).rev() {
+                bits.push((value >> shift) & 1 != 0);
+            }
+        }
+        fn push_ue(bits: &mut Vec<bool>, value: u32) {
+            let code = value + 1;
+            let width = (u32::BITS - code.leading_zeros()) as usize;
+            for _ in 0..width - 1 {
+                bits.push(false);
+            }
+            push_bits(bits, code, width);
+        }
+
+        let mut bits = Vec::new();
+        push_bits(&mut bits, 66, 8);
+        push_bits(&mut bits, 0, 8);
+        push_bits(&mut bits, 30, 8);
+        push_ue(&mut bits, 0);
+        push_ue(&mut bits, 0);
+        push_ue(&mut bits, 0);
+        push_ue(&mut bits, 0);
+        push_ue(&mut bits, 1);
+        bits.push(false);
+        push_ue(&mut bits, 39);
+        push_ue(&mut bits, 29);
+        bits.push(true);
+        bits.push(true);
+        bits.push(false); // frame_cropping_flag
+        bits.push(true); // vui_parameters_present_flag
+        bits.push(false); // aspect_ratio_info_present_flag
+        bits.push(false); // overscan_info_present_flag
+        bits.push(true); // video_signal_type_present_flag
+        push_bits(&mut bits, 5, 3); // video_format
+        bits.push(true); // video_full_range_flag
+        bits.push(true); // colour_description_present_flag
+        push_bits(&mut bits, 1, 8); // colour_primaries
+        push_bits(&mut bits, 1, 8); // transfer_characteristics
+        push_bits(&mut bits, 1, 8); // matrix_coefficients: BT.709
+        bits.push(false); // chroma_loc_info_present_flag
+        bits.push(false); // timing_info_present_flag
+        bits.push(false); // nal_hrd_parameters_present_flag
+        bits.push(false); // vcl_hrd_parameters_present_flag
+        bits.push(false); // pic_struct_present_flag
+        bits.push(false); // bitstream_restriction_flag
+        bits.push(true); // rbsp_stop_one_bit
+        while bits.len() % 8 != 0 {
+            bits.push(false);
+        }
+
+        let mut sps = vec![0x67];
+        for chunk in bits.chunks_exact(8) {
+            sps.push(
+                chunk
+                    .iter()
+                    .fold(0u8, |value, bit| (value << 1) | u8::from(*bit)),
+            );
+        }
+
+        let info = parse_h264_sps_info(&sps).expect("valid SPS with VUI");
+        assert_eq!(info.color_matrix, AvcColorMatrix::Bt709Full);
+    }
+
+    #[test]
     fn maps_sps_vui_matrix_and_full_range_flag() {
         assert_eq!(avc_color_matrix_from_vui(1, false), AvcColorMatrix::Bt709);
         assert_eq!(avc_color_matrix_from_vui(1, true), AvcColorMatrix::Bt709Full);
