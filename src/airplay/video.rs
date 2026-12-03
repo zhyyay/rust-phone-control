@@ -1093,6 +1093,33 @@ fn find_start_code(data: &[u8], from: usize) -> Option<(usize, usize)> {
     None
 }
 
+/// Return true when an Annex-B stream contains an empty NAL unit.
+pub fn annex_b_has_empty_nal(data: &[u8]) -> bool {
+    let Some((mut start, mut code_len)) = find_start_code(data, 0) else {
+        return false;
+    };
+
+    loop {
+        let payload_start = start + code_len;
+        let next = find_start_code(data, payload_start);
+        let mut payload_end = next.map_or(data.len(), |(offset, _)| offset);
+        while payload_end > payload_start && data[payload_end - 1] == 0 {
+            payload_end -= 1;
+        }
+        if payload_start == payload_end {
+            return true;
+        }
+
+        match next {
+            Some((next_start, next_code_len)) => {
+                start = next_start;
+                code_len = next_code_len;
+            }
+            None => return false,
+        }
+    }
+}
+
 /// Split an Annex-B stream into NAL units without copying the payload.
 pub fn split_annex_b(data: &[u8]) -> Vec<NalUnit<'_>> {
     let mut units = Vec::new();
@@ -2758,6 +2785,25 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn annex_b_empty_nal_is_detected_between_start_codes() {
+        let stream = [
+            0, 0, 0, 1, 0x67, 0x42, 0,
+            0, 0, 1,
+            0, 0, 0, 1, 0x68, 0xce,
+        ];
+        assert!(annex_b_has_empty_nal(&stream));
+    }
+
+    #[test]
+    fn annex_b_nonempty_nals_are_not_reported_as_empty() {
+        let stream = [
+            0, 0, 0, 1, 0x67, 0x42, 0,
+            0, 0, 1, 0x68, 0xce,
+        ];
+        assert!(!annex_b_has_empty_nal(&stream));
+    }
+
     fn splits_annex_b_with_three_and_four_byte_start_codes() {
         let data = [0, 0, 0, 1, 0x67, 0x11, 0, 0, 1, 0x68, 0x22];
         let units = split_annex_b(&data);
