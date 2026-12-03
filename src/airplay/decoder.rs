@@ -402,6 +402,28 @@ impl DecoderLatencyTelemetry {
 
 /// Tracks timestamp availability and presentation-order continuity independently
 /// for compressed input access units and decoded output samples.
+const PRESENTATION_LAG_TREND_DEADBAND_100NS: i64 = 100_000; // 10 ms
+const PRESENTATION_LAG_GROWTH_WINDOWS_FOR_WARNING: u8 = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PresentationLagTrend {
+    Unknown,
+    Growing,
+    Stable,
+    Recovering,
+}
+
+impl PresentationLagTrend {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Growing => "growing",
+            Self::Stable => "stable",
+            Self::Recovering => "recovering",
+        }
+    }
+}
+
 #[derive(Default)]
 struct DecoderTimestampTelemetry {
     window_started: Option<Instant>,
@@ -414,6 +436,9 @@ struct DecoderTimestampTelemetry {
     last_output_pts: Option<i64>,
     max_input_pts: Option<i64>,
     max_output_pts: Option<i64>,
+    last_reported_lag: Option<i64>,
+    growing_lag_windows: u8,
+    lag_warning_active: bool,
 }
 
 impl DecoderTimestampTelemetry {
@@ -454,6 +479,31 @@ impl DecoderTimestampTelemetry {
         Some(self.max_input_pts?.checked_sub(self.max_output_pts?)?)
     }
 
+    fn update_lag_trend(&mut self, lag: Option<i64>) -> PresentationLagTrend {
+        let Some(current) = lag else {
+            self.growing_lag_windows = 0;
+            self.last_reported_lag = None;
+            return PresentationLagTrend::Unknown;
+        };
+        let trend = match self.last_reported_lag.and_then(|previous| current.checked_sub(previous)) {
+            None => PresentationLagTrend::Unknown,
+            Some(delta) if delta > PRESENTATION_LAG_TREND_DEADBAND_100NS => {
+                self.growing_lag_windows = self.growing_lag_windows.saturating_add(1);
+                PresentationLagTrend::Growing
+            }
+            Some(delta) if delta < -PRESENTATION_LAG_TREND_DEADBAND_100NS => {
+                self.growing_lag_windows = 0;
+                PresentationLagTrend::Recovering
+            }
+            Some(_) => {
+                self.growing_lag_windows = 0;
+                PresentationLagTrend::Stable
+            }
+        };
+        self.last_reported_lag = Some(current);
+        trend
+    }
+
     fn maybe_report(&mut self) {
         let now = Instant::now();
         let started = self.window_started.get_or_insert(now);
@@ -461,6 +511,10 @@ impl DecoderTimestampTelemetry {
             return;
         }
         if self.input_samples > 0 || self.output_samples > 0 {
+            let lag = self.presentation_watermark_lag_100ns();
+            let trend = self.update_lag_trend(lag);
+            let sustained_growth =
+                self.growing_lag_windows >= PRESENTATION_LAG_GROWTH_WINDOWS_FOR_WARNING;
             tracing::info!(
                 input_samples = self.input_samples,
                 input_missing_pts = self.input_missing,
@@ -470,9 +524,25 @@ impl DecoderTimestampTelemetry {
                 output_backwards_pts = self.output_backwards,
                 max_input_pts_100ns = ?self.max_input_pts,
                 max_output_pts_100ns = ?self.max_output_pts,
-                presentation_watermark_lag_100ns = ?self.presentation_watermark_lag_100ns(),
+                presentation_watermark_lag_100ns = ?lag,
+                presentation_lag_trend = trend.as_str(),
+                presentation_lag_growing_windows = self.growing_lag_windows,
                 "Media Foundation H.264 input/output timestamp diagnostics (1s window)"
             );
+            if sustained_growth && !self.lag_warning_active {
+                tracing::warn!(
+                    presentation_watermark_lag_100ns = ?lag,
+                    growing_windows = self.growing_lag_windows,
+                    "Media Foundation presentation timestamp lag has grown across consecutive windows"
+                );
+            } else if !sustained_growth && self.lag_warning_active {
+                tracing::info!(
+                    presentation_watermark_lag_100ns = ?lag,
+                    presentation_lag_trend = trend.as_str(),
+                    "Media Foundation presentation timestamp lag growth has subsided"
+                );
+            }
+            self.lag_warning_active = sustained_growth;
         }
         self.input_samples = 0;
         self.input_missing = 0;
