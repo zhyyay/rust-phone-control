@@ -10643,11 +10643,24 @@ pub fn serve_with_fairplay_provider(
     loop {
         let Some(request) = read_request(&mut stream, &mut pending)? else {
             tracing::info!("AirPlay RTSP peer closed the session");
-            stop_session_channels(
+            invalidate_rtsp_connection_context(
                 &mut event_channel,
                 &mut timing_client,
                 &mut media_receiver,
                 &mut audio_receiver,
+                &mut fairplay_ekey,
+                &mut fairplay_eiv,
+                &mut fairplay_key_message,
+                &mut fairplay_initial,
+                &mut fairplay_challenge,
+                &mut fairplay_session,
+                &mut pair_verify_session,
+                &mut pair_verify_shared_secret,
+                &mut mix_pair_verify_shared_secret,
+                &mut rtsp_session_id,
+                &mut record_received,
+                &mut pair_setup_srp,
+                &mut pair_setup_session_key,
             );
             return Ok(());
         };
@@ -11343,11 +11356,24 @@ pub fn serve_with_fairplay_provider(
             }
             ("TEARDOWN", _, "RTSP/1.0") => {
                 let session_header = optional_session_header(rtsp_session_id.as_deref());
-                stop_session_channels(
+                invalidate_rtsp_connection_context(
                     &mut event_channel,
                     &mut timing_client,
                     &mut media_receiver,
                     &mut audio_receiver,
+                    &mut fairplay_ekey,
+                    &mut fairplay_eiv,
+                    &mut fairplay_key_message,
+                    &mut fairplay_initial,
+                    &mut fairplay_challenge,
+                    &mut fairplay_session,
+                    &mut pair_verify_session,
+                    &mut pair_verify_shared_secret,
+                    &mut mix_pair_verify_shared_secret,
+                    &mut rtsp_session_id,
+                    &mut record_received,
+                    &mut pair_setup_srp,
+                    &mut pair_setup_session_key,
                 );
                 let response = format!(
                     "RTSP/1.0 200 OK\r\nCSeq: {}\r\nServer: RustPhoneControl/0.1\r\n{session_header}Content-Length: 0\r\n\r\n",
@@ -11440,6 +11466,48 @@ fn reset_rtsp_control_session_state(session_id: &mut Option<String>, record_rece
     *session_id = None;
     *record_received = false;
 }
+
+fn invalidate_rtsp_connection_context(
+    event_channel: &mut Option<EventChannel>,
+    timing_client: &mut Option<TimingClient>,
+    media_receiver: &mut Option<MediaSession>,
+    audio_receiver: &mut Option<AudioSession>,
+    fairplay_ekey: &mut Option<Zeroizing<[u8; 72]>>,
+    fairplay_eiv: &mut Option<Zeroizing<[u8; 16]>>,
+    fairplay_key_message: &mut Option<AuthenticatedFairPlayExchange>,
+    fairplay_initial: &mut Option<super::fairplay::FairPlayMessage>,
+    fairplay_challenge: &mut Option<super::fairplay::FairPlayChallenge>,
+    fairplay_session: &mut Option<super::fairplay::FairPlaySession>,
+    pair_verify_session: &mut Option<PairVerifySession>,
+    pair_verify_shared_secret: &mut Option<Zeroizing<[u8; 32]>>,
+    mix_pair_verify_shared_secret: &mut bool,
+    rtsp_session_id: &mut Option<String>,
+    record_received: &mut bool,
+    pair_setup_srp: &mut Option<SrpServer>,
+    pair_setup_session_key: &mut Option<Zeroizing<[u8; 64]>>,
+) {
+    // A closed RTSP connection cannot retain either pairing or media authority.
+    invalidate_pair_verify_context(
+        event_channel,
+        timing_client,
+        media_receiver,
+        audio_receiver,
+        fairplay_ekey,
+        fairplay_eiv,
+        fairplay_key_message,
+        fairplay_initial,
+        fairplay_challenge,
+        fairplay_session,
+        pair_verify_session,
+        pair_verify_shared_secret,
+        mix_pair_verify_shared_secret,
+        rtsp_session_id,
+        record_received,
+    );
+    pair_setup_srp.take();
+    *pair_setup_session_key = None;
+}
+
 
 fn reap_failed_media_session(
     event_channel: &mut Option<EventChannel>,
