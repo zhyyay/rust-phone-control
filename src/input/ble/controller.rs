@@ -352,26 +352,45 @@ impl BleInputController {
 
     /// Clicks one mouse button while preserving any buttons already held.
     pub async fn click(&self, button: MouseButtons) -> Result<()> {
+        let expected_generation = self.service.subscription_generation();
+        self.click_for_generation(button, expected_generation).await
+    }
+
+    /// Clicks only within the HID subscription that queued the click.
+    pub async fn click_for_generation(
+        &self,
+        button: MouseButtons,
+        expected_generation: u64,
+    ) -> Result<()> {
         if button.bits().count_ones() != 1 {
             bail!("click requires a supported mouse button");
         }
         let _operation = self.operation_lock.lock().await;
         self.refresh_subscription_state();
         let operation_generation = self.service.subscription_generation();
+        if !queued_event_generation_matches(expected_generation, operation_generation) {
+            return Ok(());
+        }
         let previous_buttons = self
             .input_state
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .buttons;
         let press_result = self
-            .dispatch_locked(InputEvent::PointerButtons(previous_buttons | button))
+            .dispatch_locked_for_generation(
+                InputEvent::PointerButtons(previous_buttons | button),
+                Some(operation_generation),
+            )
             .await;
         if press_result.is_ok() {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         let restore_result = if self.subscription_generation_matches(operation_generation) {
-            self.dispatch_locked(InputEvent::PointerButtons(previous_buttons))
-                .await
+            self.dispatch_locked_for_generation(
+                InputEvent::PointerButtons(previous_buttons),
+                Some(operation_generation),
+            )
+            .await
         } else {
             // A new HID subscription starts with neutral state; never restore buttons
             // captured from the previous connection into the new one.
@@ -425,22 +444,35 @@ impl BleInputController {
             return Ok(());
         }
         let operation_generation = self.service.subscription_generation();
+        if expected_generation.is_some_and(|expected| expected != operation_generation) {
+            return Ok(());
+        }
         let previous_modifiers = self
             .input_state
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .modifiers;
         let modifier_result = self
-            .dispatch_locked(InputEvent::KeyModifiers(previous_modifiers | modifiers))
+            .dispatch_locked_for_generation(
+                InputEvent::KeyModifiers(previous_modifiers | modifiers),
+                Some(operation_generation),
+            )
             .await;
         let key_result = if modifier_result.is_ok() {
-            self.dispatch_locked(InputEvent::KeyUsage(usage)).await
+            self.dispatch_locked_for_generation(
+                InputEvent::KeyUsage(usage),
+                Some(operation_generation),
+            )
+            .await
         } else {
             Ok(())
         };
         let restore_result = if self.subscription_generation_matches(operation_generation) {
-            self.dispatch_locked(InputEvent::KeyModifiers(previous_modifiers))
-                .await
+            self.dispatch_locked_for_generation(
+                InputEvent::KeyModifiers(previous_modifiers),
+                Some(operation_generation),
+            )
+            .await
         } else {
             // Subscription changes invalidate the old held-modifier snapshot.
             Ok(())
