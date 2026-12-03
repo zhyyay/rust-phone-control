@@ -57,6 +57,12 @@ pub struct FairPlaySdkModuleGuard {
     _library: std::sync::Arc<Library>,
 }
 
+impl FairPlaySdkModuleGuard {
+    fn refers_to_same_module(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self._library, &other._library)
+    }
+}
+
 impl fmt::Debug for FairPlaySdkModuleGuard {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("FairPlaySdkModuleGuard").finish_non_exhaustive()
@@ -488,6 +494,9 @@ struct FairPlaySdkRuntimeInner {
     state: std::sync::Mutex<FairPlaySdkRuntimeState>,
     initialize: Box<dyn Fn() -> Result<(), String> + Send + Sync>,
     shutdown: Box<dyn Fn() + Send + Sync>,
+    // Lifecycle callbacks may be function pointers into the vendor DLL.
+    // Keep that module loaded until the final runtime owner/lease is dropped.
+    module_guard: std::sync::Mutex<Option<FairPlaySdkModuleGuard>>,
 }
 #[derive(Default)]
 struct FairPlaySdkRuntimeState { active_leases: usize, initialized: bool }
@@ -498,8 +507,25 @@ impl FairPlaySdkRuntime {
         Self { inner: std::sync::Arc::new(FairPlaySdkRuntimeInner {
             state: std::sync::Mutex::new(FairPlaySdkRuntimeState::default()),
             initialize: Box::new(initialize), shutdown: Box::new(shutdown),
+            module_guard: std::sync::Mutex::new(None),
         }) }
     }
+
+    /// Keep the module containing lifecycle callbacks loaded for this runtime.
+    /// Reattaching the same module is harmless; mixing SDK modules is rejected.
+    pub fn retain_module(&self, guard: FairPlaySdkModuleGuard) -> Result<(), String> {
+        let mut slot = self.inner.module_guard.lock()
+            .map_err(|_| "FairPlay SDK runtime module lock was poisoned".to_owned())?;
+        match slot.as_ref() {
+            Some(existing) if existing.refers_to_same_module(&guard) => Ok(()),
+            Some(_) => Err("FairPlay SDK runtime is already bound to a different module".to_owned()),
+            None => {
+                *slot = Some(guard);
+                Ok(())
+            }
+        }
+    }
+
     /// Initialize once on demand. Lifecycle callbacks are serialized and must not re-enter acquire().
     pub fn acquire(&self) -> Result<FairPlaySdkRuntimeLease, String> {
         let mut state = self.inner.state.lock()
@@ -966,12 +992,18 @@ impl FairPlayWindowsSdkAdapter {
         functions: FairPlaySdkFunctionTable,
         runtime: FairPlaySdkRuntime,
     ) -> Result<Self, super::fairplay::FairPlayProviderError> {
-        // Descriptor validation may itself call the vendor SDK, so initialize
-        // it for the duration of construction-time validation as well.
+        // Runtime init/shutdown callbacks may be code pointers into this DLL.
+        // Bind the module to the shared runtime before invoking either callback.
+        runtime.retain_module(library.module_guard())
+            .map_err(super::fairplay::FairPlayProviderError::Internal)?;
+
+        let adapter = Self::new(library, descriptor, abi, functions)?;
+        // Keep construction-time validation under an initialized SDK lease.
         let validation_lease = runtime.acquire()
             .map_err(super::fairplay::FairPlayProviderError::Internal)?;
-        let mut adapter = Self::new(library, descriptor, abi, functions)?;
         drop(validation_lease);
+
+        let mut adapter = adapter;
         adapter.runtime = Some(runtime);
         Ok(adapter)
     }
