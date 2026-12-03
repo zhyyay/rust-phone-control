@@ -371,6 +371,70 @@ pub trait FairPlaySdkProviderAdapter: Send + Sync {
     ) -> Result<super::fairplay::FairPlayStreamKeys, super::fairplay::FairPlayProviderError>;
 }
 
+/// Typed names for the vendor-documented SDK entry points.
+///
+/// This is intentionally a name-level ABI contract: it records which
+/// operations an adapter expects without inventing Rust function signatures.
+/// The vendor integration must bind the actual ABI separately.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FairPlaySdkAbiContract {
+    pub authorization: String,
+    pub m1_m2_challenge: String,
+    pub m3_authentication: String,
+    pub stream_key_resolution: String,
+}
+
+impl FairPlaySdkAbiContract {
+    pub fn new(
+        authorization: impl Into<String>,
+        m1_m2_challenge: impl Into<String>,
+        m3_authentication: impl Into<String>,
+        stream_key_resolution: impl Into<String>,
+    ) -> Self {
+        Self {
+            authorization: authorization.into(),
+            m1_m2_challenge: m1_m2_challenge.into(),
+            m3_authentication: m3_authentication.into(),
+            stream_key_resolution: stream_key_resolution.into(),
+        }
+    }
+
+    pub fn export_names(&self) -> [&str; 4] {
+        [
+            self.authorization.as_str(),
+            self.m1_m2_challenge.as_str(),
+            self.m3_authentication.as_str(),
+            self.stream_key_resolution.as_str(),
+        ]
+    }
+
+    pub fn validate(&self) -> Result<(), FairPlaySdkLoadError> {
+        let mut seen = HashSet::with_capacity(4);
+        for name in self.export_names() {
+            if name.is_empty() {
+                return Err(FairPlaySdkLoadError::EmptyExportName);
+            }
+            if name.as_bytes().contains(&0) {
+                return Err(FairPlaySdkLoadError::InvalidExportName(name.to_owned()));
+            }
+            if !seen.insert(name) {
+                return Err(FairPlaySdkLoadError::DuplicateExport(name.to_owned()));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn verify(&self, library: &FairPlaySdkLibrary) -> Result<(), FairPlaySdkLoadError> {
+        self.validate()?;
+        for name in self.export_names() {
+            if !library.has_export(name) {
+                return Err(FairPlaySdkLoadError::MissingExport(name.to_owned()));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Windows-side adapter shell for a vendor-documented FairPlay SDK DLL.
 ///
 /// This type deliberately contains no guessed function pointers or proprietary
