@@ -263,6 +263,14 @@ vendor-specific leak instrumentation.
 
 ### Structured session audit events
 
+The audit stream also emits `SessionPhaseChanged` when the exchange enters
+`Authenticating`, `Authenticated`, or `Failed`. These transitions are
+recorded after the corresponding atomic state transition succeeds; repeated
+failure marking does not emit duplicate failure events. The tracing sink maps
+these to `info` for authentication progress/success and `warn` for failure.
+No protocol payload, challenge, key, or device identifier is included.
+
+
 Use `TracingFairPlaySdkSessionAuditSink` to route these events to the
 application's configured `tracing` subscriber. It emits session creation and
 clean teardown at `info`, routine resource registration/release at
