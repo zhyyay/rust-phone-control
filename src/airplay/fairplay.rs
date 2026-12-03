@@ -516,7 +516,6 @@ pub trait FairPlaySapProvider: Send + Sync {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
 /// Backend boundary for a native or dynamically loaded authorized SAP SDK.
 ///
 /// Implementations own SDK/library handles and must make shutdown safe after
@@ -617,6 +616,7 @@ impl std::fmt::Debug for FairPlayProviderRuntime {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
 pub enum FairPlayProviderError {
     Unavailable,
     KeyUnwrapUnavailable,
@@ -672,7 +672,7 @@ pub enum FairPlayProviderReadiness {
 
 impl FairPlayProviderRuntime {
     pub fn readiness(&self) -> FairPlayProviderReadiness {
-        match self.provider.validate_configuration() {
+        match self.provider.as_ref().expect("runtime provider is present until drop").validate_configuration() {
             Ok(()) => FairPlayProviderReadiness::Ready,
             Err(FairPlayProviderError::Unavailable) => FairPlayProviderReadiness::NotConfigured,
             Err(FairPlayProviderError::KeyUnwrapUnavailable) => {
