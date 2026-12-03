@@ -1612,6 +1612,42 @@ mod tests {
     }
 
     #[test]
+    fn session_resource_diagnostics_track_labels_before_and_after_close() {
+        let session = super::FairPlaySdkSessionLease::new(());
+        session.retain_resource(super::FairPlaySdkOwnedResource::with_label(
+            11_u8, "client-context", |_| {},
+        )).unwrap();
+        session.retain_resource(super::FairPlaySdkOwnedResource::with_label(
+            12_u8, "client-context", |_| {},
+        )).unwrap();
+        session.retain_resource(super::FairPlaySdkOwnedResource::with_label(
+            13_u8, "sap-state", |_| {},
+        )).unwrap();
+
+        assert_eq!(session.retained_resource_count(), 3);
+        assert_eq!(
+            session.retained_resource_counts_by_label(),
+            vec![
+                super::FairPlaySdkResourceLabelCount { label: "client-context".into(), count: 2 },
+                super::FairPlaySdkResourceLabelCount { label: "sap-state".into(), count: 1 },
+            ],
+        );
+        session.close();
+        let stats = session.close_stats().unwrap();
+        assert_eq!(stats.resources_registered, 3);
+        assert_eq!(stats.resources_released, 3);
+        assert_eq!(
+            stats.resources_by_label,
+            vec![
+                super::FairPlaySdkResourceLabelCount { label: "client-context".into(), count: 2 },
+                super::FairPlaySdkResourceLabelCount { label: "sap-state".into(), count: 1 },
+            ],
+        );
+        assert_eq!(session.retained_resource_count(), 0);
+        assert!(session.retained_resource_counts_by_label().is_empty());
+    }
+
+    #[test]
     fn session_close_stats_count_successful_and_panicking_resources() {
         let session = super::FairPlaySdkSessionLease::new(());
         session.retain_resource(super::FairPlaySdkOwnedResource::new(1_u8, |_| {})).unwrap();
