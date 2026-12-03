@@ -1639,6 +1639,31 @@ pub enum MediaFoundationError {
 }
 
 impl MediaFoundationError {
+    /// Stable, non-sensitive pipeline stage for structured media diagnostics.
+    pub fn diagnostic_stage(&self) -> &'static str {
+        match self {
+            Self::VideoDecryption(crate::airplay::video::EncryptedAccessUnitError::Crypto(_)) => {
+                "media_decryption_crypto"
+            }
+            Self::VideoDecryption(crate::airplay::video::EncryptedAccessUnitError::Avc(_)) => {
+                "h264_access_unit_parse"
+            }
+            Self::VideoDecryption(crate::airplay::video::EncryptedAccessUnitError::MissingConfiguration) => {
+                "media_decryption_configuration"
+            }
+            Self::FrameConversion(_) => "decoded_frame_conversion",
+            Self::FrameMailbox(_) => "frame_mailbox_publish",
+            Self::ProcessInputFailed(_) => "decoder_input",
+            Self::ProcessOutputFailed(_) | Self::OutputInfoFailed(_) => "decoder_output",
+            Self::OutputBufferTooLarge
+            | Self::OutputBufferTooSmall { .. }
+            | Self::FrameSizeOverflow
+            | Self::OutputMemoryBudgetExceeded => "decoded_frame_buffer",
+            Self::OutputBacklog => "decoder_output_backlog",
+            _ => "decoder_pipeline",
+        }
+    }
+
     /// Whether this error may have left the continuous media CTR state
     /// unusable. Decoder and AVCC errors occur after a complete packet has
     /// been decrypted; a cryptographic error can interrupt counter use.
@@ -1837,6 +1862,36 @@ mod tests {
             MAX_FRAMES_PER_DRAIN
         );
         assert_eq!(bounded_drain_limit(usize::MAX), MAX_FRAMES_PER_DRAIN);
+    }
+
+    #[test]
+    fn media_errors_map_to_stable_diagnostic_stages() {
+        use crate::airplay::video::{AvcConfigError, EncryptedAccessUnitError, FrameMailboxError};
+
+        assert_eq!(
+            MediaFoundationError::VideoDecryption(EncryptedAccessUnitError::Crypto(
+                crate::airplay::mirror_crypto::MirrorCryptoError::CounterExhausted,
+            ))
+            .diagnostic_stage(),
+            "media_decryption_crypto"
+        );
+        assert_eq!(
+            MediaFoundationError::VideoDecryption(EncryptedAccessUnitError::Avc(
+                AvcConfigError::TooShort,
+            ))
+            .diagnostic_stage(),
+            "h264_access_unit_parse"
+        );
+        assert_eq!(
+            MediaFoundationError::FrameMailbox(FrameMailboxError::BufferTooSmall)
+                .diagnostic_stage(),
+            "frame_mailbox_publish"
+        );
+        assert_eq!(
+            MediaFoundationError::ProcessInputFailed(0x80004005u32 as i32)
+                .diagnostic_stage(),
+            "decoder_input"
+        );
     }
 
     #[test]
