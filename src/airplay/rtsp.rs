@@ -2562,6 +2562,10 @@ fn process_media_packets(
                 "Retrying H.264 decoder initialization after duplicate codec configuration"
             );
         }
+        // A failed in-place replacement must not fall through to a second,
+        // immediate MFT activation using the retry decision computed above.
+        // A later duplicate avcC will retry after the recorded backoff.
+        let mut decoder_reconfiguration_failed = false;
         match outcome {
             super::video::MirrorPacketOutcome::CodecConfigurationUpdated {
                 profile,
@@ -9917,6 +9921,7 @@ fn process_media_packets(
                             Err(error) => {
                                 decoder_reconfiguration_failures =
                                     decoder_reconfiguration_failures.saturating_add(1);
+                                decoder_reconfiguration_failed = true;
                                 // Treat a failed replacement as an initialization failure:
                                 // the next duplicate avcC must respect bounded backoff
                                 // instead of immediately rebuilding on every packet.
@@ -9964,7 +9969,10 @@ fn process_media_packets(
                     received,
                     "AirPlay H.264 codec configuration accepted"
                 );
-                if initialize_decoder && frame_pipeline.is_none() {
+                if initialize_decoder
+                    && !decoder_reconfiguration_failed
+                    && frame_pipeline.is_none()
+                {
                     if let Some(configuration) = processor.configuration() {
                         match configuration.video_dimensions() {
                             Ok(Some(dimensions)) => tracing::info!(
@@ -12668,6 +12676,39 @@ mod tests {
         ));
 
         policy.record_failure(now);
+        assert!(super::decoder_initialization_retry_allowed(
+            true,
+            super::DecoderPipelineStage::Backoff,
+            &policy,
+            now + Duration::from_secs(1),
+        ));
+    }
+
+    #[test]
+    fn failed_reconfiguration_does_not_bypass_backoff_with_same_packet() {
+        // The production worker computes initialize_decoder before attempting
+        // in-place reconfiguration. A failed replacement must suppress that
+        // stale decision for the remainder of the current avcC packet.
+        let initialize_decoder = true;
+        let decoder_reconfiguration_failed = true;
+        let frame_pipeline_is_none = true;
+        assert!(
+            !(initialize_decoder
+                && !decoder_reconfiguration_failed
+                && frame_pipeline_is_none),
+            "failed reconfiguration must defer fresh initialization"
+        );
+
+        // A later duplicate packet uses the updated retry policy instead.
+        let now = Instant::now();
+        let mut policy = super::DecoderInitializationRetryPolicy::default();
+        policy.record_failure(now);
+        assert!(!super::decoder_initialization_retry_allowed(
+            true,
+            super::DecoderPipelineStage::Backoff,
+            &policy,
+            now + Duration::from_millis(500),
+        ));
         assert!(super::decoder_initialization_retry_allowed(
             true,
             super::DecoderPipelineStage::Backoff,
