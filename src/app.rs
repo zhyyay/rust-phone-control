@@ -2157,7 +2157,7 @@ fn refresh_external_receiver_status() -> String {
         format!("{} ms 前", now_ms.saturating_sub(decode.last_frame_unix_ms))
     };
     let decode_label = format!(
-        "解码 AU {} / {} 字节 · SPS/PPS/IDR {}/{}/{} · 等待 IDR 丢弃 {} AU · 提交解码器 {} AU（暂无输出 {} AU，连续 {} AU） · 初始化 {} 次（重建 {} 次，失败 {} 次） · 输出 {} 帧 · {} 错误 · {} × {} · 首帧 {} ms · 最后一帧 {}",
+        "解码 AU {} / {} 字节 · SPS/PPS/IDR {}/{}/{} · 等待 IDR 丢弃 {} AU · 提交解码器 {} AU（暂无输出 {} AU，连续 {} AU） · 初始化 {} 次（重建 {} 次，失败 {} 次） · MFT 输入/需更多/输出/空输出 {}/{}/{}/{} · 输出 {} 帧 · {} 错误 · {} × {} · 首帧 {} ms · 最后一帧 {}",
         decode.access_units_received,
         decode.bytes_received,
         decode.sps_nals_seen,
@@ -2167,6 +2167,10 @@ fn refresh_external_receiver_status() -> String {
         decode.decoder_input_access_units,
         decode.decoder_access_units_without_output,
         decode.decoder_consecutive_access_units_without_output,
+        decode.mft_input_accepted,
+        decode.mft_need_more_input,
+        decode.mft_output_samples,
+        decode.mft_output_without_sample,
         decode.decoder_initializations,
         decode.decoder_reinitializations,
         decode.decoder_initialization_failures,
