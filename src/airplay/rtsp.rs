@@ -319,7 +319,8 @@ fn decoder_initialization_retry_allowed(
     now: Instant,
 ) -> bool {
     !duplicate_configuration
-        || (stage != DecoderPipelineStage::Unavailable && retry_policy.allow_retry(now))
+        || (!matches!(stage, DecoderPipelineStage::Unavailable | DecoderPipelineStage::Failed)
+            && retry_policy.allow_retry(now))
 }
 
 
@@ -7692,6 +7693,12 @@ mod tests {
         assert!(!super::decoder_initialization_retry_allowed(
             true,
             super::DecoderPipelineStage::Unavailable,
+            &policy,
+            now,
+        ));
+        assert!(!super::decoder_initialization_retry_allowed(
+            true,
+            super::DecoderPipelineStage::Failed,
             &policy,
             now,
         ));
