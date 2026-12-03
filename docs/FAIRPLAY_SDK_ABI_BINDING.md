@@ -90,9 +90,9 @@ taken before invocation, so explicit `close()`, repeated close calls, and
 the eventual `Drop` execute it at most once. Cleanup panics are contained.
 Use this hook for the vendor-documented session destructor or release routine.
 
-If cleanup calls code in the SDK DLL, the cleanup closure must retain an
-owning module/library handle until after the destructor returns. Do not capture
-a bare function pointer whose DLL may already have been unloaded. The lease
+If cleanup calls code in the SDK DLL, the cleanup closure must capture a cloned `FairPlaySdkModuleGuard` obtained
+from `FairPlaySdkLibrary::module_guard()` until after the destructor returns.
+Do not capture a bare function pointer whose DLL may already have been unloaded. The lease
 owns its opaque state for the entire callback lifetime; keep native handles
 inside that state and release them in the documented order. Adapter teardown
 must not unload a module while any session cleanup callback can still execute.
