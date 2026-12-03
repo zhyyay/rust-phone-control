@@ -5158,7 +5158,21 @@ fn process_media_packets(
                         output_stalled,
                         &mut decoder_recovery_policy,
                     ) {
+                        decoder_pipeline_state.transition(
+                            DecoderPipelineStage::Recovering,
+                            "decoder recovery triggered while processing video",
+                        );
                         decoder_recovery_stats.record_attempt(reason, succeeded, now);
+                        decoder_pipeline_state.transition(
+                            if succeeded {
+                                DecoderPipelineStage::AwaitingIdr
+                            } else if decoder_recovery_policy.circuit_open {
+                                DecoderPipelineStage::CircuitOpen
+                            } else {
+                                DecoderPipelineStage::Backoff
+                            },
+                            "decoder recovery attempt completed while processing video",
+                        );
                         output_progress_watchdog.reset();
                     }
                     if let Some(pipeline) = frame_pipeline.as_mut() {
@@ -5289,6 +5303,10 @@ fn process_media_packets(
                                     mirror_cipher = None;
                                 }
 
+                                decoder_pipeline_state.transition(
+                                    DecoderPipelineStage::Recovering,
+                                    "decoder rejected a submitted access unit",
+                                );
                                 let recovery = if cipher_state_lost {
                                     Err(super::decoder::MediaFoundationError::DecoderRecoveryLimitReached)
                                 } else if let Some(configuration) = processor.configuration() {
@@ -5308,8 +5326,17 @@ fn process_media_packets(
                                     Err(super::decoder::MediaFoundationError::MissingSps)
                                 };
 
+                                decoder_recovery_stats.record_attempt(
+                                    "decoder_submission_error",
+                                    recovery.is_ok(),
+                                    Instant::now(),
+                                );
                                 match recovery {
                                     Ok(()) => {
+                                        decoder_pipeline_state.transition(
+                                            DecoderPipelineStage::AwaitingIdr,
+                                            "decoder rebuilt after access-unit submission error",
+                                        );
                                         output_progress_watchdog.reset();
                                         idr_recovery_gate.begin_wait();
                                         idr_wait_started_at = Some(Instant::now());
@@ -5323,6 +5350,14 @@ fn process_media_packets(
                                         )
                                     }
                                     Err(recovery_error) => {
+                                        decoder_pipeline_state.transition(
+                                            if decoder_recovery_policy.circuit_open {
+                                                DecoderPipelineStage::CircuitOpen
+                                            } else {
+                                                DecoderPipelineStage::Backoff
+                                            },
+                                            "decoder recovery failed after access-unit submission error",
+                                        );
                                         output_progress_watchdog.reset();
                                         // A replacement decoder has no reference pictures.
                                         // If it is initialized again after this failure, require
