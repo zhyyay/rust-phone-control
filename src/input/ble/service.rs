@@ -195,6 +195,7 @@ impl BleHidService {
         // Reset cached reports on every CCCD transition so a newly subscribed host never
         // inherits stale held buttons or modifiers from an earlier connection.
         let mouse_subscription_state = Arc::clone(&mouse_state);
+        let mouse_subscription_peer_state = Arc::clone(&keyboard_state);
         let mouse_transition_lock = Arc::clone(&subscription_transition_lock);
         let mouse_subscription_generation = Arc::clone(&subscription_generation);
         let mouse_subscription_count = Arc::clone(&mouse_subscribers);
@@ -211,10 +212,11 @@ impl BleHidService {
                     let count = clients.Size().unwrap_or(0);
                     mouse_subscription_count.store(count as usize, Ordering::Release);
                     tracing::info!(count, "iPhone mouse HID report subscription count changed");
-                    *mouse_subscription_state
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner()) = vec![0; MOUSE_REPORT_LEN];
-                    mouse_subscription_generation.fetch_add(1, Ordering::AcqRel);
+                    reset_cached_reports(
+                        &mouse_subscription_state,
+                        &mouse_subscription_peer_state,
+                        &mouse_subscription_generation,
+                    );
                 }
                 Err(error) => {
                     tracing::warn!("Could not read mouse HID subscribed clients: {error}")
@@ -223,6 +225,7 @@ impl BleHidService {
             Ok(())
         }))?;
         let keyboard_subscription_state = Arc::clone(&keyboard_state);
+        let keyboard_subscription_peer_state = Arc::clone(&mouse_state);
         let keyboard_transition_lock = Arc::clone(&subscription_transition_lock);
         let keyboard_subscription_generation = Arc::clone(&subscription_generation);
         let keyboard_subscription_count = Arc::clone(&keyboard_subscribers);
@@ -242,10 +245,11 @@ impl BleHidService {
                         count,
                         "iPhone keyboard HID report subscription count changed"
                     );
-                    *keyboard_subscription_state
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner()) = vec![0; KEYBOARD_REPORT_LEN];
-                    keyboard_subscription_generation.fetch_add(1, Ordering::AcqRel);
+                    reset_cached_reports(
+                        &keyboard_subscription_peer_state,
+                        &keyboard_subscription_state,
+                        &keyboard_subscription_generation,
+                    );
                 }
                 Err(error) => {
                     tracing::warn!("Could not read keyboard HID subscribed clients: {error}")
