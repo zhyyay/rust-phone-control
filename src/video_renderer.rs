@@ -2579,9 +2579,16 @@ impl D3d11Device {
     /// Compile a limited-range BT.601 NV12 conversion shader.
     fn ensure_nv12_pixel_shader(&mut self, width: u32, height: u32) -> anyhow::Result<()> {
         // Prefer SPS VUI colorimetry; retain resolution heuristic only when the stream omits it.
-        let use_bt709 = self
-            .nv12_color_matrix_override
-            .unwrap_or(width >= 1280 || height >= 720);
+        let matrix_source = if self.nv12_color_matrix_override.is_some() {
+            "SPS VUI"
+        } else {
+            "resolution fallback"
+        };
+        let use_bt709 = select_nv12_color_matrix(
+            self.nv12_color_matrix_override,
+            width,
+            height,
+        );
         if self.nv12_pixel_shader.is_some() && self.nv12_shader_uses_bt709 == Some(use_bt709) {
             return Ok(());
         }
@@ -2649,6 +2656,7 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         self.nv12_shader_uses_bt709 = Some(use_bt709);
         tracing::info!(
             matrix = if use_bt709 { "BT.709" } else { "BT.601" },
+            matrix_source,
             width,
             height,
             "D3D11 NV12 color-conversion shader created"
@@ -3200,6 +3208,11 @@ float4 PSMain(VertexOutput input) : SV_Target {
 }
 "#;
 
+/// Honor an SPS VUI matrix when signaled; use resolution only when absent.
+fn select_nv12_color_matrix(override_bt709: Option<bool>, width: u32, height: u32) -> bool {
+    override_bt709.unwrap_or(width >= 1280 || height >= 720)
+}
+
 /// Limited-range Y'CbCr conversion coefficients for the selected matrix.
 fn nv12_color_coefficients(use_bt709: bool) -> (f32, f32, f32, f32) {
     if use_bt709 {
@@ -3317,6 +3330,23 @@ mod viewport_tests {
             "(vertex_id == 1) ? 3.0 : -1.0);"
         ));
         assert!(source.contains("video_frame.Sample(video_sampler, input.uv)"));
+    }
+
+    #[test]
+    fn sps_vui_bt601_overrides_hd_resolution_fallback() {
+        assert!(!super::select_nv12_color_matrix(Some(false), 1920, 1080));
+    }
+
+    #[test]
+    fn sps_vui_bt709_overrides_sd_resolution_fallback() {
+        assert!(super::select_nv12_color_matrix(Some(true), 640, 480));
+    }
+
+    #[test]
+    fn unspecified_sps_matrix_uses_resolution_fallback() {
+        assert!(!super::select_nv12_color_matrix(None, 640, 480));
+        assert!(super::select_nv12_color_matrix(None, 1920, 1080));
+        assert!(super::select_nv12_color_matrix(None, 640, 720));
     }
 
     #[test]
