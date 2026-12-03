@@ -147,18 +147,25 @@ destruction on a particular execution context. This repository does not assume
 that FairPlay SDKs universally require a dedicated thread and does not create
 one automatically.
 
-An executor must obey a strict ownership contract: execute the task exactly
-once and return success, or return the still-unexecuted task so the wrapper
-can run it inline. It must not panic, silently discard a task, or execute and
-then report rejection. This makes queue shutdown/rejection recoverable without
-dropping the only native destructor callback. Release callback panics are
-contained at the inline fallback boundary; native faults remain unrecoverable.
-A vendor integration must select a non-inline executor only when its authorized
-SDK documentation specifies the required thread or context, and must ensure
-that executor remains operational through all owned-resource drops.
+An executor receives a mutable optional task slot. It may take the task
+only after it has irrevocably accepted responsibility for executing it exactly
+once. On rejection it must leave the task in the slot. It must never take a
+task and then report rejection. If dispatch rejects, returns without taking the
+task, or panics before taking it, the wrapper executes the still-owned task
+inline. The wrapper catches Rust panics at both the dispatch and release
+callback boundaries. An executor that takes a task and then panics violates
+the contract; after ownership transfer, the wrapper cannot safely recover a
+task that may already be queued or executing.
+
+This makes queue shutdown/rejection recoverable without dropping the only
+native destructor callback. A vendor integration must select a non-inline
+executor only when its authorized SDK documentation specifies the required
+thread or context, and must ensure that executor remains operational through
+all owned-resource drops.
 
 The regression tests `owned_resource_executor_runs_release_once`,
-`owned_resource_rejection_falls_back_inline_once`, and
-`owned_resource_default_executor_releases_once` cover dispatch, rejection
-fallback, and default inline behavior. They do not establish any vendor SDK
+`owned_resource_rejection_falls_back_inline_once`,
+`owned_resource_executor_panic_before_acceptance_falls_back_inline`, and
+`owned_resource_default_executor_releases_once` cover dispatch, rejection,
+pre-acceptance panic fallback, and default inline behavior. They do not establish any vendor SDK
 thread-affinity requirement.
