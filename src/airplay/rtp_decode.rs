@@ -339,9 +339,11 @@ impl H264ParameterSetStager {
                 }
             }
         }
-        for (pps_id, (sps_id, _)) in &self.pps_by_id {
-            if observed_sps_ids.contains(sps_id) && !candidate_pps_ids.contains(pps_id) {
-                candidate_pps_ids.push(*pps_id);
+        if observed_slice_pps_ids.is_empty() {
+            for (pps_id, (sps_id, _)) in &self.pps_by_id {
+                if observed_sps_ids.contains(sps_id) && !candidate_pps_ids.contains(pps_id) {
+                    candidate_pps_ids.push(*pps_id);
+                }
             }
         }
         let mut pair = None;
