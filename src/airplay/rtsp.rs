@@ -3627,7 +3627,10 @@ mod tests {
         for index in 0..35 {
             watchdog.record_submission(started + Duration::from_millis(index * 100));
         }
-        assert!(watchdog.should_recover(started + Duration::from_secs(16)));
+        let stalled_at = started + Duration::from_secs(16);
+        assert!(!watchdog.should_recover(stalled_at));
+        watchdog.record_submission(stalled_at);
+        assert!(watchdog.should_recover(stalled_at));
 
         let recovered_at = started + Duration::from_secs(17);
         watchdog.record_published_frames(2, recovered_at);
