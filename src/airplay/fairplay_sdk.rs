@@ -1569,6 +1569,34 @@ mod tests {
     }
 
     #[test]
+    fn session_close_stats_report_deferred_executor_work_as_pending() {
+        struct DeferredExecutor(std::sync::Mutex<Option<super::FairPlaySdkReleaseTask>>);
+        impl super::FairPlaySdkReleaseExecutor for DeferredExecutor {
+            fn dispatch(&self, task: &mut Option<super::FairPlaySdkReleaseTask>) -> Result<(), ()> {
+                *self.0.lock().unwrap() = task.take();
+                Ok(())
+            }
+        }
+        let executor = std::sync::Arc::new(DeferredExecutor(std::sync::Mutex::new(None)));
+        let session = super::FairPlaySdkSessionLease::new(());
+        let release_executor: std::sync::Arc<dyn super::FairPlaySdkReleaseExecutor> = executor.clone();
+        session.retain_resource(super::FairPlaySdkOwnedResource::with_executor(
+            3_u8, |_| {}, release_executor,
+        )).unwrap();
+
+        session.close();
+        let stats = session.close_stats().unwrap();
+        assert_eq!(stats.resources_released, 0);
+        assert_eq!(stats.resources_panicked, 0);
+        assert_eq!(stats.resources_pending, 1);
+
+        let task = executor.0.lock().unwrap().take().unwrap();
+        task();
+        // The close snapshot records work still pending when close returned.
+        assert_eq!(session.close_stats().unwrap().resources_pending, 1);
+    }
+
+    #[test]
     fn session_close_stats_record_cleanup_panic_without_skipping_resources() {
         let released = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let session = super::FairPlaySdkSessionLease::with_cleanup((), move || {
