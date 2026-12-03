@@ -226,6 +226,52 @@ pub fn validate_sdk_output<'a>(
     Ok(&initialized_output[..reported_len])
 }
 
+/// Owns an initialized native-output buffer until its reported length is
+/// validated. The buffer is zeroized when dropped, including on validation
+/// failure, so temporary SDK output is not left in an ordinary Vec allocation.
+pub struct FairPlaySdkOutputBuffer {
+    bytes: zeroize::Zeroizing<Vec<u8>>,
+}
+
+impl FairPlaySdkOutputBuffer {
+    /// Wrap a fully initialized buffer supplied to the vendor SDK.
+    pub fn new(initialized_bytes: Vec<u8>) -> Self {
+        Self {
+            bytes: zeroize::Zeroizing::new(initialized_bytes),
+        }
+    }
+
+    /// Mutable initialized storage to pass to a documented SDK output API.
+    pub fn as_mut_slice(&mut self) -> &mut [u8] {
+        self.bytes.as_mut_slice()
+    }
+
+    /// Validate the vendor-reported length and return only the valid bytes.
+    ///
+    /// The returned value remains zeroizing and owns its bytes. The original
+    /// buffer is consumed, preventing accidental reuse with a stale length.
+    pub fn finish(
+        mut self,
+        reported_len: usize,
+        minimum: usize,
+        maximum: usize,
+    ) -> Result<zeroize::Zeroizing<Vec<u8>>, FairPlaySdkBoundaryError> {
+        validate_sdk_output(&self.bytes, reported_len, minimum, maximum)?;
+        self.bytes.truncate(reported_len);
+        Ok(self.bytes)
+    }
+}
+
+impl fmt::Debug for FairPlaySdkOutputBuffer {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("FairPlaySdkOutputBuffer")
+            .field("capacity", &self.bytes.len())
+            .field("contents", &"[REDACTED]")
+            .finish()
+    }
+}
+
 /// Map a vendor status using constants and semantics from its official ABI.
 ///
 /// The success value and error mapper are supplied by the vendor-specific
