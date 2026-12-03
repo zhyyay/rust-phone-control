@@ -1543,7 +1543,7 @@ mod tests {
         use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
         let library = FairPlaySdkLibrary::load(
-            PathBuf::from(r"C:\\Windows\\System32\\kernel32.dll"),
+            PathBuf::from(r"C:\Windows\System32\kernel32.dll"),
             &["GetCurrentProcessId"],
         ).expect("system DLL export");
         let weak_module = Arc::downgrade(&library.library);
@@ -1579,11 +1579,11 @@ mod tests {
     #[test]
     fn runtime_rejects_binding_a_different_module() {
         let first = FairPlaySdkLibrary::load(
-            PathBuf::from(r"C:\\Windows\\System32\\kernel32.dll"),
+            PathBuf::from(r"C:\Windows\System32\kernel32.dll"),
             &["GetCurrentProcessId"],
         ).expect("kernel32");
         let second = FairPlaySdkLibrary::load(
-            PathBuf::from(r"C:\\Windows\\System32\\user32.dll"),
+            PathBuf::from(r"C:\Windows\System32\user32.dll"),
             &["MessageBoxW"],
         ).expect("user32");
         let runtime = super::FairPlaySdkRuntime::new(|| Ok(()), || {});
