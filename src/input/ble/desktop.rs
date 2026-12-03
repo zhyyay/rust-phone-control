@@ -32,6 +32,7 @@ enum Command {
 struct WorkerSenders {
     normal: SyncSender<Command>,
     control: mpsc::Sender<Command>,
+    worker: thread::JoinHandle<()>,
 }
 
 #[derive(Debug)]
@@ -399,6 +400,7 @@ fn spawn_worker() -> Result<WorkerSenders> {
         Ok(Ok(())) => Ok(WorkerSenders {
             normal: tx,
             control: control_tx,
+            worker,
         }),
         Ok(Err(error)) => {
             let _ = worker.join();
@@ -551,6 +553,48 @@ fn send(command: Command) -> Result<()> {
                 return Err(error).context("initializing BLE controller worker");
             }
         }
+    }
+
+    // A panicked worker may leave both channel senders alive in this slot's owner
+    // until the next UI command. Detect that case without waiting for a send failure.
+    let worker_finished = slot
+        .as_ref()
+        .is_some_and(|sender| sender.worker.is_finished());
+    if worker_finished {
+        reset_worker_observables_after_disconnect();
+        if let Some(previous) = slot.take() {
+            if previous.worker.join().is_err() {
+                tracing::error!("BLE controller worker thread panicked");
+            }
+        }
+        let replacement = match spawn_worker() {
+            Ok(replacement) => replacement,
+            Err(error) => {
+                WORKER_STATE.store(WORKER_ERROR, Ordering::Release);
+                return Err(error).context("restarting exited BLE controller worker");
+            }
+        };
+        let should_requeue = command_survives_worker_restart(&command);
+        if should_requeue {
+            if let Err(error) = send_to_worker(&replacement, command) {
+                WORKER_STATE.store(WORKER_ERROR, Ordering::Release);
+                return Err(anyhow::anyhow!(
+                    "replacement BLE controller worker could not accept the lifecycle command: {error}"
+                ));
+            }
+        } else {
+            tracing::warn!(
+                "Discarded BLE input command because its worker exited; reconnect before sending more input"
+            );
+        }
+        *slot = Some(replacement);
+        return if should_requeue {
+            Ok(())
+        } else {
+            Err(anyhow::anyhow!(
+                "BLE worker exited and restarted; discarded input from the previous worker"
+            ))
+        };
     }
 
     let sender = slot.as_ref().expect("worker sender initialized");
