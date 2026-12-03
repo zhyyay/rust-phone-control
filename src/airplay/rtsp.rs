@@ -8551,6 +8551,14 @@ mod tests {
         old_m3[12] = 3;
         let old_m3 = super::super::fairplay::parse_message(&old_m3)
             .expect("parse structurally valid old FairPlay M3");
+        assert_eq!(
+            fairplay_session
+                .as_mut()
+                .expect("pending FairPlay M1/M2 session")
+                .accept(old_m3.clone())
+                .expect("old M3 is valid within its original exchange"),
+            super::super::fairplay::FairPlayState::KeyMessageReceivedUnverified
+        );
         // Model an in-flight HAP Pair-Verify M1: the ephemeral session must
         // be dropped along with the completed shared secret on media failure.
         let pair_verify_m1 = super::tlv8::encode(&[
