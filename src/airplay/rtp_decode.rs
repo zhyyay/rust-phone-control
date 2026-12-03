@@ -318,7 +318,10 @@ impl H264ParameterSetStager {
         let mut observed_sps_ids = Vec::new();
         let mut observed_pps_ids = Vec::new();
         let mut observed_slice_pps_ids = Vec::new();
+        let mut observed_slice_class: Option<u32> = None;
+        let mut observed_idr_slice: Option<bool> = None;
         let mut has_unparsed_primary_slice = false;
+        let mut has_inconsistent_slice_headers = false;
         let mut sps_candidates = Vec::new();
         let mut pps_candidates = Vec::new();
 
@@ -328,10 +331,28 @@ impl H264ParameterSetStager {
             let nal_type = unit.bytes.first().map(|header| header & 0x1f);
             if matches!(nal_type, Some(1 | 2 | 5)) {
                 match h264_slice_info(unit.bytes) {
-                    Some(slice) if !observed_slice_pps_ids.contains(&slice.pps_id) => {
-                        observed_slice_pps_ids.push(slice.pps_id);
+                    Some(slice) => {
+                        // 5..=9 are the all-slices aliases of 0..=4. Compare
+                        // the normalized slice class so equivalent aliases do
+                        // not make an otherwise consistent AU look mixed.
+                        let slice_class = slice.slice_type % 5;
+                        if observed_slice_class.is_some_and(|class| class != slice_class) {
+                            has_inconsistent_slice_headers = true;
+                        } else {
+                            observed_slice_class = Some(slice_class);
+                        }
+
+                        let is_idr = slice.nal_type == 5;
+                        if observed_idr_slice.is_some_and(|idr| idr != is_idr) {
+                            has_inconsistent_slice_headers = true;
+                        } else {
+                            observed_idr_slice = Some(is_idr);
+                        }
+
+                        if !observed_slice_pps_ids.contains(&slice.pps_id) {
+                            observed_slice_pps_ids.push(slice.pps_id);
+                        }
                     }
-                    Some(_) => {}
                     None => has_unparsed_primary_slice = true,
                 }
             }
@@ -383,7 +404,10 @@ impl H264ParameterSetStager {
         // Every primary slice in an access unit must resolve to the same PPS.
         // A mixed or malformed slice header makes the whole AU ambiguous; do
         // not select whichever configuration happened to be visited first.
-        if has_unparsed_primary_slice || observed_slice_pps_ids.len() > 1 {
+        if has_unparsed_primary_slice
+            || has_inconsistent_slice_headers
+            || observed_slice_pps_ids.len() > 1
+        {
             return (changed, None);
         }
         // A coded slice names the PPS it actually uses. When present, do
@@ -967,6 +991,38 @@ mod tests {
         .concat();
         let (_, selected) = stager.push(&access_unit, Some(&active));
         assert!(selected.is_none(), "mixed PPS references must not select a decoder configuration");
+    }
+
+    #[test]
+    fn h264_access_unit_with_mixed_slice_classes_is_rejected() {
+        let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
+        let pps = [0, 0, 0, 1, 0x68, 0x4a];
+        // first_mb_in_slice=0, PPS id=0:
+        // slice_type=0 (P) vs slice_type=2 (B).
+        let p_slice = [0, 0, 0, 1, 0x41, 0xe0];
+        let b_slice = [0, 0, 0, 1, 0x41, 0xb8];
+        let mut stager = H264ParameterSetStager::default();
+        let (_, active) = stager.push(&[sps.as_slice(), pps.as_slice()].concat(), None);
+        let active = active.expect("initial configuration");
+
+        let access_unit = [p_slice.as_slice(), b_slice.as_slice()].concat();
+        let (_, selected) = stager.push(&access_unit, Some(&active));
+        assert!(selected.is_none(), "mixed slice classes must not be accepted");
+    }
+
+    #[test]
+    fn h264_access_unit_with_mixed_idr_and_non_idr_slices_is_rejected() {
+        let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
+        let pps = [0, 0, 0, 1, 0x68, 0x4a];
+        let non_idr = [0, 0, 0, 1, 0x41, 0xe0];
+        let idr = [0, 0, 0, 1, 0x65, 0xe0];
+        let mut stager = H264ParameterSetStager::default();
+        let (_, active) = stager.push(&[sps.as_slice(), pps.as_slice()].concat(), None);
+        let active = active.expect("initial configuration");
+
+        let access_unit = [non_idr.as_slice(), idr.as_slice()].concat();
+        let (_, selected) = stager.push(&access_unit, Some(&active));
+        assert!(selected.is_none(), "IDR and non-IDR slices must not be mixed");
     }
 
     #[test]
