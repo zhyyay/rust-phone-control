@@ -62,6 +62,9 @@ static UPLOADED_FRAMES: AtomicU64 = AtomicU64::new(0);
 static DEVICE_RECOVERIES: AtomicU64 = AtomicU64::new(0);
 static DEVICE_RECOVERY_FAILURES: AtomicU64 = AtomicU64::new(0);
 static RENDER_ERRORS: AtomicU64 = AtomicU64::new(0);
+static RENDER_UPLOAD_FAILURES: AtomicU64 = AtomicU64::new(0);
+static RENDER_DRAW_FAILURES: AtomicU64 = AtomicU64::new(0);
+static RENDER_DEVICE_REMOVALS: AtomicU64 = AtomicU64::new(0);
 
 /// Per-frame CPU-side D3D11 upload and swap-chain Present durations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -659,13 +662,16 @@ fn fit_video_viewport(
 }
 
 /// Process-wide D3D11 counters; safe to read from the GPUI diagnostics poll.
-pub(crate) fn preview_metrics() -> (u64, u64, u64, u64, u64) {
+pub(crate) fn preview_metrics() -> (u64, u64, u64, u64, u64, u64, u64, u64) {
     (
         PRESENTED_FRAMES.load(Ordering::Relaxed),
         UPLOADED_FRAMES.load(Ordering::Relaxed),
         DEVICE_RECOVERIES.load(Ordering::Relaxed),
         DEVICE_RECOVERY_FAILURES.load(Ordering::Relaxed),
         RENDER_ERRORS.load(Ordering::Relaxed),
+        RENDER_UPLOAD_FAILURES.load(Ordering::Relaxed),
+        RENDER_DRAW_FAILURES.load(Ordering::Relaxed),
+        RENDER_DEVICE_REMOVALS.load(Ordering::Relaxed),
     )
 }
 
@@ -1322,17 +1328,25 @@ pub(crate) fn upload_nv12_frame(
             .as_mut()
             .ok_or_else(|| anyhow!("D3D11 renderer has not been initialized for a GPUI window"))?;
         let upload_started = Instant::now();
-        device.upload_nv12(width, height, y_stride, uv_stride, data, color_matrix)?;
+        device.upload_nv12(width, height, y_stride, uv_stride, data, color_matrix).map_err(|error| {
+            RENDER_UPLOAD_FAILURES.fetch_add(1, Ordering::Relaxed);
+            error.context("D3D11 frame upload stage failed")
+        })?;
         let upload_time = upload_started.elapsed();
         UPLOADED_FRAMES.fetch_add(1, Ordering::Relaxed);
         device
             .draw_nv12_frame()
             .map(|present_time| (upload_time, present_time))
+            .map_err(|error| {
+                RENDER_DRAW_FAILURES.fetch_add(1, Ordering::Relaxed);
+                error.context("D3D11 draw/Present stage failed")
+            })
     });
     let (upload_time, present_time) = match initial_result {
         Ok(timings) => timings,
         Err(original_error) => {
             RENDER_ERRORS.fetch_add(1, Ordering::Relaxed);
+            tracing::error!(error = %format!("{original_error:#}"), "D3D11 preview frame failed");
             // Any failed upload/draw/Present invalidates the visible native
             // preview. Hide it before recovery checks so cooldown or ordinary
             // errors cannot leave an old frame masquerading as current output.
@@ -1350,6 +1364,8 @@ pub(crate) fn upload_nv12_frame(
             let Some((reason, Some((surface_width, surface_height)))) = removed else {
                 return Err(original_error);
             };
+            RENDER_DEVICE_REMOVALS.fetch_add(1, Ordering::Relaxed);
+            tracing::warn!(error = %reason, "D3D11 device removal detected during preview");
             let now = Instant::now();
             let cooling_down = DEVICE_RECOVERY_RETRY_AFTER
                 .with(|retry_after| recovery_cooldown_active(now, retry_after.get()));
@@ -1381,7 +1397,10 @@ pub(crate) fn upload_nv12_frame(
                         .as_mut()
                         .ok_or_else(|| anyhow!("replacement D3D11 device is unavailable"))?;
                     let upload_started = Instant::now();
-                    device.upload_nv12(width, height, y_stride, uv_stride, data, color_matrix)?;
+                    device.upload_nv12(width, height, y_stride, uv_stride, data, color_matrix).map_err(|error| {
+            RENDER_UPLOAD_FAILURES.fetch_add(1, Ordering::Relaxed);
+            error.context("D3D11 frame upload stage failed")
+        })?;
                     let upload_time = upload_started.elapsed();
                     UPLOADED_FRAMES.fetch_add(1, Ordering::Relaxed);
                     device
@@ -1483,12 +1502,19 @@ pub(crate) fn upload_bgra_frame(
             .as_mut()
             .ok_or_else(|| anyhow!("D3D11 renderer has not been initialized for a GPUI window"))?;
         let upload_started = Instant::now();
-        device.upload_bgra(width, height, stride, data)?;
+        device.upload_bgra(width, height, stride, data).map_err(|error| {
+            RENDER_UPLOAD_FAILURES.fetch_add(1, Ordering::Relaxed);
+            error.context("D3D11 frame upload stage failed")
+        })?;
         let upload_time = upload_started.elapsed();
         UPLOADED_FRAMES.fetch_add(1, Ordering::Relaxed);
         device
             .draw_video_frame()
             .map(|present_time| (upload_time, present_time))
+            .map_err(|error| {
+                RENDER_DRAW_FAILURES.fetch_add(1, Ordering::Relaxed);
+                error.context("D3D11 draw/Present stage failed")
+            })
     });
 
     let (upload_time, present_time) = match initial_result {
@@ -1542,7 +1568,10 @@ pub(crate) fn upload_bgra_frame(
                         .as_mut()
                         .ok_or_else(|| anyhow!("replacement D3D11 device is unavailable"))?;
                     let upload_started = Instant::now();
-                    device.upload_bgra(width, height, stride, data)?;
+                    device.upload_bgra(width, height, stride, data).map_err(|error| {
+            RENDER_UPLOAD_FAILURES.fetch_add(1, Ordering::Relaxed);
+            error.context("D3D11 frame upload stage failed")
+        })?;
                     let upload_time = upload_started.elapsed();
                     UPLOADED_FRAMES.fetch_add(1, Ordering::Relaxed);
                     device
