@@ -608,7 +608,7 @@ impl Render for PhoneControlApp {
                             if preview_lag_active {
                                 tracing::info!(
                                     decoded_fps,
-                                    presented_fps = fps,
+                                    preview_fps = fps,
                                     frame_rate_gap,
                                     "AirPlay preview frame-rate lag recovered"
                                 );
