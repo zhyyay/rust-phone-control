@@ -14,7 +14,7 @@ pub struct ControlServer {
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
     // Kept until Drop has stopped and joined the listener/client workers.
-    fairplay_runtime: Option<Arc<FairPlayProviderRuntime>>,
+    _fairplay_runtime: Option<Arc<FairPlayProviderRuntime>>,
 }
 
 impl ControlServer {
@@ -58,7 +58,7 @@ impl ControlServer {
         Ok(Self {
             stop,
             worker: Some(worker),
-            fairplay_runtime,
+            _fairplay_runtime: fairplay_runtime,
         })
     }
 }
