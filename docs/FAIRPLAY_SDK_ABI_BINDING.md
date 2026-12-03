@@ -136,3 +136,29 @@ Initialization and shutdown callbacks are serialized under the runtime lifecycle
 Use `FairPlayWindowsSdkAdapter::new_with_runtime()` when the vendor SDK exposes process-wide initialization and shutdown operations. Supply a `FairPlaySdkRuntime` whose callbacks invoke only the SDK's documented lifecycle APIs. The adapter binds its DLL module guard to the runtime before invoking lifecycle callbacks, validates the supplied descriptor/ABI contract, then acquires a fresh lease before each `begin()` callback and attaches it to the returned `FairPlaySdkSessionLease` alongside the session's DLL module guard. If begin fails or returns an invalid context, the temporary lease is released automatically.
 
 The existing `new()` constructor remains available for SDKs that require no explicit process-wide initialization. Production integrations that do require initialization should use `new_with_runtime()`; do not initialize the vendor SDK independently in each callback. A session's native cleanup runs before its runtime lease is released, and the module guard is released last.
+
+
+## Native resource release execution context
+
+`FairPlaySdkOwnedResource<T>` defaults to inline destruction on the thread
+that drops the wrapper. The optional `FairPlaySdkReleaseExecutor` is an
+integration seam for SDKs whose official documentation explicitly requires
+destruction on a particular execution context. This repository does not assume
+that FairPlay SDKs universally require a dedicated thread and does not create
+one automatically.
+
+An executor must obey a strict ownership contract: execute the task exactly
+once and return success, or return the still-unexecuted task so the wrapper
+can run it inline. It must not panic, silently discard a task, or execute and
+then report rejection. This makes queue shutdown/rejection recoverable without
+dropping the only native destructor callback. Release callback panics are
+contained at the inline fallback boundary; native faults remain unrecoverable.
+A vendor integration must select a non-inline executor only when its authorized
+SDK documentation specifies the required thread or context, and must ensure
+that executor remains operational through all owned-resource drops.
+
+The regression tests `owned_resource_executor_runs_release_once`,
+`owned_resource_rejection_falls_back_inline_once`, and
+`owned_resource_default_executor_releases_once` cover dispatch, rejection
+fallback, and default inline behavior. They do not establish any vendor SDK
+thread-affinity requirement.
