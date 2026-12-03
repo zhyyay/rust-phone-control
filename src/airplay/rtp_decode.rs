@@ -238,6 +238,7 @@ struct H264ParameterSetStager {
     // not silently overwrite all but its last parameter set.
     sps_by_id: std::collections::BTreeMap<u32, Vec<u8>>,
     pps_by_id: std::collections::BTreeMap<u32, (u32, Vec<u8>)>,
+    last_pair_ids: Option<(u32, u32)>,
 }
 
 impl H264ParameterSetStager {
@@ -280,6 +281,9 @@ impl H264ParameterSetStager {
                 // must be observed again before it can be paired with the new
                 // SPS. Do not let an old cached PPS silently become active.
                 self.pps_by_id.retain(|_, (referenced_sps_id, _)| *referenced_sps_id != id);
+                if self.last_pair_ids.is_some_and(|(_, pps_id)| !self.pps_by_id.contains_key(&pps_id)) {
+                    self.last_pair_ids = None;
+                }
             }
             observed_sps_ids.push(id);
         }
@@ -300,6 +304,13 @@ impl H264ParameterSetStager {
         // arrived now, or its referenced SPS arrived now. This avoids reviving
         // an unrelated stale cached pair after a partial configuration update.
         let mut candidate_pps_ids = observed_pps_ids;
+        if active.is_none() {
+            if let Some((_, last_pps_id)) = self.last_pair_ids {
+                if self.pps_by_id.contains_key(&last_pps_id) && !candidate_pps_ids.contains(&last_pps_id) {
+                    candidate_pps_ids.push(last_pps_id);
+                }
+            }
+        }
         for (pps_id, (sps_id, _)) in &self.pps_by_id {
             if observed_sps_ids.contains(sps_id) && !candidate_pps_ids.contains(pps_id) {
                 candidate_pps_ids.push(*pps_id);
@@ -319,6 +330,7 @@ impl H264ParameterSetStager {
                 continue;
             }
             pair = Some((sps.clone(), pps.clone()));
+            self.last_pair_ids = Some((*sps_id, pps_id));
             break;
         }
         (changed, pair)
