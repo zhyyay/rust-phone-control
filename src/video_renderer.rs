@@ -3032,46 +3032,16 @@ float4 PSMain(VertexOutput input) : SV_Target {{
             crate::airplay::AvcColorMatrix::Bt709 => Some(true),
             crate::airplay::AvcColorMatrix::Unspecified => None,
         };
-        if width == 0
-            || height == 0
-            || width % 2 != 0
-            || height % 2 != 0
-            || width > 8192
-            || height > 8192
-        {
-            bail!("invalid D3D11 NV12 texture dimensions: {width}x{height}");
-        }
-        if y_stride < width as usize || uv_stride < width as usize {
+        let layout = nv12_upload_layout(width, height, y_stride, uv_stride)?;
+        let y_bytes = layout.y_bytes;
+        let uv_required = layout.uv_required;
+        let uv_full_len = layout.uv_full_len;
+        if data.len() < layout.required_bytes {
             bail!(
-                "NV12 plane strides are smaller than frame width {width}: Y={y_stride}, UV={uv_stride}"
+                "NV12 frame buffer is truncated: {} bytes available, {} required",
+                data.len(),
+                layout.required_bytes
             );
-        }
-        let y_bytes = y_stride
-            .checked_mul(height as usize)
-            .ok_or_else(|| anyhow!("NV12 Y-plane size overflow"))?;
-        let uv_rows_before_last = height as usize / 2 - 1;
-        let uv_required = uv_stride
-            .checked_mul(uv_rows_before_last)
-            .and_then(|bytes| bytes.checked_add(width as usize))
-            .ok_or_else(|| anyhow!("NV12 UV-plane size overflow"))?;
-        let required = y_bytes
-            .checked_add(uv_required)
-            .ok_or_else(|| anyhow!("NV12 frame size overflow"))?;
-        if data.len() < required {
-            bail!(
-                "NV12 frame buffer is truncated: {} bytes available, {required} required",
-                data.len()
-            );
-        }
-        let uv_full_len = uv_stride
-            .checked_mul(height as usize / 2)
-            .ok_or_else(|| anyhow!("NV12 UV upload size overflow"))?;
-        let full_frame_bytes = y_bytes
-            .checked_add(uv_full_len)
-            .ok_or_else(|| anyhow!("NV12 full upload size overflow"))?;
-        const MAX_NV12_UPLOAD_BYTES: usize = 128 * 1024 * 1024;
-        if full_frame_bytes > MAX_NV12_UPLOAD_BYTES {
-            bail!("NV12 padded upload exceeds the 128 MiB limit: {full_frame_bytes} bytes");
         }
         let y_row_pitch =
             u32::try_from(y_stride).context("NV12 Y row pitch exceeds the D3D11 limit")?;
@@ -3228,6 +3198,67 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         // SAFETY: GetFeatureLevel reads immutable device capability metadata.
         unsafe { self.device.GetFeatureLevel() }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Nv12UploadLayout {
+    y_bytes: usize,
+    uv_required: usize,
+    uv_full_len: usize,
+    required_bytes: usize,
+    full_frame_bytes: usize,
+}
+
+/// Validate the CPU-side NV12 layout before allocating or updating D3D11 resources.
+fn nv12_upload_layout(
+    width: u32,
+    height: u32,
+    y_stride: usize,
+    uv_stride: usize,
+) -> anyhow::Result<Nv12UploadLayout> {
+    if width == 0
+        || height == 0
+        || width % 2 != 0
+        || height % 2 != 0
+        || width > 8192
+        || height > 8192
+    {
+        bail!("invalid D3D11 NV12 texture dimensions: {width}x{height}");
+    }
+    let width = width as usize;
+    let height = height as usize;
+    if y_stride < width || uv_stride < width {
+        bail!(
+            "NV12 plane strides are smaller than frame width {width}: Y={y_stride}, UV={uv_stride}"
+        );
+    }
+    let y_bytes = y_stride
+        .checked_mul(height)
+        .ok_or_else(|| anyhow!("NV12 Y-plane size overflow"))?;
+    let uv_required = uv_stride
+        .checked_mul(height / 2 - 1)
+        .and_then(|bytes| bytes.checked_add(width))
+        .ok_or_else(|| anyhow!("NV12 UV-plane size overflow"))?;
+    let required_bytes = y_bytes
+        .checked_add(uv_required)
+        .ok_or_else(|| anyhow!("NV12 frame size overflow"))?;
+    let uv_full_len = uv_stride
+        .checked_mul(height / 2)
+        .ok_or_else(|| anyhow!("NV12 UV upload size overflow"))?;
+    let full_frame_bytes = y_bytes
+        .checked_add(uv_full_len)
+        .ok_or_else(|| anyhow!("NV12 full upload size overflow"))?;
+    const MAX_NV12_UPLOAD_BYTES: usize = 128 * 1024 * 1024;
+    if full_frame_bytes > MAX_NV12_UPLOAD_BYTES {
+        bail!("NV12 padded upload exceeds the 128 MiB limit: {full_frame_bytes} bytes");
+    }
+    Ok(Nv12UploadLayout {
+        y_bytes,
+        uv_required,
+        uv_full_len,
+        required_bytes,
+        full_frame_bytes,
+    })
 }
 
 #[cfg(test)]
