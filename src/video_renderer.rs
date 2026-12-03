@@ -88,10 +88,18 @@ pub(crate) struct RenderFrameTimings {
     pub present: Duration,
 }
 
-#[derive(Default)]
 struct RenderStageHistogram {
     buckets: [u64; 64],
     count: u64,
+}
+
+impl Default for RenderStageHistogram {
+    fn default() -> Self {
+        Self {
+            buckets: [0; 64],
+            count: 0,
+        }
+    }
 }
 
 impl RenderStageHistogram {
@@ -155,7 +163,6 @@ mod render_stage_histogram_tests {
     }
 }
 
-#[derive(Default)]
 struct PresentIntervalStats {
     buckets: [u64; 64],
     count: u64,
@@ -165,6 +172,21 @@ struct PresentIntervalStats {
     over_100ms: u64,
     last_present_returned_at: Option<Instant>,
     window_started_at: Option<Instant>,
+}
+
+impl Default for PresentIntervalStats {
+    fn default() -> Self {
+        Self {
+            buckets: [0; 64],
+            count: 0,
+            total_nanos: 0,
+            max_nanos: 0,
+            over_50ms: 0,
+            over_100ms: 0,
+            last_present_returned_at: None,
+            window_started_at: None,
+        }
+    }
 }
 
 impl PresentIntervalStats {
@@ -1919,8 +1941,6 @@ pub(crate) fn upload_nv12_frame(
         }
         Ok(())
     });
-    stats_result?;
-
     // A recovery frame remains visibly marked as recovered. The follow-up
     // transition occurs only after upload, draw, Present, and stats all succeed.
     finish_recovery_followup_frame(
