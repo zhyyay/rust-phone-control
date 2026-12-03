@@ -134,3 +134,10 @@ Before enabling a provider by default, record:
 - How SDK updates, revocation, and security advisories will be handled.
 
 Until this record exists and real-device acceptance succeeds, the built-in receiver must continue to report that a production authorized FairPlay SAP provider is unavailable.
+
+
+## Windows SDK loader boundary
+
+The src/airplay/fairplay_sdk.rs module provides a narrow Windows DLL loader. It accepts an explicit absolute DLL path and a caller-supplied list of vendor-documented export names, verifies that each export exists, and retains the library handle for the lifetime of the loader object.
+
+This loader does not guess vendor function signatures, call undocumented exports, establish license validity, implement M1/M2/M3, unwrap ekeys, or implement FairPlaySapProvider. A real integration must add a vendor-documented ABI adapter that safely owns the loaded library, invokes documented functions with exact signatures, maps SDK authorization state, and implements the complete provider contract. A successfully loaded DLL means only that the file and requested symbols were found; it does not mean FairPlay is ready.
