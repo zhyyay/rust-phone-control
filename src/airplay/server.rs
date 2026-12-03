@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 
-use super::{config, fairplay::FairPlaySapProvider, rtsp};
+use super::{config, fairplay::{FairPlayProviderRuntime, FairPlaySapProvider}, rtsp};
 
 pub struct ControlServer {
     stop: Arc<AtomicBool>,
@@ -23,10 +23,9 @@ impl ControlServer {
     /// Start the listener with an explicitly supplied authorized FairPlay SAP
     /// provider. The default start() path remains fail-closed.
     pub fn start_with_fairplay_provider(provider: Arc<dyn FairPlaySapProvider>) -> Result<Self> {
-        provider
-            .validate_configuration()
+        let runtime = FairPlayProviderRuntime::initialize(provider)
             .context("FairPlay SAP provider is not ready for complete stream-key negotiation")?;
-        Self::start_inner(Some(provider))
+        Self::start_inner(Some(runtime.provider()))
     }
 
     fn start_inner(fairplay_provider: Option<Arc<dyn FairPlaySapProvider>>) -> Result<Self> {
