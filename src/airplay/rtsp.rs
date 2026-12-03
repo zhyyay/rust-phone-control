@@ -860,10 +860,16 @@ fn recover_stalled_decoder(
         _ => Err(super::decoder::MediaFoundationError::MissingSps),
     };
 
+    let recovery_reason = if output_stalled {
+        "no_output_during_active_input"
+    } else {
+        "first_frame_timeout_after_idr"
+    };
     match recovery {
         Ok(()) => tracing::warn!(
             timeout_ms = IDR_FIRST_FRAME_TIMEOUT.as_millis() as u64,
-            "AirPlay decoder produced no frame after IDR; rebuilt pipeline and waiting for another IDR"
+            recovery_reason,
+            "AirPlay decoder stalled; rebuilt pipeline and waiting for another IDR"
         ),
         Err(recovery_error) => {
             *frame_pipeline = None;
@@ -872,7 +878,8 @@ fn recover_stalled_decoder(
             }
             tracing::warn!(
                 %recovery_error,
-                "AirPlay decoder first-frame recovery exhausted; waiting for a new codec configuration"
+                recovery_reason,
+                "AirPlay decoder recovery exhausted; waiting for a new codec configuration"
             );
         }
     }
