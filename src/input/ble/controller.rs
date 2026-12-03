@@ -76,11 +76,39 @@ impl BleInputController {
         self.dispatch_locked(event).await
     }
 
+    /// Dispatches an event only if it still belongs to the HID subscription that queued it.
+    ///
+    /// This closes the gap between the desktop worker's queue check and acquiring the
+    /// controller operation lock: an event from a disconnected phone must not be adopted
+    /// as fresh input by the next subscription.
+    pub async fn dispatch_for_generation(
+        &self,
+        event: InputEvent,
+        expected_generation: u64,
+    ) -> Result<()> {
+        let _operation = self.operation_lock.lock().await;
+        self.dispatch_locked_for_generation(event, Some(expected_generation))
+            .await
+    }
+
     async fn dispatch_locked(&self, event: InputEvent) -> Result<()> {
+        self.dispatch_locked_for_generation(event, None).await
+    }
+
+    async fn dispatch_locked_for_generation(
+        &self,
+        event: InputEvent,
+        expected_generation: Option<u64>,
+    ) -> Result<()> {
         if self.service.is_stopped() {
             bail!("BLE HID controller has stopped");
         }
         self.refresh_subscription_state();
+
+        let operation_generation = self.service.subscription_generation();
+        if expected_generation.is_some_and(|expected| expected != operation_generation) {
+            return Ok(());
+        }
 
         // Observe Control Point suspend/resume and CCCD transitions before suppressing
         // input. Otherwise a generation change during suspend could leave stale held
@@ -89,7 +117,10 @@ impl BleInputController {
             return Ok(());
         }
 
-        match self.dispatch_reports_locked(event).await {
+        match self
+            .dispatch_reports_locked(event, operation_generation)
+            .await
+        {
             Ok(()) => Ok(()),
             Err(error) => {
                 // A failed GATT notification may have reached the phone even when the
@@ -151,8 +182,14 @@ impl BleInputController {
         false
     }
 
-    async fn dispatch_reports_locked(&self, event: InputEvent) -> Result<()> {
-        let operation_generation = self.service.subscription_generation();
+    async fn dispatch_reports_locked(
+        &self,
+        event: InputEvent,
+        operation_generation: u64,
+    ) -> Result<()> {
+        if !self.subscription_generation_matches(operation_generation) {
+            return Ok(());
+        }
         let (buttons, modifiers, keys) = {
             let mut state = self.input_state.lock().unwrap_or_else(|p| p.into_inner());
             state.apply(event);
@@ -185,6 +222,9 @@ impl BleInputController {
                 Ok(())
             }
             InputEvent::PointerButtons(_) => {
+                if !self.subscription_generation_matches(operation_generation) {
+                    return Ok(());
+                }
                 self.service
                     .send_mouse_report(MouseReport::new(buttons, 0, 0, 0, 0))
                     .await
@@ -193,6 +233,9 @@ impl BleInputController {
                 horizontal,
                 vertical,
             } => {
+                if !self.subscription_generation_matches(operation_generation) {
+                    return Ok(());
+                }
                 self.service
                     .send_mouse_report(MouseReport::new(buttons, 0, 0, vertical, horizontal))
                     .await
@@ -203,6 +246,9 @@ impl BleInputController {
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
                     .keys;
+                if !self.subscription_generation_matches(operation_generation) {
+                    return Ok(());
+                }
                 self.service
                     .send_keyboard_report(KeyboardReport::new(modifiers, keys))
                     .await
