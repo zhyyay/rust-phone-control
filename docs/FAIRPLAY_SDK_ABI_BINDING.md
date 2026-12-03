@@ -263,6 +263,20 @@ vendor-specific leak instrumentation.
 
 ### Structured session audit events
 
+Use `TracingFairPlaySdkSessionAuditSink` to route these events to the
+application's configured `tracing` subscriber. It emits session creation and
+clean teardown at `info`, routine resource registration/release at
+`debug`, and panicking releases or close snapshots with panicked/pending
+resources at `warn`. The sink is opt-in: pass an
+`Arc<TracingFairPlaySdkSessionAuditSink>` as the audit sink when creating a
+session. The adapter must still configure the application's subscriber and
+filter to make the events visible.
+
+The tracing adapter logs only the non-sensitive resource label and aggregate
+counts. Do not put handles, pointers, device identifiers, challenge bytes,
+license data, or key material into audit labels or event payloads.
+
+
 Adapters may provide a `FairPlaySdkSessionAuditSink` through
 `FairPlaySdkSessionLease::with_cleanup_and_audit`. The sink receives
 `SessionCreated`, `ResourceRegistered`, `ResourceReleased`, and
