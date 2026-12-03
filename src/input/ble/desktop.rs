@@ -83,6 +83,14 @@ fn input_ready() -> bool {
     )
 }
 
+fn shutdown_worker_state(release_succeeded: bool, stop_succeeded: bool) -> u8 {
+    if release_succeeded && stop_succeeded {
+        WORKER_STOPPED
+    } else {
+        WORKER_ERROR
+    }
+}
+
 fn reset_worker_observables_after_disconnect() {
     CONNECTION_STATE.store(0, Ordering::Release);
     SUBSCRIPTION_GENERATION.store(0, Ordering::Release);
@@ -331,22 +339,36 @@ fn spawn_worker() -> Result<WorkerSenders> {
                 }
             }
 
-            if let Some(running) = controller {
-                if let Err(error) = runtime.block_on(running.release_all()) {
-                    tracing::warn!(
-                        error = %format!("{error:#}"),
-                        "Could not release BLE inputs while shutting down worker"
-                    );
-                }
-                if let Err(error) = running.stop() {
-                    tracing::warn!(
-                        error = %format!("{error:#}"),
-                        "Could not stop BLE advertising while shutting down worker"
-                    );
-                }
-            }
+            let (release_succeeded, stop_succeeded) = if let Some(running) = controller {
+                let release_succeeded = match runtime.block_on(running.release_all()) {
+                    Ok(()) => true,
+                    Err(error) => {
+                        tracing::warn!(
+                            error = %format!("{error:#}"),
+                            "Could not release BLE inputs while shutting down worker"
+                        );
+                        false
+                    }
+                };
+                let stop_succeeded = match running.stop() {
+                    Ok(()) => true,
+                    Err(error) => {
+                        tracing::warn!(
+                            error = %format!("{error:#}"),
+                            "Could not stop BLE advertising while shutting down worker"
+                        );
+                        false
+                    }
+                };
+                (release_succeeded, stop_succeeded)
+            } else {
+                (true, true)
+            };
             publish_connection_state(&None);
-            WORKER_STATE.store(WORKER_STOPPED, Ordering::Release);
+            WORKER_STATE.store(
+                shutdown_worker_state(release_succeeded, stop_succeeded),
+                Ordering::Release,
+            );
         })
         .context("starting BLE controller worker thread")?;
 
@@ -692,6 +714,26 @@ pub fn type_sample() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{Command, InputEvent, PointerMoveBatch, PointerMoveQueue};
+
+    #[test]
+    fn worker_shutdown_reports_error_when_release_or_stop_fails() {
+        assert_eq!(
+            super::shutdown_worker_state(true, true),
+            super::WORKER_STOPPED
+        );
+        assert_eq!(
+            super::shutdown_worker_state(false, true),
+            super::WORKER_ERROR
+        );
+        assert_eq!(
+            super::shutdown_worker_state(true, false),
+            super::WORKER_ERROR
+        );
+        assert_eq!(
+            super::shutdown_worker_state(false, false),
+            super::WORKER_ERROR
+        );
+    }
 
     #[test]
     fn worker_disconnect_resets_connection_observables() {
