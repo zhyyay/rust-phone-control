@@ -47,7 +47,7 @@ pub struct BleHidService {
     mouse_report: GattLocalCharacteristic,
     keyboard_report: GattLocalCharacteristic,
     suspended: Arc<AtomicBool>,
-    stopped: AtomicBool,
+    stopped: Arc<AtomicBool>,
     advertising_stopped: AtomicBool,
     mouse_state: Arc<Mutex<Vec<u8>>>,
     keyboard_state: Arc<Mutex<Vec<u8>>>,
@@ -104,6 +104,7 @@ impl BleHidService {
         let control_point_keyboard_state = Arc::clone(&keyboard_state);
         let control_point_subscription_generation = Arc::clone(&subscription_generation);
         let control_point_transition_lock = Arc::clone(&subscription_transition_lock);
+        let control_point_stopped = Arc::clone(&stopped);
         control_point.WriteRequested(&TypedEventHandler::<
             GattLocalCharacteristic,
             GattWriteRequestedEventArgs,
@@ -115,6 +116,7 @@ impl BleHidService {
                 let keyboard_state = Arc::clone(&control_point_keyboard_state);
                 let subscription_generation = Arc::clone(&control_point_subscription_generation);
                 let transition_lock = Arc::clone(&control_point_transition_lock);
+                let stopped = Arc::clone(&control_point_stopped);
                 let runtime = callback_runtime.clone();
                 runtime.spawn(async move {
                     let result = async {
@@ -140,13 +142,15 @@ impl BleHidService {
                                 let _transition = transition_lock
                                     .lock()
                                     .unwrap_or_else(|p| p.into_inner());
-                                apply_control_point_transition(
-                                    control_point_value,
-                                    &suspended,
-                                    &mouse_state,
-                                    &keyboard_state,
-                                    &subscription_generation,
-                                );
+                                if !stopped.load(Ordering::Acquire) {
+                                    apply_control_point_transition(
+                                        control_point_value,
+                                        &suspended,
+                                        &mouse_state,
+                                        &keyboard_state,
+                                        &subscription_generation,
+                                    );
+                                }
                             }
                             _ => {
                                 if request.Option()? == GattWriteOption::WriteWithResponse {
@@ -294,7 +298,7 @@ impl BleHidService {
             mouse_report,
             keyboard_report,
             suspended,
-            stopped: AtomicBool::new(false),
+            stopped: Arc::new(AtomicBool::new(false)),
             advertising_stopped: AtomicBool::new(false),
             mouse_state,
             keyboard_state,
@@ -469,11 +473,11 @@ impl BleHidService {
     /// Stops advertising all published GATT services.
     pub fn stop(&self) -> Result<()> {
         self.stopped.store(true, Ordering::Release);
-        self.suspended.store(true, Ordering::Release);
         let _transition = self
             .subscription_transition_lock
             .lock()
             .unwrap_or_else(|p| p.into_inner());
+        self.suspended.store(true, Ordering::Release);
 
         // A successful stop is terminal for this service instance. Keep the flag
         // false on failure so a later stop call or Drop can retry native cleanup.
