@@ -754,7 +754,7 @@ struct FairPlaySdkSessionResourceEntry {
 }
 
 /// Immutable summary recorded after a session has completed teardown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FairPlaySdkSessionCloseStats {
     pub cleanup_panicked: bool,
     pub resources_registered: usize,
