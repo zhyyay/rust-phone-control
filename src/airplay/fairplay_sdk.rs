@@ -439,18 +439,24 @@ impl FairPlaySdkDescriptor {
 pub type FairPlaySdkReleaseTask = Box<dyn FnOnce() + Send + 'static>;
 
 /// Dispatches native SDK destruction to a vendor-required execution context.
-/// Implementations must execute exactly once and return Ok, or return the
-/// unexecuted task in Err. They must not panic, discard tasks, or execute
-/// and then reject a task. Rejected tasks run inline.
+///
+/// The executor takes the task from the slot only after it has irrevocably
+/// accepted responsibility for executing it exactly once. On rejection it
+/// must leave the task in the slot. It must never take a task and then reject
+/// it. Implementations should not panic; a panic before acceptance is caught
+/// and the still-owned task is run inline by the caller.
 pub trait FairPlaySdkReleaseExecutor: Send + Sync + 'static {
-    fn dispatch(&self, task: FairPlaySdkReleaseTask) -> Result<(), FairPlaySdkReleaseTask>;
+    fn dispatch(&self, task: &mut Option<FairPlaySdkReleaseTask>) -> Result<(), ()>;
 }
 
 /// Default executor: perform destruction on the dropping thread.
 #[derive(Debug, Default)]
 pub struct FairPlaySdkInlineReleaseExecutor;
 impl FairPlaySdkReleaseExecutor for FairPlaySdkInlineReleaseExecutor {
-    fn dispatch(&self, task: FairPlaySdkReleaseTask) -> Result<(), FairPlaySdkReleaseTask> { task(); Ok(()) }
+    fn dispatch(&self, task: &mut Option<FairPlaySdkReleaseTask>) -> Result<(), ()> {
+        if let Some(task) = task.take() { task(); }
+        Ok(())
+    }
 }
 
 /// RAII wrapper for one opaque resource allocated by a vendor SDK.
@@ -481,10 +487,16 @@ impl<T: Send + Sync + 'static> FairPlaySdkOwnedResource<T> {
 impl<T: Send + Sync + 'static> Drop for FairPlaySdkOwnedResource<T> {
     fn drop(&mut self) {
         if let (Some(resource), Some(release)) = (self.resource.take(), self.release.take()) {
-            let task: FairPlaySdkReleaseTask = Box::new(move || { let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| release(resource))); });
-            match self.executor.dispatch(task) {
-                Ok(()) => {}
-                Err(task) => { let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(task)); }
+            let mut task = Some(Box::new(move || {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| release(resource)));
+            }) as FairPlaySdkReleaseTask);
+            // If dispatch rejects or panics before taking ownership, retain the
+            // task here and execute it inline rather than dropping its destructor.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = self.executor.dispatch(&mut task);
+            }));
+            if let Some(task) = task.take() {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(task));
             }
         }
     }
@@ -1271,8 +1283,10 @@ mod tests {
     fn owned_resource_executor_runs_release_once() {
         struct RecordingExecutor(std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>);
         impl super::FairPlaySdkReleaseExecutor for RecordingExecutor {
-            fn dispatch(&self, task: super::FairPlaySdkReleaseTask) -> Result<(), super::FairPlaySdkReleaseTask> {
-                self.0.lock().unwrap().push("dispatch"); task(); Ok(())
+            fn dispatch(&self, task: &mut Option<super::FairPlaySdkReleaseTask>) -> Result<(), ()> {
+                self.0.lock().unwrap().push("dispatch");
+                if let Some(task) = task.take() { task(); }
+                Ok(())
             }
         }
         let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1287,7 +1301,7 @@ mod tests {
     fn owned_resource_rejection_falls_back_inline_once() {
         struct RejectingExecutor;
         impl super::FairPlaySdkReleaseExecutor for RejectingExecutor {
-            fn dispatch(&self, task: super::FairPlaySdkReleaseTask) -> Result<(), super::FairPlaySdkReleaseTask> { Err(task) }
+            fn dispatch(&self, _task: &mut Option<super::FairPlaySdkReleaseTask>) -> Result<(), ()> { Err(()) }
         }
         let released = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let count = released.clone();
