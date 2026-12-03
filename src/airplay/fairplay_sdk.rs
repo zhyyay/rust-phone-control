@@ -435,58 +435,68 @@ impl FairPlaySdkDescriptor {
 }
 
 
+/// A single native-resource release task. Rejected tasks are returned intact.
+pub type FairPlaySdkReleaseTask = Box<dyn FnOnce() + Send + 'static>;
+
+/// Dispatches native SDK destruction to a vendor-required execution context.
+/// Implementations must execute exactly once and return Ok, or return the
+/// unexecuted task in Err. They must not panic, discard tasks, or execute
+/// and then reject a task. Rejected tasks run inline.
+pub trait FairPlaySdkReleaseExecutor: Send + Sync + 'static {
+    fn dispatch(&self, task: FairPlaySdkReleaseTask) -> Result<(), FairPlaySdkReleaseTask>;
+}
+
+/// Default executor: perform destruction on the dropping thread.
+#[derive(Debug, Default)]
+pub struct FairPlaySdkInlineReleaseExecutor;
+impl FairPlaySdkReleaseExecutor for FairPlaySdkInlineReleaseExecutor {
+    fn dispatch(&self, task: FairPlaySdkReleaseTask) -> Result<(), FairPlaySdkReleaseTask> { task(); Ok(()) }
+}
+
 /// RAII wrapper for one opaque resource allocated by a vendor SDK.
-///
-/// The release closure must call the vendor's documented destructor with the
-/// matching allocator/ownership contract. The resource is not cloneable and
-/// is released exactly once when this wrapper is dropped. A release panic is
-/// contained so it cannot unwind through a Rust destructor.
+/// The release callback must use the vendor-documented destructor and allocator.
+/// Configure a non-inline executor only when authorized SDK documentation
+/// explicitly specifies a required execution context.
 pub struct FairPlaySdkOwnedResource<T: Send + Sync + 'static> {
     resource: Option<T>,
     release: Option<Box<dyn FnOnce(T) + Send + Sync + 'static>>,
+    executor: std::sync::Arc<dyn FairPlaySdkReleaseExecutor>,
 }
-
 impl<T: Send + Sync + 'static> FairPlaySdkOwnedResource<T> {
-    pub fn new(
+    /// Construct a resource released inline on the dropping thread.
+    pub fn new(resource: T, release: impl FnOnce(T) + Send + Sync + 'static) -> Self {
+        Self::with_executor(resource, release, std::sync::Arc::new(FairPlaySdkInlineReleaseExecutor))
+    }
+    /// Construct a resource with an executor selected from vendor documentation.
+    pub fn with_executor(
         resource: T,
         release: impl FnOnce(T) + Send + Sync + 'static,
+        executor: std::sync::Arc<dyn FairPlaySdkReleaseExecutor>,
     ) -> Self {
-        Self {
-            resource: Some(resource),
-            release: Some(Box::new(release)),
-        }
+        Self { resource: Some(resource), release: Some(Box::new(release)), executor }
     }
-
     /// Borrow the opaque resource without transferring ownership.
-    pub fn get(&self) -> &T {
-        self.resource
-            .as_ref()
-            .expect("owned SDK resource is present until drop")
-    }
+    pub fn get(&self) -> &T { self.resource.as_ref().expect("owned SDK resource is present until drop") }
 }
-
 impl<T: Send + Sync + 'static> Drop for FairPlaySdkOwnedResource<T> {
     fn drop(&mut self) {
-        if let (Some(resource), Some(release)) =
-            (self.resource.take(), self.release.take())
-        {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                release(resource);
-            }));
+        if let (Some(resource), Some(release)) = (self.resource.take(), self.release.take()) {
+            let task: FairPlaySdkReleaseTask = Box::new(move || release(resource));
+            match self.executor.dispatch(task) {
+                Ok(()) => {}
+                Err(task) => { let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(task)); }
+            }
         }
     }
 }
-
-impl<T: Send + Sync + 'static> fmt::Debug for FairPlaySdkOwnedResource<T> {
+impl fmt::Debug for FairPlaySdkOwnedResource<impl Send + Sync + 'static> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("FairPlaySdkOwnedResource")
+        formatter.debug_struct("FairPlaySdkOwnedResource")
             .field("resource", &"[OPAQUE]")
             .field("release", &self.release.is_some())
             .finish()
     }
 }
-
 /// Shared SDK initialization owner. Vendor callbacks must not re-enter this runtime.
 #[derive(Clone)]
 pub struct FairPlaySdkRuntime { inner: std::sync::Arc<FairPlaySdkRuntimeInner> }
@@ -1247,6 +1257,45 @@ impl fmt::Debug for FairPlaySdkLibrary {
             .field("verified_exports", &self.verified_exports)
             .field("loaded", &true)
             .finish()
+    }
+    #[test]
+    fn owned_resource_executor_runs_release_once() {
+        struct RecordingExecutor(std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>);
+        impl super::FairPlaySdkReleaseExecutor for RecordingExecutor {
+            fn dispatch(&self, task: super::FairPlaySdkReleaseTask) -> Result<(), super::FairPlaySdkReleaseTask> {
+                self.0.lock().unwrap().push("dispatch"); task(); Ok(())
+            }
+        }
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let release_events = events.clone();
+        let resource = super::FairPlaySdkOwnedResource::with_executor(17_u32, move |value| {
+            assert_eq!(value, 17); release_events.lock().unwrap().push("release");
+        }, std::sync::Arc::new(RecordingExecutor(events.clone())));
+        drop(resource);
+        assert_eq!(*events.lock().unwrap(), vec!["dispatch", "release"]);
+    }
+    #[test]
+    fn owned_resource_rejection_falls_back_inline_once() {
+        struct RejectingExecutor;
+        impl super::FairPlaySdkReleaseExecutor for RejectingExecutor {
+            fn dispatch(&self, task: super::FairPlaySdkReleaseTask) -> Result<(), super::FairPlaySdkReleaseTask> { Err(task) }
+        }
+        let released = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = released.clone();
+        let resource = super::FairPlaySdkOwnedResource::with_executor(23_u32, move |_| {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }, std::sync::Arc::new(RejectingExecutor));
+        drop(resource);
+        assert_eq!(released.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+    #[test]
+    fn owned_resource_default_executor_releases_once() {
+        let released = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = released.clone();
+        drop(super::FairPlaySdkOwnedResource::new(5_u8, move |_| {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }));
+        assert_eq!(released.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }
 
