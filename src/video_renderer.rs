@@ -1803,11 +1803,13 @@ pub(crate) fn upload_bgra_frame(
     });
     stats_result?;
 
-    // A recovery frame must remain visibly marked as recovered. Only a later
-    // frame that also completes upload, draw, and Present may return to READY.
-    if recovery_was_completed_before_frame {
-        mark_recovery_normal_after_followup_frame(&DEVICE_RECOVERY_STATE);
-    }
+    // A recovery frame remains visibly marked as recovered. The follow-up
+    // transition occurs only after upload, draw, Present, and stats all succeed.
+    finish_recovery_followup_frame(
+        &DEVICE_RECOVERY_STATE,
+        recovery_was_completed_before_frame,
+        stats_result,
+    )?;
 
     let child_raw = NATIVE_VIDEO_CHILD_HWND.with(Cell::get);
     if child_raw != 0 {
