@@ -400,6 +400,74 @@ impl DecoderLatencyTelemetry {
     }
 }
 
+/// Tracks timestamp availability and presentation-order continuity independently
+/// for compressed input access units and decoded output samples.
+#[derive(Default)]
+struct DecoderTimestampTelemetry {
+    window_started: Option<Instant>,
+    input_samples: u64,
+    input_missing: u64,
+    output_samples: u64,
+    output_missing: u64,
+    output_duplicates: u64,
+    output_backwards: u64,
+    last_output_pts: Option<i64>,
+}
+
+impl DecoderTimestampTelemetry {
+    fn record_input(&mut self, pts: Option<i64>) {
+        self.input_samples = self.input_samples.saturating_add(1);
+        if pts.is_none() {
+            self.input_missing = self.input_missing.saturating_add(1);
+        }
+        self.maybe_report();
+    }
+
+    fn record_output(&mut self, pts: Option<i64>) {
+        self.output_samples = self.output_samples.saturating_add(1);
+        match pts {
+            None => self.output_missing = self.output_missing.saturating_add(1),
+            Some(value) => {
+                if let Some(previous) = self.last_output_pts {
+                    if value == previous {
+                        self.output_duplicates = self.output_duplicates.saturating_add(1);
+                    } else if value < previous {
+                        self.output_backwards = self.output_backwards.saturating_add(1);
+                    }
+                }
+                self.last_output_pts = Some(value);
+            }
+        }
+        self.maybe_report();
+    }
+
+    fn maybe_report(&mut self) {
+        let now = Instant::now();
+        let started = self.window_started.get_or_insert(now);
+        if now.duration_since(*started) < std::time::Duration::from_secs(1) {
+            return;
+        }
+        if self.input_samples > 0 || self.output_samples > 0 {
+            tracing::info!(
+                input_samples = self.input_samples,
+                input_missing_pts = self.input_missing,
+                output_samples = self.output_samples,
+                output_missing_pts = self.output_missing,
+                output_duplicate_pts = self.output_duplicates,
+                output_backwards_pts = self.output_backwards,
+                "Media Foundation H.264 input/output timestamp diagnostics (1s window)"
+            );
+        }
+        self.input_samples = 0;
+        self.input_missing = 0;
+        self.output_samples = 0;
+        self.output_missing = 0;
+        self.output_duplicates = 0;
+        self.output_backwards = 0;
+        self.window_started = Some(now);
+    }
+}
+
 #[cfg(windows)]
 pub struct H264Decoder<'runtime> {
     _runtime: &'runtime MediaFoundationRuntime,
@@ -412,6 +480,7 @@ pub struct H264Decoder<'runtime> {
     first_need_more_input_logged: bool,
     first_output_sample_logged: bool,
     latency: DecoderLatencyTelemetry,
+    timestamps: DecoderTimestampTelemetry,
     _com_apartment: ComApartment,
 }
 
@@ -540,6 +609,7 @@ impl<'runtime> H264Decoder<'runtime> {
             first_need_more_input_logged: false,
             first_output_sample_logged: false,
             latency: DecoderLatencyTelemetry::default(),
+            timestamps: DecoderTimestampTelemetry::default(),
             _com_apartment: com_apartment,
         })
     }
@@ -652,6 +722,7 @@ impl<'runtime> H264Decoder<'runtime> {
         self.latency.record("process_input", process_input_started.elapsed());
         process_input_result
             .map_err(|error| MediaFoundationError::ProcessInputFailed(error.code().0))?;
+        self.timestamps.record_input(presentation_time_100ns);
         if !self.first_input_logged {
             tracing::info!(
                 input_stream = self.input_stream,
@@ -987,6 +1058,7 @@ impl<'runtime> H264Decoder<'runtime> {
                     None
                 }
             };
+            self.timestamps.record_output(presentation_time_100ns);
 
             // Query the negotiated output layout before copying the sample. The
             // current length must cover every pitched row in both NV12 planes.
