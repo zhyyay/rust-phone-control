@@ -81,3 +81,18 @@ On any validation error, the temporary buffer is dropped and zeroized.
 This wrapper does not make an unsafe FFI call safe by itself: the adapter must
 still validate pointers, calling conventions, integer conversions, and vendor
 ownership rules. Never let native code write beyond the supplied slice.
+
+## Session cleanup and module lifetime
+
+A vendor adapter can construct each exchange with
+`FairPlaySdkSessionLease::with_cleanup(state, cleanup)`. The callback is
+taken before invocation, so explicit `close()`, repeated close calls, and
+the eventual `Drop` execute it at most once. Cleanup panics are contained.
+Use this hook for the vendor-documented session destructor or release routine.
+
+If cleanup calls code in the SDK DLL, the cleanup closure must retain an
+owning module/library handle until after the destructor returns. Do not capture
+a bare function pointer whose DLL may already have been unloaded. The lease
+owns its opaque state for the entire callback lifetime; keep native handles
+inside that state and release them in the documented order. Adapter teardown
+must not unload a module while any session cleanup callback can still execute.
