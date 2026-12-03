@@ -179,3 +179,8 @@ The Windows loader probes only the exact vendor-documented export names supplied
 ### Windows adapter shell
 
 `FairPlayWindowsSdkAdapter` now provides the Windows ownership/wiring boundary between a verified `FairPlaySdkLibrary` and `FairPlaySdkProviderBridge`. Its constructor validates the supplied non-secret descriptor, retains the DLL for the adapter lifetime, and exposes no raw function pointers. M1/M2, M3, and stream-key operations intentionally remain unavailable until a vendor-specific adapter supplies documented ABI calls, authorization results, and real key material. The shell therefore cannot be mistaken for a working FairPlay implementation.
+
+
+### Typed ABI contract
+
+`FairPlaySdkAbiContract` now records the four vendor-documented operation roles: authorization, M1/M2 challenge, M3 authentication, and stream-key resolution. The contract validates names and verifies that the loaded DLL exposes exactly those required symbols before the Windows adapter can be constructed. It remains name-level only: no Rust ABI or function signature is inferred from export names, and no symbol is called until a vendor-specific adapter supplies documented bindings.
