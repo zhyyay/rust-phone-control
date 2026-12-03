@@ -192,16 +192,22 @@ fn h264_rbsp(nal: &[u8]) -> Option<Vec<u8>> {
     let mut zero_count = 0usize;
     let payload = &nal[1..];
     for (index, &byte) in payload.iter().enumerate() {
-        if zero_count >= 2 && byte == 0x03 {
-            // emulation_prevention_three_byte is legal only when followed by
-            // 0x00, 0x01, 0x02, or 0x03. Reject malformed RBSP instead of
-            // silently changing the bitstream seen by the Exp-Golomb parser.
-            let next = payload.get(index + 1).copied()?;
-            if next > 0x03 {
+        if zero_count >= 2 {
+            if byte == 0x03 {
+                // emulation_prevention_three_byte is legal only when followed
+                // by 0x00, 0x01, 0x02, or 0x03.
+                let next = payload.get(index + 1).copied()?;
+                if next > 0x03 {
+                    return None;
+                }
+                zero_count = 0;
+                continue;
+            }
+            // In EBSP, 00 00 00/01/02 must be escaped. Reject an unescaped
+            // start-code-like sequence instead of parsing a shifted RBSP.
+            if byte <= 0x02 {
                 return None;
             }
-            zero_count = 0;
-            continue;
         }
         rbsp.push(byte);
         if byte == 0 {
@@ -1077,6 +1083,32 @@ mod tests {
     fn h264_rbsp_accepts_valid_emulation_prevention_byte() {
         let valid = [0x41, 0x00, 0x00, 0x03, 0x00];
         assert_eq!(h264_rbsp(&valid), Some(vec![0x00, 0x00, 0x00]));
+    }
+
+    #[test]
+    fn h264_rbsp_rejects_unescaped_start_code_like_sequences() {
+        for malformed in [
+            &[0x41, 0x00, 0x00, 0x00][..],
+            &[0x41, 0x00, 0x00, 0x01][..],
+            &[0x41, 0x00, 0x00, 0x02][..],
+        ] {
+            assert!(
+                h264_rbsp(malformed).is_none(),
+                "unescaped EBSP sequence must be rejected: {malformed:02x?}"
+            );
+        }
+    }
+
+    #[test]
+    fn h264_rbsp_accepts_escaped_start_code_like_sequences() {
+        assert_eq!(
+            h264_rbsp(&[0x41, 0x00, 0x00, 0x03, 0x01]),
+            Some(vec![0x00, 0x00, 0x01])
+        );
+        assert_eq!(
+            h264_rbsp(&[0x41, 0x00, 0x00, 0x03, 0x02]),
+            Some(vec![0x00, 0x00, 0x02])
+        );
     }
 
     #[test]
