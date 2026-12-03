@@ -1316,8 +1316,14 @@ fn ensure_swap_chain_with_recovery(hwnd: HWND, width: u32, height: u32) -> anyho
     if cooling_down {
         return Err(original_error);
     }
+
+    // A resize-triggered rebuild is a full recovery attempt too: assign it a
+    // generation so stale frames and late failures cannot mutate its state.
+    let recovery_generation = start_recovery_attempt(&DEVICE_RECOVERY_STATE);
+    let retry_delay = DEVICE_RECOVERY_FAILURE_STREAK
+        .with(|streak| recovery_backoff_delay(streak.get()));
     DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| {
-        retry_after.set(Some(now + Duration::from_secs(2)));
+        retry_after.set(Some(now + retry_delay));
     });
 
     // Do not leave an old image visible while its device is being replaced.
@@ -1332,32 +1338,43 @@ fn ensure_swap_chain_with_recovery(hwnd: HWND, width: u32, height: u32) -> anyho
         "D3D11 device was removed while ensuring the swap chain; rebuilding device"
     );
 
-    let mut replacement = match D3d11Device::create_hardware()
-        .context("could not recreate D3D11 device after swap-chain device removal")
-    {
-        Ok(device) => device,
-        Err(error) => {
-            DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
-            tracing::error!(error = %format!("{error:#}"), "D3D11 device recovery failed");
-            return Err(error);
-        }
-    };
-    if let Err(error) = replacement.ensure_swap_chain(hwnd, width, height) {
+    // Build and validate the replacement off to the side. It is published to
+    // THREAD_RENDERER only after every required resource is ready; a partial
+    // replacement is dropped automatically on any error.
+    let rebuild_result = (|| -> anyhow::Result<()> {
+        let mut replacement = D3d11Device::create_hardware()
+            .context("could not recreate D3D11 device after swap-chain device removal")?;
+        replacement
+            .ensure_swap_chain(hwnd, width, height)
+            .context("could not recreate the native video swap chain after device removal")?;
+        replacement
+            .validate_swap_chain_resources(hwnd, width, height)
+            .context("replacement D3D11 swap-chain resource validation failed")?;
+
+        THREAD_RENDERER.with(|renderer| {
+            *renderer.borrow_mut() = Some(replacement);
+        });
+        Ok(())
+    })();
+
+    if let Err(error) = rebuild_result {
         DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
-        tracing::error!(error = %format!("{error:#}"), "D3D11 swap-chain recovery failed");
-        return Err(
-            error.context("could not recreate the native video swap chain after device removal")
+        let error = record_recovery_failure(
+            error,
+            "D3D11 device recovery failed during surface synchronization",
+            recovery_generation,
         );
-    }
-    if let Err(error) = replacement.validate_swap_chain_resources(hwnd, width, height) {
-        DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
-        return Err(error.context("replacement D3D11 swap-chain resource validation failed"));
+        tracing::error!(error = %format!("{error:#}"), "D3D11 device recovery failed");
+        return Err(error);
     }
 
-    THREAD_RENDERER.with(|renderer| {
-        *renderer.borrow_mut() = Some(replacement);
-    });
     DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
+    DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| streak.set(0));
+    store_recovery_state_for_generation(
+        &DEVICE_RECOVERY_STATE,
+        recovery_generation,
+        RECOVERY_STATE_RECOVERED,
+    );
     DEVICE_RESOURCE_RECOVERIES.fetch_add(1, Ordering::Relaxed);
     tracing::info!(
         width,
