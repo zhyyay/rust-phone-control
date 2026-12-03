@@ -83,6 +83,20 @@ pub struct ExternalReceiverStatus {
     pub restart_exhausted: bool,
 }
 
+/// Snapshot of observable receiver health for desktop status surfaces.
+/// These fields report local runtime facts, not inferred FairPlay authorization.
+#[cfg(windows)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AirPlayDiagnostics {
+    pub running: bool,
+    pub built_in_receiver: bool,
+    pub fairplay_provider_configured: bool,
+    pub media_foundation_available: bool,
+    pub pipeline_stage: u8,
+    pub pipeline_label: &'static str,
+    pub decoded_frame_sequence: u64,
+}
+
 #[cfg(windows)]
 #[derive(Clone)]
 struct ExternalReceiverLaunch {
@@ -112,9 +126,32 @@ static RECEIVER: OnceLock<Mutex<Option<ReceiverRuntime>>> = OnceLock::new();
 #[cfg(windows)]
 static PIPELINE_STAGE: AtomicU8 = AtomicU8::new(0);
 #[cfg(windows)]
+static FAIRPLAY_PROVIDER_CONFIGURED: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
 static PIPELINE_FRAME_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// Current observed RTSP pipeline stage; this reports protocol events, not inferred readiness.
+/// Return one coherent-enough, lock-protected snapshot for the desktop UI.
+#[cfg(windows)]
+pub fn airplay_diagnostics() -> anyhow::Result<AirPlayDiagnostics> {
+    let slot = receiver_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("AirPlay runtime lock is poisoned"))?;
+    let runtime = slot.as_ref();
+    let stage = PIPELINE_STAGE.load(Ordering::Acquire);
+    let media_foundation_available = runtime
+        .is_some_and(|runtime| runtime._media_foundation.is_some());
+    Ok(AirPlayDiagnostics {
+        running: runtime.is_some(),
+        built_in_receiver: runtime.is_some_and(|runtime| runtime.server.is_some()),
+        fairplay_provider_configured: FAIRPLAY_PROVIDER_CONFIGURED.load(Ordering::Acquire),
+        media_foundation_available,
+        pipeline_stage: stage,
+        pipeline_label: pipeline_status_label(),
+        decoded_frame_sequence: PIPELINE_FRAME_SEQUENCE.load(Ordering::Acquire),
+    })
+}
+
 #[cfg(windows)]
 pub fn pipeline_status_label() -> &'static str {
     match PIPELINE_STAGE.load(Ordering::Acquire) {
@@ -687,6 +724,7 @@ fn start_inner(
     let mut runtime = receiver_slot()
         .lock()
         .map_err(|_| anyhow::anyhow!("AirPlay runtime lock is poisoned"))?;
+    FAIRPLAY_PROVIDER_CONFIGURED.store(fairplay_provider.is_some(), Ordering::Release);
     PIPELINE_STAGE.store(1, Ordering::Release);
     *runtime = Some(ReceiverRuntime {
         server,
@@ -922,6 +960,8 @@ pub fn stop() -> anyhow::Result<()> {
     };
 
     PIPELINE_STAGE.store(0, Ordering::Release);
+    FAIRPLAY_PROVIDER_CONFIGURED.store(false, Ordering::Release);
+    PIPELINE_FRAME_SEQUENCE.store(0, Ordering::Release);
     let Some(runtime) = runtime else {
         tracing::debug!("AirPlay stop requested while receiver is already stopped");
         return Ok(());
