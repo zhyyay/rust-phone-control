@@ -623,6 +623,7 @@ pub enum FairPlayProviderReadiness {
     NotConfigured,
     MissingKeyUnwrapper,
     UnsupportedOrInvalidConfiguration,
+    AuthenticationRejected,
     InternalFailure,
 }
 
@@ -637,9 +638,10 @@ impl FairPlayProviderRuntime {
             Err(FairPlayProviderError::UnsupportedMode(_) | FairPlayProviderError::InvalidMessage) => {
                 FairPlayProviderReadiness::UnsupportedOrInvalidConfiguration
             }
-            Err(FairPlayProviderError::AuthenticationFailed | FairPlayProviderError::Internal(_)) => {
-                FairPlayProviderReadiness::InternalFailure
+            Err(FairPlayProviderError::AuthenticationFailed) => {
+                FairPlayProviderReadiness::AuthenticationRejected
             }
+            Err(FairPlayProviderError::Internal(_)) => FairPlayProviderReadiness::InternalFailure
         }
     }
 }
