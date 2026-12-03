@@ -458,6 +458,37 @@ mod tests {
     }
 
     #[test]
+    fn sdk_session_leases_keep_concurrent_clients_isolated() {
+        use std::sync::{Arc, Barrier};
+
+        #[derive(Debug, PartialEq, Eq)]
+        struct VendorSession { client_id: u8 }
+
+        let phone_12 = super::FairPlaySdkSessionLease::new(VendorSession { client_id: 12 });
+        let phone_17 = super::FairPlaySdkSessionLease::new(VendorSession { client_id: 17 });
+        assert!(!Arc::ptr_eq(&phone_12, &phone_17));
+
+        let barrier = Arc::new(Barrier::new(2));
+        let run_session = |lease: Arc<super::FairPlaySdkSessionLease>, barrier: Arc<Barrier>| {
+            std::thread::spawn(move || {
+                let context: Arc<dyn std::any::Any + Send + Sync> = lease;
+                barrier.wait();
+                let lease = context
+                    .downcast_ref::<super::FairPlaySdkSessionLease>()
+                    .expect("context must retain its SDK lease");
+                lease.state::<VendorSession>()
+                    .expect("context must retain its vendor session")
+                    .client_id
+            })
+        };
+
+        let phone_12_task = run_session(Arc::clone(&phone_12), Arc::clone(&barrier));
+        let phone_17_task = run_session(Arc::clone(&phone_17), Arc::clone(&barrier));
+        assert_eq!(phone_12_task.join().expect("phone 12 task"), 12);
+        assert_eq!(phone_17_task.join().expect("phone 17 task"), 17);
+    }
+
+    #[test]
     fn rejects_relative_sdk_path_before_loading() {
         let error = FairPlaySdkLibrary::load("vendor-sdk.dll", &[])
             .expect_err("relative paths must not be searched");
