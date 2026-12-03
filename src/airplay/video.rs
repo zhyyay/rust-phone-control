@@ -1816,6 +1816,23 @@ impl<'a> Nv12Frame<'a> {
     /// video module to a particular synchronization primitive.
     pub fn to_bgra_cancellable(
         self,
+        is_cancelled: impl FnMut() -> bool,
+    ) -> Result<BgraFrame, FrameConversionError> {
+        self.to_bgra_cancellable_with_color_matrix(AvcColorMatrix::Bt601, is_cancelled)
+    }
+
+    /// Convert NV12 using the matrix and range signaled by the SPS VUI.
+    pub fn to_bgra_with_color_matrix(
+        self,
+        color_matrix: AvcColorMatrix,
+    ) -> Result<BgraFrame, FrameConversionError> {
+        self.to_bgra_cancellable_with_color_matrix(color_matrix, || false)
+    }
+
+    /// Range-aware NV12 conversion with cooperative cancellation.
+    pub fn to_bgra_cancellable_with_color_matrix(
+        self,
+        color_matrix: AvcColorMatrix,
         mut is_cancelled: impl FnMut() -> bool,
     ) -> Result<BgraFrame, FrameConversionError> {
         let width = usize::try_from(self.width).map_err(|_| FrameConversionError::SizeOverflow)?;
@@ -1866,6 +1883,20 @@ impl<'a> Nv12Frame<'a> {
         }
         let mut output = vec![0u8; output_len];
         let uv_base = y_bytes;
+        let (use_bt709, full_range) = match color_matrix {
+            AvcColorMatrix::Bt601 => (false, false),
+            AvcColorMatrix::Bt709 => (true, false),
+            AvcColorMatrix::Bt601Full => (false, true),
+            AvcColorMatrix::Bt709Full => (true, true),
+            AvcColorMatrix::Unspecified => (self.width >= 1280 || self.height >= 720, false),
+            AvcColorMatrix::UnspecifiedFull => (self.width >= 1280 || self.height >= 720, true),
+        };
+        let (coefficients, y_offset, y_scale) = match (use_bt709, full_range) {
+            (false, false) => ((1.596027_f32, -0.391762_f32, -0.812968_f32, 2.017232_f32), 16.0, 1.164383),
+            (true, false) => ((1.792741_f32, -0.213249_f32, -0.532909_f32, 2.112402_f32), 16.0, 1.164383),
+            (false, true) => ((1.402000_f32, -0.344136_f32, -0.714136_f32, 1.772000_f32), 0.0, 1.0),
+            (true, true) => ((1.574800_f32, -0.187324_f32, -0.468124_f32, 1.855600_f32), 0.0, 1.0),
+        };
 
         for row in 0..height {
             if is_cancelled() {
@@ -1879,11 +1910,25 @@ impl<'a> Nv12Frame<'a> {
                 let u = i32::from(self.data[uv_index]) - 128;
                 let v = i32::from(self.data[uv_index + 1]) - 128;
 
-                // Integer BT.601 limited-range conversion.
-                let c = (y - 16).max(0);
-                let r = ((298 * c + 409 * v + 128) >> 8).clamp(0, 255) as u8;
-                let g = ((298 * c - 100 * u - 208 * v + 128) >> 8).clamp(0, 255) as u8;
-                let b = ((298 * c + 516 * u + 128) >> 8).clamp(0, 255) as u8;
+                let (r, g, b) = if !use_bt709 && !full_range {
+                    // Preserve the legacy integer BT.601 limited-range path.
+                    let c = (y - 16).max(0);
+                    (
+                        ((298 * c + 409 * v + 128) >> 8).clamp(0, 255) as u8,
+                        ((298 * c - 100 * u - 208 * v + 128) >> 8).clamp(0, 255) as u8,
+                        ((298 * c + 516 * u + 128) >> 8).clamp(0, 255) as u8,
+                    )
+                } else {
+                    let luma = ((y as f32 - y_offset) * y_scale).max(0.0);
+                    let cb = u as f32;
+                    let cr = v as f32;
+                    (
+                        (luma + coefficients.0 * cr).clamp(0.0, 255.0) as u8,
+                        (luma + coefficients.1 * cb + coefficients.2 * cr)
+                            .clamp(0.0, 255.0) as u8,
+                        (luma + coefficients.3 * cb).clamp(0.0, 255.0) as u8,
+                    )
+                };
 
                 let out = row * output_stride + col * 4;
                 output[out] = b;
@@ -2140,6 +2185,31 @@ mod tests {
         };
         let converted = frame.to_bgra().expect("compact final UV row is valid");
         assert_eq!(converted.data.len(), 4 * 4 * 4);
+    }
+
+    #[test]
+    fn nv12_full_range_conversion_preserves_black_and_white_luma() {
+        let black = Nv12Frame {
+            width: 2,
+            height: 2,
+            y_stride: 2,
+            uv_stride: 2,
+            data: &[0, 0, 0, 0, 128, 128],
+        }
+        .to_bgra_with_color_matrix(AvcColorMatrix::Bt601Full)
+        .unwrap();
+        assert_eq!(&black.data[..4], &[0, 0, 0, 255]);
+
+        let white = Nv12Frame {
+            width: 2,
+            height: 2,
+            y_stride: 2,
+            uv_stride: 2,
+            data: &[255, 255, 255, 255, 128, 128],
+        }
+        .to_bgra_with_color_matrix(AvcColorMatrix::Bt709Full)
+        .unwrap();
+        assert_eq!(&white.data[..4], &[255, 255, 255, 255]);
     }
 
     #[test]
