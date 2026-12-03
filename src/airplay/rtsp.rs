@@ -8520,7 +8520,21 @@ mod tests {
         let mut fairplay_initial = None;
         let mut fairplay_challenge = None;
         let mut fairplay_session = None;
-        let mut pair_verify_session = None;
+        // Model an in-flight HAP Pair-Verify M1: the ephemeral session must
+        // be dropped along with the completed shared secret on media failure.
+        let pair_verify_m1 = super::tlv8::encode(&[
+            super::tlv8::Tlv {
+                kind: 0x06,
+                value: vec![1],
+            },
+            super::tlv8::Tlv {
+                kind: 0x03,
+                value: vec![0x42; 32],
+            },
+        ]);
+        let (pair_verify, _) = super::PairVerifySession::start(&pair_verify_m1)
+            .expect("create in-flight Pair-Verify M1 state");
+        let mut pair_verify_session = Some(pair_verify);
         let mut pair_verify_shared_secret = Some(Zeroizing::new([0x33; 32]));
         let mut mix_pair_verify_shared_secret = true;
         let mut rtsp_session_id = Some("stale-session".to_owned());
