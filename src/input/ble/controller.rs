@@ -139,7 +139,7 @@ impl BleInputController {
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
                     .reset();
-                let mouse_release = self.service.send_mouse_report(MouseReport::release()).await;
+                let mouse_release = self.service.send_mouse_report_for_generation(MouseReport::release(), operation_generation).await;
 
                 // The subscription can change while the mouse release is in flight. Recheck
                 // before sending the keyboard release so the second half cannot target a
@@ -157,7 +157,7 @@ impl BleInputController {
 
                 let keyboard_release = self
                     .service
-                    .send_keyboard_report(KeyboardReport::release())
+                    .send_keyboard_report_for_generation(KeyboardReport::release(), operation_generation)
                     .await;
                 match (mouse_release, keyboard_release) {
                     (Ok(()), Ok(())) => {
@@ -230,7 +230,7 @@ impl BleInputController {
                     let step_x = remaining_x.clamp(-127, 127) as i16;
                     let step_y = remaining_y.clamp(-127, 127) as i16;
                     self.service
-                        .send_mouse_report(MouseReport::new(buttons, step_x, step_y, 0, 0))
+                        .send_mouse_report_for_generation(MouseReport::new(buttons, step_x, step_y, 0, 0), operation_generation)
                         .await?;
                     remaining_x -= step_x as i32;
                     remaining_y -= step_y as i32;
@@ -250,7 +250,7 @@ impl BleInputController {
                     return Ok(());
                 }
                 self.service
-                    .send_mouse_report(MouseReport::new(buttons, 0, 0, 0, 0))
+                    .send_mouse_report_for_generation(MouseReport::new(buttons, 0, 0, 0, 0), operation_generation)
                     .await
             }
             InputEvent::Scroll {
@@ -261,7 +261,7 @@ impl BleInputController {
                     return Ok(());
                 }
                 self.service
-                    .send_mouse_report(MouseReport::new(buttons, 0, 0, vertical, horizontal))
+                    .send_mouse_report_for_generation(MouseReport::new(buttons, 0, 0, vertical, horizontal), operation_generation)
                     .await
             }
             InputEvent::KeyModifiers(_) => {
@@ -274,7 +274,7 @@ impl BleInputController {
                     return Ok(());
                 }
                 self.service
-                    .send_keyboard_report(KeyboardReport::new(modifiers, keys))
+                    .send_keyboard_report_for_generation(KeyboardReport::new(modifiers, keys), operation_generation)
                     .await
             }
             InputEvent::KeyState { usage, pressed } => {
@@ -293,7 +293,7 @@ impl BleInputController {
                     return Ok(());
                 }
                 self.service
-                    .send_keyboard_report(KeyboardReport::new(modifiers, keys))
+                    .send_keyboard_report_for_generation(KeyboardReport::new(modifiers, keys), operation_generation)
                     .await
             }
             InputEvent::KeyUsage(usage) => {
@@ -313,20 +313,20 @@ impl BleInputController {
                     *slot = usage;
                 }
                 self.service
-                    .send_keyboard_report(KeyboardReport::new(modifiers, pressed_keys))
+                    .send_keyboard_report_for_generation(KeyboardReport::new(modifiers, pressed_keys), operation_generation)
                     .await?;
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
                 if !self.subscription_generation_matches(operation_generation) {
                     return Ok(());
                 }
                 self.service
-                    .send_keyboard_report(KeyboardReport::new(modifiers, keys))
+                    .send_keyboard_report_for_generation(KeyboardReport::new(modifiers, keys), operation_generation)
                     .await
             }
             InputEvent::ReleaseAll => combine_release_results(
-                self.service.send_mouse_report(MouseReport::release()).await,
+                self.service.send_mouse_report_for_generation(MouseReport::release(), operation_generation).await,
                 self.service
-                    .send_keyboard_report(KeyboardReport::release())
+                    .send_keyboard_report_for_generation(KeyboardReport::release(), operation_generation)
                     .await,
             ),
         }
