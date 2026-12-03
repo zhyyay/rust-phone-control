@@ -699,17 +699,6 @@ pub trait FairPlaySdkSessionAuditSink: Send + Sync + 'static {
     fn record(&self, event: FairPlaySdkSessionAuditEvent);
 }
 
-fn resource_label_for_audit(
-    resources: &std::sync::Mutex<FairPlaySdkSessionResources>,
-    registration_order: u64,
-) -> String {
-    resources.lock().ok()
-        .and_then(|registry| registry.resources.iter()
-            .find(|entry| entry.registration_order == registration_order)
-            .map(|entry| entry.diagnostic_label.clone()))
-        .unwrap_or_else(|| "unknown".to_owned())
-}
-
 /// Count of session resources associated with one diagnostic label.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FairPlaySdkResourceLabelCount {
@@ -910,17 +899,20 @@ impl FairPlaySdkSessionLease {
                 sink.record(FairPlaySdkSessionAuditEvent::ResourceReleased { label: label.clone(), panicked });
             }));
         }
+        let diagnostic_label = resource.diagnostic_label().to_owned();
         registry.resources.push(FairPlaySdkSessionResourceEntry {
-            diagnostic_label: resource.diagnostic_label().to_owned(),
+            diagnostic_label: diagnostic_label.clone(),
             release_order,
             registration_order,
             resource: Box::new(resource),
             release_observation,
         });
+        let retained_count = registry.resources.len();
+        drop(registry);
         if let Some(sink) = &self.audit_sink {
             let event = FairPlaySdkSessionAuditEvent::ResourceRegistered {
-                label: resource_label_for_audit(&self.resources, registration_order),
-                retained_count: registry.resources.len(),
+                label: diagnostic_label,
+                retained_count,
             };
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| sink.record(event)));
         }
