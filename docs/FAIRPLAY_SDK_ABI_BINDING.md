@@ -97,6 +97,16 @@ owns its opaque state for the entire callback lifetime; keep native handles
 inside that state and release them in the documented order. Adapter teardown
 must not unload a module while any session cleanup callback can still execute.
 
+`FairPlaySdkSessionLease` runs its explicit cleanup callback first. Its opaque
+state is then dropped while the retained runtime lease and module guard are
+still alive, so `FairPlaySdkOwnedResource<T>` values stored inside that state
+can call their documented native destructors before process-wide SDK shutdown.
+The runtime lease is released next; the module guard is released last. Keep
+native resources in the session state when their destructors require an active
+SDK runtime. The regression test
+`session_teardown_orders_cleanup_resources_before_runtime_shutdown` asserts
+this order.
+
 ## Automatic module retention in the Windows adapter
 
 The Windows adapter's `begin()` now requires the vendor callback to return
