@@ -1622,7 +1622,7 @@ pub(crate) fn destroy_native_video_surface() -> bool {
         let child_hwnd = HWND(child_raw as *mut c_void);
         // If the parent already destroyed its child, the HWND is no longer
         // valid and ownership can be cleared without calling DestroyWindow.
-        let destroyed = if unsafe { IsWindow(child_hwnd) }.as_bool() {
+        let destroyed = if unsafe { IsWindow(Some(child_hwnd)) }.as_bool() {
             // SAFETY: this is the child HWND created and owned by this module.
             match unsafe { DestroyWindow(child_hwnd) } {
                 Ok(()) => true,
@@ -1809,7 +1809,7 @@ pub(crate) fn upload_nv12_frame(
                     )
                 },
             )?;
-            let retry_result = THREAD_RENDERER
+            let (upload_time, present_time) = THREAD_RENDERER
                 .with(|renderer| {
                     let mut renderer = renderer.borrow_mut();
                     let device = renderer
@@ -1861,7 +1861,7 @@ pub(crate) fn upload_nv12_frame(
                 present_ms = present_time.as_secs_f64() * 1000.0,
                 "First NV12 frame presented successfully after device recreation"
             );
-            retry_result
+            (upload_time, present_time)
         }
     };
     PRESENTED_FRAMES.fetch_add(1, Ordering::Relaxed);
@@ -2531,7 +2531,7 @@ impl D3d11Device {
     }
 
     /// Clear and Present once to validate the swap chain without showing it.
-    fn present_diagnostic_clear(&self) -> anyhow::Result<()> {
+    fn present_diagnostic_clear(&mut self) -> anyhow::Result<()> {
         let target = self
             .render_target_view
             .as_ref()
@@ -2847,7 +2847,7 @@ float4 PSMain(VertexOutput input) : SV_Target {{
             self.immediate_context.Draw(3, 0);
             self.immediate_context
                 .PSSetShaderResources(0, Some(&[None, None]));
-            swap_chain.Present(1, DXGI_PRESENT(0)).map_err(|error| {
+            swap_chain.Present(1, DXGI_PRESENT(0)).ok().map_err(|error| {
                 let hresult = error.code().0 as u32;
                 PRESENT_FAILURES.fetch_add(1, Ordering::Relaxed);
                 LAST_PRESENT_HRESULT.store(hresult, Ordering::Relaxed);
