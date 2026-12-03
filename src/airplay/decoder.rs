@@ -1458,6 +1458,7 @@ pub struct H264FramePipeline<'runtime> {
     frames: std::sync::Arc<crate::airplay::video::LatestFrameMailbox>,
     running: std::sync::Arc<std::sync::atomic::AtomicBool>,
     color_matrix: crate::airplay::video::AvcColorMatrix,
+    dimensions: crate::airplay::video::AvcVideoDimensions,
 }
 
 #[cfg(windows)]
@@ -1478,6 +1479,7 @@ impl<'runtime> H264FramePipeline<'runtime> {
             frames,
             running,
             color_matrix: crate::airplay::video::AvcColorMatrix::Unspecified,
+            dimensions: crate::airplay::video::AvcVideoDimensions { width, height },
         })
     }
 
@@ -1503,6 +1505,7 @@ impl<'runtime> H264FramePipeline<'runtime> {
             .video_color_matrix()
             .map_err(MediaFoundationError::InvalidAvcConfiguration)?
             .unwrap_or(crate::airplay::video::AvcColorMatrix::Unspecified);
+        pipeline.dimensions = dimensions;
 
         // avcC carries the stream's SPS/PPS. Submit them before the first
         // picture so Media Foundation has the codec state needed to decode
@@ -1515,6 +1518,57 @@ impl<'runtime> H264FramePipeline<'runtime> {
         }
 
         Ok(pipeline)
+    }
+
+    /// Atomically replace the active decoder configuration from a new avcC record.
+    ///
+    /// A replacement transform is initialized and receives its SPS/PPS before
+    /// the current transform or frame metadata is changed. Returns false when
+    /// the new configuration is byte-for-byte equivalent to the active one.
+    pub fn reconfigure_from_avc_configuration(
+        &mut self,
+        configuration: &crate::airplay::video::AvcConfiguration,
+    ) -> Result<bool, MediaFoundationError> {
+        let dimensions = configuration
+            .video_dimensions()
+            .map_err(MediaFoundationError::InvalidAvcConfiguration)?
+            .ok_or(MediaFoundationError::MissingSps)?;
+        let color_matrix = configuration
+            .video_color_matrix()
+            .map_err(MediaFoundationError::InvalidAvcConfiguration)?
+            .unwrap_or(crate::airplay::video::AvcColorMatrix::Unspecified);
+        let parameter_sets = configuration.parameter_sets_annex_b();
+
+        if dimensions == self.dimensions
+            && color_matrix == self.color_matrix
+            && parameter_sets == self.parameter_sets
+        {
+            return Ok(false);
+        }
+
+        // Build the replacement off to the side. A failed type negotiation or
+        // SPS/PPS submission leaves the currently active decoder untouched.
+        let mut replacement =
+            H264Decoder::new(self.decoder._runtime, dimensions.width, dimensions.height)?;
+        if !parameter_sets.is_empty() {
+            let _ = replacement.submit_access_unit_and_drain(&parameter_sets)?;
+        }
+        self.frames
+            .clear()
+            .map_err(MediaFoundationError::FrameMailbox)?;
+
+        self.decoder = replacement;
+        self.parameter_sets = parameter_sets;
+        self.color_matrix = color_matrix;
+        self.dimensions = dimensions;
+        self.recovery.record_decoded_frame();
+        tracing::info!(
+            width = dimensions.width,
+            height = dimensions.height,
+            ?color_matrix,
+            "H.264 decoder reconfigured from updated avcC"
+        );
+        Ok(true)
     }
 
     /// Decode one complete, already-decrypted Annex-B access unit.
