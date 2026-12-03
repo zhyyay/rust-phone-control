@@ -467,6 +467,7 @@ pub struct FairPlaySdkOwnedResource<T: Send + Sync + 'static> {
     resource: Option<T>,
     release: Option<Box<dyn FnOnce(T) + Send + Sync + 'static>>,
     executor: std::sync::Arc<dyn FairPlaySdkReleaseExecutor>,
+    panic_observer: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 impl<T: Send + Sync + 'static> FairPlaySdkOwnedResource<T> {
     /// Construct a resource released inline on the dropping thread.
@@ -479,16 +480,26 @@ impl<T: Send + Sync + 'static> FairPlaySdkOwnedResource<T> {
         release: impl FnOnce(T) + Send + Sync + 'static,
         executor: std::sync::Arc<dyn FairPlaySdkReleaseExecutor>,
     ) -> Self {
-        Self { resource: Some(resource), release: Some(Box::new(release)), executor }
+        Self { resource: Some(resource), release: Some(Box::new(release)), executor, panic_observer: None }
     }
+    fn observe_release_panics(&mut self, observer: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        self.panic_observer = Some(observer);
+    }
+
     /// Borrow the opaque resource without transferring ownership.
     pub fn get(&self) -> &T { self.resource.as_ref().expect("owned SDK resource is present until drop") }
 }
 impl<T: Send + Sync + 'static> Drop for FairPlaySdkOwnedResource<T> {
     fn drop(&mut self) {
         if let (Some(resource), Some(release)) = (self.resource.take(), self.release.take()) {
+            let panic_observer = self.panic_observer.take();
             let mut task = Some(Box::new(move || {
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| release(resource)));
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| release(resource)));
+                if result.is_err() {
+                    if let Some(observer) = panic_observer {
+                        observer.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                }
             }) as FairPlaySdkReleaseTask);
             // If dispatch rejects or panics before taking ownership, retain the
             // task here and execute it inline rather than dropping its destructor.
@@ -607,6 +618,16 @@ struct FairPlaySdkSessionResourceEntry {
     release_order: i32,
     registration_order: u64,
     resource: Box<dyn std::any::Any + Send + Sync>,
+    release_panicked: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Immutable summary recorded after a session has completed teardown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FairPlaySdkSessionCloseStats {
+    pub cleanup_panicked: bool,
+    pub resources_released: usize,
+    pub resources_panicked: usize,
+    pub elapsed_micros: u128,
 }
 
 struct FairPlaySdkSessionResources {
@@ -624,6 +645,7 @@ pub struct FairPlaySdkSessionLease {
     close_lock: std::sync::Mutex<()>,
     // Resource registry is closed atomically with respect to new registrations.
     resources: std::sync::Mutex<FairPlaySdkSessionResources>,
+    close_stats: std::sync::Mutex<Option<FairPlaySdkSessionCloseStats>>,
     // Runtime shutdown may call into the SDK, so release this lease before the module guard.
     runtime_lease: std::sync::Mutex<Option<FairPlaySdkRuntimeLease>>,
     module_guard: std::sync::Mutex<Option<FairPlaySdkModuleGuard>>,
@@ -659,6 +681,7 @@ impl FairPlaySdkSessionLease {
                 next_registration_order: 0,
                 resources: Vec::new(),
             }),
+            close_stats: std::sync::Mutex::new(None),
             runtime_lease: std::sync::Mutex::new(None),
             module_guard: std::sync::Mutex::new(None),
         })
@@ -666,6 +689,7 @@ impl FairPlaySdkSessionLease {
 
     /// Run native cleanup now. Repeated calls and the eventual Drop are no-ops.
     pub fn close(&self) {
+        let started = std::time::Instant::now();
         // Keep concurrent close callers serialized until cleanup has completed
         // and all registered resources have been drained.
         let _close_guard = self.close_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -674,13 +698,12 @@ impl FairPlaySdkSessionLease {
             if registry.closed {
                 return;
             }
-            // Reject new registrations before invoking vendor cleanup.
             registry.closed = true;
         }
-        let cleanup = self.cleanup.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
-        if let Some(cleanup) = cleanup {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(cleanup));
-        }
+        let cleanup_panicked = self.cleanup.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+            .map(|cleanup| std::panic::catch_unwind(std::panic::AssertUnwindSafe(cleanup)).is_err())
+            .unwrap_or(false);
         let mut resources = {
             let mut registry = self.resources.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             std::mem::take(&mut registry.resources)
@@ -689,13 +712,30 @@ impl FairPlaySdkSessionLease {
             left.release_order.cmp(&right.release_order)
                 .then_with(|| right.registration_order.cmp(&left.registration_order))
         });
-        // Run each vendor release callback without holding the registry
-        // mutex and isolate panics per resource so later releases still run.
+        let mut resources_released = 0;
+        let mut resources_panicked = 0;
         for entry in resources {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let outer_panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 drop(entry.resource);
-            }));
+            })).is_err();
+            if outer_panic || entry.release_panicked.load(std::sync::atomic::Ordering::Acquire) {
+                resources_panicked += 1;
+            } else {
+                resources_released += 1;
+            }
         }
+        let stats = FairPlaySdkSessionCloseStats {
+            cleanup_panicked,
+            resources_released,
+            resources_panicked,
+            elapsed_micros: started.elapsed().as_micros(),
+        };
+        *self.close_stats.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(stats);
+    }
+
+    /// Return teardown statistics once close has completed.
+    pub fn close_stats(&self) -> Option<FairPlaySdkSessionCloseStats> {
+        *self.close_stats.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Register an owned native resource with this session. It is released
@@ -733,10 +773,14 @@ impl FairPlaySdkSessionLease {
             .ok_or_else(|| super::fairplay::FairPlayProviderError::Internal(
                 "FairPlay SDK session resource registration counter exhausted".to_owned(),
             ))?;
+        let release_panicked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut resource = resource;
+        resource.observe_release_panics(release_panicked.clone());
         registry.resources.push(FairPlaySdkSessionResourceEntry {
             release_order,
             registration_order,
             resource: Box::new(resource),
+            release_panicked,
         });
         Ok(())
     }
