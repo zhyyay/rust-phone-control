@@ -1333,6 +1333,10 @@ pub(crate) fn upload_nv12_frame(
         Ok(timings) => timings,
         Err(original_error) => {
             RENDER_ERRORS.fetch_add(1, Ordering::Relaxed);
+            // Any failed upload/draw/Present invalidates the visible native
+            // preview. Hide it before recovery checks so cooldown or ordinary
+            // errors cannot leave an old frame masquerading as current output.
+            hide_native_video_surface();
             // Treat device removal/reset the same way as the BGRA path. Do not
             // recreate resources for ordinary validation, shader, or resize errors.
             let removed = THREAD_RENDERER.with(|renderer| {
