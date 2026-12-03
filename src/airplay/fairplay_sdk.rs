@@ -1312,6 +1312,25 @@ mod tests {
         assert_eq!(released.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
     #[test]
+    fn owned_resource_executor_panic_before_acceptance_falls_back_inline() {
+        struct PanickingExecutor;
+        impl super::FairPlaySdkReleaseExecutor for PanickingExecutor {
+            fn dispatch(&self, _task: &mut Option<super::FairPlaySdkReleaseTask>) -> Result<(), ()> {
+                panic!("simulated executor failure before accepting task");
+            }
+        }
+        let released = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = released.clone();
+        let resource = super::FairPlaySdkOwnedResource::with_executor(
+            31_u32,
+            move |_| { count.fetch_add(1, std::sync::atomic::Ordering::SeqCst); },
+            std::sync::Arc::new(PanickingExecutor),
+        );
+        drop(resource);
+        assert_eq!(released.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
     fn owned_resource_default_executor_releases_once() {
         let released = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let count = released.clone();
