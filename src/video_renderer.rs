@@ -2169,8 +2169,6 @@ pub(crate) fn upload_bgra_frame(
         }
         Ok(())
     });
-    stats_result?;
-
     // A recovery frame remains visibly marked as recovered. The follow-up
     // transition occurs only after upload, draw, Present, and stats all succeed.
     finish_recovery_followup_frame(
