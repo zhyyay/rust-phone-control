@@ -129,7 +129,7 @@ fn publish_connection_state(controller: &Option<BleInputController>) {
     let state = controller
         .as_ref()
         .map(BleInputController::connection_state)
-        .unwrap_or(super::BleConnectionState::Disconnected);
+        .unwrap_or(super::super::BleConnectionState::Disconnected);
     let encoded = match state {
         super::BleConnectionState::Disconnected => 0,
         super::BleConnectionState::PartiallySubscribed => 1,
