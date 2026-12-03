@@ -605,6 +605,26 @@ fn virtual_key_to_hid_usage(vk: u32) -> Option<u8> {
     Some(usage)
 }
 
+/// Track one non-modifier HID key. Returns None when a new press cannot
+/// fit in the six-key boot-keyboard report; duplicate transitions are ignored.
+fn update_held_key_state(keys: &mut [u8; 6], usage: u8, pressed: bool) -> Option<bool> {
+    if pressed {
+        if keys.contains(&usage) {
+            return Some(false);
+        }
+        let Some(slot) = keys.iter_mut().find(|key| **key == 0) else {
+            return None;
+        };
+        *slot = usage;
+        Some(true)
+    } else if let Some(slot) = keys.iter_mut().find(|key| **key == usage) {
+        *slot = 0;
+        Some(true)
+    } else {
+        Some(false)
+    }
+}
+
 fn update_key_modifier(
     current: crate::input::KeyModifiers,
     modifier: crate::input::KeyModifiers,
@@ -1061,26 +1081,29 @@ unsafe extern "system" fn native_preview_wndproc(
                     tracing::warn!(error = %error, "Could not dispatch native preview modifier state");
                 }
             } else if let Some(usage) = virtual_key_to_hid_usage(vk) {
-                NATIVE_PREVIEW_HELD_KEYS.with(|held| {
-                    let mut keys = held.get();
-                    if pressed {
-                        if !keys.contains(&usage)
-                            && let Some(slot) = keys.iter_mut().find(|key| **key == 0)
+                let state_changed = NATIVE_PREVIEW_HELD_KEYS
+                    .with(|held| update_held_key_state(&mut held.get(), usage, pressed));
+                match state_changed {
+                    Some(true) => {
+                        if let Err(error) =
+                            crate::input::ble::desktop::dispatch_event(InputEvent::KeyState {
+                                usage,
+                                pressed,
+                            })
                         {
-                            *slot = usage;
+                            tracing::warn!(error = %error, usage, pressed, "Could not dispatch native preview key state");
                         }
-                    } else if let Some(slot) = keys.iter_mut().find(|key| **key == usage) {
-                        *slot = 0;
                     }
-                    held.set(keys);
-                });
-                if let Err(error) =
-                    crate::input::ble::desktop::dispatch_event(InputEvent::KeyState {
-                        usage,
-                        pressed,
-                    })
-                {
-                    tracing::warn!(error = %error, usage, pressed, "Could not dispatch native preview key state");
+                    Some(false) => {
+                        // Ignore Windows auto-repeat and unmatched key-up messages:
+                        // HID reports describe current state, not key-repeat text input.
+                    }
+                    None => {
+                        tracing::warn!(
+                            usage,
+                            "Native preview keyboard rollover limit reached; key press was not forwarded"
+                        );
+                    }
                 }
             }
         }
@@ -3207,6 +3230,27 @@ mod viewport_tests {
         assert_eq!(virtual_key_to_hid_usage(0x25), Some(0x50)); // Left
         assert_eq!(virtual_key_to_hid_usage(0x6B), Some(0x57)); // Numpad +
         assert_eq!(virtual_key_to_hid_usage(0xFF), None); // Unsupported
+    }
+
+    #[test]
+    fn held_key_tracking_ignores_auto_repeat_and_unmatched_release() {
+        let mut keys = [0; 6];
+        assert_eq!(super::update_held_key_state(&mut keys, 0x04, true), Some(true));
+        assert_eq!(super::update_held_key_state(&mut keys, 0x04, true), Some(false));
+        assert_eq!(keys, [0x04, 0, 0, 0, 0, 0]);
+        assert_eq!(super::update_held_key_state(&mut keys, 0x05, false), Some(false));
+        assert_eq!(super::update_held_key_state(&mut keys, 0x04, false), Some(true));
+        assert_eq!(keys, [0; 6]);
+    }
+
+    #[test]
+    fn held_key_tracking_rejects_seventh_simultaneous_key() {
+        let mut keys = [0x04, 0x05, 0x06, 0x07, 0x08, 0x09];
+        assert_eq!(super::update_held_key_state(&mut keys, 0x0A, true), None);
+        assert_eq!(keys, [0x04, 0x05, 0x06, 0x07, 0x08, 0x09]);
+        assert_eq!(super::update_held_key_state(&mut keys, 0x07, false), Some(true));
+        assert_eq!(super::update_held_key_state(&mut keys, 0x0A, true), Some(true));
+        assert!(keys.contains(&0x0A));
     }
 
     #[test]
