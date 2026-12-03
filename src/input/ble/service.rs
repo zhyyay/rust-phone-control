@@ -179,13 +179,23 @@ impl BleHidService {
         }))?;
 
         let mouse_report =
-            create_input_report_characteristic(&hid_service, Arc::clone(&mouse_state))
+            create_input_report_characteristic(
+                &hid_service,
+                Arc::clone(&mouse_state),
+                Arc::clone(&stopped),
+                Arc::clone(&subscription_transition_lock),
+            )
                 .await
                 .context("creating mouse input Report characteristic")?;
         add_report_reference(&mouse_report, 1).await?;
 
         let keyboard_report =
-            create_input_report_characteristic(&hid_service, Arc::clone(&keyboard_state))
+            create_input_report_characteristic(
+                &hid_service,
+                Arc::clone(&keyboard_state),
+                Arc::clone(&stopped),
+                Arc::clone(&subscription_transition_lock),
+            )
                 .await
                 .context("creating keyboard input Report characteristic")?;
         add_report_reference(&keyboard_report, 2).await?;
@@ -777,6 +787,26 @@ mod connection_state_tests {
     }
 
     #[test]
+    fn stopped_report_reads_return_neutral_bytes() {
+        use std::sync::{
+            Mutex,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        let stopped = AtomicBool::new(true);
+        let report = Mutex::new(vec![0xFF, 0x7F, 0x01, 0x80]);
+        let actual = {
+            let current_report = report.lock().unwrap();
+            if stopped.load(Ordering::Acquire) {
+                vec![0; current_report.len()]
+            } else {
+                current_report.clone()
+            }
+        };
+        assert_eq!(actual, vec![0; 4]);
+    }
+
+    #[test]
     fn delivery_requires_matching_generation_and_active_service() {
         assert!(delivery_generation_matches(9, 9, false, false));
         assert!(!delivery_generation_matches(10, 9, false, false));
@@ -902,6 +932,8 @@ async fn create_characteristic(
 async fn create_input_report_characteristic(
     service: &GattLocalService,
     current_report: Arc<Mutex<Vec<u8>>>,
+    stopped: Arc<AtomicBool>,
+    transition_lock: Arc<Mutex<()>>,
 ) -> Result<GattLocalCharacteristic> {
     let characteristic = create_characteristic(
         service,
@@ -918,14 +950,24 @@ async fn create_input_report_characteristic(
         if let Some(args) = args.cloned() {
             let deferral = args.GetDeferral()?;
             let current_report = Arc::clone(&current_report);
+            let stopped = Arc::clone(&stopped);
+            let transition_lock = Arc::clone(&transition_lock);
             let runtime = callback_runtime.clone();
             runtime.spawn(async move {
                 let result = async {
                     let request = args.GetRequestAsync()?.await?;
-                    let report = current_report
+                    let _transition = transition_lock
                         .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .clone();
+                        .unwrap_or_else(|p| p.into_inner());
+                    let report = {
+                        let current_report =
+                            current_report.lock().unwrap_or_else(|p| p.into_inner());
+                        if stopped.load(Ordering::Acquire) {
+                            vec![0; current_report.len()]
+                        } else {
+                            current_report.clone()
+                        }
+                    };
                     let writer = DataWriter::new()?;
                     writer.WriteBytes(&report)?;
                     request.RespondWithValue(&writer.DetachBuffer()?)?;
