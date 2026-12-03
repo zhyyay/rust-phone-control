@@ -11160,7 +11160,7 @@ pub fn serve_with_fairplay_provider(
                         );
                         // A successful session-level SETUP replaces the RTSP
                         // session itself, so do not echo the previous Session ID.
-                        reset_rtsp_session_id_for_setup(&mut rtsp_session_id, &request.body);
+                        reset_rtsp_control_session_for_setup(\n                            &mut rtsp_session_id,\n                            &mut record_received,\n                            &request.body,\n                        );
                         // Session-level SETUP only negotiates event/timing
                         // channels. Advance the media stage only after the
                         // stream-level SETUP has actually created its listener.
@@ -11386,12 +11386,18 @@ fn reap_failed_media_session(
 }
 
 
-fn reset_rtsp_session_id_for_setup(session_id: &mut Option<String>, body: &[u8]) {
+fn reset_rtsp_control_session_for_setup(
+    session_id: &mut Option<String>,
+    record_received: &mut bool,
+    body: &[u8],
+) {
     if matches!(
         setup::parse_setup_request(body),
         Ok(SetupRequest::Session(_))
     ) {
-        *session_id = None;
+        // A successful session-level SETUP starts a new RTSP control/media
+        // session. Never carry either its identifier or RECORD state forward.
+        reset_rtsp_control_session_state(session_id, record_received);
     }
 }
 
@@ -14344,10 +14350,19 @@ mod tests {
             plist::encode_binary(&Value::Dictionary(session)).expect("encode session setup");
 
         let mut session_id = Some("previous-session-id".to_owned());
-        super::reset_rtsp_session_id_for_setup(&mut session_id, &session_body);
+        let mut record_received = true;
+        super::reset_rtsp_control_session_for_setup(
+            &mut session_id,
+            &mut record_received,
+            &session_body,
+        );
         assert!(
             session_id.is_none(),
             "a new session-level SETUP must cause a fresh RTSP Session ID"
+        );
+        assert!(
+            !record_received,
+            "a new session-level SETUP must not inherit RECORD from the old session"
         );
 
         let mut stream = Dictionary::new();
@@ -14362,11 +14377,20 @@ mod tests {
             plist::encode_binary(&Value::Dictionary(root)).expect("encode stream setup");
 
         session_id = Some("active-session-id".to_owned());
-        super::reset_rtsp_session_id_for_setup(&mut session_id, &stream_body);
+        record_received = true;
+        super::reset_rtsp_control_session_for_setup(
+            &mut session_id,
+            &mut record_received,
+            &stream_body,
+        );
         assert_eq!(
             session_id.as_deref(),
             Some("active-session-id"),
             "a repeated stream-level SETUP stays within the existing RTSP session"
+        );
+        assert!(
+            record_received,
+            "stream-level SETUP must not reset the enclosing RTSP session's RECORD state"
         );
     }
 
