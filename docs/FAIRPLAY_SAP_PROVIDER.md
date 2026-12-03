@@ -1,0 +1,136 @@
+# FairPlay SAP Provider Integration Contract
+
+## Status and purpose
+
+The built-in receiver has a provider boundary, but this repository does **not** currently contain a production FairPlay SAP implementation. This document defines what an independently authorized provider must supply before the built-in receiver can claim end-to-end iPhone screen mirroring.
+
+This is an integration contract, not a FairPlay implementation guide. It intentionally does not describe or reproduce proprietary SAP algorithms, keys, challenge-generation recipes, or undocumented cryptographic transformations. Do not substitute captured handshakes, hard-coded responses, masked ekeys, or test vectors for an authorized implementation.
+
+## Integration surface
+
+The public Rust boundary is in `src/airplay/fairplay.rs`:
+
+- `FairPlaySapProvider` handles M1/M2/M3 and stream-key resolution.
+- `FairPlayKeyUnwrapper` is the optional authorized ekey-unwrapping component used by the default stream resolver.
+- `FairPlayChallenge` carries the M2 challenge and provider-owned opaque session context.
+- `FairPlayKeys` carries opaque state returned only after M3 authentication.
+- `FairPlayStreamKeys` carries the per-stream AES-128 key and IV in zeroizing buffers.
+- `FairPlayProviderError` reports unavailable, unsupported, malformed, authentication, and internal failures.
+
+The RTSP layer owns FPLY framing and message ordering. The provider owns the proprietary cryptographic operations and must not trust a caller merely because a message parsed successfully.
+
+## Required provider behavior
+
+### 1. Startup validation
+
+Implement `validate_configuration()` so it fails unless every operation required by the provider's supported negotiation modes is available. The default implementation requires `key_unwrapper()` because the default `resolve_stream_keys()` uses it.
+
+A provider that implements `resolve_stream_keys()` directly may override validation, but it must still authenticate the SETUP ekey and return the real stream key/IV. Do not report ready merely because a library loaded or an SDK handle was allocated.
+
+The application calls validation before starting the control listener. An unavailable or incomplete provider must fail closed; it must not advertise a receiver that cannot finish stream-key negotiation.
+
+### 2. M1 to M2: `begin()`
+
+- Accept only the parsed initial message supplied by the RTSP layer.
+- Ask the authorized implementation to create the receiver challenge.
+- Return the negotiated challenge mode, 128-byte challenge, and opaque provider state in `FairPlayChallenge`.
+- Bind that state to this exact RTSP session and exchange. Never share it between clients.
+- Do not log the challenge, raw message body, SDK secrets, or derived material.
+
+### 3. M3 authentication: `finish()`
+
+- Authenticate the complete sender M3 against the matching initial message and challenge.
+- Reject modified, replayed, wrong-session, unsupported-mode, or otherwise unauthenticated messages.
+- Return `FairPlayKeys` only after authentication succeeds.
+- The RTSP layer echoes the exact authenticated M3 bytes in M4; the provider must not silently normalize or replace those bytes.
+- The returned opaque state must remain bound to the same RTSP session and be safe to use only for that exchange.
+
+Parsing and phase validation are not cryptographic authentication. Returning success without authenticating M3 is a release-blocking defect.
+
+### 4. SETUP stream-key resolution
+
+Choose one supported integration path:
+
+**Unwrapper + repository KDF**
+
+- Implement `FairPlayKeyUnwrapper::unwrap_key()`.
+- Verify the ekey authenticator/MAC before returning any key material.
+- Return only the correctly unwrapped 16-byte key in a zeroizing buffer.
+- Keep the authenticated M3/session binding checks in place.
+- Let the default `resolve_stream_keys()` compose the unwrap operation with the repository's type-110 stream KDF.
+
+**Provider-owned resolver**
+
+- Override `resolve_stream_keys()` when the authorized SDK owns the complete stream-key operation.
+- Validate the required ekey and eiv inputs and all negotiated mode requirements.
+- Authenticate the ekey in the context of the exact successful M3 exchange.
+- Return the actual AES-128 key and IV for the supplied stream connection ID.
+- Override `validate_configuration()` to verify this complete path is available.
+
+Do not return the raw/masked ekey payload, reuse a key/IV across streams, or treat SETUP's eiv as optional when the negotiated request requires it. The current default type-110 KDF derives its CTR IV from its documented inputs; the SETUP eiv is still checked as part of the request contract.
+
+### 5. Pair-Verify interaction
+
+The RTSP layer passes the Pair-Verify shared secret only when the negotiated mode says it is required. A mixed mode must fail if that secret is absent. A legacy mode must not opportunistically consume it.
+
+Do not persist Pair-Verify shared secrets or copy them into logs, diagnostics, crash reports, or long-lived global state. Keep them scoped to the session and zeroize owned copies.
+
+## Security and lifecycle requirements
+
+- Use only an authorized SDK/provider and comply with its license, platform, redistribution, device, and commercial-use terms.
+- Never implement a fake production provider, bypass authentication, or fall back to plaintext/unauthenticated media.
+- Keep M1/M2/M3 context per RTSP connection. Clear it on disconnect, failed media worker, authentication failure, timeout, or session replacement.
+- Zeroize owned secrets and key material on drop; avoid unnecessary copies.
+- Redact debug output and telemetry. Never log M3 bodies, ekey/eiv bytes, challenges, shared secrets, unwrapped keys, stream keys, or IVs.
+- Treat provider errors as fail-closed. Do not retry an authentication failure with weaker validation.
+- Ensure provider calls have bounded execution time or are isolated so a stalled native SDK cannot indefinitely block RTSP session cleanup.
+- Document thread-safety and SDK initialization/shutdown requirements. The trait is `Send + Sync`; implementations must uphold that contract.
+
+## Error mapping
+
+Use the narrowest applicable `FairPlayProviderError`:
+
+| Condition | Error |
+|---|---|
+| Provider or required SDK function unavailable | `Unavailable` |
+| Default ekey unwrapper not configured | `KeyUnwrapUnavailable` |
+| Unsupported negotiated provider mode | `UnsupportedMode(mode)` |
+| Malformed or incomplete protocol input | `InvalidMessage` |
+| M3 or ekey authentication/MAC verification failed | `AuthenticationFailed` |
+| Unexpected SDK/runtime failure | `Internal(redacted-safe summary)` |
+
+Do not include secret bytes or vendor error dumps in `Internal` messages. The Debug implementation redacts its string payload, but the Display text may be surfaced in logs.
+
+## Provider acceptance tests
+
+A provider is not ready for real-device qualification until all applicable tests pass:
+
+1. Startup validation fails when the SDK, authorization material, M3 authentication, or stream-key path is unavailable.
+2. A valid M1 produces a correctly sized challenge and a fresh, session-bound opaque context.
+3. Unsupported M1/M3 modes are rejected explicitly.
+4. Valid M3 authenticates only against its matching M1/M2 exchange.
+5. Altered M3, replayed M3, and cross-session M3 are rejected.
+6. Ekey MAC/authentication failure returns an error and never yields stream keys.
+7. A missing required Pair-Verify secret fails mixed-mode negotiation.
+8. Legacy mode does not consume a Pair-Verify secret.
+9. Different stream connection IDs resolve to the correct independent stream material.
+10. Debug and error output contains no challenge, M3, ekey, shared-secret, key, or IV bytes.
+11. Session teardown releases provider state and zeroizes owned secret material.
+12. A real iPhone 12 and iPhone 17 test reaches first decrypted media packet, first decoded H.264 frame, and first frame presented by the desktop preview.
+
+Unit tests using fake providers can validate lifecycle and error handling, but they do not prove FairPlay interoperability. Real-device acceptance must use an authorized provider and real negotiated sessions.
+
+## Qualification record
+
+Before enabling a provider by default, record:
+
+- Provider/SDK name and exact version.
+- Authorization basis and written confirmation of permitted receiver-side use.
+- License and redistribution constraints.
+- Supported Windows architectures and supported iOS/device matrix.
+- Supported FairPlay modes and Pair-Verify interaction.
+- Whether stream keys use the default unwrapper/KDF path or a provider-owned resolver.
+- Results for the acceptance tests above, including a real decoded-and-presented frame.
+- How SDK updates, revocation, and security advisories will be handled.
+
+Until this record exists and real-device acceptance succeeds, the built-in receiver must continue to report that a production authorized FairPlay SAP provider is unavailable.
