@@ -481,6 +481,62 @@ impl<T: Send + Sync + 'static> fmt::Debug for FairPlaySdkOwnedResource<T> {
     }
 }
 
+/// Shared SDK initialization owner. Vendor callbacks must not re-enter this runtime.
+pub struct FairPlaySdkRuntime { inner: std::sync::Arc<FairPlaySdkRuntimeInner> }
+struct FairPlaySdkRuntimeInner {
+    state: std::sync::Mutex<FairPlaySdkRuntimeState>,
+    initialize: Box<dyn Fn() -> Result<(), String> + Send + Sync>,
+    shutdown: Box<dyn Fn() + Send + Sync>,
+}
+#[derive(Default)]
+struct FairPlaySdkRuntimeState { active_leases: usize, initialized: bool }
+
+impl FairPlaySdkRuntime {
+    pub fn new(initialize: impl Fn() -> Result<(), String> + Send + Sync + 'static,
+               shutdown: impl Fn() + Send + Sync + 'static) -> Self {
+        Self { inner: std::sync::Arc::new(FairPlaySdkRuntimeInner {
+            state: std::sync::Mutex::new(FairPlaySdkRuntimeState::default()),
+            initialize: Box::new(initialize), shutdown: Box::new(shutdown),
+        }) }
+    }
+    /// Initialize once on demand. Lifecycle callbacks are serialized and must not re-enter acquire().
+    pub fn acquire(&self) -> Result<FairPlaySdkRuntimeLease, String> {
+        let mut state = self.inner.state.lock()
+            .map_err(|_| "FairPlay SDK runtime state lock was poisoned".to_owned())?;
+        if !state.initialized {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.inner.initialize)()))
+                .map_err(|_| "FairPlay SDK initialization callback panicked".to_owned())?;
+            result?;
+            state.initialized = true;
+        }
+        state.active_leases = state.active_leases.checked_add(1)
+            .ok_or_else(|| "FairPlay SDK runtime lease count overflowed".to_owned())?;
+        Ok(FairPlaySdkRuntimeLease { inner: Some(self.inner.clone()) })
+    }
+    pub fn active_leases(&self) -> Result<usize, String> {
+        self.inner.state.lock().map(|s| s.active_leases)
+            .map_err(|_| "FairPlay SDK runtime state lock was poisoned".to_owned())
+    }
+}
+pub struct FairPlaySdkRuntimeLease { inner: Option<std::sync::Arc<FairPlaySdkRuntimeInner>> }
+impl Drop for FairPlaySdkRuntimeLease {
+    fn drop(&mut self) {
+        let Some(inner) = self.inner.take() else { return; };
+        let Ok(mut state) = inner.state.lock() else { return; };
+        if state.active_leases == 0 { return; }
+        state.active_leases -= 1;
+        if state.active_leases == 0 && state.initialized {
+            state.initialized = false;
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (inner.shutdown)()));
+        }
+    }
+}
+impl fmt::Debug for FairPlaySdkRuntimeLease {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FairPlaySdkRuntimeLease").finish_non_exhaustive()
+    }
+}
+
 /// One-way lifecycle of a single SDK-backed FairPlay exchange.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FairPlaySdkSessionPhase {
@@ -503,7 +559,7 @@ pub struct FairPlaySdkSessionLease {
     state: Box<dyn std::any::Any + Send + Sync>,
     phase: std::sync::atomic::AtomicU8,
     cleanup: std::sync::Mutex<Option<Box<dyn FnOnce() + Send + 'static>>>,
-    module_guard: std::sync::Mutex<Option<FairPlaySdkModuleGuard>>,
+    module_guard: std::sync::Mutex<Option<FairPlaySdkModuleGuard>>,\n    runtime_lease: std::sync::Mutex<Option<FairPlaySdkRuntimeLease>>,
 }
 
 impl FairPlaySdkSessionLease {
@@ -530,7 +586,7 @@ impl FairPlaySdkSessionLease {
             state: Box::new(state),
             phase: std::sync::atomic::AtomicU8::new(Self::CHALLENGE_ISSUED),
             cleanup: std::sync::Mutex::new(Some(Box::new(cleanup))),
-            module_guard: std::sync::Mutex::new(None),
+            module_guard: std::sync::Mutex::new(None),\n            runtime_lease: std::sync::Mutex::new(None),
         })
     }
 
@@ -561,6 +617,20 @@ impl FairPlaySdkSessionLease {
             ));
         }
         *slot = Some(guard);
+        Ok(())
+    }
+
+    /// Retain the initialized SDK until this session's native cleanup completes.
+    pub fn retain_runtime(&self, lease: FairPlaySdkRuntimeLease)
+        -> Result<(), super::fairplay::FairPlayProviderError>
+    {
+        let mut slot = self.runtime_lease.lock().map_err(|_| {
+            super::fairplay::FairPlayProviderError::Internal("FairPlay SDK runtime lease lock was poisoned".to_owned())
+        })?;
+        if slot.is_some() {
+            return Err(super::fairplay::FairPlayProviderError::Internal("FairPlay SDK session already owns a runtime lease".to_owned()));
+        }
+        *slot = Some(lease);
         Ok(())
     }
 
@@ -1119,6 +1189,56 @@ impl fmt::Debug for FairPlaySdkLibrary {
 #[cfg(test)]
 mod tests {
     use super::{FairPlaySdkLibrary, FairPlaySdkLoadError};
+
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+
+    #[test]
+    fn shared_runtime_initializes_once_and_shuts_down_after_last_lease() {
+        let init = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicUsize::new(0));
+        let (ic, sc) = (init.clone(), stop.clone());
+        let runtime = super::FairPlaySdkRuntime::new(
+            move || { ic.fetch_add(1, Ordering::SeqCst); Ok(()) },
+            move || { sc.fetch_add(1, Ordering::SeqCst); },
+        );
+        let a = runtime.acquire().unwrap();
+        let b = runtime.acquire().unwrap();
+        assert_eq!(init.load(Ordering::SeqCst), 1);
+        assert_eq!(runtime.active_leases().unwrap(), 2);
+        drop(a);
+        assert_eq!(stop.load(Ordering::SeqCst), 0);
+        drop(b);
+        assert_eq!(stop.load(Ordering::SeqCst), 1);
+        let c = runtime.acquire().unwrap();
+        assert_eq!(init.load(Ordering::SeqCst), 2);
+        drop(c);
+        assert_eq!(stop.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn failed_runtime_initialization_does_not_increment_or_shutdown() {
+        let stop = Arc::new(AtomicUsize::new(0));
+        let sc = stop.clone();
+        let runtime = super::FairPlaySdkRuntime::new(
+            || Err("init rejected".to_owned()),
+            move || { sc.fetch_add(1, Ordering::SeqCst); },
+        );
+        assert!(runtime.acquire().is_err());
+        assert_eq!(runtime.active_leases().unwrap(), 0);
+        assert_eq!(stop.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn runtime_lease_keeps_owner_alive_after_manager_drop() {
+        let stop = Arc::new(AtomicUsize::new(0));
+        let sc = stop.clone();
+        let runtime = super::FairPlaySdkRuntime::new(|| Ok(()), move || { sc.fetch_add(1, Ordering::SeqCst); });
+        let lease = runtime.acquire().unwrap();
+        drop(runtime);
+        assert_eq!(stop.load(Ordering::SeqCst), 0);
+        drop(lease);
+        assert_eq!(stop.load(Ordering::SeqCst), 1);
+    }
     use std::path::PathBuf;
 
     #[test]
