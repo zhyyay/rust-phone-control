@@ -556,6 +556,18 @@ impl Drop for BleHidService {
     }
 }
 
+fn report_bytes_for_read(
+    stopped: &AtomicBool,
+    current_report: &Mutex<Vec<u8>>,
+) -> Vec<u8> {
+    let current_report = current_report.lock().unwrap_or_else(|p| p.into_inner());
+    if stopped.load(Ordering::Acquire) {
+        vec![0; current_report.len()]
+    } else {
+        current_report.clone()
+    }
+}
+
 fn apply_subscription_change_if_active(
     count: usize,
     stopped: &AtomicBool,
@@ -795,15 +807,7 @@ mod connection_state_tests {
 
         let stopped = AtomicBool::new(true);
         let report = Mutex::new(vec![0xFF, 0x7F, 0x01, 0x80]);
-        let actual = {
-            let current_report = report.lock().unwrap();
-            if stopped.load(Ordering::Acquire) {
-                vec![0; current_report.len()]
-            } else {
-                current_report.clone()
-            }
-        };
-        assert_eq!(actual, vec![0; 4]);
+        assert_eq!(super::report_bytes_for_read(&stopped, &report), vec![0; 4]);
     }
 
     #[test]
@@ -959,15 +963,7 @@ async fn create_input_report_characteristic(
                     let _transition = transition_lock
                         .lock()
                         .unwrap_or_else(|p| p.into_inner());
-                    let report = {
-                        let current_report =
-                            current_report.lock().unwrap_or_else(|p| p.into_inner());
-                        if stopped.load(Ordering::Acquire) {
-                            vec![0; current_report.len()]
-                        } else {
-                            current_report.clone()
-                        }
-                    };
+                    let report = report_bytes_for_read(&stopped, &current_report);
                     let writer = DataWriter::new()?;
                     writer.WriteBytes(&report)?;
                     request.RespondWithValue(&writer.DetachBuffer()?)?;
