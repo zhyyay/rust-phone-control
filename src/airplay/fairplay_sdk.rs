@@ -499,10 +499,11 @@ pub enum FairPlaySdkSessionPhase {
 /// value is dropped and can release its native SDK handle. Never put
 /// process-global handles or another client's state in this lease.
 pub struct FairPlaySdkSessionLease {
-    // Keep vendor state alive until after the cleanup callback has run.
+    // Keep vendor state and the SDK module alive until after cleanup has run.
     state: Box<dyn std::any::Any + Send + Sync>,
     phase: std::sync::atomic::AtomicU8,
     cleanup: std::sync::Mutex<Option<Box<dyn FnOnce() + Send + 'static>>>,
+    module_guard: std::sync::Mutex<Option<FairPlaySdkModuleGuard>>,
 }
 
 impl FairPlaySdkSessionLease {
@@ -529,6 +530,7 @@ impl FairPlaySdkSessionLease {
             state: Box::new(state),
             phase: std::sync::atomic::AtomicU8::new(Self::CHALLENGE_ISSUED),
             cleanup: std::sync::Mutex::new(Some(Box::new(cleanup))),
+            module_guard: std::sync::Mutex::new(None),
         })
     }
 
@@ -538,6 +540,28 @@ impl FairPlaySdkSessionLease {
         if let Some(cleanup) = cleanup {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(cleanup));
         }
+    }
+
+    /// Attach the DLL lifetime guard before exposing this lease to RTSP.
+    ///
+    /// The guard remains alive while `Drop` invokes the vendor cleanup
+    /// callback, and is released only after that callback has returned.
+    pub fn retain_module(
+        &self,
+        guard: FairPlaySdkModuleGuard,
+    ) -> Result<(), super::fairplay::FairPlayProviderError> {
+        let mut slot = self.module_guard.lock().map_err(|_| {
+            super::fairplay::FairPlayProviderError::Internal(
+                "FairPlay SDK module guard lock was poisoned".to_owned(),
+            )
+        })?;
+        if slot.is_some() {
+            return Err(super::fairplay::FairPlayProviderError::Internal(
+                "FairPlay SDK session already owns a module guard".to_owned(),
+            ));
+        }
+        *slot = Some(guard);
+        Ok(())
     }
 
     /// Borrow the concrete vendor state without transferring ownership.
@@ -877,7 +901,14 @@ impl FairPlaySdkProviderAdapter for FairPlayWindowsSdkAdapter {
         &self,
         initial: &super::fairplay::FairPlayMessage,
     ) -> Result<super::fairplay::FairPlayChallenge, super::fairplay::FairPlayProviderError> {
-        self.functions.call_begin(initial)
+        let challenge = self.functions.call_begin(initial)?;
+        let lease = challenge.session_context
+            .downcast_ref::<FairPlaySdkSessionLease>()
+            .ok_or(super::fairplay::FairPlayProviderError::Internal(
+                "Windows FairPlay SDK callback must return a session lease".to_owned(),
+            ))?;
+        lease.retain_module(self.library.module_guard())?;
+        Ok(challenge)
     }
 
     fn finish(
