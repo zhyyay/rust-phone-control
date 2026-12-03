@@ -884,8 +884,23 @@ mod tests {
                 ..Default::default()
             },
         };
-        let adapter = FairPlayWindowsSdkAdapter::new(library, descriptor, abi)
-            .expect("descriptor and ABI contract are complete");
+        let functions = FairPlaySdkFunctionTable {
+            descriptor: std::sync::Arc::new({
+                let descriptor = descriptor.clone();
+                move || Ok(descriptor.clone())
+            }),
+            begin: std::sync::Arc::new(|_| {
+                Err(super::fairplay::FairPlayProviderError::Unavailable)
+            }),
+            finish: std::sync::Arc::new(|_, _, _| {
+                Err(super::fairplay::FairPlayProviderError::Unavailable)
+            }),
+            resolve_stream_keys: std::sync::Arc::new(|_, _, _, _, _, _, _| {
+                Err(super::fairplay::FairPlayProviderError::Unavailable)
+            }),
+        };
+        let adapter = FairPlayWindowsSdkAdapter::new(library, descriptor, abi, functions)
+            .expect("descriptor, ABI contract, and function table are complete");
         assert!(adapter.library().is_loaded());
         assert_eq!(adapter.abi().export_names().len(), 4);
         assert!(adapter.library().has_export("GetCurrentProcessId"));
