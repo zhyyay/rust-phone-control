@@ -5807,6 +5807,9 @@ pub fn serve_with_fairplay_provider(
             &mut fairplay_initial,
             &mut fairplay_challenge,
             &mut fairplay_session,
+            &mut pair_verify_session,
+            &mut pair_verify_shared_secret,
+            &mut mix_pair_verify_shared_secret,
             &mut rtsp_session_id,
             &mut record_received,
         );
@@ -6464,6 +6467,9 @@ fn reap_failed_media_session(
     fairplay_initial: &mut Option<super::fairplay::FairPlayMessage>,
     fairplay_challenge: &mut Option<super::fairplay::FairPlayChallenge>,
     fairplay_session: &mut Option<super::fairplay::FairPlaySession>,
+    pair_verify_session: &mut Option<PairVerifySession>,
+    pair_verify_shared_secret: &mut Option<Zeroizing<[u8; 32]>>,
+    mix_pair_verify_shared_secret: &mut bool,
     rtsp_session_id: &mut Option<String>,
     record_received: &mut bool,
 ) -> bool {
@@ -6489,6 +6495,8 @@ fn reap_failed_media_session(
     *fairplay_initial = None;
     *fairplay_challenge = None;
     *fairplay_session = None;
+    reset_pair_verify_authentication(pair_verify_session, pair_verify_shared_secret);
+    *mix_pair_verify_shared_secret = false;
     reset_rtsp_control_session_state(rtsp_session_id, record_received);
     true
 }
@@ -8512,6 +8520,9 @@ mod tests {
         let mut fairplay_initial = None;
         let mut fairplay_challenge = None;
         let mut fairplay_session = None;
+        let mut pair_verify_session = None;
+        let mut pair_verify_shared_secret = Some(Zeroizing::new([0x33; 32]));
+        let mut mix_pair_verify_shared_secret = true;
         let mut rtsp_session_id = Some("stale-session".to_owned());
         let mut record_received = true;
 
@@ -8526,12 +8537,18 @@ mod tests {
             &mut fairplay_initial,
             &mut fairplay_challenge,
             &mut fairplay_session,
+            &mut pair_verify_session,
+            &mut pair_verify_shared_secret,
+            &mut mix_pair_verify_shared_secret,
             &mut rtsp_session_id,
             &mut record_received,
         ));
         assert!(media_receiver.is_none());
         assert!(fairplay_ekey.is_none());
         assert!(fairplay_eiv.is_none());
+        assert!(pair_verify_session.is_none());
+        assert!(pair_verify_shared_secret.is_none());
+        assert!(!mix_pair_verify_shared_secret);
         assert!(rtsp_session_id.is_none());
         assert!(!record_received);
         assert!(!super::reap_failed_media_session(
@@ -8545,6 +8562,9 @@ mod tests {
             &mut fairplay_initial,
             &mut fairplay_challenge,
             &mut fairplay_session,
+            &mut pair_verify_session,
+            &mut pair_verify_shared_secret,
+            &mut mix_pair_verify_shared_secret,
             &mut rtsp_session_id,
             &mut record_received,
         ));
