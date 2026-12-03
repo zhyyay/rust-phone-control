@@ -1081,8 +1081,12 @@ unsafe extern "system" fn native_preview_wndproc(
                     tracing::warn!(error = %error, "Could not dispatch native preview modifier state");
                 }
             } else if let Some(usage) = virtual_key_to_hid_usage(vk) {
-                let state_changed = NATIVE_PREVIEW_HELD_KEYS
-                    .with(|held| update_held_key_state(&mut held.get(), usage, pressed));
+                let state_changed = NATIVE_PREVIEW_HELD_KEYS.with(|held| {
+                    let mut keys = held.get();
+                    let changed = update_held_key_state(&mut keys, usage, pressed);
+                    held.set(keys);
+                    changed
+                });
                 match state_changed {
                     Some(true) => {
                         if let Err(error) =
