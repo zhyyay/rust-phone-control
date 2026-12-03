@@ -699,6 +699,67 @@ pub trait FairPlaySdkSessionAuditSink: Send + Sync + 'static {
     fn record(&self, event: FairPlaySdkSessionAuditEvent);
 }
 
+/// Routes session lifecycle audit events to the application's structured
+/// `tracing` subscriber. No opaque handles or cryptographic material are logged.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct TracingFairPlaySdkSessionAuditSink;
+
+impl FairPlaySdkSessionAuditSink for TracingFairPlaySdkSessionAuditSink {
+    fn record(&self, event: FairPlaySdkSessionAuditEvent) {
+        match event {
+            FairPlaySdkSessionAuditEvent::SessionCreated => {
+                tracing::info!(target: "airplay::fairplay_sdk", "FairPlay SDK session created");
+            }
+            FairPlaySdkSessionAuditEvent::ResourceRegistered { label, retained_count } => {
+                tracing::debug!(
+                    target: "airplay::fairplay_sdk",
+                    resource_label = %label,
+                    retained_count,
+                    "FairPlay SDK session resource registered"
+                );
+            }
+            FairPlaySdkSessionAuditEvent::ResourceReleased { label, panicked: true } => {
+                tracing::warn!(
+                    target: "airplay::fairplay_sdk",
+                    resource_label = %label,
+                    "FairPlay SDK session resource release panicked"
+                );
+            }
+            FairPlaySdkSessionAuditEvent::ResourceReleased { label, panicked: false } => {
+                tracing::debug!(
+                    target: "airplay::fairplay_sdk",
+                    resource_label = %label,
+                    "FairPlay SDK session resource released"
+                );
+            }
+            FairPlaySdkSessionAuditEvent::SessionClosed {
+                resources_registered,
+                resources_released,
+                resources_panicked,
+                resources_pending,
+            } => {
+                if resources_panicked > 0 || resources_pending > 0 {
+                    tracing::warn!(
+                        target: "airplay::fairplay_sdk",
+                        resources_registered,
+                        resources_released,
+                        resources_panicked,
+                        resources_pending,
+                        "FairPlay SDK session closed with incomplete resource teardown"
+                    );
+                } else {
+                    tracing::info!(
+                        target: "airplay::fairplay_sdk",
+                        resources_registered,
+                        resources_released,
+                        "FairPlay SDK session closed"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Count of session resources associated with one diagnostic label.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FairPlaySdkResourceLabelCount {
