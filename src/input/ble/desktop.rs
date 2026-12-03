@@ -242,7 +242,7 @@ fn spawn_worker() -> Result<WorkerSenders> {
                         }
                         Command::ReleaseAll(expected_generation, expected_worker_epoch) => {
                             if let Some(running) = controller.as_ref() {
-                                if worker_epoch_matches(expected_worker_epoch, WORKER_EPOCH.load(Ordering::Acquire))
+                                if input_command_epoch_matches(&Command::ReleaseAll(expected_generation, expected_worker_epoch), WORKER_EPOCH.load(Ordering::Acquire))
                                     && running.subscription_generation() == expected_generation
                                 {
                                     running.release_all().await?;
@@ -328,7 +328,7 @@ fn spawn_worker() -> Result<WorkerSenders> {
                         }
                         Command::Dispatch(event, expected_generation, expected_worker_epoch) => {
                             let running = active(&controller)?;
-                            if expected_worker_epoch == WORKER_EPOCH.load(Ordering::Acquire)
+                            if input_command_epoch_matches(&Command::Dispatch(event.clone(), expected_generation, expected_worker_epoch), WORKER_EPOCH.load(Ordering::Acquire))
                                 && running.subscription_generation() == expected_generation
                             {
                                 running
@@ -340,7 +340,7 @@ fn spawn_worker() -> Result<WorkerSenders> {
                         }
                         Command::LeftClick(expected_generation, expected_worker_epoch) => {
                             let running = active(&controller)?;
-                            if expected_worker_epoch == WORKER_EPOCH.load(Ordering::Acquire)
+                            if input_command_epoch_matches(&Command::LeftClick(expected_generation, expected_worker_epoch), WORKER_EPOCH.load(Ordering::Acquire))
                                 && running.subscription_generation() == expected_generation
                             {
                                 running.click(MouseButtons::LEFT).await?;
@@ -350,7 +350,7 @@ fn spawn_worker() -> Result<WorkerSenders> {
                         }
                         Command::TypeText(value, expected_generation, expected_worker_epoch) => {
                             let running = active(&controller)?;
-                            if expected_worker_epoch == WORKER_EPOCH.load(Ordering::Acquire)
+                            if input_command_epoch_matches(&Command::TypeText(value.clone(), expected_generation, expected_worker_epoch), WORKER_EPOCH.load(Ordering::Acquire))
                                 && running.subscription_generation() == expected_generation
                             {
                                 running.type_text_for_generation(&value, expected_generation).await?;
@@ -581,6 +581,19 @@ fn send_to_worker(
 
 fn worker_epoch_matches(expected: u64, actual: u64) -> bool {
     expected == actual
+}
+
+fn input_command_epoch_matches(command: &Command, actual_epoch: u64) -> bool {
+    match command {
+        Command::ReleaseAll(_, expected_epoch)
+        | Command::Dispatch(_, _, expected_epoch)
+        | Command::LeftClick(_, expected_epoch)
+        | Command::TypeText(_, _, expected_epoch) => {
+            worker_epoch_matches(*expected_epoch, actual_epoch)
+        }
+        Command::PointerMove(_) => false,
+        Command::Start | Command::Stop => true,
+    }
 }
 
 fn is_control_command(command: &Command) -> bool {
@@ -898,8 +911,26 @@ mod tests {
 
     #[test]
     fn queued_input_from_previous_worker_epoch_is_rejected() {
-        assert!(super::worker_epoch_matches(8, 8));
-        assert!(!super::worker_epoch_matches(7, 8));
+        let current_epoch = 8;
+        for command in [
+            Command::ReleaseAll(3, current_epoch),
+            Command::Dispatch(InputEvent::Scroll { horizontal: 0, vertical: 1 }, 3, current_epoch),
+            Command::LeftClick(3, current_epoch),
+            Command::TypeText("fresh".into(), 3, current_epoch),
+        ] {
+            assert!(super::input_command_epoch_matches(&command, current_epoch));
+        }
+        for command in [
+            Command::ReleaseAll(3, 7),
+            Command::Dispatch(InputEvent::Scroll { horizontal: 0, vertical: 1 }, 3, 7),
+            Command::LeftClick(3, 7),
+            Command::TypeText("stale".into(), 3, 7),
+        ] {
+            assert!(!super::input_command_epoch_matches(&command, current_epoch));
+        }
+        assert!(!super::input_command_epoch_matches(&Command::PointerMove(1), current_epoch));
+        assert!(super::input_command_epoch_matches(&Command::Start, current_epoch));
+        assert!(super::input_command_epoch_matches(&Command::Stop, current_epoch));
     }
 
     #[test]
