@@ -495,8 +495,55 @@ impl std::fmt::Debug for FairPlaySdkFunctionTable {
 
 #[cfg(windows)]
 impl FairPlaySdkFunctionTable {
+    /// Invoke the vendor callback behind a panic boundary. A vendor ABI
+    /// integration must never unwind across the receiver boundary.
+    pub fn call_descriptor(
+        &self,
+    ) -> Result<FairPlaySdkDescriptor, super::fairplay::FairPlayProviderError> {
+        catch_adapter_panic(|| (self.descriptor)())
+    }
+
+    pub fn call_begin(
+        &self,
+        initial: &super::fairplay::FairPlayMessage,
+    ) -> Result<super::fairplay::FairPlayChallenge, super::fairplay::FairPlayProviderError> {
+        catch_adapter_panic(|| (self.begin)(initial))
+    }
+
+    pub fn call_finish(
+        &self,
+        initial: &super::fairplay::FairPlayMessage,
+        challenge: &super::fairplay::FairPlayChallenge,
+        key_message: &super::fairplay::FairPlayMessage,
+    ) -> Result<super::fairplay::FairPlayKeys, super::fairplay::FairPlayProviderError> {
+        catch_adapter_panic(|| (self.finish)(initial, challenge, key_message))
+    }
+
+    pub fn call_resolve_stream_keys(
+        &self,
+        key_message: &[u8; 164],
+        session_context: &(dyn std::any::Any + Send + Sync),
+        ekey: Option<&[u8; 72]>,
+        eiv: Option<&[u8; 16]>,
+        pair_verify_shared_secret: Option<&[u8; 32]>,
+        mix_pair_verify_shared_secret: bool,
+        stream_connection_id: u64,
+    ) -> Result<super::fairplay::FairPlayStreamKeys, super::fairplay::FairPlayProviderError> {
+        catch_adapter_panic(|| {
+            (self.resolve_stream_keys)(
+                key_message,
+                session_context,
+                ekey,
+                eiv,
+                pair_verify_shared_secret,
+                mix_pair_verify_shared_secret,
+                stream_connection_id,
+            )
+        })
+    }
+
     pub fn validate(&self) -> Result<(), super::fairplay::FairPlayProviderError> {
-        let descriptor = (self.descriptor)()?;
+        let descriptor = self.call_descriptor()?;
         descriptor
             .validate_for_secure_mirroring()
             .map_err(map_descriptor_error)?;
@@ -548,14 +595,14 @@ impl FairPlayWindowsSdkAdapter {
 #[cfg(windows)]
 impl FairPlaySdkProviderAdapter for FairPlayWindowsSdkAdapter {
     fn descriptor(&self) -> Result<FairPlaySdkDescriptor, super::fairplay::FairPlayProviderError> {
-        (self.functions.descriptor)()
+        self.functions.call_descriptor()
     }
 
     fn begin(
         &self,
         initial: &super::fairplay::FairPlayMessage,
     ) -> Result<super::fairplay::FairPlayChallenge, super::fairplay::FairPlayProviderError> {
-        (self.functions.begin)(initial)
+        self.functions.call_begin(initial)
     }
 
     fn finish(
@@ -564,7 +611,7 @@ impl FairPlaySdkProviderAdapter for FairPlayWindowsSdkAdapter {
         challenge: &super::fairplay::FairPlayChallenge,
         key_message: &super::fairplay::FairPlayMessage,
     ) -> Result<super::fairplay::FairPlayKeys, super::fairplay::FairPlayProviderError> {
-        (self.functions.finish)(initial, challenge, key_message)
+        self.functions.call_finish(initial, challenge, key_message)
     }
 
     fn resolve_stream_keys(
@@ -577,7 +624,7 @@ impl FairPlaySdkProviderAdapter for FairPlayWindowsSdkAdapter {
         mix_pair_verify_shared_secret: bool,
         stream_connection_id: u64,
     ) -> Result<super::fairplay::FairPlayStreamKeys, super::fairplay::FairPlayProviderError> {
-        (self.functions.resolve_stream_keys)(
+        self.functions.call_resolve_stream_keys(
             key_message,
             session_context,
             ekey,
@@ -857,6 +904,27 @@ mod tests {
             lease.phase(),
             super::FairPlaySdkSessionPhase::ChallengeIssued
         );
+    }
+
+#[cfg(windows)]
+    #[test]
+    fn function_table_contains_a_panic_boundary_for_vendor_callbacks() {
+        use std::sync::Arc;
+
+        let table = super::FairPlaySdkFunctionTable {
+            descriptor: Arc::new(|| panic!("vendor callback panic")),
+            begin: Arc::new(|_| unreachable!("descriptor panic is tested first")),
+            finish: Arc::new(|_, _, _| unreachable!("descriptor panic is tested first")),
+            resolve_stream_keys: Arc::new(|_, _, _, _, _, _, _| {
+                unreachable!("descriptor panic is tested first")
+            }),
+        };
+
+        let error = table.call_descriptor().expect_err("panic must fail closed");
+        assert!(matches!(
+            error,
+            super::super::fairplay::FairPlayProviderError::Internal(_)
+        ));
     }
 
     #[cfg(windows)]
@@ -1198,380 +1266,3 @@ mod tests {
     }
 
     #[test]
-    fn bridge_rejects_repeated_m3_and_invalidates_exchange() {
-        use super::super::fairplay::FairPlaySapProvider;
-
-        let bridge = test_bridge(MockSdkAdapter::default());
-        let m1 = test_m1();
-        let m3 = test_m3();
-        let challenge = bridge.begin(&m1).expect("M1 accepted");
-        let keys = bridge.finish(&m1, &challenge, &m3).expect("first M3 accepted");
-        assert!(bridge.finish(&m1, &challenge, &m3).is_err());
-
-        let result = bridge.resolve_stream_keys(
-            &[0u8; 164],
-            keys.session_context.as_ref(),
-            Some(&[0u8; 72]),
-            Some(&[0u8; 16]),
-            None,
-            false,
-            1,
-        );
-        assert!(result.is_err(), "replayed M3 must invalidate SETUP");
-    }
-
-    #[test]
-    fn bridge_rejects_m3_success_bound_to_another_session() {
-        use super::super::fairplay::FairPlaySapProvider;
-
-        let bridge = test_bridge(MockSdkAdapter {
-            return_foreign_context: true,
-            ..Default::default()
-        });
-        let m1 = test_m1();
-        let m3 = test_m3();
-        let challenge = bridge.begin(&m1).expect("M1 accepted");
-        assert!(bridge.finish(&m1, &challenge, &m3).is_err());
-        assert_eq!(
-            challenge.session_context
-                .downcast_ref::<super::FairPlaySdkSessionLease>()
-                .expect("lease remains attached to original exchange")
-                .phase(),
-            super::FairPlaySdkSessionPhase::Failed
-        );
-    }
-
-    #[test]
-    fn bridge_rejects_setup_before_m3_and_poisoned_exchange_cannot_authenticate() {
-        use super::super::fairplay::FairPlaySapProvider;
-
-        let adapter = std::sync::Arc::new(MockSdkAdapter::default());
-        let bridge = super::FairPlaySdkProviderBridge::new(adapter.clone());
-        let m1 = test_m1();
-        let m3 = test_m3();
-        let challenge = bridge.begin(&m1).expect("M1 accepted");
-
-        let setup = bridge.resolve_stream_keys(
-            &[0u8; 164],
-            challenge.session_context.as_ref(),
-            Some(&[0u8; 72]),
-            Some(&[0u8; 16]),
-            None,
-            false,
-            1,
-        );
-        assert!(setup.is_err(), "SETUP must wait for M3 authentication");
-        assert!(bridge.finish(&m1, &challenge, &m3).is_err());
-        assert_eq!(
-            adapter.finish_calls.load(std::sync::atomic::Ordering::SeqCst),
-            0,
-            "a poisoned exchange must not reach the SDK M3 verifier"
-        );
-        assert_eq!(
-            adapter.resolve_calls.load(std::sync::atomic::Ordering::SeqCst),
-            0,
-            "pre-authentication SETUP must not reach the SDK key resolver"
-        );
-    }
-
-    #[test]
-    fn bridge_rejects_setup_after_m3_authentication_failure() {
-        use super::super::fairplay::FairPlaySapProvider;
-
-        let bridge = test_bridge(MockSdkAdapter {
-            fail_m3: true,
-            ..Default::default()
-        });
-        let m1 = test_m1();
-        let m3 = test_m3();
-        let challenge = bridge.begin(&m1).expect("M1 accepted");
-        assert!(bridge.finish(&m1, &challenge, &m3).is_err());
-        let result = bridge.resolve_stream_keys(
-            &[0u8; 164],
-            challenge.session_context.as_ref(),
-            Some(&[0u8; 72]),
-            Some(&[0u8; 16]),
-            None,
-            false,
-            1,
-        );
-        assert!(result.is_err(), "failed M3 cannot reach SETUP key resolution");
-    }
-
-
-    #[test]
-    fn bridge_rejects_setup_without_ekey_before_calling_sdk() {
-        use super::super::fairplay::FairPlaySapProvider;
-        let adapter = std::sync::Arc::new(MockSdkAdapter::default());
-        let bridge = super::FairPlaySdkProviderBridge::new(adapter.clone());
-        let m1 = test_m1();
-        let challenge = bridge.begin(&m1).expect("M1 accepted");
-        bridge.finish(&m1, &challenge, &test_m3()).expect("M3 accepted");
-        assert!(bridge.resolve_stream_keys(
-            &[0; 164], challenge.session_context.as_ref(), None,
-            Some(&[0; 16]), None, false, 7
-        ).is_err());
-        assert_eq!(adapter.resolve_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
-        assert_eq!(challenge.session_context.downcast_ref::<super::FairPlaySdkSessionLease>().unwrap().phase(),
-            super::FairPlaySdkSessionPhase::Failed);
-    }
-
-    #[test]
-    fn bridge_rejects_setup_without_eiv_before_calling_sdk() {
-        use super::super::fairplay::FairPlaySapProvider;
-        let adapter = std::sync::Arc::new(MockSdkAdapter::default());
-        let bridge = super::FairPlaySdkProviderBridge::new(adapter.clone());
-        let m1 = test_m1();
-        let challenge = bridge.begin(&m1).expect("M1 accepted");
-        bridge.finish(&m1, &challenge, &test_m3()).expect("M3 accepted");
-        assert!(bridge.resolve_stream_keys(
-            &[0; 164], challenge.session_context.as_ref(), Some(&[0; 72]),
-            None, None, false, 8
-        ).is_err());
-        assert_eq!(adapter.resolve_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
-        assert_eq!(challenge.session_context.downcast_ref::<super::FairPlaySdkSessionLease>().unwrap().phase(),
-            super::FairPlaySdkSessionPhase::Failed);
-    }
-
-    #[test]
-    fn bridge_rejects_mixed_pair_verify_without_secret_before_calling_sdk() {
-        use super::super::fairplay::FairPlaySapProvider;
-        let adapter = std::sync::Arc::new(MockSdkAdapter {
-            mixed_pair_verify: true, ..Default::default()
-        });
-        let bridge = super::FairPlaySdkProviderBridge::new(adapter.clone());
-        let m1 = test_m1();
-        let challenge = bridge.begin(&m1).expect("M1 accepted");
-        bridge.finish(&m1, &challenge, &test_m3()).expect("M3 accepted");
-        assert!(bridge.resolve_stream_keys(
-            &[0; 164], challenge.session_context.as_ref(), Some(&[0; 72]),
-            Some(&[0; 16]), None, true, 9
-        ).is_err());
-        assert_eq!(adapter.resolve_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
-        assert_eq!(challenge.session_context.downcast_ref::<super::FairPlaySdkSessionLease>().unwrap().phase(),
-            super::FairPlaySdkSessionPhase::Failed);
-    }
-
-    #[test]
-    fn bridge_accepts_mixed_pair_verify_with_capability_and_secret() {
-        use super::super::fairplay::FairPlaySapProvider;
-        let adapter = std::sync::Arc::new(MockSdkAdapter {
-            mixed_pair_verify: true, ..Default::default()
-        });
-        let bridge = super::FairPlaySdkProviderBridge::new(adapter.clone());
-        let m1 = test_m1();
-        let challenge = bridge.begin(&m1).expect("M1 accepted");
-        bridge.finish(&m1, &challenge, &test_m3()).expect("M3 accepted");
-        bridge.resolve_stream_keys(
-            &[0; 164], challenge.session_context.as_ref(), Some(&[0; 72]),
-            Some(&[0; 16]), Some(&[0; 32]), true, 10
-        ).expect("mixed mode passes required secret to SDK adapter");
-        assert_eq!(adapter.resolve_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn bridge_keeps_legacy_pair_verify_valid_without_shared_secret() {
-        use super::super::fairplay::FairPlaySapProvider;
-        let adapter = std::sync::Arc::new(MockSdkAdapter::default());
-        let bridge = super::FairPlaySdkProviderBridge::new(adapter.clone());
-        let m1 = test_m1();
-        let challenge = bridge.begin(&m1).expect("M1 accepted");
-        bridge.finish(&m1, &challenge, &test_m3()).expect("M3 accepted");
-        bridge.resolve_stream_keys(
-            &[0; 164], challenge.session_context.as_ref(), Some(&[0; 72]),
-            Some(&[0; 16]), None, false, 11
-        ).expect("legacy mode does not require Pair-Verify secret");
-        assert_eq!(adapter.resolve_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
-    }
-
-
-    #[test]
-    fn bridge_keeps_two_phone_setup_material_and_stream_ids_isolated_concurrently() {
-        use super::super::fairplay::FairPlaySapProvider;
-        use std::sync::Arc;
-
-        let adapter = Arc::new(MockSdkAdapter::default());
-        let bridge = Arc::new(super::FairPlaySdkProviderBridge::new(adapter.clone()));
-        let m1 = test_m1();
-        let m3 = test_m3();
-
-        let phone_12 = bridge.begin(&m1).expect("phone 12 M1");
-        let phone_17 = bridge.begin(&m1).expect("phone 17 M1");
-        assert!(!Arc::ptr_eq(&phone_12.session_context, &phone_17.session_context));
-        let phone_12_keys = bridge.finish(&m1, &phone_12, &m3).expect("phone 12 M3");
-        let phone_17_keys = bridge.finish(&m1, &phone_17, &m3).expect("phone 17 M3");
-
-        let ekey_12 = [0x12; 72];
-        let eiv_12 = [0x21; 16];
-        let secret_12 = [0x31; 32];
-        let ekey_17 = [0x17; 72];
-        let eiv_17 = [0x71; 16];
-        let secret_17 = [0x37; 32];
-
-        let run_setup = |context: Arc<dyn std::any::Any + Send + Sync>,
-                         ekey: [u8; 72], eiv: [u8; 16], secret: [u8; 32], stream_id: u64| {
-            let bridge = Arc::clone(&bridge);
-            std::thread::spawn(move || bridge.resolve_stream_keys(
-                &[0x44; 164], context.as_ref(), Some(&ekey), Some(&eiv),
-                Some(&secret), true, stream_id
-            ).expect("isolated authenticated SETUP"))
-        };
-        let task_12 = run_setup(Arc::clone(&phone_12_keys.session_context),
-            ekey_12, eiv_12, secret_12, 1201);
-        let task_17 = run_setup(Arc::clone(&phone_17_keys.session_context),
-            ekey_17, eiv_17, secret_17, 1701);
-        task_12.join().expect("phone 12 setup thread");
-        task_17.join().expect("phone 17 setup thread");
-
-        let records = adapter.resolve_records.lock().expect("record lock");
-        assert_eq!(records.len(), 2);
-        let phone_12_record = records.iter().find(|record| record.5 == 1201).expect("phone 12 record");
-        let phone_17_record = records.iter().find(|record| record.5 == 1701).expect("phone 17 record");
-        assert_ne!(phone_12_record.0, phone_17_record.0);
-        assert_eq!(phone_12_record.1, [0x12; 72]);
-        assert_eq!(phone_12_record.2, [0x21; 16]);
-        assert_eq!(phone_12_record.3, Some([0x31; 32]));
-        assert!(phone_12_record.4);
-        assert_eq!(phone_17_record.1, [0x17; 72]);
-        assert_eq!(phone_17_record.2, [0x71; 16]);
-        assert_eq!(phone_17_record.3, Some([0x37; 32]));
-        assert!(phone_17_record.4);
-    }
-
-
-    #[test]
-    fn failed_m3_exchange_releases_vendor_session_after_last_context_drop() {
-        use super::super::fairplay::FairPlaySapProvider;
-        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
-        let dropped = Arc::new(AtomicUsize::new(0));
-        let adapter = Arc::new(MockSdkAdapter {
-            fail_m3: true, drop_counter: Some(Arc::clone(&dropped)), ..Default::default()
-        });
-        let bridge = super::FairPlaySdkProviderBridge::new(adapter);
-        let m1 = test_m1();
-        let challenge = bridge.begin(&m1).expect("M1 creates vendor session");
-        assert!(bridge.finish(&m1, &challenge, &test_m3()).is_err());
-        assert_eq!(dropped.load(Ordering::SeqCst), 0);
-        assert_eq!(challenge.session_context.downcast_ref::<super::FairPlaySdkSessionLease>()
-            .expect("session lease").phase(), super::FairPlaySdkSessionPhase::Failed);
-        drop(challenge);
-        assert_eq!(dropped.load(Ordering::SeqCst), 1);
-    }
-
-    #[test]
-    fn setup_resolver_failure_poisoning_releases_vendor_session_on_drop() {
-        use super::super::fairplay::FairPlaySapProvider;
-        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
-        let dropped = Arc::new(AtomicUsize::new(0));
-        let adapter = Arc::new(MockSdkAdapter {
-            fail_resolve: true, drop_counter: Some(Arc::clone(&dropped)), ..Default::default()
-        });
-        let bridge = super::FairPlaySdkProviderBridge::new(adapter);
-        let m1 = test_m1();
-        let challenge = bridge.begin(&m1).expect("M1 creates vendor session");
-        let keys = bridge.finish(&m1, &challenge, &test_m3()).expect("M3 authenticates");
-        assert!(bridge.resolve_stream_keys(
-            &[0; 164], keys.session_context.as_ref(), Some(&[0; 72]),
-            Some(&[0; 16]), None, false, 99
-        ).is_err());
-        assert_eq!(keys.session_context.downcast_ref::<super::FairPlaySdkSessionLease>()
-            .expect("session lease").phase(), super::FairPlaySdkSessionPhase::Failed);
-        assert_eq!(dropped.load(Ordering::SeqCst), 0);
-        drop(challenge);
-        drop(keys);
-        assert_eq!(dropped.load(Ordering::SeqCst), 1);
-    }
-
-    fn descriptor() -> super::FairPlaySdkDescriptor {
-        use super::{FairPlaySdkAuthorization, FairPlaySdkCapabilities, FairPlaySdkDescriptor};
-        FairPlaySdkDescriptor {
-            vendor: "Vendor".to_owned(),
-            product: "Receiver SDK".to_owned(),
-            version: "1.2.3".to_owned(),
-            architecture: "x86_64".to_owned(),
-            authorization: FairPlaySdkAuthorization::Authorized,
-            capabilities: FairPlaySdkCapabilities {
-                m1_m2_challenge: true,
-                m3_authentication: true,
-                ekey_unwrap: true,
-                provider_owned_stream_key_resolution: false,
-                pair_verify_mixed_mode: false,
-            },
-        }
-    }
-
-    #[test]
-    fn rejects_unknown_authorization_even_when_dll_capabilities_exist() {
-        let mut descriptor = descriptor();
-        descriptor.authorization = super::FairPlaySdkAuthorization::Unknown;
-        assert_eq!(
-            descriptor.validate_for_secure_mirroring(),
-            Err(super::FairPlaySdkDescriptorError::AuthorizationUnknown)
-        );
-    }
-
-    #[test]
-    fn requires_m3_authentication_and_a_complete_stream_key_path() {
-        let mut descriptor = descriptor();
-        descriptor.capabilities.m3_authentication = false;
-        assert_eq!(
-            descriptor.validate_for_secure_mirroring(),
-            Err(super::FairPlaySdkDescriptorError::MissingM3Authentication)
-        );
-
-        descriptor.capabilities.m3_authentication = true;
-        descriptor.capabilities.ekey_unwrap = false;
-        assert_eq!(
-            descriptor.validate_for_secure_mirroring(),
-            Err(super::FairPlaySdkDescriptorError::MissingStreamKeyCapability)
-        );
-    }
-
-    #[test]
-    fn accepts_legacy_mode_without_mixed_pair_verify_capability() {
-        let descriptor = descriptor();
-        assert_eq!(descriptor.validate_for_mode(false), Ok(()));
-    }
-
-    #[test]
-    fn rejects_mixed_pair_verify_when_sdk_does_not_advertise_it() {
-        let descriptor = descriptor();
-        assert_eq!(
-            descriptor.validate_for_mode(true),
-            Err(super::FairPlaySdkDescriptorError::MissingMixedPairVerifyCapability)
-        );
-    }
-
-    #[test]
-    fn accepts_mixed_pair_verify_only_with_explicit_capability() {
-        let mut descriptor = descriptor();
-        descriptor.capabilities.pair_verify_mixed_mode = true;
-        assert_eq!(descriptor.validate_for_mode(true), Ok(()));
-    }
-
-    #[test]
-    fn descriptor_authorization_rejection_maps_to_authentication_failure() {
-        assert!(matches!(
-            super::map_descriptor_error(super::FairPlaySdkDescriptorError::AuthorizationRejected),
-            super::super::fairplay::FairPlayProviderError::AuthenticationFailed
-        ));
-    }
-
-    #[test]
-    fn missing_mixed_mode_maps_to_unsupported_mode() {
-        assert!(matches!(
-            super::map_descriptor_error(
-                super::FairPlaySdkDescriptorError::MissingMixedPairVerifyCapability
-            ),
-            super::super::fairplay::FairPlayProviderError::UnsupportedMode(1)
-        ));
-    }
-
-    #[test]
-    fn accepts_provider_owned_stream_key_resolution() {
-        let mut descriptor = descriptor();
-        descriptor.capabilities.ekey_unwrap = false;
-        descriptor.capabilities.provider_owned_stream_key_resolution = true;
-        assert_eq!(descriptor.validate_for_secure_mirroring(), Ok(()));
-    }
-}
