@@ -9590,6 +9590,9 @@ fn process_media_packets(
     let mut decode_errors = 0u64;
     let mut decoder_initialization_successes = 0u64;
     let mut decoder_initialization_failures = 0u64;
+    let mut decoder_reconfigurations = 0u64;
+    let mut decoder_reconfiguration_noops = 0u64;
+    let mut decoder_reconfiguration_failures = 0u64;
     let mut decrypted_access_units_submitted = 0u64;
     let mut decrypted_access_units_discarded = 0u64;
     let mut decoded_frames_published = 0u64;
@@ -9890,6 +9893,8 @@ fn process_media_packets(
                         match pipeline.reconfigure_from_avc_configuration(configuration) {
                             Ok(changed) => {
                                 if changed {
+                                    decoder_reconfigurations =
+                                        decoder_reconfigurations.saturating_add(1);
                                     decoder_pipeline_state.transition(
                                         DecoderPipelineStage::AwaitingIdr,
                                         "decoder reconfigured from updated AVC configuration",
@@ -9900,6 +9905,8 @@ fn process_media_packets(
                                         "Existing H.264 decoder pipeline updated from stream SPS/PPS"
                                     );
                                 } else {
+                                    decoder_reconfiguration_noops =
+                                        decoder_reconfiguration_noops.saturating_add(1);
                                     decoder_pipeline_state.transition(
                                         DecoderPipelineStage::AwaitingIdr,
                                         "duplicate AVC configuration matches active decoder",
@@ -9908,6 +9915,8 @@ fn process_media_packets(
                                 true
                             }
                             Err(error) => {
+                                decoder_reconfiguration_failures =
+                                    decoder_reconfiguration_failures.saturating_add(1);
                                 tracing::warn!(
                                     %error,
                                     "Could not reconfigure existing H.264 decoder; attempting fresh initialization"
@@ -10466,6 +10475,9 @@ fn process_media_packets(
         decode_errors,
         decoder_initialization_successes,
         decoder_initialization_failures,
+        decoder_reconfigurations,
+        decoder_reconfiguration_noops,
+        decoder_reconfiguration_failures,
         decrypted_access_units_submitted,
         decrypted_access_units_discarded,
         decoded_frames_published,
