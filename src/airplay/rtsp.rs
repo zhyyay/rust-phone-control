@@ -3221,6 +3221,15 @@ mod fairplay_provider_status_tests {
     }
 }
 
+fn parse_pair_verify_mix_header(value: Option<&str>) -> Result<Option<bool>, &'static str> {
+    match value.map(str::trim) {
+        None => Ok(None),
+        Some("0") => Ok(Some(false)),
+        Some("1") => Ok(Some(true)),
+        Some(_) => Err("invalid Pair-Verify FairPlay mix header"),
+    }
+}
+
 fn fairplay_provider_error_status(error: &super::fairplay::FairPlayProviderError) -> u16 {
     match error {
         super::fairplay::FairPlayProviderError::Unavailable
@@ -3666,6 +3675,9 @@ fn txt_airplay_dictionary() -> Dictionary {
 
 #[cfg(test)]
 mod tests {
+    use super::parse_pair_verify_mix_header;
+    use std::time::Instant;
+
     #[test]
     fn session_header_is_echoed_only_after_session_setup() {
         assert_eq!(super::optional_session_header(None), "");
