@@ -279,15 +279,27 @@ pub trait FairPlaySdkProviderAdapter: Send + Sync {
 /// are documented and verified.
 pub struct FairPlaySdkProviderBridge {
     adapter: std::sync::Arc<dyn FairPlaySdkProviderAdapter>,
+    // Until a vendor documents its threading guarantees, serialize all SDK
+    // entry points. Session isolation remains the adapter's responsibility.
+    call_gate: std::sync::Mutex<()>,
 }
 
 impl FairPlaySdkProviderBridge {
     pub fn new(adapter: std::sync::Arc<dyn FairPlaySdkProviderAdapter>) -> Self {
-        Self { adapter }
+        Self {
+            adapter,
+            call_gate: std::sync::Mutex::new(()),
+        }
     }
 
-    pub fn adapter(&self) -> &std::sync::Arc<dyn FairPlaySdkProviderAdapter> {
-        &self.adapter
+    fn lock_adapter(
+        &self,
+    ) -> Result<std::sync::MutexGuard<'_, ()>, super::fairplay::FairPlayProviderError> {
+        self.call_gate.lock().map_err(|_| {
+            super::fairplay::FairPlayProviderError::Internal(
+                "FairPlay SDK adapter call gate was poisoned".to_owned(),
+            )
+        })
     }
 }
 
@@ -309,6 +321,7 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
     fn validate_configuration(
         &self,
     ) -> Result<(), super::fairplay::FairPlayProviderError> {
+        let _guard = self.lock_adapter()?;
         let descriptor = self.adapter.descriptor()?;
         descriptor
             .validate_for_secure_mirroring()
@@ -319,6 +332,7 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
         &self,
         initial: &super::fairplay::FairPlayMessage,
     ) -> Result<super::fairplay::FairPlayChallenge, super::fairplay::FairPlayProviderError> {
+        let _guard = self.lock_adapter()?;
         self.adapter.begin(initial)
     }
 
@@ -328,6 +342,7 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
         challenge: &super::fairplay::FairPlayChallenge,
         key_message: &super::fairplay::FairPlayMessage,
     ) -> Result<super::fairplay::FairPlayKeys, super::fairplay::FairPlayProviderError> {
+        let _guard = self.lock_adapter()?;
         self.adapter.finish(initial, challenge, key_message)
     }
 
@@ -341,6 +356,7 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
         mix_pair_verify_shared_secret: bool,
         stream_connection_id: u64,
     ) -> Result<super::fairplay::FairPlayStreamKeys, super::fairplay::FairPlayProviderError> {
+        let _guard = self.lock_adapter()?;
         let descriptor = self.adapter.descriptor()?;
         descriptor
             .validate_for_mode(mix_pair_verify_shared_secret)
