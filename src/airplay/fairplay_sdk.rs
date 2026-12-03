@@ -1633,7 +1633,7 @@ mod tests {
         let adapter = super::FairPlayWindowsSdkAdapter::new_with_runtime(
             library, descriptor(), abi, functions, runtime.clone()
         ).expect("adapter with managed runtime");
-        // Constructor validation is itself scoped by an init lease.
+        // Construction-time runtime initialization is balanced by shutdown.
         assert_eq!(init.load(Ordering::SeqCst), 1);
         assert_eq!(stop.load(Ordering::SeqCst), 1);
         let challenge = adapter.begin(&test_m1()).expect("begin acquires runtime");
