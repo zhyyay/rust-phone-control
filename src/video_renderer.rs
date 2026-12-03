@@ -636,6 +636,30 @@ fn recovery_cooldown_active(now: Instant, retry_after: Option<Instant>) -> bool 
     retry_after.is_some_and(|deadline| now < deadline)
 }
 
+/// Exponential retry delay for repeated D3D11 device-recovery failures.
+/// Starts at two seconds and caps at thirty seconds.
+fn recovery_backoff_delay(failure_streak: u32) -> Duration {
+    Duration::from_secs(2_u64.saturating_mul(1_u64 << failure_streak.min(4)).min(30))
+}
+
+fn record_recovery_failure(error: anyhow::Error, stage: &'static str) -> anyhow::Error {
+    DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| {
+        let next = streak.get().saturating_add(1);
+        streak.set(next);
+        let delay = recovery_backoff_delay(next);
+        DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| {
+            retry_after.set(Some(Instant::now() + delay));
+        });
+        tracing::warn!(
+            failure_streak = next,
+            retry_delay_secs = delay.as_secs(),
+            "D3D11 recovery failed; backing off before the next attempt"
+        );
+    });
+    error.context(stage)
+}
+
+
 /// Calculate a centered aspect-fit viewport in surface pixel coordinates.
 fn fit_video_viewport(
     surface_width: u32,
@@ -717,6 +741,8 @@ thread_local! {
         const { Cell::new(None) };
     /// Prevent a removed device from triggering a rebuild attempt on every frame.
     static DEVICE_RECOVERY_RETRY_AFTER: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// Consecutive failed recovery attempts; reset only after a successful first Present.
+    static DEVICE_RECOVERY_FAILURE_STREAK: Cell<u32> = const { Cell::new(0) };
 }
 
 unsafe extern "system" fn native_preview_wndproc(
@@ -1386,8 +1412,10 @@ pub(crate) fn upload_nv12_frame(
             if cooling_down {
                 return Err(original_error);
             }
+            let retry_delay = DEVICE_RECOVERY_FAILURE_STREAK
+                .with(|streak| recovery_backoff_delay(streak.get()));
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| {
-                retry_after.set(Some(now + Duration::from_secs(2)));
+                retry_after.set(Some(now + retry_delay));
             });
             let child_raw = NATIVE_VIDEO_CHILD_HWND.with(Cell::get);
             if child_raw == 0 {
@@ -1410,8 +1438,11 @@ pub(crate) fn upload_nv12_frame(
                 surface_width,
                 surface_height,
                 &reason,
-            )
-            .context("D3D11 device recreation failed after device removal")?;
+)
+            .map_err(|error| {
+                DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
+                record_recovery_failure(error, "D3D11 device recreation failed after device removal")
+            })?;
             let retry_result = THREAD_RENDERER
                 .with(|renderer| {
                     let mut renderer = renderer.borrow_mut();
@@ -1435,12 +1466,13 @@ pub(crate) fn upload_nv12_frame(
                 })
                 .map_err(|error| {
                     DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
-                    error.context("D3D11 NV12 preview retry failed after device recreation")
+                    record_recovery_failure(error, "D3D11 NV12 preview retry failed after device recreation")
                 })?;
             // Keep the cooldown active if the first frame on the replacement
             // device also fails; otherwise a broken driver can trigger rebuilds
             // on every incoming frame.
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
+            DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| streak.set(0));
             DEVICE_RECOVERIES.fetch_add(1, Ordering::Relaxed);
             tracing::info!(
                 width,
@@ -1584,8 +1616,10 @@ pub(crate) fn upload_bgra_frame(
             if cooling_down {
                 return Err(original_error);
             }
+            let retry_delay = DEVICE_RECOVERY_FAILURE_STREAK
+                .with(|streak| recovery_backoff_delay(streak.get()));
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| {
-                retry_after.set(Some(now + Duration::from_secs(2)));
+                retry_after.set(Some(now + retry_delay));
             });
             let child_raw = NATIVE_VIDEO_CHILD_HWND.with(Cell::get);
             if child_raw == 0 {
@@ -1608,8 +1642,11 @@ pub(crate) fn upload_bgra_frame(
                 surface_width,
                 surface_height,
                 &reason,
-            )
-            .context("D3D11 device recreation failed after device removal")?;
+)
+            .map_err(|error| {
+                DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
+                record_recovery_failure(error, "D3D11 device recreation failed after device removal")
+            })?;
             let retry_result = THREAD_RENDERER
                 .with(|renderer| {
                     let mut renderer = renderer.borrow_mut();
@@ -1633,11 +1670,12 @@ pub(crate) fn upload_bgra_frame(
                 })
                 .map_err(|error| {
                     DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
-                    error.context("D3D11 preview retry failed after device recreation")
+                    record_recovery_failure(error, "D3D11 BGRA preview retry failed after device recreation")
                 })?;
             // Do not clear the cooldown until the replacement has presented
             // a frame successfully; a failed retry must not cause rebuild churn.
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
+            DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| streak.set(0));
             DEVICE_RECOVERIES.fetch_add(1, Ordering::Relaxed);
             tracing::info!(
                 width,
