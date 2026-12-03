@@ -1524,7 +1524,7 @@ impl<'runtime> H264FramePipeline<'runtime> {
     ///
     /// A replacement transform is initialized and receives its SPS/PPS before
     /// the current transform or frame metadata is changed. Returns false when
-    /// the new configuration is byte-for-byte equivalent to the active one.
+    /// dimensions, colorimetry, and decoder parameter sets are unchanged.
     pub fn reconfigure_from_avc_configuration(
         &mut self,
         configuration: &crate::airplay::video::AvcConfiguration,
@@ -1561,7 +1561,6 @@ impl<'runtime> H264FramePipeline<'runtime> {
         self.parameter_sets = parameter_sets;
         self.color_matrix = color_matrix;
         self.dimensions = dimensions;
-        self.recovery.record_decoded_frame();
         tracing::info!(
             width = dimensions.width,
             height = dimensions.height,
