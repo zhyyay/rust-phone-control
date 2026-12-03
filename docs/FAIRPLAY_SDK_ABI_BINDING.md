@@ -240,3 +240,22 @@ cover the reported counts and continued cleanup.
 The regression test `session_close_stats_report_deferred_executor_work_as_pending`
 verifies that a task accepted by an asynchronous executor but not yet run is
 reported as pending rather than incorrectly counted as released.
+
+
+### Labeled resource inventory
+
+SDK adapters may construct resources with `FairPlaySdkOwnedResource::with_label`
+or `with_label_and_executor`. Labels are diagnostic-only, limited to 64
+characters, and must be short non-sensitive categories such as
+`client-context`, `sap-state`, or `session-buffer`. Never use handles,
+pointers, client identifiers, key material, challenge bytes, or other
+per-session secrets as labels.
+
+A live session can inspect `retained_resource_count()` and
+`retained_resource_counts_by_label()`. The completed close snapshot also
+contains `resources_registered` and `resources_by_label`, alongside release
+outcomes. Comparing the live inventory before close with the final snapshot
+helps identify resources that were not registered with the session; a zero
+live count after close confirms the registry was drained, not that the vendor
+SDK has no internal allocations. Counts are diagnostic and do not replace
+vendor-specific leak instrumentation.
