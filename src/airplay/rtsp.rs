@@ -841,11 +841,9 @@ fn accept_mirror_connections(
                 super::advance_pipeline_stage(9);
                 let peer_span = tracing::info_span!(
                     "airplay_mirror_tcp_peer",
-                    media_session_id = tracing::field::Empty,
                     peer = %peer_addr,
                     accepted
                 );
-                peer_span.record("media_session_id", tracing::field::display("inherited"));
                 let _peer_entered = peer_span.enter();
                 tracing::info!(%peer_addr, accepted, "AirPlay mirror TCP client connected");
                 read_mirror_stream(stream, peer_addr, &sender, &running);
@@ -888,6 +886,7 @@ fn read_mirror_stream(
 
     let mut received = 0u64;
     let mut received_bytes = 0u64;
+    let mut first_video_packet_reported = false;
     while running.load(Ordering::Acquire) {
         let packet_started_at = Instant::now();
         let mut header = [0u8; SCREEN_MIRROR_HEADER_SIZE];
@@ -974,9 +973,21 @@ fn read_mirror_stream(
             super::advance_pipeline_stage(10);
             tracing::info!(
                 %peer_addr,
+                packet_index = received,
                 packet_type = ?parsed.packet_type,
                 payload_bytes = payload_size,
                 "First AirPlay media packet accepted into ordered processing queue"
+            );
+        }
+        if parsed.packet_type == super::media::ScreenMirrorPacketType::Video
+            && !first_video_packet_reported
+        {
+            first_video_packet_reported = true;
+            tracing::info!(
+                %peer_addr,
+                packet_index = received,
+                payload_bytes = payload_size,
+                "First AirPlay video packet accepted into ordered processing queue"
             );
         }
         received = received.saturating_add(1);
