@@ -9917,9 +9917,18 @@ fn process_media_packets(
                             Err(error) => {
                                 decoder_reconfiguration_failures =
                                     decoder_reconfiguration_failures.saturating_add(1);
+                                // Treat a failed replacement as an initialization failure:
+                                // the next duplicate avcC must respect bounded backoff
+                                // instead of immediately rebuilding on every packet.
+                                decoder_init_retry_policy.record_failure(Instant::now());
+                                decoder_pipeline_state.initialization_failed(
+                                    decoder_init_retry_policy.circuit_open,
+                                );
                                 tracing::warn!(
                                     %error,
-                                    "Could not reconfigure existing H.264 decoder; attempting fresh initialization"
+                                    attempts = decoder_init_retry_policy.consecutive_failures,
+                                    circuit_open = decoder_init_retry_policy.circuit_open,
+                                    "Could not reconfigure existing H.264 decoder; fresh initialization is deferred by retry policy"
                                 );
                                 false
                             }
