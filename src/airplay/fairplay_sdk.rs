@@ -279,11 +279,17 @@ pub trait FairPlaySdkProviderAdapter: Send + Sync {
     /// obtained from documented SDK APIs.
     fn descriptor(&self) -> Result<FairPlaySdkDescriptor, super::fairplay::FairPlayProviderError>;
 
+    /// Create a fresh context for this exact RTSP exchange. Prefer a
+    /// `FairPlaySdkSessionLease` so SDK resources are released when the RTSP
+    /// connection drops its final context reference.
     fn begin(
         &self,
         initial: &super::fairplay::FairPlayMessage,
     ) -> Result<super::fairplay::FairPlayChallenge, super::fairplay::FairPlayProviderError>;
 
+    /// Authenticate M3 against the supplied exchange. The returned keys
+    /// context must retain the same lease (normally by cloning the challenge
+    /// context), not create or borrow another client's SDK state.
     fn finish(
         &self,
         initial: &super::fairplay::FairPlayMessage,
