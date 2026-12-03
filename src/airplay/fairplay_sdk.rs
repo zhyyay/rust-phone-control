@@ -603,9 +603,16 @@ pub enum FairPlaySdkSessionPhase {
 /// resolution; when the final context reference is dropped, the contained
 /// value is dropped and can release its native SDK handle. Never put
 /// process-global handles or another client's state in this lease.
+struct FairPlaySdkSessionResourceEntry {
+    release_order: i32,
+    registration_order: u64,
+    resource: Box<dyn std::any::Any + Send + Sync>,
+}
+
 struct FairPlaySdkSessionResources {
     closed: bool,
-    resources: Vec<Box<dyn std::any::Any + Send + Sync>>,
+    next_registration_order: u64,
+    resources: Vec<FairPlaySdkSessionResourceEntry>,
 }
 
 pub struct FairPlaySdkSessionLease {
@@ -649,6 +656,7 @@ impl FairPlaySdkSessionLease {
             close_lock: std::sync::Mutex::new(()),
             resources: std::sync::Mutex::new(FairPlaySdkSessionResources {
                 closed: false,
+                next_registration_order: 0,
                 resources: Vec::new(),
             }),
             runtime_lease: std::sync::Mutex::new(None),
@@ -673,12 +681,18 @@ impl FairPlaySdkSessionLease {
         if let Some(cleanup) = cleanup {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(cleanup));
         }
-        let resources = {
+        let mut resources = {
             let mut registry = self.resources.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             std::mem::take(&mut registry.resources)
         };
+        resources.sort_by(|left, right| {
+            left.release_order.cmp(&right.release_order)
+                .then_with(|| right.registration_order.cmp(&left.registration_order))
+        });
         // Run vendor release callbacks without holding the registry mutex.
-        drop(resources);
+        for entry in resources {
+            drop(entry.resource);
+        }
     }
 
     /// Register an owned native resource with this session. It is released
@@ -688,6 +702,18 @@ impl FairPlaySdkSessionLease {
     pub fn retain_resource<T: Send + Sync + 'static>(
         &self,
         resource: FairPlaySdkOwnedResource<T>,
+    ) -> Result<(), super::fairplay::FairPlayProviderError> {
+        self.retain_resource_with_order(resource, 0)
+    }
+
+    /// Register a resource with an explicit vendor-documented release order.
+    /// Lower values are released first; resources with equal order are released
+    /// in reverse registration order. The numeric order must come from the
+    /// vendor's documented dependency requirements, not guesswork.
+    pub fn retain_resource_with_order<T: Send + Sync + 'static>(
+        &self,
+        resource: FairPlaySdkOwnedResource<T>,
+        release_order: i32,
     ) -> Result<(), super::fairplay::FairPlayProviderError> {
         let mut registry = self.resources.lock().map_err(|_| {
             super::fairplay::FairPlayProviderError::Internal(
@@ -699,7 +725,16 @@ impl FairPlaySdkSessionLease {
                 "cannot register a resource with a closed FairPlay SDK session".to_owned(),
             ));
         }
-        registry.resources.push(Box::new(resource));
+        let registration_order = registry.next_registration_order;
+        registry.next_registration_order = registry.next_registration_order.checked_add(1)
+            .ok_or_else(|| super::fairplay::FairPlayProviderError::Internal(
+                "FairPlay SDK session resource registration counter exhausted".to_owned(),
+            ))?;
+        registry.resources.push(FairPlaySdkSessionResourceEntry {
+            release_order,
+            registration_order,
+            resource: Box::new(resource),
+        });
         Ok(())
     }
 
@@ -1404,6 +1439,24 @@ mod tests {
         session.close();
         assert_eq!(*events.lock().unwrap(), vec!["cleanup", "resource"]);
         assert_eq!(session.retained_resource_count(), 0);
+    }
+
+    #[test]
+    fn session_releases_resources_in_explicit_dependency_order() {
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let session = super::FairPlaySdkSessionLease::new(());
+        for (value, order) in [(1_u8, 20_i32), (2, 10), (3, 20)] {
+            let events = events.clone();
+            session.retain_resource_with_order(
+                super::FairPlaySdkOwnedResource::new(value, move |value| {
+                    events.lock().unwrap().push(value);
+                }),
+                order,
+            ).unwrap();
+        }
+        session.close();
+        // Lower documented order first; ties use reverse registration order.
+        assert_eq!(*events.lock().unwrap(), vec![2, 3, 1]);
     }
 
     #[test]
