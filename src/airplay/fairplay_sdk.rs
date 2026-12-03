@@ -809,7 +809,11 @@ impl FairPlaySdkSessionLease {
         state: T,
         cleanup: impl FnOnce() + Send + 'static,
     ) -> std::sync::Arc<Self> {
-        Self::with_cleanup_and_audit(state, cleanup, None)
+        Self::with_cleanup_and_audit(
+            state,
+            cleanup,
+            Some(std::sync::Arc::new(TracingFairPlaySdkSessionAuditSink)),
+        )
     }
 
     /// Create a session with an optional structured audit sink.
