@@ -169,3 +169,25 @@ The regression tests `owned_resource_executor_runs_release_once`,
 `owned_resource_default_executor_releases_once` cover dispatch, rejection,
 pre-acceptance panic fallback, and default inline behavior. They do not establish any vendor SDK
 thread-affinity requirement.
+
+
+## Session-owned native resource registry
+
+Vendor adapters should register each per-session opaque allocation through
+`FairPlaySdkSessionLease::retain_resource` instead of keeping independent
+cleanup paths. The lease owns these resources until `close()` or final drop.
+Closing runs the session cleanup callback once, marks the registry closed under
+the registration lock, and drains registered resources before the runtime
+lease and DLL module guard are released. Repeated close calls are idempotent.
+
+Registration and close are serialized by the same registry mutex: a resource
+registered before close is included in the drain; registration after close is
+rejected and the passed RAII wrapper is dropped immediately. Resource release
+still follows its configured `FairPlaySdkReleaseExecutor` contract. The
+registry does not infer vendor destruction order; if the vendor requires a
+specific order among resources, the adapter must register an aggregate owner
+whose documented destructor performs that order, or use separate documented
+cleanup sequencing. The regression tests
+`session_close_releases_registered_resources_after_cleanup` and
+`session_rejects_resources_after_close_and_drops_them_immediately` cover
+close ordering, idempotence, and post-close registration.
