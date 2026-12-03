@@ -1840,6 +1840,29 @@ mod tests {
     }
 
     #[test]
+    fn mirror_presentation_clock_reports_packet_order_anomalies_without_rejecting_valid_pts() {
+        let mut clock = MirrorPresentationClock::new();
+        let origin = 100u64 << 32;
+        assert_eq!(clock.to_media_time_100ns(origin), Some(0));
+        assert_eq!(clock.to_media_time_100ns(origin + (1u64 << 31)), Some(5_000_000));
+        assert_eq!(clock.to_media_time_100ns(origin + (1u64 << 31)), Some(5_000_000));
+        // A presentation-time regression is recorded, not rejected.
+        assert_eq!(clock.to_media_time_100ns(origin + (1u64 << 30)), Some(2_500_000));
+        // A forward jump greater than one second is observable.
+        assert_eq!(clock.to_media_time_100ns(origin + (3u64 << 32)), Some(30_000_000));
+        // A timestamp before the stream origin is ambiguous relative to this
+        // stream epoch and is the only case rejected by the conversion.
+        assert_eq!(clock.to_media_time_100ns(origin - 1), None);
+
+        let diagnostics = clock.diagnostics();
+        assert_eq!(diagnostics.samples, 6);
+        assert_eq!(diagnostics.duplicate_timestamps, 1);
+        assert_eq!(diagnostics.backwards_or_ambiguous_steps, 2);
+        assert_eq!(diagnostics.forward_gaps_over_one_second, 1);
+        assert_eq!(diagnostics.invalid_origin_deltas, 1);
+    }
+
+    #[test]
     fn nal_classifier_rejects_forbidden_header_bits_and_invalid_hevc_temporal_id() {
         assert_eq!(
             classify_nal(VideoCodec::H264, &[0xe5]),
