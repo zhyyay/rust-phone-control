@@ -1428,6 +1428,10 @@ pub(crate) fn upload_nv12_frame(
                     device
                         .draw_nv12_frame()
                         .map(|present_time| (upload_time, present_time))
+                        .map_err(|error| {
+                            RENDER_DRAW_FAILURES.fetch_add(1, Ordering::Relaxed);
+                            error.context("D3D11 recovery draw/Present stage failed")
+                        })
                 })
                 .map_err(|error| {
                     DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
@@ -1622,6 +1626,10 @@ pub(crate) fn upload_bgra_frame(
                     device
                         .draw_video_frame()
                         .map(|present_time| (upload_time, present_time))
+                        .map_err(|error| {
+                            RENDER_DRAW_FAILURES.fetch_add(1, Ordering::Relaxed);
+                            error.context("D3D11 recovery draw/Present stage failed")
+                        })
                 })
                 .map_err(|error| {
                     DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
