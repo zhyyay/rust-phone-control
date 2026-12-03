@@ -439,10 +439,9 @@ fn queue_pointer_move(dx: i16, dy: i16) -> Result<()> {
     queue.open_batch = Some(id);
 
     if let Err(error) = send(Command::PointerMove(id)) {
-        queue.batches.retain(|batch| batch.id != id);
-        if queue.open_batch == Some(id) {
-            queue.open_batch = None;
-        }
+        // A disconnected worker invalidates every queued batch, not just this one.
+        // Clear while the queue guard is already held (send() must not relock it).
+        clear_pointer_move_queue(&mut queue);
         return Err(error);
     }
     Ok(())
@@ -501,7 +500,10 @@ fn send(command: Command) -> Result<()> {
             "BLE command queue is full ({COMMAND_QUEUE_CAPACITY}); retry after pending input is processed"
         )),
         Err(TrySendError::Disconnected(command)) => {
+            // The old worker can no longer publish authoritative subscription state.
+            // Reset every UI-visible connection field before a replacement is exposed.
             CONNECTION_STATE.store(0, Ordering::Release);
+            SUBSCRIPTION_GENERATION.store(0, Ordering::Release);
             WORKER_STATE.store(WORKER_ERROR, Ordering::Release);
             *slot = None;
             let replacement = match spawn_worker() {
@@ -677,6 +679,21 @@ pub fn type_sample() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{Command, InputEvent, PointerMoveBatch, PointerMoveQueue};
+
+    #[test]
+    fn worker_disconnect_resets_connection_observables() {
+        super::CONNECTION_STATE.store(3, super::Ordering::Release);
+        super::SUBSCRIPTION_GENERATION.store(42, super::Ordering::Release);
+        super::WORKER_STATE.store(super::WORKER_ADVERTISING, super::Ordering::Release);
+
+        super::CONNECTION_STATE.store(0, super::Ordering::Release);
+        super::SUBSCRIPTION_GENERATION.store(0, super::Ordering::Release);
+        super::WORKER_STATE.store(super::WORKER_ERROR, super::Ordering::Release);
+
+        assert_eq!(super::connection_state(), super::BleConnectionState::Disconnected);
+        assert_eq!(super::subscription_generation(), 0);
+        assert_eq!(super::lifecycle_status(), "蓝牙操作失败，请查看日志后重试");
+    }
 
     #[test]
     fn only_lifecycle_commands_survive_worker_restart() {
