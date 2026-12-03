@@ -552,8 +552,22 @@ impl Render for PhoneControlApp {
                     );
 
                     let metrics = if refresh_pairing {
-                        let (presented, uploaded, recoveries, resource_recoveries, recovery_failures, render_errors, upload_failures, draw_failures, device_removals, present_failures, last_present_hresult, device_removal_hresult, recovery_attempts, recovery_state) =
-                            crate::video_renderer::preview_metrics();
+                        let crate::video_renderer::PreviewMetrics {
+                            presented,
+                            uploaded,
+                            recoveries,
+                            resource_recoveries,
+                            recovery_failures,
+                            render_errors,
+                            upload_failures,
+                            draw_failures,
+                            device_removals,
+                            present_failures,
+                            last_present_hresult,
+                            device_removal_hresult,
+                            recovery_attempts,
+                            recovery_state,
+                        } = crate::video_renderer::preview_metrics();
                         let recovery_state_label = match recovery_state {
                             1 => "恢复中",
                             2 => "退避等待",
