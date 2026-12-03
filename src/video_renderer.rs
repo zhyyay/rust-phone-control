@@ -757,6 +757,16 @@ fn record_recovery_failure(
     stage: &'static str,
     generation: u64,
 ) -> anyhow::Error {
+    // A late failure from an older attempt must not overwrite a newer recovery's
+    // backoff state or retry deadline.
+    if !store_recovery_state_for_generation(
+        &DEVICE_RECOVERY_STATE,
+        generation,
+        RECOVERY_STATE_BACKOFF,
+    ) {
+        return error.context(stage);
+    }
+
     DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| {
         let next = streak.get().saturating_add(1);
         streak.set(next);
@@ -764,7 +774,6 @@ fn record_recovery_failure(
         DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| {
             retry_after.set(Some(Instant::now() + delay));
         });
-        store_recovery_state_for_generation(&DEVICE_RECOVERY_STATE, generation, RECOVERY_STATE_BACKOFF);
         tracing::warn!(
             failure_streak = next,
             retry_delay_secs = delay.as_secs(),
@@ -3226,6 +3235,22 @@ mod viewport_tests {
         let snapshot = state.load(std::sync::atomic::Ordering::Acquire);
         assert_eq!(snapshot >> super::RECOVERY_STATE_BITS, new_generation);
         assert_eq!(super::recovery_state_value(snapshot), super::RECOVERY_STATE_RECOVERED);
+    }
+
+    #[test]
+    fn stale_recovery_cannot_overwrite_a_new_generation_phase() {
+        let state = std::sync::atomic::AtomicU64::new(super::pack_recovery_state(
+            12,
+            super::RECOVERY_STATE_IN_PROGRESS,
+        ));
+        assert!(!super::store_recovery_state_for_generation(
+            &state,
+            11,
+            super::RECOVERY_STATE_BACKOFF,
+        ));
+        let snapshot = state.load(std::sync::atomic::Ordering::Acquire);
+        assert_eq!(snapshot >> super::RECOVERY_STATE_BITS, 12);
+        assert_eq!(super::recovery_state_value(snapshot), super::RECOVERY_STATE_IN_PROGRESS);
     }
 
     #[test]
