@@ -927,7 +927,10 @@ mod tests {
             _: bool,
             _: u64,
         ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
-            Err(FairPlayProviderError::Unavailable)
+            Ok(FairPlayStreamKeys {
+                key: Zeroizing::new([0xA5; 16]),
+                iv: Zeroizing::new([0x5A; 16]),
+            })
         }
     }
 
@@ -944,6 +947,11 @@ mod tests {
         let debug = format!("{runtime:?}");
         assert!(debug.contains("[CONFIGURED]"));
         assert!(!debug.contains("CustomResolverProvider"));
+        let keys = CustomResolverProvider
+            .resolve_stream_keys(&[0; 164], &(), None, None, None, false, 9)
+            .expect("provider-owned resolver supplies stream material");
+        assert_eq!(keys.key.as_slice(), &[0xA5; 16]);
+        assert_eq!(keys.iv.as_slice(), &[0x5A; 16]);
     }
 
     #[test]
