@@ -1414,6 +1414,19 @@ mod tests {
         assert_eq!(library.verified_exports(), &["GetCurrentProcessId".to_owned()]);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn module_guard_keeps_sdk_loaded_after_loader_owner_drops() {
+        let path = PathBuf::from(r"C:\Windows\System32\kernel32.dll");
+        let library = FairPlaySdkLibrary::load(path, &["GetCurrentProcessId"])
+            .expect("known system export should be discoverable");
+        let guard = library.module_guard();
+        assert_eq!(std::sync::Arc::strong_count(&library.library), 2);
+        drop(library);
+        assert_eq!(std::sync::Arc::strong_count(&guard._library), 1);
+        drop(guard);
+    }
+
     #[test]
     fn rejects_duplicate_export_names_before_loading() {
         let path = if cfg!(windows) {
