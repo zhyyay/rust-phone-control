@@ -324,3 +324,28 @@ complete), the final HTTP-style RTSP status on rejection, and whether the
 video listener is active after successful negotiation. These diagnostics
 omit request bodies and all cryptographic material. CSeq is a per-connection
 protocol sequence value, not a cryptographic or device identifier.
+
+
+### Media receive and decoder trace correlation
+
+Each negotiated media listener receives a process-local monotonic
+`media_session_id`. The TCP accept worker and media-processing worker each
+run inside an `airplay_media_accept` or `airplay_media_processing` tracing
+span carrying that ID. An accepted TCP peer is represented by a child
+`airplay_mirror_tcp_peer` span, so subscriber implementations that retain
+span context can correlate connection acceptance, packet receive, codec
+configuration, and decoder events without relying on thread-local context to
+cross worker boundaries.
+
+The TCP reader reports the first framed packet and first video packet with
+packet type and payload length. Existing processing diagnostics report AVC
+configuration metadata, SPS-derived dimensions, decoder initialization,
+IDR submission, and first published frame. Invalid packet/configuration logs
+must contain lengths and parser error classifications only; they must not dump
+header or media payload bytes. In particular, do not log raw SPS/PPS, NAL
+units, encrypted access units, keys, IVs, or FairPlay messages.
+
+The session ID is a receiver-local diagnostic correlation value, not an
+AirPlay device identity or a cryptographic value. It is independent of the
+RTSP CSeq span: the current implementation does not claim that a later TCP
+accept automatically inherits the SETUP span across spawned threads.
