@@ -9,7 +9,24 @@ permissions:
   contents: read
 
 jobs:
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Dependency and license audit
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          arguments: --all-features
+
   draft-package:
+    needs: dependency-audit
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -33,12 +50,6 @@ jobs:
 
       - name: Check
         run: cargo check --locked --all-targets
-
-      - name: Dependency and license audit
-        uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check
-          arguments: --all-features
 
       - name: Build Windows x64 executable
         run: cargo build --locked --release --bin phone-desktop --target x86_64-pc-windows-msvc
