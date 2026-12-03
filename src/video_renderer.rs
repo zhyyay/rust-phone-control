@@ -3274,6 +3274,34 @@ mod viewport_tests {
     }
 
     #[test]
+    fn nv12_upload_layout_accounts_for_distinct_plane_strides_and_final_row() {
+        let layout = super::nv12_upload_layout(4, 4, 6, 8).unwrap();
+        assert_eq!(layout.y_bytes, 24);
+        assert_eq!(layout.uv_required, 12);
+        assert_eq!(layout.uv_full_len, 16);
+        assert_eq!(layout.required_bytes, 36);
+        assert_eq!(layout.full_frame_bytes, 40);
+    }
+
+    #[test]
+    fn nv12_upload_layout_accepts_tightly_packed_planes() {
+        let layout = super::nv12_upload_layout(4, 4, 4, 4).unwrap();
+        assert_eq!(layout.y_bytes, 16);
+        assert_eq!(layout.uv_required, 8);
+        assert_eq!(layout.uv_full_len, 8);
+        assert_eq!(layout.required_bytes, 24);
+        assert_eq!(layout.full_frame_bytes, 24);
+    }
+
+    #[test]
+    fn nv12_upload_layout_rejects_odd_dimensions_and_short_strides() {
+        assert!(super::nv12_upload_layout(3, 4, 4, 4).is_err());
+        assert!(super::nv12_upload_layout(4, 3, 4, 4).is_err());
+        assert!(super::nv12_upload_layout(4, 4, 3, 4).is_err());
+        assert!(super::nv12_upload_layout(4, 4, 4, 3).is_err());
+    }
+
+    #[test]
     fn virtual_key_mapping_covers_common_physical_keys() {
         assert_eq!(virtual_key_to_hid_usage(0x41), Some(0x04)); // A
         assert_eq!(virtual_key_to_hid_usage(0x5A), Some(0x1D)); // Z
