@@ -790,7 +790,7 @@ mod tests {
 
         // Repeated unchanged parameter sets do not create a false reconfigure.
         let (saw_unchanged, unchanged_pair) = stager.push(
-            &[sps_b.as_slice(), pps_a.as_slice()].concat(),
+            &[sps_b.as_slice(), pps_b.as_slice()].concat(),
             Some(&active_b),
         );
         assert!(!saw_unchanged);
