@@ -169,6 +169,7 @@ pub enum FairPlaySdkDescriptorError {
     MissingM1M2Capability,
     MissingM3Authentication,
     MissingStreamKeyCapability,
+    MissingMixedPairVerifyCapability,
 }
 
 impl fmt::Display for FairPlaySdkDescriptorError {
@@ -180,6 +181,7 @@ impl fmt::Display for FairPlaySdkDescriptorError {
             Self::MissingM1M2Capability => write!(f, "FairPlay SDK does not provide M1/M2 challenge support"),
             Self::MissingM3Authentication => write!(f, "FairPlay SDK does not provide M3 authentication"),
             Self::MissingStreamKeyCapability => write!(f, "FairPlay SDK does not provide a complete stream-key path"),
+            Self::MissingMixedPairVerifyCapability => write!(f, "FairPlay SDK does not support mixed Pair-Verify mode"),
         }
     }
 }
@@ -187,9 +189,18 @@ impl fmt::Display for FairPlaySdkDescriptorError {
 impl std::error::Error for FairPlaySdkDescriptorError {}
 
 impl FairPlaySdkDescriptor {
-    /// Validate only capabilities required for the baseline secure mirroring
-    /// path. Mixed Pair-Verify mode must additionally check its dedicated bit.
+    /// Validate capabilities required for baseline secure mirroring.
     pub fn validate_for_secure_mirroring(&self) -> Result<(), FairPlaySdkDescriptorError> {
+        self.validate_for_mode(false)
+    }
+
+    /// Validate the complete capability set for the negotiated Pair-Verify
+    /// mode. Mixed mode is opt-in and must never be inferred from baseline
+    /// SAP or stream-key support.
+    pub fn validate_for_mode(
+        &self,
+        mixed_pair_verify: bool,
+    ) -> Result<(), FairPlaySdkDescriptorError> {
         for (field, value) in [
             ("vendor", self.vendor.as_str()),
             ("product", self.product.as_str()),
@@ -215,6 +226,9 @@ impl FairPlaySdkDescriptor {
         }
         if !self.capabilities.supports_complete_stream_key_path() {
             return Err(FairPlaySdkDescriptorError::MissingStreamKeyCapability);
+        }
+        if mixed_pair_verify && !self.capabilities.pair_verify_mixed_mode {
+            return Err(FairPlaySdkDescriptorError::MissingMixedPairVerifyCapability);
         }
         Ok(())
     }
@@ -312,6 +326,28 @@ mod tests {
             descriptor.validate_for_secure_mirroring(),
             Err(super::FairPlaySdkDescriptorError::MissingStreamKeyCapability)
         );
+    }
+
+    #[test]
+    fn accepts_legacy_mode_without_mixed_pair_verify_capability() {
+        let descriptor = descriptor();
+        assert_eq!(descriptor.validate_for_mode(false), Ok(()));
+    }
+
+    #[test]
+    fn rejects_mixed_pair_verify_when_sdk_does_not_advertise_it() {
+        let descriptor = descriptor();
+        assert_eq!(
+            descriptor.validate_for_mode(true),
+            Err(super::FairPlaySdkDescriptorError::MissingMixedPairVerifyCapability)
+        );
+    }
+
+    #[test]
+    fn accepts_mixed_pair_verify_only_with_explicit_capability() {
+        let mut descriptor = descriptor();
+        descriptor.capabilities.pair_verify_mixed_mode = true;
+        assert_eq!(descriptor.validate_for_mode(true), Ok(()));
     }
 
     #[test]
