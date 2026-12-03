@@ -349,3 +349,23 @@ The session ID is a receiver-local diagnostic correlation value, not an
 AirPlay device identity or a cryptographic value. It is independent of the
 RTSP CSeq span: the current implementation does not claim that a later TCP
 accept automatically inherits the SETUP span across spawned threads.
+
+
+### Decode failure classification and first-frame timing
+
+The media worker classifies failures into stable, non-sensitive stages:
+`media_decryption_crypto`, `h264_access_unit_parse`,
+`media_decryption_configuration`, `decoder_input`, `decoder_output`,
+`decoded_frame_buffer`, `decoded_frame_conversion`, and
+`frame_mailbox_publish`. The classification is diagnostic metadata only; the
+original typed error remains available for local troubleshooting. A crypto
+failure is still treated separately because it may invalidate the continuous
+stream-cipher position, while an AVC parse or decoder failure occurs after the
+packet has been decrypted.
+
+When a session publishes its first decoded frame, the worker now reports the
+elapsed milliseconds from the first received video packet to mailbox
+publication. This measures the receiver-side path through queued media,
+configuration/decryption, decode, and frame handoff; it is not a network
+round-trip measurement and does not imply that the UI has presented the frame.
+No media payload, plaintext access unit, key, IV, or FairPlay message is logged.
