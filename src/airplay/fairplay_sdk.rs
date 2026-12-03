@@ -1875,7 +1875,11 @@ impl fmt::Debug for FairPlaySdkLibrary {
 
 #[cfg(test)]
 mod tests {
-    use super::{FairPlaySdkLibrary, FairPlaySdkLoadError};
+    use super::{
+        FairPlaySdkAbiContract, FairPlaySdkAuthorization, FairPlaySdkCapabilities,
+        FairPlaySdkDescriptor, FairPlaySdkFunctionTable, FairPlaySdkLibrary,
+        FairPlaySdkLoadError, FairPlayWindowsSdkAdapter,
+    };
 
     use std::sync::{
         Arc,
@@ -2718,12 +2722,13 @@ mod tests {
         )
         .expect("system DLL export");
         let weak_module = Arc::downgrade(&library.library);
+        let callback_module = weak_module.clone();
         let shutdown_saw_loaded_module = Arc::new(AtomicBool::new(false));
         let shutdown_flag = shutdown_saw_loaded_module.clone();
         let runtime = super::FairPlaySdkRuntime::new(
             || Ok(()),
             move || {
-                shutdown_flag.store(weak_module.upgrade().is_some(), Ordering::SeqCst);
+                shutdown_flag.store(callback_module.upgrade().is_some(), Ordering::SeqCst);
             },
         );
         runtime
@@ -2779,7 +2784,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_adapter_binds_runtime_lease_to_each_session() {
-        use super::super::fairplay::FairPlaySdkProviderAdapter;
+        use super::FairPlaySdkProviderAdapter;
         use std::sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
