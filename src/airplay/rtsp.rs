@@ -308,6 +308,20 @@ impl DecoderPipelineState {
     }
 }
 
+/// A missing Media Foundation runtime is not a transient decoder activation
+/// failure. Repeated identical avcC packets must not keep retrying it; only a
+/// genuinely new valid configuration may leave the Unavailable state.
+fn decoder_initialization_retry_allowed(
+    duplicate_configuration: bool,
+    stage: DecoderPipelineStage,
+    retry_policy: &DecoderInitializationRetryPolicy,
+    now: Instant,
+) -> bool {
+    !duplicate_configuration
+        || (stage != DecoderPipelineStage::Unavailable && retry_policy.allow_retry(now))
+}
+
+
 /// Reset both retry budgets only when the sender supplies a genuinely new,
 /// valid AVC configuration. Duplicate avcC packets and TCP reconnects must
 /// not reopen a circuit that is already protecting the active configuration.
@@ -5023,8 +5037,12 @@ fn process_media_packets(
             &mut decoder_init_retry_policy,
             &mut decoder_recovery_policy,
         );
-        let initialization_retry_allowed = !duplicate_configuration
-            || decoder_init_retry_policy.allow_retry(Instant::now());
+        let initialization_retry_allowed = decoder_initialization_retry_allowed(
+            duplicate_configuration,
+            decoder_pipeline_state.stage(),
+            &decoder_init_retry_policy,
+            Instant::now(),
+        );
         let initialize_decoder = initialization_retry_allowed
             && decoder_init_policy.should_initialize(
                 is_valid_codec_configuration,
@@ -7646,6 +7664,32 @@ mod tests {
         assert!(super::first_frame_wait_timed_out(
             Some(now - Duration::from_secs(30)),
             now
+        ));
+    }
+
+    #[test]
+    fn unavailable_decoder_does_not_retry_for_duplicate_configuration() {
+        let now = Instant::now();
+        let mut policy = super::DecoderInitializationRetryPolicy::default();
+        assert!(!super::decoder_initialization_retry_allowed(
+            true,
+            super::DecoderPipelineStage::Unavailable,
+            &policy,
+            now,
+        ));
+        assert!(super::decoder_initialization_retry_allowed(
+            false,
+            super::DecoderPipelineStage::Unavailable,
+            &policy,
+            now,
+        ));
+
+        policy.record_failure(now);
+        assert!(super::decoder_initialization_retry_allowed(
+            true,
+            super::DecoderPipelineStage::Backoff,
+            &policy,
+            now + Duration::from_secs(1),
         ));
     }
 
