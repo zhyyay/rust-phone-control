@@ -2434,7 +2434,7 @@ fn process_media_packets(
             || decoder_init_retry_policy.allow_retry(Instant::now());
         let initialize_decoder = initialization_retry_allowed
             && decoder_init_policy.should_initialize(
-                is_codec_configuration,
+                is_valid_codec_configuration,
                 duplicate_configuration,
                 frame_pipeline.is_some(),
             );
