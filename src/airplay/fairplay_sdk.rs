@@ -603,11 +603,18 @@ pub enum FairPlaySdkSessionPhase {
 /// resolution; when the final context reference is dropped, the contained
 /// value is dropped and can release its native SDK handle. Never put
 /// process-global handles or another client's state in this lease.
+struct FairPlaySdkSessionResources {
+    closed: bool,
+    resources: Vec<Box<dyn std::any::Any + Send + Sync>>,
+}
+
 pub struct FairPlaySdkSessionLease {
     // Keep vendor state and the SDK module alive until after cleanup has run.
     state: Box<dyn std::any::Any + Send + Sync>,
     phase: std::sync::atomic::AtomicU8,
     cleanup: std::sync::Mutex<Option<Box<dyn FnOnce() + Send + 'static>>>,
+    // Resource registry is closed atomically with respect to new registrations.
+    resources: std::sync::Mutex<FairPlaySdkSessionResources>,
     // Runtime shutdown may call into the SDK, so release this lease before the module guard.
     runtime_lease: std::sync::Mutex<Option<FairPlaySdkRuntimeLease>>,
     module_guard: std::sync::Mutex<Option<FairPlaySdkModuleGuard>>,
@@ -637,6 +644,10 @@ impl FairPlaySdkSessionLease {
             state: Box::new(state),
             phase: std::sync::atomic::AtomicU8::new(Self::CHALLENGE_ISSUED),
             cleanup: std::sync::Mutex::new(Some(Box::new(cleanup))),
+            resources: std::sync::Mutex::new(FairPlaySdkSessionResources {
+                closed: false,
+                resources: Vec::new(),
+            }),
             runtime_lease: std::sync::Mutex::new(None),
             module_guard: std::sync::Mutex::new(None),
         })
@@ -648,6 +659,39 @@ impl FairPlaySdkSessionLease {
         if let Some(cleanup) = cleanup {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(cleanup));
         }
+        // Mark closed while holding the same lock used by registration. This
+        // prevents a resource from being added after the final drain.
+        if let Ok(mut registry) = self.resources.lock() {
+            registry.closed = true;
+            registry.resources.clear();
+        }
+    }
+
+    /// Register an owned native resource with this session. It is released
+    /// during close, after the session cleanup callback and before runtime
+    /// shutdown. Registration after close is rejected and drops the resource
+    /// immediately on the caller's thread.
+    pub fn retain_resource<T: Send + Sync + 'static>(
+        &self,
+        resource: FairPlaySdkOwnedResource<T>,
+    ) -> Result<(), super::fairplay::FairPlayProviderError> {
+        let mut registry = self.resources.lock().map_err(|_| {
+            super::fairplay::FairPlayProviderError::Internal(
+                "FairPlay SDK session resource registry lock was poisoned".to_owned(),
+            )
+        })?;
+        if registry.closed {
+            return Err(super::fairplay::FairPlayProviderError::Internal(
+                "cannot register a resource with a closed FairPlay SDK session".to_owned(),
+            ));
+        }
+        registry.resources.push(Box::new(resource));
+        Ok(())
+    }
+
+    /// Number of currently registered resources, intended for diagnostics/tests.
+    pub fn retained_resource_count(&self) -> usize {
+        self.resources.lock().map(|registry| registry.resources.len()).unwrap_or(0)
     }
 
     /// Attach the DLL lifetime guard before exposing this lease to RTSP.
@@ -1328,6 +1372,38 @@ mod tests {
         );
         drop(resource);
         assert_eq!(released.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn session_close_releases_registered_resources_after_cleanup() {
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let cleanup_events = events.clone();
+        let session = super::FairPlaySdkSessionLease::with_cleanup((), move || {
+            cleanup_events.lock().unwrap().push("cleanup");
+        });
+        let release_events = events.clone();
+        session.retain_resource(super::FairPlaySdkOwnedResource::new(41_u32, move |_| {
+            release_events.lock().unwrap().push("resource");
+        })).unwrap();
+        assert_eq!(session.retained_resource_count(), 1);
+        session.close();
+        session.close();
+        assert_eq!(*events.lock().unwrap(), vec!["cleanup", "resource"]);
+        assert_eq!(session.retained_resource_count(), 0);
+    }
+
+    #[test]
+    fn session_rejects_resources_after_close_and_drops_them_immediately() {
+        let released = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = released.clone();
+        let session = super::FairPlaySdkSessionLease::new(());
+        session.close();
+        let result = session.retain_resource(super::FairPlaySdkOwnedResource::new(7_u8, move |_| {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }));
+        assert!(result.is_err());
+        assert_eq!(released.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(session.retained_resource_count(), 0);
     }
 
     #[test]
