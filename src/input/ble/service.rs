@@ -142,15 +142,14 @@ impl BleHidService {
                                 let _transition = transition_lock
                                     .lock()
                                     .unwrap_or_else(|p| p.into_inner());
-                                if !stopped.load(Ordering::Acquire) {
-                                    apply_control_point_transition(
-                                        control_point_value,
-                                        &suspended,
-                                        &mouse_state,
-                                        &keyboard_state,
-                                        &subscription_generation,
-                                    );
-                                }
+                                apply_control_point_transition_if_active(
+                                    control_point_value,
+                                    &stopped,
+                                    &suspended,
+                                    &mouse_state,
+                                    &keyboard_state,
+                                    &subscription_generation,
+                                );
                             }
                             _ => {
                                 if request.Option()? == GattWriteOption::WriteWithResponse {
@@ -536,6 +535,26 @@ impl Drop for BleHidService {
     }
 }
 
+fn apply_control_point_transition_if_active(
+    value: u8,
+    stopped: &AtomicBool,
+    suspended: &AtomicBool,
+    mouse_state: &Mutex<Vec<u8>>,
+    keyboard_state: &Mutex<Vec<u8>>,
+    subscription_generation: &AtomicU64,
+) -> bool {
+    if stopped.load(Ordering::Acquire) {
+        return false;
+    }
+    apply_control_point_transition(
+        value,
+        suspended,
+        mouse_state,
+        keyboard_state,
+        subscription_generation,
+    )
+}
+
 fn apply_control_point_transition(
     value: u8,
     suspended: &AtomicBool,
@@ -663,6 +682,26 @@ mod connection_state_tests {
         assert!(!super::apply_control_point_transition(
             0x7F, &suspended, &mouse, &keyboard, &generation
         ));
+    }
+
+    #[test]
+    fn control_point_writes_are_ignored_after_stop() {
+        use std::sync::{
+            Mutex,
+            atomic::{AtomicBool, AtomicU64, Ordering},
+        };
+
+        let stopped = AtomicBool::new(true);
+        let suspended = AtomicBool::new(true);
+        let mouse = Mutex::new(vec![0; MOUSE_REPORT_LEN]);
+        let keyboard = Mutex::new(vec![0; KEYBOARD_REPORT_LEN]);
+        let generation = AtomicU64::new(12);
+
+        assert!(!super::apply_control_point_transition_if_active(
+            0x01, &stopped, &suspended, &mouse, &keyboard, &generation
+        ));
+        assert!(suspended.load(Ordering::Acquire));
+        assert_eq!(generation.load(Ordering::Acquire), 12);
     }
 
     #[test]
