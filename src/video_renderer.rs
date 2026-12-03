@@ -918,12 +918,15 @@ unsafe extern "system" fn native_preview_wndproc(
     let generation_changed =
         NATIVE_PREVIEW_INPUT_GENERATION.with(|observed| observed.replace(generation) != generation);
     if generation_changed {
-        // A new GATT subscription starts from neutral HID state. Do not carry
-        // a partial wheel detent or a stale drag into the new phone session.
-        NATIVE_PREVIEW_HELD_BUTTONS.with(|held| held.set(MouseButtons::NONE));
-        NATIVE_PREVIEW_HELD_MODIFIERS.with(|held| held.set(crate::input::KeyModifiers::NONE));
-        NATIVE_PREVIEW_HELD_KEYS.with(|held| held.set([0; 6]));
-        NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
+        // A new GATT subscription starts from neutral HID state. Release any
+        // state held by the previous subscription before resetting local tracking.
+        if take_native_preview_held_input() {
+            if let Err(error) =
+                crate::input::ble::desktop::dispatch_event(InputEvent::ReleaseAll)
+            {
+                tracing::warn!(error = %error, "Could not release preview input after BLE subscription change");
+            }
+        }
         NATIVE_PREVIEW_WHEEL_REMAINDER.with(|remainder| remainder.set(0));
         NATIVE_PREVIEW_PAN_REMAINDER.with(|remainder| remainder.set(0));
     }
