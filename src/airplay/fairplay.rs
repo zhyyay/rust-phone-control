@@ -514,13 +514,20 @@ pub trait FairPlaySapProvider: Send + Sync {
 /// successful initialization. If initialize() fails partway through, the
 /// backend is responsible for rolling back its own partial initialization.
 pub trait FairPlayProviderBackend: Send + Sync {
+    /// Initialize the native SDK and return its provider. If initialization
+    /// fails after acquiring native resources, the runtime calls shutdown
+    /// to roll back partial initialization.
     fn initialize(&self) -> Result<Arc<dyn FairPlaySapProvider>, FairPlayProviderError>;
+
+    /// Release SDK-global resources. Must be safe after partial initialization
+    /// and should be idempotent. Called after the runtime drops its provider
+    /// reference and receiver sessions have stopped.
     fn shutdown(&self) -> Result<(), FairPlayProviderError>;
 }
 
 /// A provider that has passed startup validation and owns its SDK lifetime.
 pub struct FairPlayProviderRuntime {
-    provider: Arc<dyn FairPlaySapProvider>,
+    provider: Option<Arc<dyn FairPlaySapProvider>>,
     backend: Option<Arc<dyn FairPlayProviderBackend>>,
 }
 
@@ -529,7 +536,7 @@ impl FairPlayProviderRuntime {
         provider: Arc<dyn FairPlaySapProvider>,
     ) -> Result<Self, FairPlayProviderError> {
         provider.validate_configuration()?;
-        Ok(Self { provider, backend: None })
+        Ok(Self { provider: Some(provider), backend: None })
     }
 
     /// Initialize the SDK backend, validate its provider, and retain the
@@ -537,7 +544,18 @@ impl FairPlayProviderRuntime {
     pub fn initialize_with_backend(
         backend: Arc<dyn FairPlayProviderBackend>,
     ) -> Result<Self, FairPlayProviderError> {
-        let provider = backend.initialize()?;
+        let provider = match backend.initialize() {
+            Ok(provider) => provider,
+            Err(error) => {
+                if let Err(shutdown_error) = backend.shutdown() {
+                    tracing::warn!(
+                        error = %shutdown_error,
+                        "FairPlay SDK shutdown failed after backend initialization error"
+                    );
+                }
+                return Err(error);
+            }
+        };
         if let Err(error) = provider.validate_configuration() {
             if let Err(shutdown_error) = backend.shutdown() {
                 tracing::warn!(
@@ -547,16 +565,19 @@ impl FairPlayProviderRuntime {
             }
             return Err(error);
         }
-        Ok(Self { provider, backend: Some(backend) })
+        Ok(Self { provider: Some(provider), backend: Some(backend) })
     }
 
     pub(crate) fn provider(&self) -> Arc<dyn FairPlaySapProvider> {
-        Arc::clone(&self.provider)
+        Arc::clone(self.provider.as_ref().expect("runtime provider is present until drop"))
     }
 }
 
 impl Drop for FairPlayProviderRuntime {
     fn drop(&mut self) {
+        // Release the runtime's provider reference before shutting down the
+        // SDK. The server must already have stopped all provider users.
+        self.provider.take();
         if let Some(backend) = self.backend.take() {
             if let Err(error) = backend.shutdown() {
                 tracing::warn!(error = %error, "FairPlay SDK shutdown failed");
