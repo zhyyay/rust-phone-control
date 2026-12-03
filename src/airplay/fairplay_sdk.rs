@@ -671,6 +671,8 @@ mod tests {
         return_foreign_context: bool,
         mixed_pair_verify: bool,
         resolve_calls: std::sync::atomic::AtomicUsize,
+        next_session_id: std::sync::atomic::AtomicUsize,
+        resolve_records: std::sync::Mutex<Vec<(usize, [u8; 72], [u8; 16], Option<[u8; 32]>, bool, u64)>>,
         finish_calls: std::sync::atomic::AtomicUsize,
     }
 
@@ -690,7 +692,8 @@ mod tests {
             super::super::fairplay::FairPlayChallenge,
             super::super::fairplay::FairPlayProviderError,
         > {
-            let lease = super::FairPlaySdkSessionLease::new(());
+            let session_id = self.next_session_id.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            let lease = super::FairPlaySdkSessionLease::new(session_id);
             let session_context: std::sync::Arc<dyn std::any::Any + Send + Sync> = lease;
             Ok(super::super::fairplay::FairPlayChallenge {
                 mode: 0,
@@ -726,18 +729,24 @@ mod tests {
         fn resolve_stream_keys(
             &self,
             _key_message: &[u8; 164],
-            _session_context: &(dyn std::any::Any + Send + Sync),
-            _ekey: Option<&[u8; 72]>,
-            _eiv: Option<&[u8; 16]>,
-            _pair_verify_shared_secret: Option<&[u8; 32]>,
-            _mix_pair_verify_shared_secret: bool,
-            _stream_connection_id: u64,
+            session_context: &(dyn std::any::Any + Send + Sync),
+            ekey: Option<&[u8; 72]>,
+            eiv: Option<&[u8; 16]>,
+            pair_verify_shared_secret: Option<&[u8; 32]>,
+            mix_pair_verify_shared_secret: bool,
+            stream_connection_id: u64,
         ) -> Result<
             super::super::fairplay::FairPlayStreamKeys,
             super::super::fairplay::FairPlayProviderError,
         > {
             self.resolve_calls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let lease = session_context.downcast_ref::<super::FairPlaySdkSessionLease>()
+                .expect("bridge supplies a lease");
+            let session_id = *lease.state::<usize>().expect("mock session id");
+            self.resolve_records.lock().expect("record lock")
+                .push((session_id, *ekey.expect("validated ekey"), *eiv.expect("validated eiv"),
+                    pair_verify_shared_secret.copied(), mix_pair_verify_shared_secret, stream_connection_id));
             Ok(super::super::fairplay::FairPlayStreamKeys {
                 key: zeroize::Zeroizing::new([0x11; 16]),
                 iv: zeroize::Zeroizing::new([0x22; 16]),
@@ -994,6 +1003,60 @@ mod tests {
             Some(&[0; 16]), None, false, 11
         ).expect("legacy mode does not require Pair-Verify secret");
         assert_eq!(adapter.resolve_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+
+    #[test]
+    fn bridge_keeps_two_phone_setup_material_and_stream_ids_isolated_concurrently() {
+        use super::super::fairplay::FairPlaySapProvider;
+        use std::sync::Arc;
+
+        let adapter = Arc::new(MockSdkAdapter::default());
+        let bridge = Arc::new(super::FairPlaySdkProviderBridge::new(adapter.clone()));
+        let m1 = test_m1();
+        let m3 = test_m3();
+
+        let phone_12 = bridge.begin(&m1).expect("phone 12 M1");
+        let phone_17 = bridge.begin(&m1).expect("phone 17 M1");
+        assert!(!Arc::ptr_eq(&phone_12.session_context, &phone_17.session_context));
+        let phone_12_keys = bridge.finish(&m1, &phone_12, &m3).expect("phone 12 M3");
+        let phone_17_keys = bridge.finish(&m1, &phone_17, &m3).expect("phone 17 M3");
+
+        let ekey_12 = [0x12; 72];
+        let eiv_12 = [0x21; 16];
+        let secret_12 = [0x31; 32];
+        let ekey_17 = [0x17; 72];
+        let eiv_17 = [0x71; 16];
+        let secret_17 = [0x37; 32];
+
+        let run_setup = |context: Arc<dyn std::any::Any + Send + Sync>,
+                         ekey: [u8; 72], eiv: [u8; 16], secret: [u8; 32], stream_id: u64| {
+            let bridge = Arc::clone(&bridge);
+            std::thread::spawn(move || bridge.resolve_stream_keys(
+                &[0x44; 164], context.as_ref(), Some(&ekey), Some(&eiv),
+                Some(&secret), true, stream_id
+            ).expect("isolated authenticated SETUP"))
+        };
+        let task_12 = run_setup(Arc::clone(&phone_12_keys.session_context),
+            ekey_12, eiv_12, secret_12, 1201);
+        let task_17 = run_setup(Arc::clone(&phone_17_keys.session_context),
+            ekey_17, eiv_17, secret_17, 1701);
+        task_12.join().expect("phone 12 setup thread");
+        task_17.join().expect("phone 17 setup thread");
+
+        let records = adapter.resolve_records.lock().expect("record lock");
+        assert_eq!(records.len(), 2);
+        let phone_12_record = records.iter().find(|record| record.5 == 1201).expect("phone 12 record");
+        let phone_17_record = records.iter().find(|record| record.5 == 1701).expect("phone 17 record");
+        assert_ne!(phone_12_record.0, phone_17_record.0);
+        assert_eq!(phone_12_record.1, [0x12; 72]);
+        assert_eq!(phone_12_record.2, [0x21; 16]);
+        assert_eq!(phone_12_record.3, Some([0x31; 32]));
+        assert!(phone_12_record.4);
+        assert_eq!(phone_17_record.1, [0x17; 72]);
+        assert_eq!(phone_17_record.2, [0x71; 16]);
+        assert_eq!(phone_17_record.3, Some([0x37; 32]));
+        assert!(phone_17_record.4);
     }
 
     fn descriptor() -> super::FairPlaySdkDescriptor {
