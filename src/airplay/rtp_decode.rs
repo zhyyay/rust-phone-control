@@ -800,6 +800,53 @@ mod tests {
     }
 
     #[test]
+    fn h264_sps_replacement_requires_a_fresh_referencing_pps() {
+        let sps_old = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
+        let sps_new = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x29, 0x4a, 0xa8, 0x14, 0x01];
+        let pps_ref_sps_one = [0, 0, 0, 1, 0x68, 0x4a];
+        let mut stager = H264ParameterSetStager::default();
+
+        let (_, initial) = stager.push(
+            &[sps_old.as_slice(), pps_ref_sps_one.as_slice()].concat(),
+            None,
+        );
+        let active = initial.expect("initial SPS/PPS pair");
+        assert_eq!(h264_sps_id(&active.0), Some(1));
+        assert_eq!(h264_pps_ids(&active.1), Some((1, 1)));
+
+        let (_, stale_pair) = stager.push(&sps_new, Some(&active));
+        assert!(stale_pair.is_none(), "old PPS must be invalidated");
+
+        let (_, refreshed) = stager.push(&pps_ref_sps_one, Some(&active));
+        let refreshed = refreshed.expect("fresh PPS completes replacement");
+        assert_eq!(refreshed.0, sps_new[4..]);
+        assert_eq!(refreshed.1, pps_ref_sps_one[4..]);
+    }
+
+    #[test]
+    fn h264_sps_replacement_and_pps_in_same_access_unit_are_order_independent() {
+        let sps_old = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
+        let sps_new = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x29, 0x4a, 0xa8, 0x14, 0x01];
+        let pps = [0, 0, 0, 1, 0x68, 0x4a];
+
+        for access_unit in [
+            [sps_new.as_slice(), pps.as_slice()].concat(),
+            [pps.as_slice(), sps_new.as_slice()].concat(),
+        ] {
+            let mut stager = H264ParameterSetStager::default();
+            let (_, initial) = stager.push(
+                &[sps_old.as_slice(), pps.as_slice()].concat(),
+                None,
+            );
+            let active = initial.expect("initial pair");
+            let (_, updated) = stager.push(&access_unit, Some(&active));
+            let updated = updated.expect("same-AU replacement pair");
+            assert_eq!(updated.0, sps_new[4..]);
+            assert_eq!(updated.1, pps[4..]);
+        }
+    }
+
+    #[test]
     fn h264_parameter_set_stager_waits_for_matching_sps_reference_id() {
         let sps_id_zero = [0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e, 0x95, 0xa8, 0x14, 0x01];
         let pps_refers_to_sps_one = [0, 0, 0, 1, 0x68, 0xa0];
