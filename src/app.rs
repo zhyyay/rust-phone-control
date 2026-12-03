@@ -143,6 +143,11 @@ fn fallback_result_is_eligible(
 }
 
 #[cfg(any(windows, test))]
+fn preview_output_frame_count(d3d11_presented: u64, gpui_fallback_published: u64) -> u64 {
+    d3d11_presented.saturating_add(gpui_fallback_published)
+}
+
+#[cfg(any(windows, test))]
 fn preview_frame_rate_is_lagging(decoded_fps: f64, presented_fps: f64) -> bool {
     let gap = (decoded_fps - presented_fps).max(0.0);
     decoded_fps >= 12.0 && gap >= (decoded_fps * 0.20).max(5.0)
@@ -151,6 +156,13 @@ fn preview_frame_rate_is_lagging(decoded_fps: f64, presented_fps: f64) -> bool {
 #[cfg(test)]
 mod preview_lag_tests {
     use super::preview_frame_rate_is_lagging;
+
+    #[test]
+    fn preview_fps_includes_native_and_gpui_fallback_outputs() {
+        assert_eq!(preview_output_frame_count(120, 30), 150);
+        assert_eq!(preview_output_frame_count(0, 30), 30);
+        assert_eq!(preview_output_frame_count(u64::MAX, 1), u64::MAX);
+    }
 
     #[test]
     fn ignores_idle_or_low_rate_streams() {
@@ -389,7 +401,7 @@ impl Render for PhoneControlApp {
                 let mut last_metrics_mailbox_consumed = 0u64;
                 let mut last_metrics_mailbox_replaced = 0u64;
                 let mut last_metrics_mailbox_cleared = 0u64;
-                let mut last_presented_frames = 0u64;
+                let mut last_preview_output_frames = 0u64;
                 let mut last_metrics_at = Instant::now();
                 let mut preview_lag_windows = 0u8;
                 let mut preview_lag_active = false;
@@ -538,7 +550,14 @@ impl Render for PhoneControlApp {
                         let (presented, uploaded, recoveries, recovery_failures, render_errors) =
                             crate::video_renderer::preview_metrics();
                         let elapsed = last_metrics_at.elapsed().as_secs_f64().max(0.001);
-                        let fps = presented.saturating_sub(last_presented_frames) as f64 / elapsed;
+                        // Preview output can use either native D3D11 or the GPUI
+                        // bitmap fallback. Count both paths to avoid false zero-FPS
+                        // lag alarms while the fallback is presenting frames.
+                        let fallback_published = GPUI_FALLBACK_PUBLISHED.load(Ordering::Relaxed);
+                        let preview_output_frames =
+                            preview_output_frame_count(presented, fallback_published);
+                        let fps = preview_output_frames
+                            .saturating_sub(last_preview_output_frames) as f64 / elapsed;
                         let (decoded_fps, consumed_fps, replaced_fps, cleared_fps) =
                             crate::airplay::video_frame_mailbox_stats()
                                 .ok()
@@ -576,7 +595,7 @@ impl Render for PhoneControlApp {
                             if preview_lag_windows >= 3 && !preview_lag_active {
                                 tracing::warn!(
                                     decoded_fps,
-                                    presented_fps = fps,
+                                    preview_fps = fps,
                                     frame_rate_gap,
                                     consumed_fps,
                                     replaced_fps,
@@ -607,11 +626,11 @@ impl Render for PhoneControlApp {
                         mailbox_age_max_ms = 0.0;
                         mailbox_age_samples = 0;
                         stale_frames_dropped = 0;
-                        last_presented_frames = presented;
+                        last_preview_output_frames = preview_output_frames;
                         last_metrics_at = Instant::now();
                         Some(format!(
-                            "预览 · D3D11 {:.1} FPS · 解码 {:.1}/s · 差值 {:.1} FPS · 消费 {:.1}/s · 覆盖 {:.1}/s · 清空 {:.1}/s · 等帧 {:.1}/{:.1}ms · 过期丢弃 {:.1}/s · Present {} · 上传 {} · GPUI 回退累计成功 {} · 累计失败 {} · 重建 {}/{} · 渲染错误 {}",
-                            fps, decoded_fps, frame_rate_gap, consumed_fps, replaced_fps, cleared_fps, mailbox_age_avg_ms, mailbox_age_peak_ms, stale_drops_per_sec, presented, uploaded, GPUI_FALLBACK_PUBLISHED.load(Ordering::Relaxed), GPUI_FALLBACK_FAILURES.load(Ordering::Relaxed), recoveries, recovery_failures, render_errors
+                            "预览 {:.1} FPS · 解码 {:.1}/s · 差值 {:.1} FPS · 消费 {:.1}/s · 覆盖 {:.1}/s · 清空 {:.1}/s · 等帧 {:.1}/{:.1}ms · 过期丢弃 {:.1}/s · D3D11 Present {} · 上传 {} · GPUI 回退呈现累计 {} · 累计失败 {} · 重建 {}/{} · 渲染错误 {}",
+                            fps, decoded_fps, frame_rate_gap, consumed_fps, replaced_fps, cleared_fps, mailbox_age_avg_ms, mailbox_age_peak_ms, stale_drops_per_sec, presented, uploaded, fallback_published, GPUI_FALLBACK_FAILURES.load(Ordering::Relaxed), recoveries, recovery_failures, render_errors
                         ))
                     } else {
                         None
