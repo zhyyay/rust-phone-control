@@ -673,8 +673,12 @@ impl FairPlaySdkSessionLease {
         if let Some(cleanup) = cleanup {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(cleanup));
         }
-        let mut registry = self.resources.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        registry.resources.clear();
+        let resources = {
+            let mut registry = self.resources.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            std::mem::take(&mut registry.resources)
+        };
+        // Run vendor release callbacks without holding the registry mutex.
+        drop(resources);
     }
 
     /// Register an owned native resource with this session. It is released
