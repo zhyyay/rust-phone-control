@@ -1093,6 +1093,14 @@ fn find_start_code(data: &[u8], from: usize) -> Option<(usize, usize)> {
     None
 }
 
+/// Return true when non-zero bytes precede the first Annex-B start code.
+pub fn annex_b_has_invalid_leading_bytes(data: &[u8]) -> bool {
+    let Some((start, _)) = find_start_code(data, 0) else {
+        return false;
+    };
+    data[..start].iter().any(|byte| *byte != 0)
+}
+
 /// Return true when an Annex-B stream contains an empty NAL unit.
 pub fn annex_b_has_empty_nal(data: &[u8]) -> bool {
     let Some((mut start, mut code_len)) = find_start_code(data, 0) else {
@@ -2804,6 +2812,13 @@ mod tests {
         assert!(!annex_b_has_empty_nal(&stream));
     }
 
+    #[test]
+    fn annex_b_rejects_nonzero_leading_junk() {
+        assert!(annex_b_has_invalid_leading_bytes(&[0x55, 0, 0, 1, 0x67]));
+        assert!(!annex_b_has_invalid_leading_bytes(&[0, 0, 0, 0, 1, 0x67]));
+    }
+
+    #[test]
     fn splits_annex_b_with_three_and_four_byte_start_codes() {
         let data = [0, 0, 0, 1, 0x67, 0x11, 0, 0, 1, 0x68, 0x22];
         let units = split_annex_b(&data);
