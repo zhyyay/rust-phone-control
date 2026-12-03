@@ -136,7 +136,9 @@ impl BleHidService {
 
                         match reader.ReadByte()? {
                             0x00 => {
-                                let _transition = transition_lock.lock().unwrap_or_else(|p| p.into_inner());
+                                let _transition = transition_lock
+                                    .lock()
+                                    .unwrap_or_else(|p| p.into_inner());
                                 suspended.store(true, Ordering::Release);
                                 reset_cached_reports(
                                     &mouse_state,
@@ -145,7 +147,9 @@ impl BleHidService {
                                 );
                             }
                             0x01 => {
-                                let _transition = transition_lock.lock().unwrap_or_else(|p| p.into_inner());
+                                let _transition = transition_lock
+                                    .lock()
+                                    .unwrap_or_else(|p| p.into_inner());
                                 suspended.store(false, Ordering::Release);
                                 subscription_generation.fetch_add(1, Ordering::AcqRel);
                             }
@@ -201,7 +205,9 @@ impl BleHidService {
             let sender = sender.ok()?;
             match sender.SubscribedClients() {
                 Ok(clients) => {
-                    let _transition = mouse_transition_lock.lock().unwrap_or_else(|p| p.into_inner());
+                    let _transition = mouse_transition_lock
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner());
                     let count = clients.Size().unwrap_or(0);
                     mouse_subscription_count.store(count as usize, Ordering::Release);
                     tracing::info!(count, "iPhone mouse HID report subscription count changed");
@@ -227,7 +233,9 @@ impl BleHidService {
             let sender = sender.ok()?;
             match sender.SubscribedClients() {
                 Ok(clients) => {
-                    let _transition = keyboard_transition_lock.lock().unwrap_or_else(|p| p.into_inner());
+                    let _transition = keyboard_transition_lock
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner());
                     let count = clients.Size().unwrap_or(0);
                     keyboard_subscription_count.store(count as usize, Ordering::Release);
                     tracing::info!(
@@ -312,7 +320,10 @@ impl BleHidService {
         let report_bytes = report.as_bytes();
         let buffer = buffer_from_bytes(&report_bytes)?;
         let notification = {
-            let _transition = self.subscription_transition_lock.lock().unwrap_or_else(|p| p.into_inner());
+            let _transition = self
+                .subscription_transition_lock
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
             if !self.delivery_generation_is_current(expected_generation) {
                 return Ok(());
             }
@@ -324,7 +335,10 @@ impl BleHidService {
         let results = match notification.await {
             Ok(results) => results,
             Err(_error) if !self.delivery_generation_is_current(expected_generation) => {
-                tracing::debug!(expected_generation, "Discarded stale mouse HID notification failure");
+                tracing::debug!(
+                    expected_generation,
+                    "Discarded stale mouse HID notification failure"
+                );
                 return Ok(());
             }
             Err(error) => return Err(error).context("sending mouse HID notification"),
@@ -341,7 +355,8 @@ impl BleHidService {
             let status = result.Status()?;
             if status != GattCommunicationStatus::Success {
                 bail!(
-                    "mouse HID notification failed for a subscribed client: {status:?} (protocol error: {:?})",
+                    "mouse HID notification failed for a subscribed client: {status:?} \
+                     (protocol error: {:?})",
                     result.ProtocolError()
                 );
             }
@@ -358,7 +373,10 @@ impl BleHidService {
         let report_bytes = report.as_bytes();
         let buffer = buffer_from_bytes(&report_bytes)?;
         let notification = {
-            let _transition = self.subscription_transition_lock.lock().unwrap_or_else(|p| p.into_inner());
+            let _transition = self
+                .subscription_transition_lock
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
             if !self.delivery_generation_is_current(expected_generation) {
                 return Ok(());
             }
@@ -368,7 +386,10 @@ impl BleHidService {
         let results = match notification.await {
             Ok(results) => results,
             Err(error) if !self.delivery_generation_is_current(expected_generation) => {
-                tracing::debug!(expected_generation, "Discarded stale keyboard HID notification failure");
+                tracing::debug!(
+                    expected_generation,
+                    "Discarded stale keyboard HID notification failure"
+                );
                 return Ok(());
             }
             Err(error) => return Err(error).context("sending keyboard HID notification"),
@@ -385,7 +406,8 @@ impl BleHidService {
             let status = result.Status()?;
             if status != GattCommunicationStatus::Success {
                 bail!(
-                    "keyboard HID notification failed for a subscribed client: {status:?} (protocol error: {:?})",
+                    "keyboard HID notification failed for a subscribed client: {status:?} \
+                     (protocol error: {:?})",
                     result.ProtocolError()
                 );
             }
@@ -449,7 +471,10 @@ impl BleHidService {
     pub fn stop(&self) -> Result<()> {
         self.stopped.store(true, Ordering::Release);
         self.suspended.store(true, Ordering::Release);
-        let _transition = self.subscription_transition_lock.lock().unwrap_or_else(|p| p.into_inner());
+        let _transition = self
+                .subscription_transition_lock
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
         reset_cached_reports(
             &self.mouse_state,
             &self.keyboard_state,
