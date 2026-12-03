@@ -874,6 +874,8 @@ thread_local! {
     static NATIVE_PREVIEW_INPUT_GENERATION: Cell<u64> = const { Cell::new(0) };
     /// Original STATIC window procedure, restored before the child HWND is destroyed.
     static NATIVE_PREVIEW_ORIGINAL_WNDPROC: Cell<isize> = const { Cell::new(0) };
+    /// HWND currently associated with the thread-local subclass procedure.
+    static NATIVE_PREVIEW_SUBCLASS_HWND: Cell<isize> = const { Cell::new(0) };
     /// D3D11 immediate contexts remain on the GPUI thread that first initializes them.
     static THREAD_RENDERER: RefCell<Option<D3d11Device>> = const { RefCell::new(None) };
     /// Borrowed GPUI parent HWND; never destroyed or re-parented by this module.
@@ -901,6 +903,16 @@ unsafe extern "system" fn native_preview_wndproc(
 ) -> windows_062::Win32::Foundation::LRESULT {
     use crate::input::{InputEvent, MouseButtons};
 
+    let hwnd_raw = hwnd.0 as isize;
+    let subclass_owner = NATIVE_PREVIEW_SUBCLASS_HWND.with(Cell::get);
+    if !subclass_owner_matches(subclass_owner, hwnd_raw) {
+        tracing::error!(
+            hwnd = format!("{hwnd_raw:#x}"),
+            owner = format!("{subclass_owner:#x}"),
+            "Native preview WndProc received a message for an unowned HWND"
+        );
+        return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+    }
     let previous_proc = NATIVE_PREVIEW_ORIGINAL_WNDPROC.with(Cell::get);
     let generation = crate::input::ble::desktop::subscription_generation();
     let generation_changed =
@@ -1090,9 +1102,14 @@ unsafe extern "system" fn native_preview_wndproc(
             if message == WM_NCDESTROY {
                 NATIVE_PREVIEW_WHEEL_REMAINDER.with(|remainder| remainder.set(0));
                 NATIVE_PREVIEW_PAN_REMAINDER.with(|remainder| remainder.set(0));
-                NATIVE_PREVIEW_ORIGINAL_WNDPROC.with(|original| original.set(0));
-                if previous_proc != 0 {
-                    unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, previous_proc) };
+                // Clear only the subclass state belonging to this HWND.
+                // A stale WM_NCDESTROY must never reset a newer window's procedure.
+                if NATIVE_PREVIEW_SUBCLASS_HWND.with(Cell::get) == hwnd.0 as isize {
+                    NATIVE_PREVIEW_SUBCLASS_HWND.with(|owner| owner.set(0));
+                    NATIVE_PREVIEW_ORIGINAL_WNDPROC.with(|original| original.set(0));
+                    if previous_proc != 0 {
+                        unsafe { SetWindowLongPtrW(hwnd, GWLP_WNDPROC, previous_proc) };
+                    }
                 }
             }
             if had_held_buttons || had_held_keys {
@@ -1116,6 +1133,19 @@ unsafe extern "system" fn native_preview_wndproc(
 
 /// Attach mouse and physical-key forwarding to the owned native child while preserving its STATIC procedure.
 fn install_native_preview_input(hwnd: HWND) -> anyhow::Result<()> {
+    let hwnd_raw = hwnd.0 as isize;
+    let existing_owner = NATIVE_PREVIEW_SUBCLASS_HWND.with(Cell::get);
+    if existing_owner != 0 {
+        if existing_owner == hwnd_raw
+            && NATIVE_PREVIEW_ORIGINAL_WNDPROC.with(Cell::get) != 0
+        {
+            return Ok(());
+        }
+        bail!(
+            "native preview input subclass is already owned by HWND {existing_owner:#x}"
+        );
+    }
+
     let previous = unsafe {
         SetWindowLongPtrW(
             hwnd,
@@ -1127,7 +1157,12 @@ fn install_native_preview_input(hwnd: HWND) -> anyhow::Result<()> {
         bail!("SetWindowLongPtrW failed for native preview input");
     }
     NATIVE_PREVIEW_ORIGINAL_WNDPROC.with(|original| original.set(previous));
+    NATIVE_PREVIEW_SUBCLASS_HWND.with(|owner| owner.set(hwnd_raw));
     Ok(())
+}
+
+fn subclass_owner_matches(owner: isize, hwnd: isize) -> bool {
+    owner != 0 && hwnd != 0 && owner == hwnd
 }
 
 fn gpui_parent_changed(previous_parent: isize, new_parent: isize) -> bool {
@@ -3425,6 +3460,14 @@ mod viewport_tests {
         assert_close(viewport[1], 0.0);
         assert_close(viewport[2], 1080.0);
         assert_close(viewport[3], 1080.0);
+    }
+
+    #[test]
+    fn subclass_messages_are_scoped_to_the_owning_hwnd() {
+        assert!(!super::subclass_owner_matches(0, 100));
+        assert!(!super::subclass_owner_matches(100, 0));
+        assert!(super::subclass_owner_matches(100, 100));
+        assert!(!super::subclass_owner_matches(100, 200));
     }
 
     #[test]
