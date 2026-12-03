@@ -1443,6 +1443,49 @@ impl DecoderRecoveryPolicy {
     }
 }
 
+/// Platform-independent description of the decoder-relevant avcC state.
+///
+/// Keeping this comparison outside the Windows-only MFT wrapper lets the
+/// configuration-change decision be tested on every target platform.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct H264DecoderConfiguration {
+    dimensions: crate::airplay::video::AvcVideoDimensions,
+    color_matrix: crate::airplay::video::AvcColorMatrix,
+    parameter_sets: Vec<u8>,
+}
+
+impl H264DecoderConfiguration {
+    fn from_avc_configuration(
+        configuration: &crate::airplay::video::AvcConfiguration,
+    ) -> Result<Self, MediaFoundationError> {
+        let dimensions = configuration
+            .video_dimensions()
+            .map_err(MediaFoundationError::InvalidAvcConfiguration)?
+            .ok_or(MediaFoundationError::MissingSps)?;
+        let color_matrix = configuration
+            .video_color_matrix()
+            .map_err(MediaFoundationError::InvalidAvcConfiguration)?
+            .unwrap_or(crate::airplay::video::AvcColorMatrix::Unspecified);
+
+        Ok(Self {
+            dimensions,
+            color_matrix,
+            parameter_sets: configuration.parameter_sets_annex_b(),
+        })
+    }
+
+    fn matches_pipeline(
+        &self,
+        dimensions: crate::airplay::video::AvcVideoDimensions,
+        color_matrix: crate::airplay::video::AvcColorMatrix,
+        parameter_sets: &[u8],
+    ) -> bool {
+        self.dimensions == dimensions
+            && self.color_matrix == color_matrix
+            && self.parameter_sets == parameter_sets
+    }
+}
+
 /// H.264 decode-to-frame pipeline for one mirror session.
 ///
 /// Construct and use this value on the dedicated media worker thread. It
@@ -1529,22 +1572,19 @@ impl<'runtime> H264FramePipeline<'runtime> {
         &mut self,
         configuration: &crate::airplay::video::AvcConfiguration,
     ) -> Result<bool, MediaFoundationError> {
-        let dimensions = configuration
-            .video_dimensions()
-            .map_err(MediaFoundationError::InvalidAvcConfiguration)?
-            .ok_or(MediaFoundationError::MissingSps)?;
-        let color_matrix = configuration
-            .video_color_matrix()
-            .map_err(MediaFoundationError::InvalidAvcConfiguration)?
-            .unwrap_or(crate::airplay::video::AvcColorMatrix::Unspecified);
-        let parameter_sets = configuration.parameter_sets_annex_b();
-
-        if dimensions == self.dimensions
-            && color_matrix == self.color_matrix
-            && parameter_sets == self.parameter_sets
-        {
+        let next = H264DecoderConfiguration::from_avc_configuration(configuration)?;
+        if next.matches_pipeline(
+            self.dimensions,
+            self.color_matrix,
+            &self.parameter_sets,
+        ) {
             return Ok(false);
         }
+        let H264DecoderConfiguration {
+            dimensions,
+            color_matrix,
+            parameter_sets,
+        } = next;
 
         // Build the replacement off to the side. A failed type negotiation or
         // SPS/PPS submission leaves the currently active decoder untouched.
@@ -1910,6 +1950,49 @@ impl std::error::Error for MediaFoundationError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decoder_configuration_matches_only_when_all_decoder_inputs_match() {
+        use crate::airplay::video::{AvcColorMatrix, AvcVideoDimensions};
+
+        let base = H264DecoderConfiguration {
+            dimensions: AvcVideoDimensions { width: 1920, height: 1080 },
+            color_matrix: AvcColorMatrix::Bt709,
+            parameter_sets: vec![0, 0, 0, 1, 0x67, 0x64],
+        };
+        assert!(base.matches_pipeline(
+            AvcVideoDimensions { width: 1920, height: 1080 },
+            AvcColorMatrix::Bt709,
+            &[0, 0, 0, 1, 0x67, 0x64],
+        ));
+        assert!(!base.matches_pipeline(
+            AvcVideoDimensions { width: 1280, height: 720 },
+            AvcColorMatrix::Bt709,
+            &[0, 0, 0, 1, 0x67, 0x64],
+        ));
+        assert!(!base.matches_pipeline(
+            AvcVideoDimensions { width: 1920, height: 1080 },
+            AvcColorMatrix::Bt601,
+            &[0, 0, 0, 1, 0x67, 0x64],
+        ));
+        assert!(!base.matches_pipeline(
+            AvcVideoDimensions { width: 1920, height: 1080 },
+            AvcColorMatrix::Bt709,
+            &[0, 0, 0, 1, 0x67, 0x65],
+        ));
+    }
+
+    #[test]
+    fn decoder_configuration_rejects_avcc_without_an_sps() {
+        let configuration = crate::airplay::video::AvcConfiguration::parse(&[
+            0x01, 0x64, 0xc0, 0x28, 0xff, 0xe0, 0x00, 0x00, 0x00,
+        ])
+        .expect("valid avcC record without SPS");
+        assert!(matches!(
+            H264DecoderConfiguration::from_avc_configuration(&configuration),
+            Err(MediaFoundationError::MissingSps)
+        ));
+    }
 
     #[test]
     fn nv12_required_length_accepts_compact_final_uv_row_for_positive_stride() {
