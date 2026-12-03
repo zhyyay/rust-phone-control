@@ -18,6 +18,14 @@ use super::video::{
 const IDLE_SLEEP: Duration = Duration::from_millis(3);
 const MAX_PARAMETER_SET_BYTES: usize = 64 * 1024;
 const STREAM_IDLE_RESET_AFTER: Duration = Duration::from_secs(2);
+/// Match the decoder's hard input limit and reject oversized units before
+/// scanning Annex-B start codes or allocating parameter-set candidates.
+const MAX_EXTERNAL_ACCESS_UNIT_BYTES: usize = 64 * 1024 * 1024;
+
+fn access_unit_exceeds_decode_limit(bytes: &[u8]) -> bool {
+    bytes.len() > MAX_EXTERNAL_ACCESS_UNIT_BYTES
+}
+
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ExternalDecodeStats {
@@ -707,6 +715,16 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
         last_access_unit_at = Some(std::time::Instant::now());
         DECODE_AUS.fetch_add(1, Ordering::Relaxed);
         DECODE_BYTES.fetch_add(access_unit.bytes.len() as u64, Ordering::Relaxed);
+        if access_unit_exceeds_decode_limit(&access_unit.bytes) {
+            DECODE_ERRORS.fetch_add(1, Ordering::Relaxed);
+            tracing::warn!(
+                access_unit_bytes = access_unit.bytes.len(),
+                max_bytes = MAX_EXTERNAL_ACCESS_UNIT_BYTES,
+                "Dropping oversized external H.264 access unit before parsing"
+            );
+            decoder_waiting_for_idr = true;
+            continue;
+        }
         let (sps_count, pps_count, contains_idr) =
             h264_parameter_and_keyframe_counts(&access_unit.bytes);
         SPS_NALS_SEEN.fetch_add(sps_count, Ordering::Relaxed);
@@ -1457,6 +1475,18 @@ mod tests {
         assert!(should_submit_access_unit(&mut waiting_for_idr, &idr));
         assert!(!waiting_for_idr);
         assert!(should_submit_access_unit(&mut waiting_for_idr, &non_idr));
+    }
+
+    #[test]
+    fn external_access_unit_limit_matches_decoder_boundary() {
+        assert!(!access_unit_exceeds_decode_limit(&vec![
+            0;
+            MAX_EXTERNAL_ACCESS_UNIT_BYTES
+        ]));
+        assert!(access_unit_exceeds_decode_limit(&vec![
+            0;
+            MAX_EXTERNAL_ACCESS_UNIT_BYTES + 1
+        ]));
     }
 
     #[test]
