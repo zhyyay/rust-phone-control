@@ -1974,6 +1974,39 @@ mod tests {
     }
 
     #[test]
+    fn timestamp_lag_trend_warns_only_after_three_growing_windows() {
+        let mut telemetry = DecoderTimestampTelemetry::default();
+        assert_eq!(telemetry.update_lag_trend(Some(100_000)), PresentationLagTrend::Unknown);
+        assert_eq!(telemetry.update_lag_trend(Some(250_000)), PresentationLagTrend::Growing);
+        assert_eq!(telemetry.growing_lag_windows, 1);
+        assert_eq!(telemetry.update_lag_trend(Some(400_000)), PresentationLagTrend::Growing);
+        assert_eq!(telemetry.growing_lag_windows, 2);
+        assert_eq!(telemetry.update_lag_trend(Some(550_000)), PresentationLagTrend::Growing);
+        assert_eq!(
+            telemetry.growing_lag_windows,
+            PRESENTATION_LAG_GROWTH_WINDOWS_FOR_WARNING
+        );
+    }
+
+    #[test]
+    fn timestamp_lag_trend_resets_on_stability_recovery_or_missing_data() {
+        let mut telemetry = DecoderTimestampTelemetry::default();
+        telemetry.update_lag_trend(Some(100_000));
+        telemetry.update_lag_trend(Some(250_000));
+        telemetry.update_lag_trend(Some(400_000));
+        assert_eq!(telemetry.growing_lag_windows, 2);
+
+        assert_eq!(telemetry.update_lag_trend(Some(405_000)), PresentationLagTrend::Stable);
+        assert_eq!(telemetry.growing_lag_windows, 0);
+        telemetry.update_lag_trend(Some(550_000));
+        assert_eq!(telemetry.growing_lag_windows, 1);
+        assert_eq!(telemetry.update_lag_trend(Some(300_000)), PresentationLagTrend::Recovering);
+        assert_eq!(telemetry.growing_lag_windows, 0);
+        assert_eq!(telemetry.update_lag_trend(None), PresentationLagTrend::Unknown);
+        assert_eq!(telemetry.last_reported_lag, None);
+    }
+
+    #[test]
     fn startup_error_contains_hresult() {
         let error = MediaFoundationError::StartupFailed(0x8000_4005u32 as i32);
         assert_eq!(
