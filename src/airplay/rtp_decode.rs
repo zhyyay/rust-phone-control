@@ -759,9 +759,9 @@ mod tests {
 
     #[test]
     fn h264_parameter_set_stager_never_mixes_a_partial_new_pair_with_old_config() {
-        let sps_a = [0, 0, 0, 1, 0x67, 0x42, 0, 0x1e];
+        let sps_a = [0, 0, 0, 1, 0x67, 0x42, 0, 0x1e, 0x95, 0xa8, 0x14, 0x01];
         let pps_a = [0, 0, 0, 1, 0x68, 0xce];
-        let sps_b = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28];
+        let sps_b = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
         let pps_b = [0, 0, 0, 1, 0x68, 0xaa];
         let mut stager = H264ParameterSetStager::default();
 
@@ -777,13 +777,16 @@ mod tests {
         assert!(saw_sps);
         assert!(partial.is_none());
 
-        // The unchanged old PPS is not accepted until the changed SPS is
-        // pending; once observed, it completes a coherent staged pair.
-        let (saw_pps, pair_b) = stager.push(&pps_a, Some(&active_a));
-        assert!(saw_pps);
-        let active_b = pair_b.expect("completed replacement pair");
+        // An unchanged PPS that references SPS id 0 cannot complete an
+        // SPS id 1 update. The matching PPS arrives in a later access unit.
+        let (saw_old_pps, old_pair) = stager.push(&pps_a, Some(&active_a));
+        assert!(saw_old_pps);
+        assert!(old_pair.is_none());
+        let (saw_new_pps, pair_b) = stager.push(&pps_b, Some(&active_a));
+        assert!(saw_new_pps);
+        let active_b = pair_b.expect("matching replacement pair");
         assert_eq!(active_b.0, sps_b[4..]);
-        assert_eq!(active_b.1, pps_a[4..]);
+        assert_eq!(active_b.1, pps_b[4..]);
 
         // Repeated unchanged parameter sets do not create a false reconfigure.
         let (saw_unchanged, unchanged_pair) = stager.push(
@@ -795,7 +798,7 @@ mod tests {
 
         // The reverse case is also handled when only PPS changes and the
         // unchanged SPS appears earlier in the same access unit.
-        let pps_c = [0, 0, 0, 1, 0x68, 0xbb];
+        let pps_c = [0, 0, 0, 1, 0x68, 0x4a];
         let (saw_pps_change, pair_c) = stager.push(
             &[sps_b.as_slice(), pps_c.as_slice()].concat(),
             Some(&active_b),
