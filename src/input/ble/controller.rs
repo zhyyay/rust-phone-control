@@ -126,13 +126,35 @@ impl BleInputController {
             Ok(()) => Ok(()),
             Err(error) => {
                 // A failed GATT notification may have reached the phone even when the
-                // local call reports an error. Forget held state first, then independently
-                // attempt neutral mouse and keyboard reports without short-circuiting.
+                // local call reports an error. Only send neutral reports to the same
+                // subscription that received the failed operation; otherwise cleanup from
+                // an old connection could inject reports into a newly connected phone.
+                if !self.subscription_generation_matches(operation_generation) {
+                    return Err(error.context(
+                        "BLE input notification failed after subscription changed; skipped stale neutral reports",
+                    ));
+                }
+
                 self.input_state
                     .lock()
                     .unwrap_or_else(|p| p.into_inner())
                     .reset();
                 let mouse_release = self.service.send_mouse_report(MouseReport::release()).await;
+
+                // The subscription can change while the mouse release is in flight. Recheck
+                // before sending the keyboard release so the second half cannot target a
+                // replacement connection.
+                if !self.subscription_generation_matches(operation_generation) {
+                    return match mouse_release {
+                        Ok(()) => Err(error.context(
+                            "BLE input notification failed; mouse neutral report sent, subscription changed before keyboard release",
+                        )),
+                        Err(mouse) => Err(anyhow::anyhow!(
+                            "{error:#}; mouse neutral report also failed: {mouse:#}; subscription changed before keyboard release"
+                        )),
+                    };
+                }
+
                 let keyboard_release = self
                     .service
                     .send_keyboard_report(KeyboardReport::release())
