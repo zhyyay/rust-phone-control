@@ -31,7 +31,7 @@ enum Command {
 
 struct WorkerSenders {
     normal: SyncSender<Command>,
-    control: SyncSender<Command>,
+    control: mpsc::Sender<Command>,
 }
 
 #[derive(Debug)]
@@ -57,7 +57,6 @@ fn pointer_moves() -> &'static Mutex<PointerMoveQueue> {
 
 static COMMANDS: OnceLock<std::sync::Mutex<Option<WorkerSenders>>> = OnceLock::new();
 const COMMAND_QUEUE_CAPACITY: usize = 256;
-const CONTROL_QUEUE_CAPACITY: usize = 8;
 // Bound coalesced motion backlog to roughly 17 signed-7-bit HID reports per axis.
 const POINTER_MOVE_BATCH_LIMIT: i64 = 2_048;
 static CONNECTION_STATE: AtomicU8 = AtomicU8::new(0);
@@ -142,7 +141,7 @@ fn command_sender() -> &'static std::sync::Mutex<Option<WorkerSenders>> {
 
 fn spawn_worker() -> Result<WorkerSenders> {
     let (tx, rx) = mpsc::sync_channel(COMMAND_QUEUE_CAPACITY);
-    let (control_tx, control_rx) = mpsc::sync_channel(CONTROL_QUEUE_CAPACITY);
+    let (control_tx, control_rx) = mpsc::channel();
     let (ready_tx, ready_rx) = mpsc::sync_channel::<std::result::Result<(), String>>(1);
     let worker = thread::Builder::new()
         .name("ble-hid-controller".into())
@@ -464,17 +463,17 @@ fn send_to_worker(
     command: Command,
 ) -> std::result::Result<(), TrySendError<Command>> {
     if is_control_command(&command) {
-        sender.control.try_send(command)
+        sender
+            .control
+            .send(command)
+            .map_err(|error| TrySendError::Disconnected(error.0))
     } else {
         sender.normal.try_send(command)
     }
 }
 
 fn is_control_command(command: &Command) -> bool {
-    matches!(
-        command,
-        Command::Start | Command::Stop | Command::ReleaseAll(_)
-    )
+    matches!(command, Command::Start | Command::Stop)
 }
 
 fn command_survives_worker_restart(command: &Command) -> bool {
@@ -695,6 +694,14 @@ mod tests {
         assert_eq!(super::connection_state(), super::BleConnectionState::Disconnected);
         assert_eq!(super::subscription_generation(), 0);
         assert_eq!(super::lifecycle_status(), "蓝牙操作失败，请查看日志后重试");
+    }
+
+    #[test]
+    fn lifecycle_commands_use_unbounded_control_lane_but_release_all_uses_normal_lane() {
+        assert!(super::is_control_command(&Command::Start));
+        assert!(super::is_control_command(&Command::Stop));
+        assert!(!super::is_control_command(&Command::ReleaseAll(7)));
+        assert!(!super::is_control_command(&Command::PointerMove(1)));
     }
 
     #[test]
