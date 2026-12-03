@@ -43,7 +43,7 @@ use windows_062::Win32::{
         },
     },
     UI::{
-        Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus},
+        Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture, SetFocus},
         WindowsAndMessaging::{
             CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_WNDPROC, SW_HIDE,
             SW_SHOW, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOZORDER,
@@ -1082,23 +1082,23 @@ unsafe extern "system" fn native_preview_wndproc(
             }
         }
         0x0008 => {
-            // WM_KILLFOCUS: do not leave any mouse button, modifier, or ordinary key held.
-            NATIVE_PREVIEW_HELD_BUTTONS.with(|held| held.set(MouseButtons::NONE));
-            NATIVE_PREVIEW_HELD_MODIFIERS.with(|held| held.set(crate::input::KeyModifiers::NONE));
-            NATIVE_PREVIEW_HELD_KEYS.with(|held| held.set([0; 6]));
-            NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
-            let _ = crate::input::ble::desktop::dispatch_event(InputEvent::ReleaseAll);
+            // WM_KILLFOCUS: clear local state before releasing capture because
+            // ReleaseCapture may synchronously deliver WM_CAPTURECHANGED.
+            if take_native_preview_held_input() {
+                if let Err(error) =
+                    crate::input::ble::desktop::dispatch_event(InputEvent::ReleaseAll)
+                {
+                    tracing::warn!(error = %error, "Could not release native preview input on focus loss");
+                }
+            }
+            if unsafe { GetCapture() } == hwnd {
+                let _ = unsafe { ReleaseCapture() };
+            }
+            NATIVE_PREVIEW_WHEEL_REMAINDER.with(|remainder| remainder.set(0));
+            NATIVE_PREVIEW_PAN_REMAINDER.with(|remainder| remainder.set(0));
         }
         WM_CAPTURECHANGED | WM_NCDESTROY => {
-            let had_held_buttons = NATIVE_PREVIEW_HELD_BUTTONS
-                .with(|held| held.replace(MouseButtons::NONE) != MouseButtons::NONE);
-            let had_held_modifiers = NATIVE_PREVIEW_HELD_MODIFIERS.with(|held| {
-                held.replace(crate::input::KeyModifiers::NONE) != crate::input::KeyModifiers::NONE
-            });
-            let had_held_key_usages = NATIVE_PREVIEW_HELD_KEYS
-                .with(|held| held.replace([0; 6]).iter().any(|key| *key != 0));
-            let had_held_keys = had_held_modifiers || had_held_key_usages;
-            NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
+            let had_held_input = take_native_preview_held_input();
             if message == WM_NCDESTROY {
                 NATIVE_PREVIEW_WHEEL_REMAINDER.with(|remainder| remainder.set(0));
                 NATIVE_PREVIEW_PAN_REMAINDER.with(|remainder| remainder.set(0));
@@ -1112,7 +1112,7 @@ unsafe extern "system" fn native_preview_wndproc(
                     }
                 }
             }
-            if had_held_buttons || had_held_keys {
+            if had_held_input {
                 if let Err(error) =
                     crate::input::ble::desktop::dispatch_event(InputEvent::ReleaseAll)
                 {
@@ -1159,6 +1159,18 @@ fn install_native_preview_input(hwnd: HWND) -> anyhow::Result<()> {
     NATIVE_PREVIEW_ORIGINAL_WNDPROC.with(|original| original.set(previous));
     NATIVE_PREVIEW_SUBCLASS_HWND.with(|owner| owner.set(hwnd_raw));
     Ok(())
+}
+
+/// Clear every locally tracked input state and report whether a remote release is needed.
+fn take_native_preview_held_input() -> bool {
+    let had_buttons = NATIVE_PREVIEW_HELD_BUTTONS
+        .with(|held| held.replace(crate::input::MouseButtons::NONE) != crate::input::MouseButtons::NONE);
+    let had_modifiers = NATIVE_PREVIEW_HELD_MODIFIERS
+        .with(|held| held.replace(crate::input::KeyModifiers::NONE) != crate::input::KeyModifiers::NONE);
+    let had_keys = NATIVE_PREVIEW_HELD_KEYS
+        .with(|held| held.replace([0; 6]).iter().any(|key| *key != 0));
+    NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
+    had_buttons || had_modifiers || had_keys
 }
 
 fn subclass_owner_matches(owner: isize, hwnd: isize) -> bool {
