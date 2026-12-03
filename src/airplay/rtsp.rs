@@ -1895,6 +1895,10 @@ impl MediaSession {
         self.local_addr.port()
     }
 
+    fn is_running(&self) -> bool {
+        self.running.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     fn stop(&mut self) {
         use std::sync::atomic::Ordering;
 
@@ -3209,6 +3213,10 @@ impl MediaSession {
         self.local_addr.port()
     }
 
+    fn is_running(&self) -> bool {
+        self.running.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     fn stop(&mut self) {
         use std::sync::atomic::Ordering;
 
@@ -4354,6 +4362,10 @@ impl MediaSession {
 
     fn port(&self) -> u16 {
         self.local_addr.port()
+    }
+
+    fn is_running(&self) -> bool {
+        self.running.load(std::sync::atomic::Ordering::Acquire)
     }
 
     fn stop(&mut self) {
