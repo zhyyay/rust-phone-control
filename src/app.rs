@@ -552,8 +552,14 @@ impl Render for PhoneControlApp {
                     );
 
                     let metrics = if refresh_pairing {
-                        let (presented, uploaded, recoveries, recovery_failures, render_errors, upload_failures, draw_failures, device_removals, present_failures, last_present_hresult, device_removal_hresult, recovery_attempts) =
+                        let (presented, uploaded, recoveries, recovery_failures, render_errors, upload_failures, draw_failures, device_removals, present_failures, last_present_hresult, device_removal_hresult, recovery_attempts, recovery_state) =
                             crate::video_renderer::preview_metrics();
+                        let recovery_state_label = match recovery_state {
+                            1 => "恢复中",
+                            2 => "退避等待",
+                            3 => "刚刚恢复",
+                            _ => "正常",
+                        };
                         let elapsed = last_metrics_at.elapsed().as_secs_f64().max(0.001);
                         // Preview output can use either native D3D11 or the GPUI
                         // bitmap fallback. Count both paths to avoid false zero-FPS
@@ -634,8 +640,8 @@ impl Render for PhoneControlApp {
                         last_preview_output_frames = preview_output_frames;
                         last_metrics_at = Instant::now();
                         Some(format!(
-                            "预览 {:.1} FPS · 解码 {:.1}/s · 差值 {:.1} FPS · 消费 {:.1}/s · 覆盖 {:.1}/s · 清空 {:.1}/s · 等帧 {:.1}/{:.1}ms · 过期丢弃 {:.1}/s · D3D11 Present {} · 上传 {} · GPUI 回退呈现累计 {} · 累计失败 {} · 重建 {}/{} · 渲染错误 {} · 上传/绘制失败 {}/{} · 设备移除 {} · Present 失败 {} · HRESULT 0x{:08X} · 设备移除 HRESULT 0x{:08X} · 重建尝试 {}",
-                            fps, decoded_fps, frame_rate_gap, consumed_fps, replaced_fps, cleared_fps, mailbox_age_avg_ms, mailbox_age_peak_ms, stale_drops_per_sec, presented, uploaded, fallback_published, GPUI_FALLBACK_FAILURES.load(Ordering::Relaxed), recoveries, recovery_failures, render_errors, upload_failures, draw_failures, device_removals, present_failures, last_present_hresult, device_removal_hresult, recovery_attempts
+                            "预览 {:.1} FPS · 解码 {:.1}/s · 差值 {:.1} FPS · 消费 {:.1}/s · 覆盖 {:.1}/s · 清空 {:.1}/s · 等帧 {:.1}/{:.1}ms · 过期丢弃 {:.1}/s · D3D11 {} · Present {} · 上传 {} · GPUI 回退呈现累计 {} · 累计失败 {} · 重建 {}/{} · 渲染错误 {} · 上传/绘制失败 {}/{} · 设备移除 {} · Present 失败 {} · HRESULT 0x{:08X} · 设备移除 HRESULT 0x{:08X} · 重建尝试 {}",
+                            fps, decoded_fps, frame_rate_gap, consumed_fps, replaced_fps, cleared_fps, mailbox_age_avg_ms, mailbox_age_peak_ms, stale_drops_per_sec, recovery_state_label, presented, uploaded, fallback_published, GPUI_FALLBACK_FAILURES.load(Ordering::Relaxed), recoveries, recovery_failures, render_errors, upload_failures, draw_failures, device_removals, present_failures, last_present_hresult, device_removal_hresult, recovery_attempts
                         ))
                     } else {
                         None
