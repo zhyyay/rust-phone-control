@@ -1534,6 +1534,46 @@ mod tests {
     }
 
     #[test]
+    fn session_close_stats_count_successful_and_panicking_resources() {
+        let session = super::FairPlaySdkSessionLease::new(());
+        session.retain_resource(super::FairPlaySdkOwnedResource::new(1_u8, |_| {})).unwrap();
+        session.retain_resource(super::FairPlaySdkOwnedResource::new(2_u8, |_| {
+            panic!("simulated native release panic");
+        })).unwrap();
+
+        assert!(session.close_stats().is_none());
+        session.close();
+        let stats = session.close_stats().expect("close stats should be available");
+        assert!(!stats.cleanup_panicked);
+        assert_eq!(stats.resources_released, 1);
+        assert_eq!(stats.resources_panicked, 1);
+        assert!(stats.elapsed_micros <= u128::MAX);
+        session.close();
+        assert_eq!(session.close_stats(), Some(stats));
+    }
+
+    #[test]
+    fn session_close_stats_record_cleanup_panic_without_skipping_resources() {
+        let released = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let cleanup_released = released.clone();
+        let session = super::FairPlaySdkSessionLease::with_cleanup((), move || {
+            let _ = &cleanup_released;
+            panic!("simulated session cleanup panic");
+        });
+        let resource_released = released.clone();
+        session.retain_resource(super::FairPlaySdkOwnedResource::new(9_u8, move |_| {
+            resource_released.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        })).unwrap();
+
+        session.close();
+        let stats = session.close_stats().expect("close stats should be available");
+        assert!(stats.cleanup_panicked);
+        assert_eq!(stats.resources_released, 1);
+        assert_eq!(stats.resources_panicked, 0);
+        assert_eq!(released.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
     fn session_rejects_resources_after_close_and_drops_them_immediately() {
         let released = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let count = released.clone();
