@@ -966,7 +966,12 @@ impl FairPlayWindowsSdkAdapter {
         functions: FairPlaySdkFunctionTable,
         runtime: FairPlaySdkRuntime,
     ) -> Result<Self, super::fairplay::FairPlayProviderError> {
+        // Descriptor validation may itself call the vendor SDK, so initialize
+        // it for the duration of construction-time validation as well.
+        let validation_lease = runtime.acquire()
+            .map_err(super::fairplay::FairPlayProviderError::Internal)?;
         let mut adapter = Self::new(library, descriptor, abi, functions)?;
+        drop(validation_lease);
         adapter.runtime = Some(runtime);
         Ok(adapter)
     }
@@ -1498,6 +1503,56 @@ mod tests {
             error,
             super::super::fairplay::FairPlayProviderError::Internal(_)
         ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_adapter_binds_runtime_lease_to_each_session() {
+        use super::super::fairplay::FairPlaySdkProviderAdapter;
+        use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+        let path = PathBuf::from(r"C:\Windows\System32\kernel32.dll");
+        let exports = ["GetCurrentProcessId", "GetCurrentThreadId", "GetTickCount", "GetModuleHandleW"];
+        let library = FairPlaySdkLibrary::load(path, &exports).expect("system exports");
+        let abi = FairPlaySdkAbiContract::new(exports[0], exports[1], exports[2], exports[3]);
+        let init = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicUsize::new(0));
+        let (ic, sc) = (init.clone(), stop.clone());
+        let runtime = super::FairPlaySdkRuntime::new(
+            move || { ic.fetch_add(1, Ordering::SeqCst); Ok(()) },
+            move || { sc.fetch_add(1, Ordering::SeqCst); },
+        );
+        let sdk_descriptor = descriptor();
+        let functions = super::FairPlaySdkFunctionTable {
+            descriptor: Arc::new(move || Ok(sdk_descriptor.clone())),
+            begin: Arc::new(|_| {
+                let lease = super::FairPlaySdkSessionLease::new(());
+                let context: Arc<dyn std::any::Any + Send + Sync> = lease;
+                Ok(super::super::fairplay::FairPlayChallenge {
+                    mode: 0,
+                    challenge: zeroize::Zeroizing::new([0x5a; 128]),
+                    session_context: context,
+                })
+            }),
+            finish: Arc::new(|_, challenge, _| Ok(super::super::fairplay::FairPlayKeys {
+                session_context: Arc::clone(&challenge.session_context),
+            })),
+            resolve_stream_keys: Arc::new(|_, _, _, _, _, _, _| Err(
+                super::super::fairplay::FairPlayProviderError::Unavailable
+            )),
+        };
+        let adapter = super::FairPlayWindowsSdkAdapter::new_with_runtime(
+            library, descriptor(), abi, functions, runtime.clone()
+        ).expect("adapter with managed runtime");
+        // Constructor validation is itself scoped by an init lease.
+        assert_eq!(init.load(Ordering::SeqCst), 1);
+        assert_eq!(stop.load(Ordering::SeqCst), 1);
+        let challenge = adapter.begin(&test_m1()).expect("begin acquires runtime");
+        assert_eq!(runtime.active_leases().unwrap(), 1);
+        assert_eq!(init.load(Ordering::SeqCst), 2);
+        assert_eq!(stop.load(Ordering::SeqCst), 1);
+        drop(challenge);
+        assert_eq!(runtime.active_leases().unwrap(), 0);
+        assert_eq!(stop.load(Ordering::SeqCst), 2);
     }
 
     #[cfg(windows)]
