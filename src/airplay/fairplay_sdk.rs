@@ -1809,6 +1809,38 @@ mod tests {
     }
 
     #[test]
+    fn session_audit_sink_receives_authentication_phase_transitions() {
+        struct RecordingSink(std::sync::Mutex<Vec<super::FairPlaySdkSessionAuditEvent>>);
+        impl super::FairPlaySdkSessionAuditSink for RecordingSink {
+            fn record(&self, event: super::FairPlaySdkSessionAuditEvent) {
+                self.0.lock().unwrap().push(event);
+            }
+        }
+
+        let sink = std::sync::Arc::new(RecordingSink(std::sync::Mutex::new(Vec::new())));
+        let audit: std::sync::Arc<dyn super::FairPlaySdkSessionAuditSink> = sink.clone();
+        let session = super::FairPlaySdkSessionLease::with_cleanup_and_audit((), || {}, Some(audit));
+
+        session.begin_authentication().expect("M3 authentication starts");
+        session.mark_authenticated().expect("M3 authentication succeeds");
+        session.mark_failed();
+        session.mark_failed();
+
+        let phases: Vec<_> = sink.0.lock().unwrap().iter().filter_map(|event| {
+            match event {
+                super::FairPlaySdkSessionAuditEvent::SessionPhaseChanged { phase } => Some(*phase),
+                _ => None,
+            }
+        }).collect();
+        assert_eq!(phases, vec![
+            super::FairPlaySdkSessionPhase::Authenticating,
+            super::FairPlaySdkSessionPhase::Authenticated,
+            super::FairPlaySdkSessionPhase::Failed,
+        ]);
+        session.close();
+    }
+
+    #[test]
     fn panicking_session_audit_sink_does_not_interrupt_cleanup() {
         struct PanickingSink;
         impl super::FairPlaySdkSessionAuditSink for PanickingSink {
