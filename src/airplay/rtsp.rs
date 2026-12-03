@@ -11160,7 +11160,11 @@ pub fn serve_with_fairplay_provider(
                         );
                         // A successful session-level SETUP replaces the RTSP
                         // session itself, so do not echo the previous Session ID.
-                        reset_rtsp_control_session_for_setup(\n                            &mut rtsp_session_id,\n                            &mut record_received,\n                            &request.body,\n                        );
+                        reset_rtsp_control_session_for_setup(
+                            &mut rtsp_session_id,
+                            &mut record_received,
+                            &request.body,
+                        );
                         // Session-level SETUP only negotiates event/timing
                         // channels. Advance the media stage only after the
                         // stream-level SETUP has actually created its listener.
