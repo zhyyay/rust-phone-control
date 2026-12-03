@@ -235,8 +235,19 @@ fn h264_slice_pps_id(nal: &[u8]) -> Option<u32> {
     }
     let rbsp = h264_rbsp(nal)?;
     let mut bits = H264BitReader::new(&rbsp);
-    bits.read_ue()?; // first_mb_in_slice
-    bits.read_ue()?; // slice_type
+    let first_mb_in_slice = bits.read_ue()?;
+    let slice_type = bits.read_ue()?;
+    // slice_type is ue(v) in the range 0..=9. Values 5..=9 repeat the
+    // corresponding 0..=4 slice classes with all-slices semantics. Rejecting
+    // larger values prevents arbitrary RTP payloads from being mistaken for a
+    // valid PPS reference.
+    if slice_type > 9 {
+        return None;
+    }
+    // first_mb_in_slice is also ue(v). We only need to know that the field
+    // itself is structurally decodable here; its semantic upper bound depends
+    // on the picture dimensions and is validated later by the decoder.
+    let _ = first_mb_in_slice;
     let pps_id = bits.read_ue()?;
     (pps_id <= 255).then_some(pps_id)
 }
@@ -951,6 +962,55 @@ mod tests {
     fn h264_rbsp_accepts_valid_emulation_prevention_byte() {
         let valid = [0x41, 0x00, 0x00, 0x03, 0x00];
         assert_eq!(h264_rbsp(&valid), Some(vec![0x00, 0x00, 0x00]));
+    }
+
+    #[test]
+    fn h264_slice_accepts_all_valid_slice_type_values() {
+        // first_mb_in_slice=0, pps_id=0; slice_type covers the full legal
+        // ue(v) range 0..=9, including the all-slices variants 5..=9.
+        let rbsp_by_slice_type: &[(u8, &[u8])] = &[
+            (0, &[0xe0]),
+            (1, &[0xa8]),
+            (2, &[0xb8]),
+            (3, &[0x92]),
+            (4, &[0x96]),
+            (5, &[0x9a]),
+            (6, &[0x9e]),
+            (7, &[0x88, 0x80]),
+            (8, &[0x89, 0x80]),
+            (9, &[0x8a, 0x80]),
+        ];
+
+        for &(slice_type, payload) in rbsp_by_slice_type {
+            let mut nal = vec![0x41];
+            nal.extend_from_slice(payload);
+            assert_eq!(
+                h264_slice_pps_id(&nal),
+                Some(0),
+                "slice_type {slice_type} should be accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn h264_slice_rejects_out_of_range_slice_type() {
+        // first_mb_in_slice=0, slice_type=10, pps_id=0.
+        let malformed = [0x41, 0x8b, 0x80];
+        assert_eq!(h264_slice_pps_id(&malformed), None);
+    }
+
+    #[test]
+    fn h264_idr_slice_header_uses_the_same_pps_parser() {
+        // IDR NAL type 5, first_mb_in_slice=0, slice_type=0, pps_id=0.
+        let idr = [0x65, 0xe0];
+        assert_eq!(h264_slice_pps_id(&idr), Some(0));
+    }
+
+    #[test]
+    fn h264_non_idr_slice_header_uses_the_same_pps_parser() {
+        // Non-IDR NAL type 1, first_mb_in_slice=0, slice_type=0, pps_id=0.
+        let non_idr = [0x41, 0xe0];
+        assert_eq!(h264_slice_pps_id(&non_idr), Some(0));
     }
 
     #[test]
