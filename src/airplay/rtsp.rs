@@ -3147,7 +3147,9 @@ mod fairplay_setup_fail_closed_tests {
         };
         let pair_verify_secret = [0x33; 32];
 
-        let mut event_channel: Option<EventChannel> = None;
+        let peer_ip = "127.0.0.1".parse().expect("loopback IP");
+        let mut event_channel: Option<EventChannel> =
+            Some(EventChannel::bind(peer_ip).expect("event channel"));
         let mut timing_client: Option<TimingClient> = None;
         let mut media_receiver: Option<MediaSession> = None;
         let mut audio_receiver = None;
@@ -4309,6 +4311,8 @@ mod tests {
         for (writer, reader, marker) in &mut clients {
             let mut session = Dictionary::new();
             session.insert("isScreenMirroringSession".into(), Value::Boolean(true));
+            session.insert("ekey".into(), Value::Data(vec![0x31; 72]));
+            session.insert("eiv".into(), Value::Data(vec![0x42; 16]));
             let session_body = plist::encode_binary(&Value::Dictionary(session)).unwrap();
             let (status, _) = exchange(reader, writer, "SETUP", "/", 3, &session_body);
             assert!(status.starts_with("RTSP/1.0 200"), "{status}");
@@ -6869,8 +6873,9 @@ mod tests {
             let mut timing_client = None;
             let mut media_receiver = None;
             let mut audio_receiver = None;
-            let mut ekey = None;
-            let mut eiv = None;
+            let mut ekey = Some(Zeroizing::new([0x31; 72]));
+            let mut eiv = Some(Zeroizing::new([0x42; 16]));
+            let pair_verify_secret = [0x53; 32];
             let key_message = super::AuthenticatedFairPlayExchange {
                 message: Zeroizing::new([0x42; 164]),
                 session_context: std::sync::Arc::new(()),
@@ -6885,7 +6890,7 @@ mod tests {
                 &mut ekey,
                 &mut eiv,
                 Some(&key_message),
-                None,
+                Some(&pair_verify_secret),
                 provider,
             );
             (result, media_receiver)
@@ -6960,7 +6965,7 @@ mod tests {
         );
         assert_eq!(
             *accepting.received.lock().expect("provider mutex"),
-            Some(([0x42; 164], false, 7)),
+            Some(([0x42; 164], true, 7)),
             "provider must receive every authenticated M3 byte unchanged and the stream connection ID"
         );
         drop(accepted_media);
@@ -7095,8 +7100,8 @@ mod tests {
         let mut timing_client = None;
         let mut media_receiver = None;
         let mut audio_receiver = None;
-        let mut fairplay_ekey = None;
-        let mut fairplay_eiv = None;
+        let mut fairplay_ekey = Some(Zeroizing::new([0x31; 72]));
+        let mut fairplay_eiv = Some(Zeroizing::new([0x42; 16]));
         let provider = CapturingProvider::default();
         let pair_verify_secret = [0xC3; 32];
 
@@ -7622,6 +7627,8 @@ mod tests {
             Value::String("integration-session".into()),
         );
         session.insert("isScreenMirroringSession".into(), Value::Boolean(true));
+        session.insert("ekey".into(), Value::Data(vec![0x31; 72]));
+        session.insert("eiv".into(), Value::Data(vec![0x42; 16]));
         let session_body =
             plist::encode_binary(&Value::Dictionary(session)).expect("encode session SETUP");
         let (session_status, session_response) = exchange(
