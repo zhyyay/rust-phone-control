@@ -940,7 +940,7 @@ fn recover_stalled_decoder(
     } else {
         "first_frame_timeout_after_idr"
     };
-    let succeeded = recovery.is_ok();
+    let succeeded = recovery.as_ref().is_ok();
     match recovery {
         Ok(()) => tracing::warn!(
             timeout_ms = IDR_FIRST_FRAME_TIMEOUT.as_millis() as u64,
@@ -3680,6 +3680,52 @@ mod tests {
             Some(now - Duration::from_secs(30)),
             now
         ));
+    }
+
+    #[test]
+    fn decoder_recovery_stats_track_attempt_outcomes_and_first_frame_latency() {
+        use std::time::{Duration, Instant};
+
+        let started = Instant::now();
+        let mut stats = super::DecoderRecoveryStats::default();
+        stats.record_attempt("no_output_during_active_input", true, started);
+        stats.record_first_frame(0, started + Duration::from_millis(20));
+        assert_eq!(stats.first_frame_recovery_samples, 0);
+        stats.record_first_frame(1, started + Duration::from_millis(120));
+        assert_eq!(stats.attempts, 1);
+        assert_eq!(stats.successes, 1);
+        assert_eq!(stats.failures, 0);
+        assert_eq!(stats.output_stall_attempts, 1);
+        assert_eq!(stats.first_frame_recovery_samples, 1);
+        assert_eq!(stats.first_frame_recovery_total_nanos, 120_000_000);
+        assert_eq!(stats.first_frame_recovery_max_nanos, 120_000_000);
+        assert!(stats.pending_first_frame_since.is_none());
+
+        stats.record_attempt("first_frame_timeout_after_idr", false, started);
+        assert_eq!(stats.attempts, 2);
+        assert_eq!(stats.successes, 1);
+        assert_eq!(stats.failures, 1);
+        assert_eq!(stats.first_frame_timeout_attempts, 1);
+        assert!(stats.pending_first_frame_since.is_none());
+    }
+
+    #[test]
+    fn decoder_recovery_stats_measure_each_successful_recovery_once() {
+        use std::time::{Duration, Instant};
+
+        let started = Instant::now();
+        let mut stats = super::DecoderRecoveryStats::default();
+        stats.record_attempt("no_output_during_active_input", true, started);
+        stats.record_first_frame(1, started + Duration::from_millis(100));
+        stats.record_first_frame(1, started + Duration::from_millis(200));
+        stats.record_attempt("no_output_during_active_input", true, started + Duration::from_secs(1));
+        stats.record_first_frame(1, started + Duration::from_millis(1_300));
+
+        assert_eq!(stats.attempts, 2);
+        assert_eq!(stats.successes, 2);
+        assert_eq!(stats.first_frame_recovery_samples, 2);
+        assert_eq!(stats.first_frame_recovery_total_nanos, 400_000_000);
+        assert_eq!(stats.first_frame_recovery_max_nanos, 300_000_000);
     }
 
     #[test]
