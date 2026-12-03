@@ -67,6 +67,8 @@ static RENDER_DRAW_FAILURES: AtomicU64 = AtomicU64::new(0);
 static RENDER_DEVICE_REMOVALS: AtomicU64 = AtomicU64::new(0);
 static PRESENT_FAILURES: AtomicU64 = AtomicU64::new(0);
 static LAST_PRESENT_HRESULT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static DEVICE_REMOVAL_HRESULT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static DEVICE_RECOVERY_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
 
 /// Per-frame CPU-side D3D11 upload and swap-chain Present durations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -664,7 +666,7 @@ fn fit_video_viewport(
 }
 
 /// Process-wide D3D11 counters; safe to read from the GPUI diagnostics poll.
-pub(crate) fn preview_metrics() -> (u64, u64, u64, u64, u64, u64, u64, u64, u64, u32) {
+pub(crate) fn preview_metrics() -> (u64, u64, u64, u64, u64, u64, u64, u64, u64, u32, u32, u64) {
     (
         PRESENTED_FRAMES.load(Ordering::Relaxed),
         UPLOADED_FRAMES.load(Ordering::Relaxed),
@@ -676,6 +678,8 @@ pub(crate) fn preview_metrics() -> (u64, u64, u64, u64, u64, u64, u64, u64, u64,
         RENDER_DEVICE_REMOVALS.load(Ordering::Relaxed),
         PRESENT_FAILURES.load(Ordering::Relaxed),
         LAST_PRESENT_HRESULT.load(Ordering::Relaxed),
+        DEVICE_REMOVAL_HRESULT.load(Ordering::Relaxed),
+        DEVICE_RECOVERY_ATTEMPTS.load(Ordering::Relaxed),
     )
 }
 
@@ -1369,7 +1373,13 @@ pub(crate) fn upload_nv12_frame(
                 return Err(original_error);
             };
             RENDER_DEVICE_REMOVALS.fetch_add(1, Ordering::Relaxed);
-            tracing::warn!(error = %reason, "D3D11 device removal detected during preview");
+            let removal_hresult = reason.code().0 as u32;
+            DEVICE_REMOVAL_HRESULT.store(removal_hresult, Ordering::Relaxed);
+            tracing::warn!(
+                error = %reason,
+                hresult = format!("0x{removal_hresult:08X}"),
+                "D3D11 device removal detected during NV12 preview"
+            );
             let now = Instant::now();
             let cooling_down = DEVICE_RECOVERY_RETRY_AFTER
                 .with(|retry_after| recovery_cooldown_active(now, retry_after.get()));
@@ -1388,12 +1398,20 @@ pub(crate) fn upload_nv12_frame(
             // a live preview; a later successful Present reveals the child again.
             unsafe { ShowWindow(HWND(child_raw as *mut c_void), SW_HIDE) };
 
+            DEVICE_RECOVERY_ATTEMPTS.fetch_add(1, Ordering::Relaxed);
+            tracing::info!(
+                surface_width,
+                surface_height,
+                removal_hresult = format!("0x{removal_hresult:08X}"),
+                "Starting D3D11 device recreation"
+            );
             recreate_device_after_removal(
                 HWND(child_raw as *mut c_void),
                 surface_width,
                 surface_height,
                 &reason,
-            )?;
+            )
+            .context("D3D11 device recreation failed after device removal")?;
             let retry_result = THREAD_RENDERER
                 .with(|renderer| {
                     let mut renderer = renderer.borrow_mut();
@@ -1420,6 +1438,13 @@ pub(crate) fn upload_nv12_frame(
             // on every incoming frame.
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
             DEVICE_RECOVERIES.fetch_add(1, Ordering::Relaxed);
+            tracing::info!(
+                width,
+                height,
+                upload_ms = upload_time.as_secs_f64() * 1000.0,
+                present_ms = present_time.as_secs_f64() * 1000.0,
+                "First NV12 frame presented successfully after device recreation"
+            );
             retry_result
         }
     };
@@ -1541,6 +1566,14 @@ pub(crate) fn upload_bgra_frame(
             let Some((reason, Some((surface_width, surface_height)))) = removed else {
                 return Err(original_error);
             };
+            RENDER_DEVICE_REMOVALS.fetch_add(1, Ordering::Relaxed);
+            let removal_hresult = reason.code().0 as u32;
+            DEVICE_REMOVAL_HRESULT.store(removal_hresult, Ordering::Relaxed);
+            tracing::warn!(
+                error = %reason,
+                hresult = format!("0x{removal_hresult:08X}"),
+                "D3D11 device removal detected during BGRA preview"
+            );
             let now = Instant::now();
             let cooling_down = DEVICE_RECOVERY_RETRY_AFTER
                 .with(|retry_after| recovery_cooldown_active(now, retry_after.get()));
@@ -1559,12 +1592,20 @@ pub(crate) fn upload_bgra_frame(
             // a live preview; a later successful Present reveals the child again.
             unsafe { ShowWindow(HWND(child_raw as *mut c_void), SW_HIDE) };
 
+            DEVICE_RECOVERY_ATTEMPTS.fetch_add(1, Ordering::Relaxed);
+            tracing::info!(
+                surface_width,
+                surface_height,
+                removal_hresult = format!("0x{removal_hresult:08X}"),
+                "Starting D3D11 device recreation"
+            );
             recreate_device_after_removal(
                 HWND(child_raw as *mut c_void),
                 surface_width,
                 surface_height,
                 &reason,
-            )?;
+            )
+            .context("D3D11 device recreation failed after device removal")?;
             let retry_result = THREAD_RENDERER
                 .with(|renderer| {
                     let mut renderer = renderer.borrow_mut();
@@ -1590,6 +1631,13 @@ pub(crate) fn upload_bgra_frame(
             // a frame successfully; a failed retry must not cause rebuild churn.
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
             DEVICE_RECOVERIES.fetch_add(1, Ordering::Relaxed);
+            tracing::info!(
+                width,
+                height,
+                upload_ms = upload_time.as_secs_f64() * 1000.0,
+                present_ms = present_time.as_secs_f64() * 1000.0,
+                "First BGRA frame presented successfully after device recreation"
+            );
             retry_result
         }
     };
