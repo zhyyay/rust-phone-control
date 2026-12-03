@@ -1366,6 +1366,10 @@ pub struct LatestFrameMailboxStats {
     pub published: u64,
     pub replaced_before_consumption: u64,
     pub consumed: u64,
+    /// Sum of producer-to-consumer mailbox residence time for consumed frames.
+    pub consumed_age_total_nanos: u64,
+    /// Maximum producer-to-consumer mailbox residence time observed.
+    pub consumed_age_max_nanos: u64,
     pub cleared: u64,
     /// Number of explicit mailbox clear operations, including empty mailboxes.
     pub clear_events: u64,
@@ -1383,6 +1387,8 @@ pub struct LatestFrameMailbox {
     published: AtomicU64,
     replaced_before_consumption: AtomicU64,
     consumed: AtomicU64,
+    consumed_age_total_nanos: AtomicU64,
+    consumed_age_max_nanos: AtomicU64,
     cleared: AtomicU64,
     clear_events: AtomicU64,
     /// Incremented on every clear so snapshots already held by UI work can be rejected.
@@ -1407,6 +1413,8 @@ impl Default for LatestFrameMailbox {
             published: AtomicU64::new(0),
             replaced_before_consumption: AtomicU64::new(0),
             consumed: AtomicU64::new(0),
+            consumed_age_total_nanos: AtomicU64::new(0),
+            consumed_age_max_nanos: AtomicU64::new(0),
             cleared: AtomicU64::new(0),
             clear_events: AtomicU64::new(0),
             generation: AtomicU64::new(
@@ -1552,8 +1560,20 @@ impl LatestFrameMailbox {
                 frame,
                 enqueued_at,
             });
-        if snapshot.is_some() {
+        if let Some(snapshot) = snapshot.as_ref() {
+            let age_nanos = snapshot
+                .enqueued_at
+                .elapsed()
+                .as_nanos()
+                .min(u64::MAX as u128) as u64;
             self.consumed.fetch_add(1, Ordering::Relaxed);
+            let _ = self.consumed_age_total_nanos.fetch_update(
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+                |total| Some(total.saturating_add(age_nanos)),
+            );
+            self.consumed_age_max_nanos
+                .fetch_max(age_nanos, Ordering::Relaxed);
         }
         Ok(snapshot)
     }
@@ -1585,6 +1605,8 @@ impl LatestFrameMailbox {
             published: self.published.load(Ordering::Relaxed),
             replaced_before_consumption: self.replaced_before_consumption.load(Ordering::Relaxed),
             consumed: self.consumed.load(Ordering::Relaxed),
+            consumed_age_total_nanos: self.consumed_age_total_nanos.load(Ordering::Relaxed),
+            consumed_age_max_nanos: self.consumed_age_max_nanos.load(Ordering::Relaxed),
             cleared: self.cleared.load(Ordering::Relaxed),
             clear_events: self.clear_events.load(Ordering::Acquire),
             pending,
@@ -2820,6 +2842,8 @@ mod tests {
         assert_eq!(stats.published, 2);
         assert_eq!(stats.replaced_before_consumption, 1);
         assert_eq!(stats.consumed, 1);
+        assert!(stats.consumed_age_total_nanos >= stats.consumed_age_max_nanos);
+        assert!(stats.consumed_age_max_nanos > 0);
         assert_eq!(stats.cleared, 0);
         assert_eq!(stats.clear_events, 0);
         assert!(!stats.pending);
