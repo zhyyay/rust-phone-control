@@ -155,10 +155,18 @@ fn should_submit_access_unit(waiting_for_idr: &mut bool, bytes: &[u8]) -> bool {
 fn build_avcc(sps: &[u8], pps: &[u8]) -> anyhow::Result<Vec<u8>> {
     if sps.len() < 4
         || sps.len() > u16::MAX as usize
-        || pps.is_empty()
+        || pps.len() < 2
         || pps.len() > u16::MAX as usize
     {
         anyhow::bail!("invalid H.264 SPS/PPS length for AVC configuration");
+    }
+    // Parameter-set buffers include their NAL headers. Reject a wrong NAL
+    // type or forbidden_zero_bit before copying bytes into the avcC record.
+    if sps[0] & 0x80 != 0 || sps[0] & 0x1f != 7 {
+        anyhow::bail!("AVC configuration SPS buffer is not an SPS NAL unit");
+    }
+    if pps[0] & 0x80 != 0 || pps[0] & 0x1f != 8 {
+        anyhow::bail!("AVC configuration PPS buffer is not a PPS NAL unit");
     }
     let total = 8usize
         .checked_add(sps.len())
@@ -645,7 +653,19 @@ mod tests {
 
     #[test]
     fn rejects_invalid_parameter_set_lengths() {
-        assert!(build_avcc(&[0x67, 1, 2], &[0x68]).is_err());
+        assert!(build_avcc(&[0x67, 1, 2], &[0x68, 1]).is_err());
         assert!(build_avcc(&[0x67, 1, 2, 3], &[]).is_err());
+        assert!(build_avcc(&[0x67, 1, 2, 3], &[0x68]).is_err());
+    }
+
+    #[test]
+    fn rejects_parameter_sets_with_wrong_nal_types_or_forbidden_bit() {
+        let valid_sps = [0x67, 0x42, 0x00, 0x1e];
+        let valid_pps = [0x68, 0xce];
+
+        assert!(build_avcc(&[0x68, 0x42, 0x00, 0x1e], &valid_pps).is_err());
+        assert!(build_avcc(&[0xe7, 0x42, 0x00, 0x1e], &valid_pps).is_err());
+        assert!(build_avcc(&valid_sps, &[0x67, 0xce]).is_err());
+        assert!(build_avcc(&valid_sps, &[0xe8, 0xce]).is_err());
     }
 }
