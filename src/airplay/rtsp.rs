@@ -10471,6 +10471,12 @@ fn process_media_packets(
             throughput_window_started_at = Instant::now();
         }
     }
+    // A worker may stop while decoder recovery is still waiting for its
+    // first output frame (TEARDOWN, peer disconnect, or server shutdown).
+    // That sample can never arrive after this point, so do not leave a
+    // misleading in-flight recovery measurement behind.
+    decoder_recovery_stats.cancel_pending_first_frame();
+
     if let Err(error) = frames.clear() {
         tracing::warn!(%error, "Could not clear final AirPlay preview frame");
     }
