@@ -302,7 +302,9 @@ impl FairPlaySdkSessionLease {
             Self::AUTHENTICATED,
             std::sync::atomic::Ordering::AcqRel,
             std::sync::atomic::Ordering::Acquire,
-        ).map(|_| ()).map_err(|_| super::fairplay::FairPlayProviderError::AuthenticationFailed)
+        )
+        .map(|_| ())
+        .map_err(|_| super::fairplay::FairPlayProviderError::AuthenticationFailed)
     }
 
     fn mark_failed(&self) {
@@ -453,7 +455,10 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
         let lease = challenge.session_context
             .downcast_ref::<FairPlaySdkSessionLease>()
             .ok_or(super::fairplay::FairPlayProviderError::AuthenticationFailed)?;
-        lease.begin_authentication()?;
+        if let Err(error) = lease.begin_authentication() {
+            lease.mark_failed();
+            return Err(error);
+        }
 
         let keys = match self.adapter.finish(initial, challenge, key_message) {
             Ok(keys) => keys,
@@ -487,7 +492,10 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
         let lease = session_context
             .downcast_ref::<FairPlaySdkSessionLease>()
             .ok_or(super::fairplay::FairPlayProviderError::AuthenticationFailed)?;
-        lease.require_authenticated()?;
+        if let Err(error) = lease.require_authenticated() {
+            lease.mark_failed();
+            return Err(error);
+        }
 
         let result = (|| {
             let descriptor = self.adapter.descriptor()?;
