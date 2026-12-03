@@ -2747,6 +2747,26 @@ impl DecoderRecoveryPolicy {
     }
 }
 
+/// Single source of truth for the decoder's externally meaningful lifecycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DecoderPipelineStage { AwaitingConfiguration, Initializing, AwaitingIdr, AwaitingFirstFrame, Decoding, Recovering, Backoff, CircuitOpen, Unavailable }
+#[derive(Debug)]
+struct DecoderPipelineState { stage: DecoderPipelineStage }
+impl Default for DecoderPipelineState {
+    fn default() -> Self { Self { stage: DecoderPipelineStage::AwaitingConfiguration } }
+}
+impl DecoderPipelineState {
+    fn stage(&self) -> DecoderPipelineStage { self.stage }
+    fn transition(&mut self, next: DecoderPipelineStage, reason: &'static str) {
+        if self.stage == next { return; }
+        let previous = self.stage; self.stage = next;
+        tracing::debug!(previous = ?previous, next = ?next, reason, "AirPlay decoder pipeline stage changed");
+    }
+    fn initialization_failed(&mut self, circuit_open: bool) {
+        self.transition(if circuit_open { DecoderPipelineStage::CircuitOpen } else { DecoderPipelineStage::Backoff }, "decoder initialization failed");
+    }
+}
+
 impl DecoderRecoveryStats {
     fn record_attempt(&mut self, reason: &'static str, succeeded: bool, now: Instant) {
         self.attempts = self.attempts.saturating_add(1);
@@ -3634,6 +3654,8 @@ fn process_media_packets(
     let mut decoder_recovery_stats = DecoderRecoveryStats::default();
     let mut decoder_recovery_policy = DecoderRecoveryPolicy::default();
     let mut decoder_init_policy = super::video::DecoderInitializationPolicy::default();
+    let mut decoder_init_retry_policy = DecoderInitializationRetryPolicy::default();
+    let mut decoder_pipeline_state = DecoderPipelineState::default();
     let mut processor = super::video::MirrorStreamProcessor::new();
     let mut presentation_clock = super::video::MirrorPresentationClock::new();
     let mut last_presentation_timestamp_report = Instant::now();
@@ -3649,6 +3671,7 @@ fn process_media_packets(
                 let now = Instant::now();
                 let output_stalled = !idr_recovery_gate.is_waiting()
                     && output_progress_watchdog.should_recover(now);
+                decoder_pipeline_state.transition(DecoderPipelineStage::Recovering, "decoder recovery triggered");
                 if let Some((reason, succeeded)) = recover_stalled_decoder(
                     &mut idr_recovery_gate,
                     &mut idr_wait_started_at,
@@ -4793,7 +4816,8 @@ fn process_media_packets(
                 let now = Instant::now();
                 let output_stalled = !idr_recovery_gate.is_waiting()
                     && output_progress_watchdog.should_recover(now);
-                if let Some((reason, succeeded)) = recover_stalled_decoder(
+                decoder_pipeline_state.transition(DecoderPipelineStage::Recovering, "decoder recovery triggered");
+                    if let Some((reason, succeeded)) = recover_stalled_decoder(
                     &mut idr_recovery_gate,
                     &mut idr_wait_started_at,
                     &mut first_frame_wait_started_at,
