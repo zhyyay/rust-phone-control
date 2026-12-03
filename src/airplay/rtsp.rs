@@ -124,6 +124,52 @@ fn first_frame_wait_timed_out(started_at: Option<Instant>, now: Instant) -> bool
         .is_some_and(|elapsed| elapsed >= IDR_FIRST_FRAME_TIMEOUT)
 }
 
+const DECODER_OUTPUT_STALL_MIN_SUBMISSIONS: u64 = 30;
+const DECODER_OUTPUT_STALL_ACTIVE_INPUT_WINDOW: Duration = Duration::from_secs(2);
+
+/// Detects a decoder that has already produced frames, then stops producing
+/// output while fresh access units continue to be accepted.
+#[derive(Default)]
+struct DecoderOutputProgressWatchdog {
+    armed: bool,
+    last_frame_at: Option<Instant>,
+    last_input_at: Option<Instant>,
+    submissions_since_frame: u64,
+}
+
+impl DecoderOutputProgressWatchdog {
+    fn record_submission(&mut self, now: Instant) {
+        if self.armed {
+            self.last_input_at = Some(now);
+            self.submissions_since_frame = self.submissions_since_frame.saturating_add(1);
+        }
+    }
+
+    fn record_published_frames(&mut self, frames: usize, now: Instant) {
+        if frames > 0 {
+            self.armed = true;
+            self.last_frame_at = Some(now);
+            self.last_input_at = Some(now);
+            self.submissions_since_frame = 0;
+        }
+    }
+
+    fn should_recover(&self, now: Instant) -> bool {
+        self.armed
+            && self.submissions_since_frame >= DECODER_OUTPUT_STALL_MIN_SUBMISSIONS
+            && self.last_frame_at
+                .and_then(|started| now.checked_duration_since(started))
+                .is_some_and(|elapsed| elapsed >= IDR_FIRST_FRAME_TIMEOUT)
+            && self.last_input_at
+                .and_then(|last_input| now.checked_duration_since(last_input))
+                .is_some_and(|idle| idle <= DECODER_OUTPUT_STALL_ACTIVE_INPUT_WINDOW)
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
 fn mirror_packet_read_timed_out(
     packet_started_at: Instant,
     last_progress_at: Instant,
@@ -789,15 +835,17 @@ fn recover_stalled_decoder(
     processor: &super::video::MirrorStreamProcessor,
     frames: &super::video::LatestFrameMailbox,
     now: Instant,
+    output_stalled: bool,
 ) -> bool {
-    if !idr_recovery_gate.is_awaiting_first_frame()
-        || !first_frame_wait_timed_out(*first_frame_wait_started_at, now)
-    {
+    let first_frame_stalled = idr_recovery_gate.is_awaiting_first_frame()
+        && first_frame_wait_timed_out(*first_frame_wait_started_at, now);
+    if !first_frame_stalled && !output_stalled {
         return false;
     }
 
-    // The decoder accepted an IDR but failed to publish any output. Rebuild
-    // with the existing bounded retry budget, then require a fresh IDR.
+    // The decoder either accepted an IDR but produced no first frame, or
+    // stopped producing output despite continued successful input submissions.
+    // Rebuild within the existing retry budget and require a fresh IDR.
     idr_recovery_gate.begin_wait();
     *idr_wait_started_at = Some(now);
     *first_frame_wait_started_at = None;
@@ -887,6 +935,7 @@ fn process_media_packets(
     let mut idr_wait_started_at: Option<Instant> = None;
     let mut first_frame_wait_started_at: Option<Instant> = None;
     let mut last_idr_wait_warning: Option<Instant> = None;
+    let mut output_progress_watchdog = DecoderOutputProgressWatchdog::default();
     let mut decoder_init_policy = super::video::DecoderInitializationPolicy::default();
     let mut processor = super::video::MirrorStreamProcessor::new();
     let mut presentation_clock = super::video::MirrorPresentationClock::new();
@@ -909,6 +958,8 @@ fn process_media_packets(
                     &processor,
                     &frames,
                     Instant::now(),
+                    !idr_recovery_gate.is_waiting()
+                        && output_progress_watchdog.should_recover(Instant::now()),
                 );
                 continue;
             }
@@ -924,6 +975,7 @@ fn process_media_packets(
                 // Keep the negotiated cipher/configuration continuous across a
                 // TCP reconnect, but invalidate decoder references and all
                 // presentation state from the previous TCP peer.
+                output_progress_watchdog.reset();
                 reset_after_mirror_stream_reset(
                     &frames,
                     &mut idr_recovery_gate,
@@ -1187,6 +1239,8 @@ fn process_media_packets(
                         &processor,
                         &frames,
                         Instant::now(),
+                        !idr_recovery_gate.is_waiting()
+                            && output_progress_watchdog.should_recover(Instant::now()),
                     );
                     if let Some(pipeline) = frame_pipeline.as_mut() {
                         let submit_result = if idr_recovery_gate.is_waiting() {
@@ -1252,6 +1306,10 @@ fn process_media_packets(
                                 );
                             }
                             Ok(Some(published_frames)) => {
+                                let progress_now = Instant::now();
+                                output_progress_watchdog.record_submission(progress_now);
+                                output_progress_watchdog
+                                    .record_published_frames(published_frames, progress_now);
                                 if published_frames > 0
                                     && idr_recovery_gate.is_awaiting_first_frame()
                                 {
