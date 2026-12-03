@@ -613,6 +613,8 @@ pub struct FairPlaySdkSessionLease {
     state: Box<dyn std::any::Any + Send + Sync>,
     phase: std::sync::atomic::AtomicU8,
     cleanup: std::sync::Mutex<Option<Box<dyn FnOnce() + Send + 'static>>>,
+    // Serializes concurrent close callers across cleanup and resource draining.
+    close_lock: std::sync::Mutex<()>,
     // Resource registry is closed atomically with respect to new registrations.
     resources: std::sync::Mutex<FairPlaySdkSessionResources>,
     // Runtime shutdown may call into the SDK, so release this lease before the module guard.
@@ -644,6 +646,7 @@ impl FairPlaySdkSessionLease {
             state: Box::new(state),
             phase: std::sync::atomic::AtomicU8::new(Self::CHALLENGE_ISSUED),
             cleanup: std::sync::Mutex::new(Some(Box::new(cleanup))),
+            close_lock: std::sync::Mutex::new(()),
             resources: std::sync::Mutex::new(FairPlaySdkSessionResources {
                 closed: false,
                 resources: Vec::new(),
@@ -655,16 +658,23 @@ impl FairPlaySdkSessionLease {
 
     /// Run native cleanup now. Repeated calls and the eventual Drop are no-ops.
     pub fn close(&self) {
-        let cleanup = self.cleanup.lock().ok().and_then(|mut slot| slot.take());
+        // Keep concurrent close callers serialized until cleanup has completed
+        // and all registered resources have been drained.
+        let _close_guard = self.close_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        {
+            let mut registry = self.resources.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if registry.closed {
+                return;
+            }
+            // Reject new registrations before invoking vendor cleanup.
+            registry.closed = true;
+        }
+        let cleanup = self.cleanup.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
         if let Some(cleanup) = cleanup {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(cleanup));
         }
-        // Mark closed while holding the same lock used by registration. This
-        // prevents a resource from being added after the final drain.
-        if let Ok(mut registry) = self.resources.lock() {
-            registry.closed = true;
-            registry.resources.clear();
-        }
+        let mut registry = self.resources.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        registry.resources.clear();
     }
 
     /// Register an owned native resource with this session. It is released
