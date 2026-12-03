@@ -1266,7 +1266,19 @@ impl CodecParameterSets {
     pub fn update_from_annex_b(&mut self, codec: VideoCodec, data: &[u8]) -> usize {
         let mut updated = 0;
         for unit in split_annex_b(data) {
-            let slot = match classify_nal(codec, unit.bytes) {
+            let kind = classify_nal(codec, unit.bytes);
+            // Require the complete codec-specific NAL header and at least
+            // minimal payload before replacing a previously usable set.
+            let minimum_len = match (codec, kind) {
+                (VideoCodec::H264, NalUnitKind::H264Sps) => 4,
+                (VideoCodec::H264, NalUnitKind::H264Pps) => 2,
+                (VideoCodec::Hevc, NalUnitKind::HevcVps | NalUnitKind::HevcSps | NalUnitKind::HevcPps) => 3,
+                _ => continue,
+            };
+            if unit.bytes.len() < minimum_len {
+                continue;
+            }
+            let slot = match kind {
                 NalUnitKind::H264Sps | NalUnitKind::HevcSps => &mut self.sps,
                 NalUnitKind::H264Pps | NalUnitKind::HevcPps => &mut self.pps,
                 NalUnitKind::HevcVps => &mut self.vps,
@@ -2795,6 +2807,27 @@ mod tests {
         ];
         let mut sets = CodecParameterSets::default();
         assert_eq!(sets.update_from_annex_b(VideoCodec::H264, &data), 2);
+        assert!(sets.is_ready(VideoCodec::H264));
+    }
+
+    #[test]
+    fn truncated_parameter_sets_do_not_replace_valid_cached_sets() {
+        let valid = [
+            0, 0, 1, 0x67, 0x42, 0x00, 0x1e,
+            0, 0, 1, 0x68, 0xce,
+        ];
+        let truncated = [
+            0, 0, 1, 0x67,
+            0, 0, 1, 0x68,
+        ];
+        let mut sets = CodecParameterSets::default();
+        assert_eq!(sets.update_from_annex_b(VideoCodec::H264, &valid), 2);
+        let original_sps = sets.sps.clone();
+        let original_pps = sets.pps.clone();
+
+        assert_eq!(sets.update_from_annex_b(VideoCodec::H264, &truncated), 0);
+        assert_eq!(sets.sps, original_sps);
+        assert_eq!(sets.pps, original_pps);
         assert!(sets.is_ready(VideoCodec::H264));
     }
 
