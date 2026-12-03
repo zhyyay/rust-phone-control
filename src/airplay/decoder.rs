@@ -1886,6 +1886,24 @@ mod tests {
     }
 
     #[test]
+    fn timestamp_telemetry_reports_watermark_lag_without_pairing_frames() {
+        let mut telemetry = DecoderTimestampTelemetry::default();
+        telemetry.record_input(Some(1_000_000));
+        telemetry.record_input(Some(1_400_000));
+        // Output is deliberately delayed/reordered; only the high-watermark
+        // comparison is used, never a one-to-one input/output association.
+        telemetry.record_output(Some(1_200_000));
+        telemetry.record_output(Some(1_000_000));
+        assert_eq!(telemetry.max_input_pts, Some(1_400_000));
+        assert_eq!(telemetry.max_output_pts, Some(1_200_000));
+        assert_eq!(telemetry.presentation_watermark_lag_100ns(), Some(200_000));
+
+        let mut incomplete = DecoderTimestampTelemetry::default();
+        incomplete.record_input(Some(50));
+        assert_eq!(incomplete.presentation_watermark_lag_100ns(), None);
+    }
+
+    #[test]
     fn startup_error_contains_hresult() {
         let error = MediaFoundationError::StartupFailed(0x8000_4005u32 as i32);
         assert_eq!(
