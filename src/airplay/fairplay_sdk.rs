@@ -1128,6 +1128,32 @@ mod tests {
     }
 
     #[test]
+    fn session_lease_cleanup_runs_once_on_explicit_close_and_drop() {
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let observed = calls.clone();
+        let lease = super::FairPlaySdkSessionLease::with_cleanup(17_u32, move || {
+            observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        lease.close();
+        lease.close();
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        drop(lease);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn session_lease_cleanup_runs_on_drop_and_contains_panics() {
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let observed = calls.clone();
+        let lease = super::FairPlaySdkSessionLease::with_cleanup(23_u32, move || {
+            observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            panic!("mock native cleanup panic");
+        });
+        drop(lease);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
     fn owned_sdk_resource_releases_exactly_once() {
         use std::sync::{
             atomic::{AtomicUsize, Ordering},
