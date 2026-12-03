@@ -547,6 +547,11 @@ fn mouse_buttons_match_wparam(held: crate::input::MouseButtons, flags: u32) -> b
         && (!held.contains(MouseButtons::FORWARD) || flags & 0x0040 != 0)
 }
 
+/// Detect a lost mouse-button transition from the flags on a captured move.
+fn mouse_capture_state_lost(held: crate::input::MouseButtons, flags: u32) -> bool {
+    held != crate::input::MouseButtons::NONE && !mouse_buttons_match_wparam(held, flags)
+}
+
 /// Map Windows virtual-key codes to USB HID keyboard usages (US physical layout).
 /// This intentionally maps physical keys, not Unicode text or the active IME composition.
 fn virtual_key_to_hid_usage(vk: u32) -> Option<u8> {
@@ -1001,6 +1006,24 @@ unsafe extern "system" fn native_preview_wndproc(
                     {
                         tracing::warn!(error = %error, "Could not dispatch native preview pointer movement");
                     }
+                }
+            }
+        }
+        WM_MOUSEMOVE => {
+            // A captured move that no longer reports every locally held button
+            // means a button-up transition was missed. Clear the remote mouse
+            // state instead of leaving a drag/button stuck indefinitely.
+            let held = NATIVE_PREVIEW_HELD_BUTTONS.with(Cell::get);
+            if mouse_capture_state_lost(held, wparam.0 as u32) {
+                NATIVE_PREVIEW_HELD_BUTTONS.with(|buttons| buttons.set(MouseButtons::NONE));
+                NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
+                if let Err(error) = crate::input::ble::desktop::dispatch_event(
+                    InputEvent::PointerButtons(MouseButtons::NONE),
+                ) {
+                    tracing::warn!(error = %error, "Could not clear native preview buttons after lost mouse transition");
+                }
+                if unsafe { GetCapture() } == hwnd {
+                    let _ = unsafe { ReleaseCapture() };
                 }
             }
         }
@@ -3287,6 +3310,15 @@ mod viewport_tests {
         assert_eq!(left_only, MouseButtons::LEFT);
         let none = update_mouse_button_state(left_only, MouseButtons::LEFT, false);
         assert_eq!(none, MouseButtons::NONE);
+    }
+
+    #[test]
+    fn lost_mouse_transition_is_detected_only_for_inconsistent_held_buttons() {
+        let held = MouseButtons::LEFT | MouseButtons::RIGHT;
+        assert!(!super::mouse_capture_state_lost(held, 0x0003));
+        assert!(super::mouse_capture_state_lost(held, 0x0001));
+        assert!(super::mouse_capture_state_lost(held, 0));
+        assert!(!super::mouse_capture_state_lost(MouseButtons::NONE, 0));
     }
 
     #[test]
