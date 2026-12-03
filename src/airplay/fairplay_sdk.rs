@@ -1539,6 +1539,63 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn runtime_keeps_callback_module_loaded_until_shutdown_finishes() {
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+
+        let library = FairPlaySdkLibrary::load(
+            PathBuf::from(r"C:\\Windows\\System32\\kernel32.dll"),
+            &["GetCurrentProcessId"],
+        ).expect("system DLL export");
+        let weak_module = Arc::downgrade(&library.library);
+        let shutdown_saw_loaded_module = Arc::new(AtomicBool::new(false));
+        let shutdown_flag = shutdown_saw_loaded_module.clone();
+        let runtime = super::FairPlaySdkRuntime::new(
+            || Ok(()),
+            move || {
+                shutdown_flag.store(weak_module.upgrade().is_some(), Ordering::SeqCst);
+            },
+        );
+        runtime.retain_module(library.module_guard()).expect("bind callback module");
+        // Rebinding the same module is idempotent.
+        runtime.retain_module(library.module_guard()).expect("same module is accepted");
+
+        let lease = runtime.acquire().expect("runtime initializes");
+        drop(library);
+        drop(runtime);
+        assert!(weak_module.upgrade().is_some(), "lease retains runtime and module");
+        drop(lease);
+
+        assert!(
+            shutdown_saw_loaded_module.load(Ordering::SeqCst),
+            "shutdown callback must run while its DLL is still loaded"
+        );
+        assert!(
+            weak_module.upgrade().is_none(),
+            "module is released after the final runtime lease and callback"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn runtime_rejects_binding_a_different_module() {
+        let first = FairPlaySdkLibrary::load(
+            PathBuf::from(r"C:\\Windows\\System32\\kernel32.dll"),
+            &["GetCurrentProcessId"],
+        ).expect("kernel32");
+        let second = FairPlaySdkLibrary::load(
+            PathBuf::from(r"C:\\Windows\\System32\\user32.dll"),
+            &["MessageBoxW"],
+        ).expect("user32");
+        let runtime = super::FairPlaySdkRuntime::new(|| Ok(()), || {});
+        runtime.retain_module(first.module_guard()).expect("first module binds");
+        assert!(
+            runtime.retain_module(second.module_guard()).is_err(),
+            "a runtime must not mix callback modules"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn windows_adapter_binds_runtime_lease_to_each_session() {
         use super::super::fairplay::FairPlaySdkProviderAdapter;
         use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
