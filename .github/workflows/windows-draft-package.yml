@@ -1,0 +1,135 @@
+name: Windows Draft Package
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  draft-package:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          target: x86_64-pc-windows-msvc
+          components: rustfmt
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Test
+        run: cargo test --locked --all-targets
+
+      - name: Check
+        run: cargo check --locked --all-targets
+
+      - name: Dependency and license audit
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          arguments: --all-features
+
+      - name: Build Windows x64 executable
+        run: cargo build --locked --release --bin phone-desktop --target x86_64-pc-windows-msvc
+
+      - name: Stage draft package and generate manifests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $stage = Join-Path $env:RUNNER_TEMP "phone-desktop-windows-x64"
+          $archive = Join-Path $env:RUNNER_TEMP "phone-desktop-windows-x64-draft.zip"
+          $exe = "target/x86_64-pc-windows-msvc/release/phone-desktop.exe"
+
+          if (-not (Test-Path $exe -PathType Leaf)) {
+            throw "Expected release executable was not produced: $exe"
+          }
+          if (-not (Test-Path "LICENSES" -PathType Container)) {
+            throw "LICENSES directory is missing; refusing to create an incomplete notices package."
+          }
+
+          if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+          if (Test-Path $archive) { Remove-Item $archive -Force }
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          New-Item -ItemType Directory -Path (Join-Path $stage "LICENSES") | Out-Null
+
+          Copy-Item $exe (Join-Path $stage "phone-desktop.exe")
+          Copy-Item "README.md" (Join-Path $stage "README.md")
+          Copy-Item "LICENSE" (Join-Path $stage "LICENSE")
+          Copy-Item "THIRD_PARTY_NOTICES.md" (Join-Path $stage "THIRD_PARTY_NOTICES.md")
+          Copy-Item "LICENSES/*" (Join-Path $stage "LICENSES") -Recurse
+
+          @(
+            "Draft Windows x64 build artifact for review only."
+            "This ZIP is not an installer and is not a claim of portable runtime completeness."
+            "The project currently declares GPL-3.0-only; no Apache-2.0 relicensing is implied."
+            "No FairPlay SAP provider, external receiver, codec DLL, or Windows system DLL is bundled by this workflow."
+            "The file manifest covers payload files and intentionally excludes the manifest and checksum file themselves."
+            "Review the exact binary, dependency SBOM, runtime requirements, and all bundled notices before redistribution."
+          ) | Set-Content -Path (Join-Path $stage "PACKAGE-METADATA.txt") -Encoding utf8
+
+          $payload = Get-ChildItem -Path $stage -Recurse -File | Sort-Object FullName
+          $rows = foreach ($file in $payload) {
+            $relative = $file.FullName.Substring($stage.Length + 1).Replace("", "/")
+            $class = "third-party-license-or-notice"
+            $origin = "LICENSES directory; see file-specific upstream attribution"
+            $terms = "See file-specific license text"
+            if ($relative -eq "phone-desktop.exe") {
+              $class = "compiled-application-and-linked-dependencies"
+              $origin = "Built from this repository and Cargo.lock by GitHub Actions"
+              $terms = "GPL-3.0-only as declared by root Cargo.toml; dependency notices require review"
+            } elseif ($relative -eq "LICENSE") {
+              $class = "project-license"
+              $origin = "Repository root LICENSE"
+              $terms = "GPL-3.0-only"
+            } elseif ($relative -eq "THIRD_PARTY_NOTICES.md") {
+              $class = "third-party-attribution"
+              $origin = "Repository root THIRD_PARTY_NOTICES.md"
+              $terms = "Contains component-specific notices; not a substitute for license texts"
+            } elseif ($relative -eq "README.md" -or $relative -eq "PACKAGE-METADATA.txt") {
+              $class = "project-documentation"
+              $origin = "Repository"
+              $terms = "See project license and notices"
+            }
+            $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            [pscustomobject]@{
+              relative_path = $relative
+              sha256 = $hash
+              size_bytes = $file.Length
+              component_class = $class
+              origin = $origin
+              license_or_terms = $terms
+              notice_included = "see-package"
+              review_status = "pending-human-review"
+            }
+          }
+
+          $manifest = Join-Path $stage "FILE-MANIFEST.csv"
+          $rows | Export-Csv -Path $manifest -NoTypeInformation -Encoding utf8
+
+          $sumLines = foreach ($file in $payload) {
+            $relative = $file.FullName.Substring($stage.Length + 1).Replace("", "/")
+            $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash *$relative"
+          }
+          $sumLines | Set-Content -Path (Join-Path $stage "SHA256SUMS.txt") -Encoding utf8
+
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $archive -CompressionLevel Optimal
+          Write-Host "Draft package created: $archive"
+          Write-Host "Staged payload files: $($payload.Count)"
+
+      - name: Upload draft package for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone-desktop-windows-x64-draft
+          path: ${{ runner.temp }}/phone-desktop-windows-x64-draft.zip
+          if-no-files-found: error
+          retention-days: 14
