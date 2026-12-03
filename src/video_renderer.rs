@@ -3281,6 +3281,26 @@ mod viewport_tests {
     }
 
     #[test]
+    fn fullscreen_video_shader_maps_top_down_frame_rows_without_vertical_flip() {
+        let source = std::str::from_utf8(super::VIDEO_VERTEX_PIXEL_SHADER_SOURCE).unwrap();
+        assert!(source.contains(
+            "output.uv = float2((position.x + 1.0) * 0.5, (1.0 - position.y) * 0.5);"
+        ));
+    }
+
+    #[test]
+    fn fullscreen_video_shader_uses_single_fullscreen_triangle() {
+        let source = std::str::from_utf8(super::VIDEO_VERTEX_PIXEL_SHADER_SOURCE).unwrap();
+        assert!(source.contains(
+            "float2 position = float2((vertex_id == 2) ? 3.0 : -1.0,"
+        ));
+        assert!(source.contains(
+            "(vertex_id == 1) ? 3.0 : -1.0);"
+        ));
+        assert!(source.contains("video_frame.Sample(video_sampler, input.uv)"));
+    }
+
+    #[test]
     fn nv12_color_coefficients_match_limited_range_bt601() {
         let coefficients = super::nv12_color_coefficients(false);
         assert!((coefficients.0 - 1.596027).abs() < 0.000001);
