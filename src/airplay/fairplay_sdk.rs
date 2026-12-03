@@ -660,6 +660,31 @@ mod tests {
         assert_eq!(error, FairPlaySdkLoadError::EmptyExportName);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn rejects_missing_export_after_loading_real_system_dll() {
+        let path = PathBuf::from(r"C:\Windows\System32\kernel32.dll");
+        let error = FairPlaySdkLibrary::load(path, &["__rust_phone_control_missing_export__"])
+            .expect_err("missing required vendor export must fail closed");
+        assert_eq!(
+            error,
+            FairPlaySdkLoadError::MissingExport(
+                "__rust_phone_control_missing_export__".to_owned()
+            )
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn verifies_existing_export_without_calling_unknown_abi() {
+        let path = PathBuf::from(r"C:\Windows\System32\kernel32.dll");
+        let library = FairPlaySdkLibrary::load(path, &["GetCurrentProcessId"])
+            .expect("known system export should be discoverable");
+        assert!(library.is_loaded());
+        assert!(library.has_export("GetCurrentProcessId"));
+        assert_eq!(library.verified_exports(), &["GetCurrentProcessId".to_owned()]);
+    }
+
     #[test]
     fn rejects_duplicate_export_names_before_loading() {
         let path = if cfg!(windows) {
