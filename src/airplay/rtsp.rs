@@ -6332,7 +6332,12 @@ pub fn serve_with_fairplay_provider(
                         )?;
                     }
                     Err((status, reason)) => {
-                        tracing::warn!(status, %reason, "AirPlay SETUP request rejected");
+                        tracing::warn!(
+                            cseq = %request.cseq,
+                            status,
+                            %reason,
+                            "AirPlay RTSP SETUP negotiation failed"
+                        );
                         let reason_phrase = match status {
                             455 => "Method Not Valid in This State",
                             501 => "Not Implemented",
