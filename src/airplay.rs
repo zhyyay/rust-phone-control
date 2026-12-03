@@ -29,8 +29,9 @@ pub use rtp_decode::ExternalDecodeStats;
 #[cfg(windows)]
 pub mod rtp_ipc;
 pub use fairplay::{
-    FairPlayChallenge, FairPlayKeys, FairPlayMessage, FairPlayParseError, FairPlayProviderError,
-    FairPlaySapProvider, MessagePhase, parse_message as parse_fairplay_message,
+    FairPlayChallenge, FairPlayKeys, FairPlayMessage, FairPlayParseError, FairPlayProviderBackend,
+    FairPlayProviderError, FairPlaySapProvider, MessagePhase,
+    parse_message as parse_fairplay_message,
 };
 mod latest_slot;
 #[allow(dead_code)]
