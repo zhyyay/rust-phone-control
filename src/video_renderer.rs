@@ -3495,18 +3495,18 @@ mod viewport_tests {
         assert!(super::take_native_preview_held_input());
         assert!(!super::take_native_preview_held_input());
         assert_eq!(
-            super::NATIVE_PREVIEW_HELD_BUTTONS.with(Cell::get),
+            super::NATIVE_PREVIEW_HELD_BUTTONS.with(|held| held.get()),
             MouseButtons::NONE
         );
         assert_eq!(
-            super::NATIVE_PREVIEW_HELD_MODIFIERS.with(Cell::get),
+            super::NATIVE_PREVIEW_HELD_MODIFIERS.with(|held| held.get()),
             crate::input::KeyModifiers::NONE
         );
         assert_eq!(
-            super::NATIVE_PREVIEW_HELD_KEYS.with(Cell::get),
+            super::NATIVE_PREVIEW_HELD_KEYS.with(|held| held.get()),
             [0; 6]
         );
-        assert_eq!(super::NATIVE_PREVIEW_LAST_POINTER.with(Cell::get), None);
+        assert_eq!(super::NATIVE_PREVIEW_LAST_POINTER.with(|last| last.get()), None);
     }
 
 
