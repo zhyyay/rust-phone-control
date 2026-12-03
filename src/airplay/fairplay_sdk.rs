@@ -234,6 +234,123 @@ impl FairPlaySdkDescriptor {
     }
 }
 
+
+/// Vendor-specific, ABI-independent operations required by the receiver.
+///
+/// A concrete vendor adapter must implement these methods using only the
+/// SDK's documented ABI. It owns SDK-specific handles and opaque session
+/// objects; this trait deliberately contains no guessed FFI signatures.
+pub trait FairPlaySdkProviderAdapter: Send + Sync {
+    /// Return a non-secret identity, authorization, and capability snapshot
+    /// obtained from documented SDK APIs.
+    fn descriptor(&self) -> Result<FairPlaySdkDescriptor, super::fairplay::FairPlayProviderError>;
+
+    fn begin(
+        &self,
+        initial: &super::fairplay::FairPlayMessage,
+    ) -> Result<super::fairplay::FairPlayChallenge, super::fairplay::FairPlayProviderError>;
+
+    fn finish(
+        &self,
+        initial: &super::fairplay::FairPlayMessage,
+        challenge: &super::fairplay::FairPlayChallenge,
+        key_message: &super::fairplay::FairPlayMessage,
+    ) -> Result<super::fairplay::FairPlayKeys, super::fairplay::FairPlayProviderError>;
+
+    /// Resolve the actual stream AES material. Implementations must bind the
+    /// result to the authenticated session context and connection ID, verify
+    /// SETUP ekey authentication, and zeroize temporary secret buffers.
+    fn resolve_stream_keys(
+        &self,
+        key_message: &[u8; 164],
+        session_context: &(dyn std::any::Any + Send + Sync),
+        ekey: Option<&[u8; 72]>,
+        eiv: Option<&[u8; 16]>,
+        pair_verify_shared_secret: Option<&[u8; 32]>,
+        mix_pair_verify_shared_secret: bool,
+        stream_connection_id: u64,
+    ) -> Result<super::fairplay::FairPlayStreamKeys, super::fairplay::FairPlayProviderError>;
+}
+
+/// Bridges a vendor-documented SDK adapter into the receiver's provider trait.
+///
+/// This is an integration seam, not a production FairPlay implementation.
+/// No adapter is provided until the vendor ABI and receiver-side authorization
+/// are documented and verified.
+pub struct FairPlaySdkProviderBridge {
+    adapter: std::sync::Arc<dyn FairPlaySdkProviderAdapter>,
+}
+
+impl FairPlaySdkProviderBridge {
+    pub fn new(adapter: std::sync::Arc<dyn FairPlaySdkProviderAdapter>) -> Self {
+        Self { adapter }
+    }
+
+    pub fn adapter(&self) -> &std::sync::Arc<dyn FairPlaySdkProviderAdapter> {
+        &self.adapter
+    }
+}
+
+impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
+    fn validate_configuration(
+        &self,
+    ) -> Result<(), super::fairplay::FairPlayProviderError> {
+        let descriptor = self.adapter.descriptor()?;
+        descriptor
+            .validate_for_secure_mirroring()
+            .map_err(|_| super::fairplay::FairPlayProviderError::Unavailable)
+    }
+
+    fn begin(
+        &self,
+        initial: &super::fairplay::FairPlayMessage,
+    ) -> Result<super::fairplay::FairPlayChallenge, super::fairplay::FairPlayProviderError> {
+        self.adapter.begin(initial)
+    }
+
+    fn finish(
+        &self,
+        initial: &super::fairplay::FairPlayMessage,
+        challenge: &super::fairplay::FairPlayChallenge,
+        key_message: &super::fairplay::FairPlayMessage,
+    ) -> Result<super::fairplay::FairPlayKeys, super::fairplay::FairPlayProviderError> {
+        self.adapter.finish(initial, challenge, key_message)
+    }
+
+    fn resolve_stream_keys(
+        &self,
+        key_message: &[u8; 164],
+        session_context: &(dyn std::any::Any + Send + Sync),
+        ekey: Option<&[u8; 72]>,
+        eiv: Option<&[u8; 16]>,
+        pair_verify_shared_secret: Option<&[u8; 32]>,
+        mix_pair_verify_shared_secret: bool,
+        stream_connection_id: u64,
+    ) -> Result<super::fairplay::FairPlayStreamKeys, super::fairplay::FairPlayProviderError> {
+        let descriptor = self.adapter.descriptor()?;
+        descriptor
+            .validate_for_mode(mix_pair_verify_shared_secret)
+            .map_err(|_| super::fairplay::FairPlayProviderError::UnsupportedMode(
+                u8::from(mix_pair_verify_shared_secret),
+            ))?;
+        if ekey.is_none() || eiv.is_none() {
+            return Err(super::fairplay::FairPlayProviderError::InvalidMessage);
+        }
+        if mix_pair_verify_shared_secret && pair_verify_shared_secret.is_none() {
+            return Err(super::fairplay::FairPlayProviderError::InvalidMessage);
+        }
+        self.adapter.resolve_stream_keys(
+            key_message,
+            session_context,
+            ekey,
+            eiv,
+            pair_verify_shared_secret,
+            mix_pair_verify_shared_secret,
+            stream_connection_id,
+        )
+    }
+}
+
 impl fmt::Debug for FairPlaySdkLibrary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FairPlaySdkLibrary")
