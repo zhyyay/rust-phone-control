@@ -235,15 +235,7 @@ impl FairPlaySdkDescriptor {
 }
 
 
-/// RAII owner for one vendor SDK exchange/session handle.
-///
-/// Store the vendor's opaque per-client state inside this lease and return
-/// `Arc::clone(&lease)` as `FairPlayChallenge::session_context`. The RTSP
-/// connection retains that context through M3 authentication and stream-key
-/// resolution; when the final context reference is dropped (disconnect,
-/// failed exchange, or session replacement), the contained value is dropped
-/// and can release its native SDK handle. Never put process-global handles or
-/// another client's state in this lease.
+/// One-way lifecycle of a single SDK-backed FairPlay exchange.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FairPlaySdkSessionPhase {
     ChallengeIssued,
@@ -252,7 +244,14 @@ pub enum FairPlaySdkSessionPhase {
     Failed,
 }
 
-/// RAII owner and one-way protocol state machine for a single SDK exchange.
+/// RAII owner for one vendor SDK exchange/session handle.
+///
+/// Store the vendor's opaque per-client state inside this lease and return
+/// `Arc::clone(&lease)` as `FairPlayChallenge::session_context`. The RTSP
+/// connection retains that context through M3 authentication and stream-key
+/// resolution; when the final context reference is dropped, the contained
+/// value is dropped and can release its native SDK handle. Never put
+/// process-global handles or another client's state in this lease.
 pub struct FairPlaySdkSessionLease {
     state: Box<dyn std::any::Any + Send + Sync>,
     phase: std::sync::atomic::AtomicU8,
@@ -292,7 +291,9 @@ impl FairPlaySdkSessionLease {
             Self::AUTHENTICATING,
             std::sync::atomic::Ordering::AcqRel,
             std::sync::atomic::Ordering::Acquire,
-        ).map(|_| ()).map_err(|_| super::fairplay::FairPlayProviderError::AuthenticationFailed)
+        )
+        .map(|_| ())
+        .map_err(|_| super::fairplay::FairPlayProviderError::AuthenticationFailed)
     }
 
     fn mark_authenticated(&self) -> Result<(), super::fairplay::FairPlayProviderError> {
@@ -591,13 +592,17 @@ mod tests {
 
         let lease = FairPlaySdkSessionLease::new(());
         assert_eq!(lease.phase(), FairPlaySdkSessionPhase::ChallengeIssued);
-        lease.begin_authentication().expect("first M3 may authenticate");
+        lease
+            .begin_authentication()
+            .expect("first M3 may authenticate");
         assert_eq!(lease.phase(), FairPlaySdkSessionPhase::Authenticating);
         assert!(
             lease.begin_authentication().is_err(),
             "a second M3 must not reuse the same challenge"
         );
-        lease.mark_authenticated().expect("successful M3 completes exchange");
+        lease
+            .mark_authenticated()
+            .expect("successful M3 completes exchange");
         assert_eq!(lease.phase(), FairPlaySdkSessionPhase::Authenticated);
         lease.require_authenticated().expect("SETUP follows authenticated M3");
         lease.mark_failed();
