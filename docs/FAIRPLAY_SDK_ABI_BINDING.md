@@ -267,10 +267,13 @@ Use `TracingFairPlaySdkSessionAuditSink` to route these events to the
 application's configured `tracing` subscriber. It emits session creation and
 clean teardown at `info`, routine resource registration/release at
 `debug`, and panicking releases or close snapshots with panicked/pending
-resources at `warn`. The sink is opt-in: pass an
-`Arc<TracingFairPlaySdkSessionAuditSink>` as the audit sink when creating a
-session. The adapter must still configure the application's subscriber and
-filter to make the events visible.
+resources at `warn`. The standard `FairPlaySdkSessionLease::new` and
+`with_cleanup` constructors attach this tracing sink automatically, so
+vendor `begin` callbacks using these constructors are covered without extra
+wiring. Callers that need a custom sink can use
+`with_cleanup_and_audit`; passing `None` explicitly disables session audit
+events. The application must still configure its `tracing` subscriber and
+filter to make events visible.
 
 The tracing adapter logs only the non-sensitive resource label and aggregate
 counts. Do not put handles, pointers, device identifiers, challenge bytes,
