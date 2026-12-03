@@ -2497,25 +2497,7 @@ impl D3d11Device {
             return Ok(());
         }
 
-        const SOURCE: &[u8] = br#"
-struct VertexOutput {
-    float4 position : SV_Position;
-    float2 uv : TEXCOORD0;
-};
-VertexOutput VSMain(uint vertex_id : SV_VertexID) {
-    VertexOutput output;
-    float2 position = float2((vertex_id == 2) ? 3.0 : -1.0,
-                             (vertex_id == 1) ? 3.0 : -1.0);
-    output.position = float4(position, 0.0, 1.0);
-    output.uv = float2((position.x + 1.0) * 0.5, (1.0 - position.y) * 0.5);
-    return output;
-}
-Texture2D<float4> video_frame : register(t0);
-SamplerState video_sampler : register(s0);
-float4 PSMain(VertexOutput input) : SV_Target {
-    return video_frame.Sample(video_sampler, input.uv);
-}
-"#;
+        const SOURCE: &[u8] = VIDEO_VERTEX_PIXEL_SHADER_SOURCE;
 
         let compile = |entry: &'static std::ffi::CStr,
                        target: &'static std::ffi::CStr|
@@ -3195,6 +3177,28 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         unsafe { self.device.GetFeatureLevel() }
     }
 }
+
+/// Shared full-screen triangle shader. Texture V is inverted because D3D's
+/// clip-space Y axis points upward while decoded video rows are top-down.
+const VIDEO_VERTEX_PIXEL_SHADER_SOURCE: &[u8] = br#"
+struct VertexOutput {
+    float4 position : SV_Position;
+    float2 uv : TEXCOORD0;
+};
+VertexOutput VSMain(uint vertex_id : SV_VertexID) {
+    VertexOutput output;
+    float2 position = float2((vertex_id == 2) ? 3.0 : -1.0,
+                             (vertex_id == 1) ? 3.0 : -1.0);
+    output.position = float4(position, 0.0, 1.0);
+    output.uv = float2((position.x + 1.0) * 0.5, (1.0 - position.y) * 0.5);
+    return output;
+}
+Texture2D<float4> video_frame : register(t0);
+SamplerState video_sampler : register(s0);
+float4 PSMain(VertexOutput input) : SV_Target {
+    return video_frame.Sample(video_sampler, input.uv);
+}
+"#;
 
 /// Limited-range Y'CbCr conversion coefficients for the selected matrix.
 fn nv12_color_coefficients(use_bt709: bool) -> (f32, f32, f32, f32) {
