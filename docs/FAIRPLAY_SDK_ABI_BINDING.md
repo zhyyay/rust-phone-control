@@ -268,7 +268,12 @@ The audit stream also emits `SessionPhaseChanged` when the exchange enters
 recorded after the corresponding atomic state transition succeeds; repeated
 failure marking does not emit duplicate failure events. The tracing sink maps
 these to `info` for authentication progress/success and `warn` for failure.
-No protocol payload, challenge, key, or device identifier is included.
+No protocol payload, challenge, key, or device identifier is included. The stream-key path also emits
+`StreamKeyResolutionStarted` and `StreamKeyResolutionFinished`; failures
+carry only the stable `FairPlayProviderFailureClass` (for example, invalid
+peer message, unsupported mode, or authentication failure). This separates
+SETUP input/configuration failures from SDK resolver failures without logging
+the ekey/eiv, M3 bytes, shared secret, stream connection ID, or returned keys.
 
 
 Use `TracingFairPlaySdkSessionAuditSink` to route these events to the
