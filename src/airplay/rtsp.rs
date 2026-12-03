@@ -11040,8 +11040,23 @@ pub fn serve_with_fairplay_provider(
                     Ok(value) => value,
                     Err(reason) => {
                         tracing::warn!(%reason, "Invalid X-Apple-PD Pair-Verify header");
-                        reset_pair_verify_authentication(&mut pair_verify_session, &mut pair_verify_shared_secret);
-                        mix_pair_verify_shared_secret = false;
+                        invalidate_pair_verify_context(
+                            &mut event_channel,
+                            &mut timing_client,
+                            &mut media_receiver,
+                            &mut audio_receiver,
+                            &mut fairplay_ekey,
+                            &mut fairplay_eiv,
+                            &mut fairplay_key_message,
+                            &mut fairplay_initial,
+                            &mut fairplay_challenge,
+                            &mut fairplay_session,
+                            &mut pair_verify_session,
+                            &mut pair_verify_shared_secret,
+                            &mut mix_pair_verify_shared_secret,
+                            &mut rtsp_session_id,
+                            &mut record_received,
+                        );
                         let response = pair_verify::error_response();
                         write_response(&mut stream, &response, 400)?;
                         continue;
@@ -11051,8 +11066,23 @@ pub fn serve_with_fairplay_provider(
                     mix_pair_verify_shared_secret = request_mix_mode.unwrap_or(false);
                 } else if request_mix_mode.is_some_and(|value| value != mix_pair_verify_shared_secret) {
                     tracing::warn!("X-Apple-PD changed during Pair-Verify exchange");
-                    reset_pair_verify_authentication(&mut pair_verify_session, &mut pair_verify_shared_secret);
-                    mix_pair_verify_shared_secret = false;
+                    invalidate_pair_verify_context(
+                        &mut event_channel,
+                        &mut timing_client,
+                        &mut media_receiver,
+                        &mut audio_receiver,
+                        &mut fairplay_ekey,
+                        &mut fairplay_eiv,
+                        &mut fairplay_key_message,
+                        &mut fairplay_initial,
+                        &mut fairplay_challenge,
+                        &mut fairplay_session,
+                        &mut pair_verify_session,
+                        &mut pair_verify_shared_secret,
+                        &mut mix_pair_verify_shared_secret,
+                        &mut rtsp_session_id,
+                        &mut record_received,
+                    );
                     let response = pair_verify::error_response();
                     write_response(&mut stream, &response, 400)?;
                     continue;
@@ -11061,23 +11091,23 @@ pub fn serve_with_fairplay_provider(
                 // context. Do not tear it down again when the matching M3 arrives.
                 if pair_verify_session.is_none() {
                     tracing::info!("Pair-Verify starting a new authentication context");
-                    stop_session_channels(
+                                        invalidate_pair_verify_context(
                         &mut event_channel,
                         &mut timing_client,
                         &mut media_receiver,
                         &mut audio_receiver,
-                    );
-                    reset_pair_verify_authentication(
+                        &mut fairplay_ekey,
+                        &mut fairplay_eiv,
+                        &mut fairplay_key_message,
+                        &mut fairplay_initial,
+                        &mut fairplay_challenge,
+                        &mut fairplay_session,
                         &mut pair_verify_session,
                         &mut pair_verify_shared_secret,
+                        &mut mix_pair_verify_shared_secret,
+                        &mut rtsp_session_id,
+                        &mut record_received,
                     );
-                    reset_rtsp_control_session_state(&mut rtsp_session_id, &mut record_received);
-                    fairplay_ekey = None;
-                    fairplay_eiv = None;
-                    fairplay_key_message = None;
-                    fairplay_initial = None;
-                    fairplay_challenge = None;
-                    fairplay_session = None;
                 }
 
                 let response_body =
@@ -11096,27 +11126,23 @@ pub fn serve_with_fairplay_provider(
                             tracing::warn!(%error, "Pair-Verify exchange rejected");
                             // A failed exchange must not leave workers or key
                             // material bound to an earlier authentication context.
-                            stop_session_channels(
+                                                        invalidate_pair_verify_context(
                                 &mut event_channel,
                                 &mut timing_client,
                                 &mut media_receiver,
                                 &mut audio_receiver,
-                            );
-                            reset_pair_verify_authentication(
+                                &mut fairplay_ekey,
+                                &mut fairplay_eiv,
+                                &mut fairplay_key_message,
+                                &mut fairplay_initial,
+                                &mut fairplay_challenge,
+                                &mut fairplay_session,
                                 &mut pair_verify_session,
                                 &mut pair_verify_shared_secret,
-                            );
-                            mix_pair_verify_shared_secret = false;
-                            reset_rtsp_control_session_state(
+                                &mut mix_pair_verify_shared_secret,
                                 &mut rtsp_session_id,
                                 &mut record_received,
                             );
-                            fairplay_ekey = None;
-                            fairplay_eiv = None;
-                            fairplay_key_message = None;
-                            fairplay_initial = None;
-                            fairplay_challenge = None;
-                            fairplay_session = None;
                             pair_verify::error_response()
                         }
                     };
@@ -11367,6 +11393,35 @@ fn reset_pair_verify_authentication(
     // keys or an unfinished ephemeral Pair-Verify context from the prior one.
     session.take();
     shared_secret.take();
+}
+
+fn invalidate_pair_verify_context(
+    event_channel: &mut Option<EventChannel>,
+    timing_client: &mut Option<TimingClient>,
+    media_receiver: &mut Option<MediaSession>,
+    audio_receiver: &mut Option<AudioSession>,
+    fairplay_ekey: &mut Option<Zeroizing<[u8; 72]>>,
+    fairplay_eiv: &mut Option<Zeroizing<[u8; 16]>>,
+    fairplay_key_message: &mut Option<AuthenticatedFairPlayExchange>,
+    fairplay_initial: &mut Option<super::fairplay::FairPlayMessage>,
+    fairplay_challenge: &mut Option<super::fairplay::FairPlayChallenge>,
+    fairplay_session: &mut Option<super::fairplay::FairPlaySession>,
+    pair_verify_session: &mut Option<PairVerifySession>,
+    pair_verify_shared_secret: &mut Option<Zeroizing<[u8; 32]>>,
+    mix_pair_verify_shared_secret: &mut bool,
+    rtsp_session_id: &mut Option<String>,
+    record_received: &mut bool,
+) {
+    stop_session_channels(event_channel, timing_client, media_receiver, audio_receiver);
+    *fairplay_ekey = None;
+    *fairplay_eiv = None;
+    *fairplay_key_message = None;
+    *fairplay_initial = None;
+    *fairplay_challenge = None;
+    *fairplay_session = None;
+    reset_pair_verify_authentication(pair_verify_session, pair_verify_shared_secret);
+    *mix_pair_verify_shared_secret = false;
+    reset_rtsp_control_session_state(rtsp_session_id, record_received);
 }
 
 fn reset_rtsp_control_session_state(session_id: &mut Option<String>, record_received: &mut bool) {
