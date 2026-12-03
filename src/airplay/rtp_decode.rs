@@ -726,6 +726,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn h264_parameter_set_ids_are_parsed_from_rbsp() {
+        let sps_id_zero = [0x67, 0x42, 0x00, 0x1e, 0x95, 0xa8, 0x14, 0x01];
+        let pps_ids_zero_zero = [0x68, 0xce];
+        let pps_ids_zero_one = [0x68, 0xa0];
+
+        assert_eq!(h264_sps_id(&sps_id_zero), Some(0));
+        assert_eq!(h264_pps_ids(&pps_ids_zero_zero), Some((0, 0)));
+        assert_eq!(h264_pps_ids(&pps_ids_zero_one), Some((0, 1)));
+        assert_eq!(h264_sps_id(&[0x67]), None);
+        assert_eq!(h264_pps_ids(&[0x68]), None);
+    }
+
+    #[test]
+    fn h264_parameter_set_stager_waits_for_matching_sps_reference_id() {
+        let sps_id_zero = [0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e, 0x95, 0xa8, 0x14, 0x01];
+        let pps_refers_to_sps_one = [0, 0, 0, 1, 0x68, 0xa0];
+        let pps_refers_to_sps_zero = [0, 0, 0, 1, 0x68, 0xce];
+        let mut stager = H264ParameterSetStager::default();
+
+        let (_, mismatch) = stager.push(
+            &[sps_id_zero.as_slice(), pps_refers_to_sps_one.as_slice()].concat(),
+            None,
+        );
+        assert!(mismatch.is_none());
+
+        let (_, matched) = stager.push(&pps_refers_to_sps_zero, None);
+        let pair = matched.expect("matching SPS/PPS identifiers should complete config");
+        assert_eq!(h264_sps_id(&pair.0), Some(0));
+        assert_eq!(h264_pps_ids(&pair.1), Some((0, 0)));
+    }
+
+    #[test]
     fn h264_parameter_set_stager_never_mixes_a_partial_new_pair_with_old_config() {
         let sps_a = [0, 0, 0, 1, 0x67, 0x42, 0, 0x1e];
         let pps_a = [0, 0, 0, 1, 0x68, 0xce];
