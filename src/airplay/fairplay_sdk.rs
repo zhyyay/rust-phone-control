@@ -402,6 +402,16 @@ impl FairPlaySdkProviderBridge {
     }
 }
 
+fn catch_adapter_panic<T>(
+    operation: impl FnOnce() -> Result<T, super::fairplay::FairPlayProviderError>,
+) -> Result<T, super::fairplay::FairPlayProviderError> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation)).unwrap_or_else(|_| {
+        Err(super::fairplay::FairPlayProviderError::Internal(
+            "FairPlay SDK adapter panicked; operation was aborted".to_owned(),
+        ))
+    })
+}
+
 fn map_descriptor_error(
     error: FairPlaySdkDescriptorError,
 ) -> super::fairplay::FairPlayProviderError {
@@ -421,7 +431,7 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
         &self,
     ) -> Result<(), super::fairplay::FairPlayProviderError> {
         let _guard = self.lock_adapter()?;
-        let descriptor = self.adapter.descriptor()?;
+        let descriptor = catch_adapter_panic(|| self.adapter.descriptor())?;
         descriptor
             .validate_for_secure_mirroring()
             .map_err(map_descriptor_error)
@@ -432,7 +442,7 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
         initial: &super::fairplay::FairPlayMessage,
     ) -> Result<super::fairplay::FairPlayChallenge, super::fairplay::FairPlayProviderError> {
         let _guard = self.lock_adapter()?;
-        let challenge = self.adapter.begin(initial)?;
+        let challenge = catch_adapter_panic(|| self.adapter.begin(initial))?;
         let lease = challenge.session_context
             .downcast_ref::<FairPlaySdkSessionLease>()
             .ok_or(super::fairplay::FairPlayProviderError::Internal(
@@ -460,7 +470,7 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
             return Err(error);
         }
 
-        let keys = match self.adapter.finish(initial, challenge, key_message) {
+        let keys = match catch_adapter_panic(|| self.adapter.finish(initial, challenge, key_message)) {
             Ok(keys) => keys,
             Err(error) => {
                 lease.mark_failed();
@@ -497,7 +507,7 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
             return Err(error);
         }
 
-        let result = (|| {
+        let result = catch_adapter_panic(|| {
             let descriptor = self.adapter.descriptor()?;
             descriptor
                 .validate_for_mode(mix_pair_verify_shared_secret)
@@ -517,7 +527,7 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
                 mix_pair_verify_shared_secret,
                 stream_connection_id,
             )
-        })();
+        });
         if result.is_err() {
             lease.mark_failed();
         }
