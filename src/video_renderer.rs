@@ -650,6 +650,24 @@ fn recovery_backoff_delay(failure_streak: u32) -> Duration {
     Duration::from_secs(2_u64.saturating_mul(1_u64 << failure_streak.min(4)).min(30))
 }
 
+fn mark_recovery_normal_after_followup_frame(state: &std::sync::atomic::AtomicU8) -> bool {
+    state
+        .compare_exchange(
+            RECOVERY_STATE_RECOVERED,
+            RECOVERY_STATE_READY,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .is_ok()
+}
+
+fn reset_recovery_lifecycle_state() {
+    DEVICE_RECOVERY_STATE.store(RECOVERY_STATE_READY, Ordering::Release);
+    DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
+    DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| streak.set(0));
+}
+
+
 fn record_recovery_failure(error: anyhow::Error, stage: &'static str) -> anyhow::Error {
     DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| {
         let next = streak.get().saturating_add(1);
@@ -1277,6 +1295,7 @@ pub(crate) fn hide_native_video_surface() {
 
 /// Destroy only the native child owned by this module; the GPUI parent is borrowed.
 pub(crate) fn destroy_native_video_surface() {
+    reset_recovery_lifecycle_state();
     NATIVE_VIDEO_CHILD_HWND.with(|child_cell| {
         let child_raw = child_cell.replace(0);
         NATIVE_VIDEO_CHILD_PARENT_HWND.with(|stored_parent| stored_parent.set(0));
@@ -1366,6 +1385,7 @@ pub(crate) fn upload_nv12_frame(
     data: &[u8],
     color_matrix: crate::airplay::AvcColorMatrix,
 ) -> anyhow::Result<RenderFrameTimings> {
+    mark_recovery_normal_after_followup_frame(&DEVICE_RECOVERY_STATE);
     let initial_result = THREAD_RENDERER.with(|renderer| {
         let mut renderer = renderer.borrow_mut();
         let device = renderer
@@ -1574,6 +1594,7 @@ pub(crate) fn upload_bgra_frame(
     stride: usize,
     data: &[u8],
 ) -> anyhow::Result<RenderFrameTimings> {
+    mark_recovery_normal_after_followup_frame(&DEVICE_RECOVERY_STATE);
     let initial_result = THREAD_RENDERER.with(|renderer| {
         let mut renderer = renderer.borrow_mut();
         let device = renderer
@@ -2925,6 +2946,14 @@ mod viewport_tests {
         let mut remainder = 0;
         assert_eq!(super::accumulate_wheel_delta(&mut remainder, 360), -3);
         assert_eq!(remainder, 0);
+    }
+
+    #[test]
+    fn recovered_state_returns_to_ready_on_followup_frame() {
+        let state = std::sync::atomic::AtomicU8::new(super::RECOVERY_STATE_RECOVERED);
+        assert!(super::mark_recovery_normal_after_followup_frame(&state));
+        assert_eq!(state.load(std::sync::atomic::Ordering::Acquire), super::RECOVERY_STATE_READY);
+        assert!(!super::mark_recovery_normal_after_followup_frame(&state));
     }
 
     #[test]
