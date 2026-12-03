@@ -225,31 +225,61 @@ fn h264_sps_id(nal: &[u8]) -> Option<u32> {
     (id <= 31).then_some(id)
 }
 
-/// Parse pic_parameter_set_id from a primary H.264 coded slice NAL.
-fn h264_slice_pps_id(nal: &[u8]) -> Option<u32> {
-    let nal_type = nal.first().copied()? & 0x1f;
-    // Slice data partitions B/C do not carry the slice header. Extension
-    // slice types need additional header parsing and are intentionally ignored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct H264SliceInfo {
+    nal_type: u8,
+    nal_ref_idc: u8,
+    slice_type: u32,
+    pps_id: u32,
+}
+
+/// Parse the fields needed to identify the parameter set used by a primary
+/// H.264 coded slice. Keep this intentionally narrow: later slice-header
+/// fields depend on the PPS/SPS and are not safe to parse without first
+/// resolving that configuration.
+fn h264_slice_info(nal: &[u8]) -> Option<H264SliceInfo> {
+    let header = *nal.first()?;
+    if header & 0x80 != 0 {
+        return None;
+    }
+    let nal_type = header & 0x1f;
+    // Slice data partitions B/C do not carry the primary slice header.
+    // Extension slice types need additional header parsing and are intentionally
+    // ignored.
     if !matches!(nal_type, 1 | 2 | 5) {
         return None;
     }
+    let nal_ref_idc = (header >> 5) & 0x03;
+    // IDR pictures are reference pictures by definition; accepting an IDR NAL
+    // with nal_ref_idc == 0 would make malformed/random payloads look valid.
+    if nal_type == 5 && nal_ref_idc == 0 {
+        return None;
+    }
+
     let rbsp = h264_rbsp(nal)?;
     let mut bits = H264BitReader::new(&rbsp);
-    let first_mb_in_slice = bits.read_ue()?;
+    let _first_mb_in_slice = bits.read_ue()?;
     let slice_type = bits.read_ue()?;
     // slice_type is ue(v) in the range 0..=9. Values 5..=9 repeat the
-    // corresponding 0..=4 slice classes with all-slices semantics. Rejecting
-    // larger values prevents arbitrary RTP payloads from being mistaken for a
-    // valid PPS reference.
+    // corresponding 0..=4 slice classes with all-slices semantics.
     if slice_type > 9 {
         return None;
     }
-    // first_mb_in_slice is also ue(v). We only need to know that the field
-    // itself is structurally decodable here; its semantic upper bound depends
-    // on the picture dimensions and is validated later by the decoder.
-    let _ = first_mb_in_slice;
     let pps_id = bits.read_ue()?;
-    (pps_id <= 255).then_some(pps_id)
+    if pps_id > 255 {
+        return None;
+    }
+
+    Some(H264SliceInfo {
+        nal_type,
+        nal_ref_idc,
+        slice_type,
+        pps_id,
+    })
+}
+
+fn h264_slice_pps_id(nal: &[u8]) -> Option<u32> {
+    h264_slice_info(nal).map(|slice| slice.pps_id)
 }
 
 /// Parse pic_parameter_set_id and seq_parameter_set_id from an H.264 PPS NAL.
@@ -297,9 +327,9 @@ impl H264ParameterSetStager {
         for unit in split_annex_b(bytes) {
             let nal_type = unit.bytes.first().map(|header| header & 0x1f);
             if matches!(nal_type, Some(1 | 2 | 5)) {
-                match h264_slice_pps_id(unit.bytes) {
-                    Some(pps_id) if !observed_slice_pps_ids.contains(&pps_id) => {
-                        observed_slice_pps_ids.push(pps_id);
+                match h264_slice_info(unit.bytes) {
+                    Some(slice) if !observed_slice_pps_ids.contains(&slice.pps_id) => {
+                        observed_slice_pps_ids.push(slice.pps_id);
                     }
                     Some(_) => {}
                     None => has_unparsed_primary_slice = true,
@@ -1001,9 +1031,40 @@ mod tests {
 
     #[test]
     fn h264_idr_slice_header_uses_the_same_pps_parser() {
-        // IDR NAL type 5, first_mb_in_slice=0, slice_type=0, pps_id=0.
+        // IDR NAL type 5, nal_ref_idc=3, first_mb_in_slice=0,
+        // slice_type=0, pps_id=0.
         let idr = [0x65, 0xe0];
+        assert_eq!(
+            h264_slice_info(&idr),
+            Some(H264SliceInfo {
+                nal_type: 5,
+                nal_ref_idc: 3,
+                slice_type: 0,
+                pps_id: 0,
+            })
+        );
         assert_eq!(h264_slice_pps_id(&idr), Some(0));
+    }
+
+    #[test]
+    fn h264_idr_slice_rejects_zero_nal_ref_idc() {
+        // NAL type 5 with nal_ref_idc=0 is not a valid IDR slice header.
+        let malformed_idr = [0x25, 0xe0];
+        assert_eq!(h264_slice_info(&malformed_idr), None);
+    }
+
+    #[test]
+    fn h264_non_idr_slice_preserves_nal_ref_idc() {
+        let non_idr = [0x21, 0xe0];
+        assert_eq!(
+            h264_slice_info(&non_idr),
+            Some(H264SliceInfo {
+                nal_type: 1,
+                nal_ref_idc: 1,
+                slice_type: 0,
+                pps_id: 0,
+            })
+        );
     }
 
     #[test]
