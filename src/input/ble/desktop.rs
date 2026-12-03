@@ -285,7 +285,9 @@ fn spawn_worker() -> Result<WorkerSenders> {
                         Command::Dispatch(event, expected_generation) => {
                             let running = active(&controller)?;
                             if running.subscription_generation() == expected_generation {
-                                running.dispatch(event).await?;
+                                running
+                                    .dispatch_for_generation(event, expected_generation)
+                                    .await?;
                             } else {
                                 tracing::debug!(expected_generation, actual_generation = running.subscription_generation(), "Discarded stale BLE input command");
                             }
