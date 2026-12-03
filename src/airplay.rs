@@ -21,6 +21,8 @@ pub mod external_receiver;
 #[allow(dead_code)]
 mod fairplay;
 #[cfg(windows)]
+pub mod fairplay_sdk;
+#[cfg(windows)]
 pub mod h264_ipc;
 #[cfg(windows)]
 mod rtp_decode;
