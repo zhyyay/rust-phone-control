@@ -508,6 +508,37 @@ pub trait FairPlaySapProvider: Send + Sync {
 }
 
 #[derive(Clone, PartialEq, Eq)]
+/// A provider that has passed the complete startup-readiness check.
+///
+/// Construct this at the application boundary before publishing the built-in
+/// receiver. Keeping the validated provider in one value prevents call sites
+/// from accidentally treating an arbitrary, unvalidated trait object as ready.
+pub struct FairPlayProviderRuntime {
+    provider: Arc<dyn FairPlaySapProvider>,
+}
+
+impl FairPlayProviderRuntime {
+    pub fn initialize(
+        provider: Arc<dyn FairPlaySapProvider>,
+    ) -> Result<Self, FairPlayProviderError> {
+        provider.validate_configuration()?;
+        Ok(Self { provider })
+    }
+
+    pub(crate) fn provider(&self) -> Arc<dyn FairPlaySapProvider> {
+        Arc::clone(&self.provider)
+    }
+}
+
+impl std::fmt::Debug for FairPlayProviderRuntime {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FairPlayProviderRuntime")
+            .field("provider", &"[CONFIGURED]")
+            .finish()
+    }
+}
+
 pub enum FairPlayProviderError {
     Unavailable,
     KeyUnwrapUnavailable,
@@ -862,6 +893,57 @@ mod tests {
             Err(FairPlayProviderError::KeyUnwrapUnavailable)
         ));
         assert!(ResolverTestProvider.validate_configuration().is_ok());
+    }
+
+    struct CustomResolverProvider;
+
+    impl FairPlaySapProvider for CustomResolverProvider {
+        fn validate_configuration(&self) -> Result<(), FairPlayProviderError> {
+            // A provider-owned resolver may be ready without exposing the
+            // default proprietary ekey-unwrapper interface.
+            Ok(())
+        }
+
+        fn begin(&self, _: &FairPlayMessage) -> Result<FairPlayChallenge, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+
+        fn finish(
+            &self,
+            _: &FairPlayMessage,
+            _: &FairPlayChallenge,
+            _: &FairPlayMessage,
+        ) -> Result<FairPlayKeys, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+
+        fn resolve_stream_keys(
+            &self,
+            _: &[u8; 164],
+            _: &(dyn Any + Send + Sync),
+            _: Option<&[u8; 72]>,
+            _: Option<&[u8; 16]>,
+            _: Option<&[u8; 32]>,
+            _: bool,
+            _: u64,
+        ) -> Result<FairPlayStreamKeys, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+    }
+
+    #[test]
+    fn provider_runtime_rejects_incomplete_provider_before_startup() {
+        let result = FairPlayProviderRuntime::initialize(Arc::new(NoStreamKeyProvider));
+        assert!(matches!(result, Err(FairPlayProviderError::KeyUnwrapUnavailable)));
+    }
+
+    #[test]
+    fn provider_runtime_accepts_provider_owned_stream_resolver() {
+        let runtime = FairPlayProviderRuntime::initialize(Arc::new(CustomResolverProvider))
+            .expect("custom resolver validates its own complete path");
+        let debug = format!("{runtime:?}");
+        assert!(debug.contains("[CONFIGURED]"));
+        assert!(!debug.contains("CustomResolverProvider"));
     }
 
     #[test]
