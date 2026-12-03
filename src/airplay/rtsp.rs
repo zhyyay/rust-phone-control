@@ -7353,7 +7353,9 @@ mod tests {
 
         // Pair-Verify starts the transport authentication context and clears
         // prior session state, so it must precede the FairPlay M1/M3 exchange.
-        complete_pair_verify(&mut reader, &mut writer, 1, exchange);
+        complete_pair_verify(&mut reader, &mut writer, 1, |reader, writer, _method, path, cseq, body| {
+            exchange(reader, writer, path, cseq, body)
+        });
 
         let mut m1 = vec![0u8; 16];
         m1[..4].copy_from_slice(b"FPLY");
