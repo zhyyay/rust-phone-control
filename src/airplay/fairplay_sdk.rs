@@ -291,6 +291,20 @@ impl FairPlaySdkProviderBridge {
     }
 }
 
+fn map_descriptor_error(
+    error: FairPlaySdkDescriptorError,
+) -> super::fairplay::FairPlayProviderError {
+    match error {
+        FairPlaySdkDescriptorError::AuthorizationRejected => {
+            super::fairplay::FairPlayProviderError::AuthenticationFailed
+        }
+        FairPlaySdkDescriptorError::MissingMixedPairVerifyCapability => {
+            super::fairplay::FairPlayProviderError::UnsupportedMode(1)
+        }
+        _ => super::fairplay::FairPlayProviderError::Unavailable,
+    }
+}
+
 impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
     fn validate_configuration(
         &self,
@@ -298,7 +312,7 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
         let descriptor = self.adapter.descriptor()?;
         descriptor
             .validate_for_secure_mirroring()
-            .map_err(|_| super::fairplay::FairPlayProviderError::Unavailable)
+            .map_err(map_descriptor_error)
     }
 
     fn begin(
