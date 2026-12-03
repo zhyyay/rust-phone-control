@@ -384,3 +384,13 @@ latency or display scan-out latency. Replaced frames are not counted as
 consumed; their effect remains visible in the existing replacement counter.
 The metric contains timing metadata only and never inspects or logs frame
 pixels.
+
+
+### Combined preview output frame rate
+
+The desktop preview health check counts successful native D3D11 Presents and
+successful GPUI bitmap-fallback publications as preview output. The reported
+preview FPS and decoded-versus-preview gap therefore remain meaningful when the
+native renderer is unavailable and the fallback path is active. The diagnostic
+label keeps the D3D11 Present and GPUI fallback cumulative counters separate,
+so the combined rate does not hide which presentation path is doing the work.
