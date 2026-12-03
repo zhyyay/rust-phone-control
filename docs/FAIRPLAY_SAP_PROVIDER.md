@@ -170,3 +170,8 @@ The RTSP layer scopes contexts to one connection and releases its references whe
 ### Backend rollback and teardown ordering
 
 If backend initialization returns an error after partial native setup, the runtime also calls `shutdown` as rollback; backend implementations must therefore make shutdown safe and idempotent for partially initialized state. On normal teardown the runtime drops its own provider reference before invoking backend shutdown. The receiver must still stop all worker/session clones before dropping the runtime.
+
+
+### DLL export verification
+
+The Windows loader probes only the exact vendor-documented export names supplied by the adapter. Missing exports fail closed before a provider can be constructed. The loader never calls an export or invents an ABI from its symbol name; the vendor adapter remains responsible for the documented function signatures, authorization query, and capability mapping. Windows tests also cover successful symbol discovery and a deliberately missing export using the system DLL, without treating that DLL as a FairPlay provider.
