@@ -3067,6 +3067,37 @@ mod tests {
     }
 
     #[test]
+    fn new_receiver_mailbox_rejects_snapshot_from_previous_receiver_lifetime() {
+        let previous_receiver = LatestFrameMailbox::new();
+        previous_receiver
+            .publish(BgraFrame {
+                width: 1,
+                height: 1,
+                stride: 4,
+                data: vec![1; 4],
+            })
+            .unwrap();
+        let previous_snapshot = previous_receiver.take_latest().unwrap().unwrap();
+
+        // A restarted receiver begins its per-mailbox sequence at one again.
+        let restarted_receiver = LatestFrameMailbox::new();
+        let restarted_sequence = restarted_receiver
+            .publish(BgraFrame {
+                width: 1,
+                height: 1,
+                stride: 4,
+                data: vec![2; 4],
+            })
+            .unwrap();
+        let restarted_snapshot = restarted_receiver.take_latest().unwrap().unwrap();
+
+        assert_eq!(previous_snapshot.sequence, restarted_sequence);
+        assert_ne!(previous_snapshot.generation, restarted_snapshot.generation);
+        assert!(!restarted_receiver.is_generation_current(previous_snapshot.generation));
+        assert!(restarted_receiver.is_generation_current(restarted_snapshot.generation));
+    }
+
+    #[test]
     fn clear_invalidates_consumed_snapshot_and_next_frame_uses_new_generation() {
         let mailbox = LatestFrameMailbox::new();
         let first_sequence = mailbox
