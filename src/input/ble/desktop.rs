@@ -22,11 +22,11 @@ use anyhow::{Context, Result};
 enum Command {
     Start,
     Stop,
-    ReleaseAll(u64),
+    ReleaseAll(u64, u64),
     PointerMove(u64),
-    Dispatch(InputEvent, u64),
-    LeftClick(u64),
-    TypeText(String, u64),
+    Dispatch(InputEvent, u64, u64),
+    LeftClick(u64, u64),
+    TypeText(String, u64, u64),
 }
 
 struct WorkerSenders {
@@ -240,9 +240,11 @@ fn spawn_worker() -> Result<WorkerSenders> {
                                 "BLE HID controller started; connect from iPhone AssistiveTouch"
                             );
                         }
-                        Command::ReleaseAll(expected_generation) => {
+                        Command::ReleaseAll(expected_generation, expected_worker_epoch) => {
                             if let Some(running) = controller.as_ref() {
-                                if running.subscription_generation() == expected_generation {
+                                if expected_worker_epoch == WORKER_EPOCH.load(Ordering::Acquire)
+                                    && running.subscription_generation() == expected_generation
+                                {
                                     running.release_all().await?;
                                 } else {
                                     tracing::debug!(expected_generation, actual_generation = running.subscription_generation(), "Discarded stale BLE release command");
@@ -324,9 +326,11 @@ fn spawn_worker() -> Result<WorkerSenders> {
                                 }
                             }
                         }
-                        Command::Dispatch(event, expected_generation) => {
+                        Command::Dispatch(event, expected_generation, expected_worker_epoch) => {
                             let running = active(&controller)?;
-                            if running.subscription_generation() == expected_generation {
+                            if expected_worker_epoch == WORKER_EPOCH.load(Ordering::Acquire)
+                                && running.subscription_generation() == expected_generation
+                            {
                                 running
                                     .dispatch_for_generation(event, expected_generation)
                                     .await?;
@@ -334,17 +338,21 @@ fn spawn_worker() -> Result<WorkerSenders> {
                                 tracing::debug!(expected_generation, actual_generation = running.subscription_generation(), "Discarded stale BLE input command");
                             }
                         }
-                        Command::LeftClick(expected_generation) => {
+                        Command::LeftClick(expected_generation, expected_worker_epoch) => {
                             let running = active(&controller)?;
-                            if running.subscription_generation() == expected_generation {
+                            if expected_worker_epoch == WORKER_EPOCH.load(Ordering::Acquire)
+                                && running.subscription_generation() == expected_generation
+                            {
                                 running.click(MouseButtons::LEFT).await?;
                             } else {
                                 tracing::debug!(expected_generation, actual_generation = running.subscription_generation(), "Discarded stale BLE click command");
                             }
                         }
-                        Command::TypeText(value, expected_generation) => {
+                        Command::TypeText(value, expected_generation, expected_worker_epoch) => {
                             let running = active(&controller)?;
-                            if running.subscription_generation() == expected_generation {
+                            if expected_worker_epoch == WORKER_EPOCH.load(Ordering::Acquire)
+                                && running.subscription_generation() == expected_generation
+                            {
                                 running.type_text_for_generation(&value, expected_generation).await?;
                             } else {
                                 tracing::debug!(expected_generation, actual_generation = running.subscription_generation(), "Discarded stale BLE text command");
@@ -727,7 +735,8 @@ pub fn dispatch_event(event: InputEvent) -> Result<()> {
     if matches!(&event, InputEvent::ReleaseAll) {
         clear_pointer_moves();
         let generation = SUBSCRIPTION_GENERATION.load(Ordering::Acquire);
-        return send(Command::ReleaseAll(generation));
+        let worker_epoch = WORKER_EPOCH.load(Ordering::Acquire);
+        return send(Command::ReleaseAll(generation, worker_epoch));
     }
 
     if !input_ready() {
@@ -739,7 +748,8 @@ pub fn dispatch_event(event: InputEvent) -> Result<()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     queue.open_batch = None;
     let generation = SUBSCRIPTION_GENERATION.load(Ordering::Acquire);
-    send(Command::Dispatch(event, generation))
+    let worker_epoch = WORKER_EPOCH.load(Ordering::Acquire);
+    send(Command::Dispatch(event, generation, worker_epoch))
 }
 
 /// Press or release the requested keyboard modifier keys.
@@ -767,7 +777,8 @@ pub fn left_click() -> Result<()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     queue.open_batch = None;
     let generation = SUBSCRIPTION_GENERATION.load(Ordering::Acquire);
-    send(Command::LeftClick(generation))
+    let worker_epoch = WORKER_EPOCH.load(Ordering::Acquire);
+    send(Command::LeftClick(generation, worker_epoch))
 }
 
 /// Scroll vertically. Positive values scroll down; negative values scroll up.
@@ -815,7 +826,8 @@ pub fn type_text(text: impl Into<String>) -> Result<()> {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     queue.open_batch = None;
     let generation = SUBSCRIPTION_GENERATION.load(Ordering::Acquire);
-    send(Command::TypeText(text, generation))
+    let worker_epoch = WORKER_EPOCH.load(Ordering::Acquire);
+    send(Command::TypeText(text, generation, worker_epoch))
 }
 
 /// Type a short basic ASCII sample string.
@@ -876,7 +888,7 @@ mod tests {
     fn lifecycle_commands_use_unbounded_control_lane_but_release_all_uses_normal_lane() {
         assert!(super::is_control_command(&Command::Start));
         assert!(super::is_control_command(&Command::Stop));
-        assert!(!super::is_control_command(&Command::ReleaseAll(7)));
+        assert!(!super::is_control_command(&Command::ReleaseAll(7, 0)));
         assert!(!super::is_control_command(&Command::PointerMove(1)));
     }
 
@@ -884,16 +896,18 @@ mod tests {
     fn only_lifecycle_commands_survive_worker_restart() {
         assert!(super::command_survives_worker_restart(&Command::Start));
         assert!(super::command_survives_worker_restart(&Command::Stop));
-        assert!(!super::command_survives_worker_restart(&Command::ReleaseAll(3)));
+        assert!(!super::command_survives_worker_restart(&Command::ReleaseAll(3, 0)));
         assert!(!super::command_survives_worker_restart(&Command::PointerMove(1)));
-        assert!(!super::command_survives_worker_restart(&Command::LeftClick(3)));
+        assert!(!super::command_survives_worker_restart(&Command::LeftClick(3, 0)));
         assert!(!super::command_survives_worker_restart(&Command::TypeText(
             "stale".into(),
             3,
+            0,
         )));
         assert!(!super::command_survives_worker_restart(&Command::Dispatch(
             InputEvent::ReleaseAll,
             3,
+            0,
         )));
     }
 
