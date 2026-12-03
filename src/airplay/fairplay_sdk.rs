@@ -1547,7 +1547,7 @@ mod tests {
         assert!(!stats.cleanup_panicked);
         assert_eq!(stats.resources_released, 1);
         assert_eq!(stats.resources_panicked, 1);
-        assert!(stats.elapsed_micros <= u128::MAX);
+        assert_eq!(stats, session.close_stats().unwrap());
         session.close();
         assert_eq!(session.close_stats(), Some(stats));
     }
@@ -1555,9 +1555,7 @@ mod tests {
     #[test]
     fn session_close_stats_record_cleanup_panic_without_skipping_resources() {
         let released = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let cleanup_released = released.clone();
         let session = super::FairPlaySdkSessionLease::with_cleanup((), move || {
-            let _ = &cleanup_released;
             panic!("simulated session cleanup panic");
         });
         let resource_released = released.clone();
