@@ -175,3 +175,7 @@ If backend initialization returns an error after partial native setup, the runti
 ### DLL export verification
 
 The Windows loader probes only the exact vendor-documented export names supplied by the adapter. Missing exports fail closed before a provider can be constructed. The loader never calls an export or invents an ABI from its symbol name; the vendor adapter remains responsible for the documented function signatures, authorization query, and capability mapping. Windows tests also cover successful symbol discovery and a deliberately missing export using the system DLL, without treating that DLL as a FairPlay provider.
+
+### Windows adapter shell
+
+`FairPlayWindowsSdkAdapter` now provides the Windows ownership/wiring boundary between a verified `FairPlaySdkLibrary` and `FairPlaySdkProviderBridge`. Its constructor validates the supplied non-secret descriptor, retains the DLL for the adapter lifetime, and exposes no raw function pointers. M1/M2, M3, and stream-key operations intentionally remain unavailable until a vendor-specific adapter supplies documented ABI calls, authorization results, and real key material. The shell therefore cannot be mistaken for a working FairPlay implementation.
