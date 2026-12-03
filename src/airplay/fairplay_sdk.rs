@@ -120,6 +120,106 @@ impl FairPlaySdkLibrary {
     }
 }
 
+
+/// Authorization state reported by the vendor-documented SDK API.
+///
+/// `Authorized` is an assertion from the vendor adapter, not a local
+/// cryptographic proof. The adapter must obtain it from the SDK's documented
+/// license/authorization query and must fail closed when the state is unknown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FairPlaySdkAuthorization {
+    Unknown,
+    Authorized,
+    Rejected,
+}
+
+/// Capabilities the vendor adapter has positively established are available.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FairPlaySdkCapabilities {
+    pub m1_m2_challenge: bool,
+    pub m3_authentication: bool,
+    pub ekey_unwrap: bool,
+    pub provider_owned_stream_key_resolution: bool,
+    pub pair_verify_mixed_mode: bool,
+}
+
+impl FairPlaySdkCapabilities {
+    pub fn supports_complete_stream_key_path(self) -> bool {
+        self.ekey_unwrap || self.provider_owned_stream_key_resolution
+    }
+}
+
+/// Non-secret SDK identity and capability snapshot. Do not place license
+/// tokens, serial numbers, device identifiers, or cryptographic material here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FairPlaySdkDescriptor {
+    pub vendor: String,
+    pub product: String,
+    pub version: String,
+    pub architecture: String,
+    pub authorization: FairPlaySdkAuthorization,
+    pub capabilities: FairPlaySdkCapabilities,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FairPlaySdkDescriptorError {
+    MissingIdentity(&'static str),
+    AuthorizationUnknown,
+    AuthorizationRejected,
+    MissingM1M2Capability,
+    MissingM3Authentication,
+    MissingStreamKeyCapability,
+}
+
+impl fmt::Display for FairPlaySdkDescriptorError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingIdentity(field) => write!(f, "FairPlay SDK identity field is missing: {field}"),
+            Self::AuthorizationUnknown => write!(f, "FairPlay SDK authorization has not been verified"),
+            Self::AuthorizationRejected => write!(f, "FairPlay SDK authorization was rejected"),
+            Self::MissingM1M2Capability => write!(f, "FairPlay SDK does not provide M1/M2 challenge support"),
+            Self::MissingM3Authentication => write!(f, "FairPlay SDK does not provide M3 authentication"),
+            Self::MissingStreamKeyCapability => write!(f, "FairPlay SDK does not provide a complete stream-key path"),
+        }
+    }
+}
+
+impl std::error::Error for FairPlaySdkDescriptorError {}
+
+impl FairPlaySdkDescriptor {
+    /// Validate only capabilities required for the baseline secure mirroring
+    /// path. Mixed Pair-Verify mode must additionally check its dedicated bit.
+    pub fn validate_for_secure_mirroring(&self) -> Result<(), FairPlaySdkDescriptorError> {
+        for (field, value) in [
+            ("vendor", self.vendor.as_str()),
+            ("product", self.product.as_str()),
+            ("version", self.version.as_str()),
+            ("architecture", self.architecture.as_str()),
+        ] {
+            if value.trim().is_empty() {
+                return Err(FairPlaySdkDescriptorError::MissingIdentity(field));
+            }
+        }
+
+        match self.authorization {
+            FairPlaySdkAuthorization::Unknown => return Err(FairPlaySdkDescriptorError::AuthorizationUnknown),
+            FairPlaySdkAuthorization::Rejected => return Err(FairPlaySdkDescriptorError::AuthorizationRejected),
+            FairPlaySdkAuthorization::Authorized => {}
+        }
+
+        if !self.capabilities.m1_m2_challenge {
+            return Err(FairPlaySdkDescriptorError::MissingM1M2Capability);
+        }
+        if !self.capabilities.m3_authentication {
+            return Err(FairPlaySdkDescriptorError::MissingM3Authentication);
+        }
+        if !self.capabilities.supports_complete_stream_key_path() {
+            return Err(FairPlaySdkDescriptorError::MissingStreamKeyCapability);
+        }
+        Ok(())
+    }
+}
+
 impl fmt::Debug for FairPlaySdkLibrary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FairPlaySdkLibrary")
