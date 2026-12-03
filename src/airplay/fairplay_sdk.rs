@@ -268,4 +268,57 @@ mod tests {
             FairPlaySdkLoadError::DuplicateExport("VendorInit".to_owned())
         );
     }
+
+    fn descriptor() -> super::FairPlaySdkDescriptor {
+        use super::{FairPlaySdkAuthorization, FairPlaySdkCapabilities, FairPlaySdkDescriptor};
+        FairPlaySdkDescriptor {
+            vendor: "Vendor".to_owned(),
+            product: "Receiver SDK".to_owned(),
+            version: "1.2.3".to_owned(),
+            architecture: "x86_64".to_owned(),
+            authorization: FairPlaySdkAuthorization::Authorized,
+            capabilities: FairPlaySdkCapabilities {
+                m1_m2_challenge: true,
+                m3_authentication: true,
+                ekey_unwrap: true,
+                provider_owned_stream_key_resolution: false,
+                pair_verify_mixed_mode: false,
+            },
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_authorization_even_when_dll_capabilities_exist() {
+        let mut descriptor = descriptor();
+        descriptor.authorization = super::FairPlaySdkAuthorization::Unknown;
+        assert_eq!(
+            descriptor.validate_for_secure_mirroring(),
+            Err(super::FairPlaySdkDescriptorError::AuthorizationUnknown)
+        );
+    }
+
+    #[test]
+    fn requires_m3_authentication_and_a_complete_stream_key_path() {
+        let mut descriptor = descriptor();
+        descriptor.capabilities.m3_authentication = false;
+        assert_eq!(
+            descriptor.validate_for_secure_mirroring(),
+            Err(super::FairPlaySdkDescriptorError::MissingM3Authentication)
+        );
+
+        descriptor.capabilities.m3_authentication = true;
+        descriptor.capabilities.ekey_unwrap = false;
+        assert_eq!(
+            descriptor.validate_for_secure_mirroring(),
+            Err(super::FairPlaySdkDescriptorError::MissingStreamKeyCapability)
+        );
+    }
+
+    #[test]
+    fn accepts_provider_owned_stream_key_resolution() {
+        let mut descriptor = descriptor();
+        descriptor.capabilities.ekey_unwrap = false;
+        descriptor.capabilities.provider_owned_stream_key_resolution = true;
+        assert_eq!(descriptor.validate_for_secure_mirroring(), Ok(()));
+    }
 }
