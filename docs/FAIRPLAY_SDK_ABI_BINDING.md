@@ -68,3 +68,16 @@ separate required-size query, and checking native pointers before constructing
 a Rust slice. Never create a Rust slice from a null, dangling, or untrusted
 pointer, and never assume a buffer is initialized merely because it was
 allocated.
+
+## Zeroizing output buffers
+
+For SDK calls that write key material or other sensitive output, wrap a fully
+initialized Rust buffer in `FairPlaySdkOutputBuffer`. Pass
+`as_mut_slice()` only according to the vendor-documented ABI, then call
+`finish(reported_len, minimum, maximum)`. The helper validates the reported
+length, truncates the buffer to that length, and returns a zeroizing owner.
+On any validation error, the temporary buffer is dropped and zeroized.
+
+This wrapper does not make an unsafe FFI call safe by itself: the adapter must
+still validate pointers, calling conventions, integer conversions, and vendor
+ownership rules. Never let native code write beyond the supplied slice.
