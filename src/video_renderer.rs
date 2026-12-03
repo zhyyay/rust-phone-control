@@ -3277,6 +3277,24 @@ mod viewport_tests {
     }
 
     #[test]
+    fn nv12_color_coefficients_match_limited_range_bt601() {
+        let coefficients = super::nv12_color_coefficients(false);
+        assert!((coefficients.0 - 1.596027).abs() < 0.000001);
+        assert!((coefficients.1 - -0.391762).abs() < 0.000001);
+        assert!((coefficients.2 - -0.812968).abs() < 0.000001);
+        assert!((coefficients.3 - 2.017232).abs() < 0.000001);
+    }
+
+    #[test]
+    fn nv12_color_coefficients_match_limited_range_bt709() {
+        let coefficients = super::nv12_color_coefficients(true);
+        assert!((coefficients.0 - 1.792741).abs() < 0.000001);
+        assert!((coefficients.1 - -0.213249).abs() < 0.000001);
+        assert!((coefficients.2 - -0.532909).abs() < 0.000001);
+        assert!((coefficients.3 - 2.112402).abs() < 0.000001);
+    }
+
+    #[test]
     fn nv12_upload_layout_accounts_for_distinct_plane_strides_and_final_row() {
         let layout = super::nv12_upload_layout(4, 4, 6, 8).unwrap();
         assert_eq!(layout.y_bytes, 24);
