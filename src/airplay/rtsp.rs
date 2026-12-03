@@ -890,6 +890,7 @@ fn process_media_packets(
     let mut decoder_init_policy = super::video::DecoderInitializationPolicy::default();
     let mut processor = super::video::MirrorStreamProcessor::new();
     let mut presentation_clock = super::video::MirrorPresentationClock::new();
+    let mut last_presentation_timestamp_report = Instant::now();
     loop {
         // Stop promptly instead of draining stale encrypted packets during
         // teardown. Decoder/MFT resources still drop on this owning worker.
@@ -1162,6 +1163,18 @@ fn process_media_packets(
             } => {
                 let presentation_time_100ns =
                     presentation_clock.to_media_time_100ns(packet.timestamp);
+                if last_presentation_timestamp_report.elapsed() >= Duration::from_secs(1) {
+                    let diagnostics = presentation_clock.diagnostics();
+                    tracing::info!(
+                        samples = diagnostics.samples,
+                        duplicate_timestamps = diagnostics.duplicate_timestamps,
+                        backwards_or_ambiguous_steps = diagnostics.backwards_or_ambiguous_steps,
+                        forward_gaps_over_one_second = diagnostics.forward_gaps_over_one_second,
+                        invalid_origin_deltas = diagnostics.invalid_origin_deltas,
+                        "AirPlay sender presentation timestamp diagnostics"
+                    );
+                    last_presentation_timestamp_report = Instant::now();
+                }
                 video_packets = video_packets.saturating_add(1);
                 video_payload_bytes = video_payload_bytes.saturating_add(packet_payload_bytes);
                 if let Some(cipher) = mirror_cipher.as_mut() {
