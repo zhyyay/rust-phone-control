@@ -357,12 +357,17 @@ impl Drop for ProcessOutputBufferGuard {
 }
 
 /// Fixed-memory latency histogram used by the synchronous Media Foundation path.
-#[derive(Default)]
 struct DecoderLatencyHistogram {
     buckets: [u64; 64],
     samples: u64,
     total_us: u64,
     max_us: u64,
+}
+
+impl Default for DecoderLatencyHistogram {
+    fn default() -> Self {
+        Self { buckets: [0; 64], samples: 0, total_us: 0, max_us: 0 }
+    }
 }
 
 impl DecoderLatencyHistogram {
@@ -1719,18 +1724,18 @@ impl<'runtime> H264FramePipeline<'runtime> {
         let access_unit_started = Instant::now();
         let decrypt_started = Instant::now();
         let decrypt_result = processor.decrypt_video_packet(cipher, encrypted_payload);
-        self.latency
+        self.decoder.latency
             .record("video_decrypt", decrypt_started.elapsed());
         let annex_b = match decrypt_result {
             Ok(annex_b) => annex_b,
             Err(error) => {
-                self.latency
+                self.decoder.latency
                     .record("access_unit_total", access_unit_started.elapsed());
                 return Err(MediaFoundationError::VideoDecryption(error));
             }
         };
         let result = self.submit_access_unit_at_time(&annex_b, presentation_time_100ns);
-        self.latency
+        self.decoder.latency
             .record("access_unit_total", access_unit_started.elapsed());
         result
     }
@@ -2072,7 +2077,7 @@ mod tests {
             parameter_sets: vec![0, 0, 0, 1, 0x67, 0x65],
         };
 
-        assert!(commit_decoder_configuration(&mut active, Ok(replacement.clone())).unwrap());
+        assert!(commit_decoder_configuration(&mut active, Ok::<H264DecoderConfiguration, MediaFoundationError>(replacement.clone())).unwrap());
         assert_eq!(active, replacement);
     }
 
