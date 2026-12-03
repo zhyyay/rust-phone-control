@@ -657,6 +657,9 @@ impl Drop for AudioSession {
     }
 }
 
+static NEXT_MEDIA_SESSION_ID: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(1);
+
 struct MediaSession {
     local_addr: std::net::SocketAddr,
     running: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -691,6 +694,7 @@ impl MediaSession {
         let listener = TcpListener::bind("0.0.0.0:0")?;
         listener.set_nonblocking(true)?;
         let local_addr = listener.local_addr()?;
+        let media_session_id = NEXT_MEDIA_SESSION_ID.fetch_add(1, Ordering::Relaxed);
         let running = Arc::new(AtomicBool::new(true));
         let worker_running = Arc::clone(&running);
         let frames = Arc::clone(&stream_context.frames);
@@ -701,12 +705,18 @@ impl MediaSession {
         let (sender, packets) = mpsc::sync_channel(MEDIA_PACKET_QUEUE_CAPACITY);
 
         let processing_running = Arc::clone(&running);
+        let processing_span = tracing::info_span!("airplay_media_processing", media_session_id);
         let worker = thread::Builder::new()
             .name("airplay-media-process".to_owned())
-            .spawn(move || process_media_packets(packets, stream_context, processing_running))?;
+            .spawn(move || {
+                let _entered = processing_span.enter();
+                process_media_packets(packets, stream_context, processing_running);
+            })?;
         let accept_worker = match thread::Builder::new()
             .name("airplay-mirror-tcp".to_owned())
             .spawn(move || {
+                let accept_span = tracing::info_span!("airplay_media_accept", media_session_id);
+                let _entered = accept_span.enter();
                 accept_mirror_connections(
                     listener,
                     worker_running,
@@ -829,6 +839,14 @@ fn accept_mirror_connections(
                 let accepted = accepted_clients.fetch_add(1, Ordering::Relaxed) + 1;
                 #[cfg(windows)]
                 super::advance_pipeline_stage(9);
+                let peer_span = tracing::info_span!(
+                    "airplay_mirror_tcp_peer",
+                    media_session_id = tracing::field::Empty,
+                    peer = %peer_addr,
+                    accepted
+                );
+                peer_span.record("media_session_id", tracing::field::display("inherited"));
+                let _peer_entered = peer_span.enter();
                 tracing::info!(%peer_addr, accepted, "AirPlay mirror TCP client connected");
                 read_mirror_stream(stream, peer_addr, &sender, &running);
                 // FIFO ordering ensures all packets from this peer are processed
@@ -918,17 +936,6 @@ fn read_mirror_stream(
         let parsed = match parse_screen_mirror_packet(&packet_bytes) {
             Ok(packet) => packet,
             Err(error) => {
-                let header_prefix_hex = header[..32]
-                    .iter()
-                    .map(|byte| format!("{byte:02X}"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let payload_prefix_hex = packet_bytes[SCREEN_MIRROR_HEADER_SIZE..]
-                    .iter()
-                    .take(32)
-                    .map(|byte| format!("{byte:02X}"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
                 let raw_packet_type = u16::from_le_bytes([header[4], header[5]]);
                 let header_word = u16::from_le_bytes([header[6], header[7]]);
                 let packet_timestamp = u64::from_le_bytes([
@@ -941,8 +948,6 @@ fn read_mirror_stream(
                     raw_packet_type,
                     header_word,
                     packet_timestamp,
-                    header_prefix_hex,
-                    payload_prefix_hex,
                     declared_payload_bytes = payload_size,
                     "Discarding invalid AirPlay mirror TCP packet"
                 );
@@ -2097,7 +2102,6 @@ fn read_mirror_stream(
                     header_word,
                     packet_timestamp,
                     header_prefix_hex,
-                    payload_prefix_hex,
                     declared_payload_bytes = payload_size,
                     "Discarding invalid AirPlay mirror TCP packet"
                 );
@@ -5205,13 +5209,6 @@ fn process_media_packets(
                         "Could not clear preview after invalid codec reconfiguration"
                     );
                 }
-                let payload_prefix_hex = packet
-                    .payload
-                    .iter()
-                    .take(64)
-                    .map(|byte| format!("{byte:02X}"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
                 tracing::warn!(
                     %packet.peer_addr,
                     %error,
