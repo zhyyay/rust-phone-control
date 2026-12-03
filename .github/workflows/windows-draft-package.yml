@@ -78,7 +78,7 @@ jobs:
 
           $payload = Get-ChildItem -Path $stage -Recurse -File | Sort-Object FullName
           $rows = foreach ($file in $payload) {
-            $relative = $file.FullName.Substring($stage.Length + 1).Replace("", "/")
+            $relative = $file.FullName.Substring($stage.Length + 1).Replace([char]92, [char]47)
             $class = "third-party-license-or-notice"
             $origin = "LICENSES directory; see file-specific upstream attribution"
             $terms = "See file-specific license text"
@@ -116,7 +116,7 @@ jobs:
           $rows | Export-Csv -Path $manifest -NoTypeInformation -Encoding utf8
 
           $sumLines = foreach ($file in $payload) {
-            $relative = $file.FullName.Substring($stage.Length + 1).Replace("", "/")
+            $relative = $file.FullName.Substring($stage.Length + 1).Replace([char]92, [char]47)
             $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash *$relative"
           }
