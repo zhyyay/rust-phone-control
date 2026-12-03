@@ -743,24 +743,44 @@ fn fit_video_viewport(
     ])
 }
 
-/// Process-wide D3D11 counters; safe to read from the GPUI diagnostics poll.
-pub(crate) fn preview_metrics() -> (u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u32, u32, u64, u8) {
-    (
-        PRESENTED_FRAMES.load(Ordering::Relaxed),
-        UPLOADED_FRAMES.load(Ordering::Relaxed),
-        DEVICE_RECOVERIES.load(Ordering::Relaxed),
-        DEVICE_RESOURCE_RECOVERIES.load(Ordering::Relaxed),
-        DEVICE_RECOVERY_FAILURES.load(Ordering::Relaxed),
-        RENDER_ERRORS.load(Ordering::Relaxed),
-        RENDER_UPLOAD_FAILURES.load(Ordering::Relaxed),
-        RENDER_DRAW_FAILURES.load(Ordering::Relaxed),
-        RENDER_DEVICE_REMOVALS.load(Ordering::Relaxed),
-        PRESENT_FAILURES.load(Ordering::Relaxed),
-        LAST_PRESENT_HRESULT.load(Ordering::Relaxed),
-        DEVICE_REMOVAL_HRESULT.load(Ordering::Relaxed),
-        DEVICE_RECOVERY_ATTEMPTS.load(Ordering::Relaxed),
-        DEVICE_RECOVERY_STATE.load(Ordering::Acquire),
-    )
+/// Named process-wide D3D11 counters; safe to read from the GPUI diagnostics poll.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PreviewMetrics {
+    pub presented: u64,
+    pub uploaded: u64,
+    /// Frames successfully presented after device recreation.
+    pub recoveries: u64,
+    /// Device and swap-chain resource rebuilds completed during surface synchronization.
+    pub resource_recoveries: u64,
+    pub recovery_failures: u64,
+    pub render_errors: u64,
+    pub upload_failures: u64,
+    pub draw_failures: u64,
+    pub device_removals: u64,
+    pub present_failures: u64,
+    pub last_present_hresult: u32,
+    pub device_removal_hresult: u32,
+    pub recovery_attempts: u64,
+    pub recovery_state: u8,
+}
+
+pub(crate) fn preview_metrics() -> PreviewMetrics {
+    PreviewMetrics {
+        presented: PRESENTED_FRAMES.load(Ordering::Relaxed),
+        uploaded: UPLOADED_FRAMES.load(Ordering::Relaxed),
+        recoveries: DEVICE_RECOVERIES.load(Ordering::Relaxed),
+        resource_recoveries: DEVICE_RESOURCE_RECOVERIES.load(Ordering::Relaxed),
+        recovery_failures: DEVICE_RECOVERY_FAILURES.load(Ordering::Relaxed),
+        render_errors: RENDER_ERRORS.load(Ordering::Relaxed),
+        upload_failures: RENDER_UPLOAD_FAILURES.load(Ordering::Relaxed),
+        draw_failures: RENDER_DRAW_FAILURES.load(Ordering::Relaxed),
+        device_removals: RENDER_DEVICE_REMOVALS.load(Ordering::Relaxed),
+        present_failures: PRESENT_FAILURES.load(Ordering::Relaxed),
+        last_present_hresult: LAST_PRESENT_HRESULT.load(Ordering::Relaxed),
+        device_removal_hresult: DEVICE_REMOVAL_HRESULT.load(Ordering::Relaxed),
+        recovery_attempts: DEVICE_RECOVERY_ATTEMPTS.load(Ordering::Relaxed),
+        recovery_state: DEVICE_RECOVERY_STATE.load(Ordering::Acquire),
+    }
 }
 
 thread_local! {
