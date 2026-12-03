@@ -268,6 +268,7 @@ enum DecoderPipelineStage {
     Backoff,
     CircuitOpen,
     Unavailable,
+    Failed,
 }
 
 #[derive(Debug)]
@@ -2783,7 +2784,7 @@ impl DecoderRecoveryPolicy {
 
 /// Single source of truth for the decoder's externally meaningful lifecycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DecoderPipelineStage { AwaitingConfiguration, Initializing, AwaitingIdr, AwaitingFirstFrame, Decoding, Recovering, Backoff, CircuitOpen, Unavailable }
+enum DecoderPipelineStage { AwaitingConfiguration, Initializing, AwaitingIdr, AwaitingFirstFrame, Decoding, Recovering, Backoff, CircuitOpen, Unavailable, Failed }
 #[derive(Debug)]
 struct DecoderPipelineState { stage: DecoderPipelineStage }
 impl Default for DecoderPipelineState {
@@ -5385,8 +5386,12 @@ fn process_media_packets(
                                 }
 
                                 decoder_pipeline_state.transition(
-                                    DecoderPipelineStage::Recovering,
-                                    "decoder rejected a submitted access unit",
+                                    if cipher_state_lost { DecoderPipelineStage::Failed } else { DecoderPipelineStage::Recovering },
+                                    if cipher_state_lost {
+                                        "mirror cipher state lost during access-unit decryption"
+                                    } else {
+                                        "decoder rejected a submitted access unit"
+                                    },
                                 );
                                 let recovery_started_at = Instant::now();
                                 let recovery_budget_allowed = !cipher_state_lost
@@ -5442,12 +5447,16 @@ fn process_media_packets(
                                     }
                                     Err(recovery_error) => {
                                         decoder_pipeline_state.transition(
-                                            if decoder_recovery_policy.circuit_open {
+                                            if cipher_state_lost {
+                                                DecoderPipelineStage::Failed
+                                            } else if decoder_recovery_policy.circuit_open {
                                                 DecoderPipelineStage::CircuitOpen
                                             } else {
                                                 DecoderPipelineStage::Backoff
                                             },
-                                            if recovery_budget_allowed {
+                                            if cipher_state_lost {
+                                                "mirror cipher state lost; media session cannot continue"
+                                            } else if recovery_budget_allowed {
                                                 "decoder recovery attempt failed after access-unit submission error"
                                             } else {
                                                 "decoder recovery suppressed by shared retry budget"
@@ -5498,6 +5507,10 @@ fn process_media_packets(
                             // wait for a newly negotiated stream key/configuration.
                             mirror_cipher = None;
                             frame_pipeline = None;
+                            decoder_pipeline_state.transition(
+                                DecoderPipelineStage::Failed,
+                                "mirror cipher state lost while advancing an unrendered packet",
+                            );
                             output_progress_watchdog.reset();
                             decoder_recovery_stats.cancel_pending_first_frame();
                             reset_after_mirror_stream_reset(
@@ -7557,6 +7570,8 @@ mod tests {
 
         state.transition(DecoderPipelineStage::Unavailable, "runtime missing");
         assert_eq!(state.stage(), DecoderPipelineStage::Unavailable);
+        state.transition(DecoderPipelineStage::Failed, "cipher state lost");
+        assert_eq!(state.stage(), DecoderPipelineStage::Failed);
         state.transition(DecoderPipelineStage::AwaitingConfiguration, "new session");
         assert_eq!(state.stage(), DecoderPipelineStage::AwaitingConfiguration);
     }
