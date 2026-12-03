@@ -430,3 +430,12 @@ mod tests {
         // prior session's advanced CTR position.
         let mut reconnected = MirrorStreamCipher::new(&second_material);
         let mut reconnect_payload = [0x3C; AES_BLOCK_BYTES];
+        reconnected
+            .decrypt_packet(&mut reconnect_payload)
+            .expect("reconnected session starts with a fresh CTR state");
+        assert_eq!(
+            reconnect_payload, second_payload,
+            "a fresh session with the same key and IV must start from the initial counter"
+        );
+    }
+}
