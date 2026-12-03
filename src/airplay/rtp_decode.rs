@@ -320,6 +320,7 @@ impl H264ParameterSetStager {
         let mut observed_slice_pps_ids = Vec::new();
         let mut observed_slice_class: Option<u32> = None;
         let mut observed_idr_slice: Option<bool> = None;
+        let mut observed_nal_ref_idc: Option<u8> = None;
         let mut has_unparsed_primary_slice = false;
         let mut has_inconsistent_slice_headers = false;
         let mut sps_candidates = Vec::new();
@@ -347,6 +348,17 @@ impl H264ParameterSetStager {
                             has_inconsistent_slice_headers = true;
                         } else {
                             observed_idr_slice = Some(is_idr);
+                        }
+
+                        // All VCL NAL units belonging to one coded picture
+                        // carry the same nal_ref_idc value. A disagreement
+                        // makes this access unit structurally ambiguous.
+                        if observed_nal_ref_idc
+                            .is_some_and(|nal_ref_idc| nal_ref_idc != slice.nal_ref_idc)
+                        {
+                            has_inconsistent_slice_headers = true;
+                        } else {
+                            observed_nal_ref_idc = Some(slice.nal_ref_idc);
                         }
 
                         if !observed_slice_pps_ids.contains(&slice.pps_id) {
@@ -1023,6 +1035,23 @@ mod tests {
         let access_unit = [non_idr.as_slice(), idr.as_slice()].concat();
         let (_, selected) = stager.push(&access_unit, Some(&active));
         assert!(selected.is_none(), "IDR and non-IDR slices must not be mixed");
+    }
+
+    #[test]
+    fn h264_access_unit_with_inconsistent_nal_ref_idc_is_rejected() {
+        let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
+        let pps = [0, 0, 0, 1, 0x68, 0x4a];
+        // Both are non-IDR P slices with the same PPS, but their NAL
+        // reference IDC values differ (1 versus 2).
+        let reference_one = [0, 0, 0, 1, 0x21, 0xe0];
+        let reference_two = [0, 0, 0, 1, 0x41, 0xe0];
+        let mut stager = H264ParameterSetStager::default();
+        let (_, active) = stager.push(&[sps.as_slice(), pps.as_slice()].concat(), None);
+        let active = active.expect("initial configuration");
+
+        let access_unit = [reference_one.as_slice(), reference_two.as_slice()].concat();
+        let (_, selected) = stager.push(&access_unit, Some(&active));
+        assert!(selected.is_none(), "inconsistent nal_ref_idc values must be rejected");
     }
 
     #[test]
