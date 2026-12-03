@@ -689,9 +689,12 @@ impl FairPlaySdkSessionLease {
             left.release_order.cmp(&right.release_order)
                 .then_with(|| right.registration_order.cmp(&left.registration_order))
         });
-        // Run vendor release callbacks without holding the registry mutex.
+        // Run each vendor release callback without holding the registry
+        // mutex and isolate panics per resource so later releases still run.
         for entry in resources {
-            drop(entry.resource);
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                drop(entry.resource);
+            }));
         }
     }
 
@@ -1457,6 +1460,33 @@ mod tests {
         session.close();
         // Lower documented order first; ties use reverse registration order.
         assert_eq!(*events.lock().unwrap(), vec![2, 3, 1]);
+    }
+
+    #[test]
+    fn session_resource_panic_does_not_skip_later_releases() {
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let session = super::FairPlaySdkSessionLease::new(());
+
+        let panic_events = events.clone();
+        session.retain_resource_with_order(
+            super::FairPlaySdkOwnedResource::new(1_u8, move |_| {
+                panic_events.lock().unwrap().push(1);
+                panic!("simulated vendor destructor panic");
+            }),
+            0,
+        ).unwrap();
+
+        let later_events = events.clone();
+        session.retain_resource_with_order(
+            super::FairPlaySdkOwnedResource::new(2_u8, move |_| {
+                later_events.lock().unwrap().push(2);
+            }),
+            1,
+        ).unwrap();
+
+        session.close();
+        assert_eq!(*events.lock().unwrap(), vec![1, 2]);
+        assert_eq!(session.retained_resource_count(), 0);
     }
 
     #[test]
