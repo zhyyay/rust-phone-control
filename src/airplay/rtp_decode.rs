@@ -254,7 +254,7 @@ impl H264ParameterSetStager {
 
         for unit in split_annex_b(bytes) {
             match classify_nal(VideoCodec::H264, unit.bytes) {
-                NalUnitKind::H264Sps => {
+                NalUnitKind::H264Sps if unit.bytes.len() <= MAX_PARAMETER_SET_BYTES => {
                     if let Some(id) = h264_sps_id(unit.bytes) {
                         let candidate = unit.bytes.to_vec();
                         if self.sps_by_id.get(&id) != Some(&candidate) {
@@ -264,7 +264,7 @@ impl H264ParameterSetStager {
                         observed_sps_ids.push(id);
                     }
                 }
-                NalUnitKind::H264Pps => {
+                NalUnitKind::H264Pps if unit.bytes.len() <= MAX_PARAMETER_SET_BYTES => {
                     if let Some((pps_id, sps_id)) = h264_pps_ids(unit.bytes) {
                         let candidate = unit.bytes.to_vec();
                         let differs = self.pps_by_id.get(&pps_id)
