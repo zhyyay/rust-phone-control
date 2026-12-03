@@ -394,3 +394,15 @@ preview FPS and decoded-versus-preview gap therefore remain meaningful when the
 native renderer is unavailable and the fallback path is active. The diagnostic
 label keeps the D3D11 Present and GPUI fallback cumulative counters separate,
 so the combined rate does not hide which presentation path is doing the work.
+
+
+### Preview teardown signal across receiver shutdown
+
+The desktop preview observes a process-wide monotonic teardown counter rather
+than relying only on the active receiver mailbox statistics. Receiver shutdown
+detaches the runtime before worker joins, so the UI may no longer be able to
+query that mailbox when it next polls. The global signal is incremented before
+detachment, allowing the UI to hide the native child surface, cancel pending
+fallback conversion, discard completed fallback images, and clear the old frame
+without depending on the lifetime of the detached runtime. The counter carries
+no device identifiers or media content.
