@@ -142,6 +142,93 @@ fn h264_parameter_and_keyframe_counts(bytes: &[u8]) -> (u64, u64, bool) {
     (sps, pps, idr)
 }
 
+#[derive(Debug)]
+struct H264BitReader<'a> {
+    bytes: &'a [u8],
+    bit_offset: usize,
+}
+
+impl<'a> H264BitReader<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, bit_offset: 0 }
+    }
+
+    fn read_bit(&mut self) -> Option<u32> {
+        let byte = *self.bytes.get(self.bit_offset / 8)?;
+        let bit = u32::from((byte >> (7 - self.bit_offset % 8)) & 1);
+        self.bit_offset += 1;
+        Some(bit)
+    }
+
+    fn read_bits(&mut self, count: usize) -> Option<u32> {
+        if count > 32 {
+            return None;
+        }
+        let mut value = 0u32;
+        for _ in 0..count {
+            value = (value << 1) | self.read_bit()?;
+        }
+        Some(value)
+    }
+
+    fn read_ue(&mut self) -> Option<u32> {
+        let mut leading_zero_bits = 0usize;
+        while self.read_bit()? == 0 {
+            leading_zero_bits += 1;
+            if leading_zero_bits > 31 {
+                return None;
+            }
+        }
+        let suffix = self.read_bits(leading_zero_bits)?;
+        Some(((1u32 << leading_zero_bits) - 1).checked_add(suffix)?)
+    }
+}
+
+fn h264_rbsp(nal: &[u8]) -> Option<Vec<u8>> {
+    if nal.len() < 2 || nal[0] & 0x80 != 0 {
+        return None;
+    }
+    let mut rbsp = Vec::with_capacity(nal.len() - 1);
+    let mut zero_count = 0usize;
+    for &byte in &nal[1..] {
+        if zero_count >= 2 && byte == 0x03 {
+            zero_count = 0;
+            continue;
+        }
+        rbsp.push(byte);
+        if byte == 0 {
+            zero_count += 1;
+        } else {
+            zero_count = 0;
+        }
+    }
+    Some(rbsp)
+}
+
+/// Parse seq_parameter_set_id from an H.264 SPS NAL (7.3.2.1).
+fn h264_sps_id(nal: &[u8]) -> Option<u32> {
+    if nal.first().map(|header| header & 0x1f) != Some(7) {
+        return None;
+    }
+    let rbsp = h264_rbsp(nal)?;
+    let mut bits = H264BitReader::new(&rbsp);
+    bits.read_bits(24)?; // profile_idc, constraint flags, level_idc
+    let id = bits.read_ue()?;
+    (id <= 31).then_some(id)
+}
+
+/// Parse pic_parameter_set_id and seq_parameter_set_id from an H.264 PPS NAL.
+fn h264_pps_ids(nal: &[u8]) -> Option<(u32, u32)> {
+    if nal.first().map(|header| header & 0x1f) != Some(8) {
+        return None;
+    }
+    let rbsp = h264_rbsp(nal)?;
+    let mut bits = H264BitReader::new(&rbsp);
+    let pps_id = bits.read_ue()?;
+    let sps_id = bits.read_ue()?;
+    (pps_id <= 255 && sps_id <= 31).then_some((pps_id, sps_id))
+}
+
 /// Collect SPS and PPS as a pair. A lone update is kept pending instead
 /// of being combined with the other half of the previously active config.
 #[derive(Debug, Default)]
@@ -189,13 +276,17 @@ impl H264ParameterSetStager {
             }
         }
 
-        let pair = match (self.pending_sps.take(), self.pending_pps.take()) {
-            (Some(sps), Some(pps)) => Some((sps, pps)),
-            (sps, pps) => {
-                self.pending_sps = sps;
-                self.pending_pps = pps;
-                None
+        let pair = match (&self.pending_sps, &self.pending_pps) {
+            (Some(sps), Some(pps)) => {
+                let sps_id = h264_sps_id(sps);
+                let pps_sps_id = h264_pps_ids(pps).map(|(_, sps_id)| sps_id);
+                if sps_id.is_some() && sps_id == pps_sps_id {
+                    Some((self.pending_sps.take().expect("staged SPS"), self.pending_pps.take().expect("staged PPS")))
+                } else {
+                    None
+                }
             }
+            _ => None,
         };
         (saw_parameter_set && (changed_sps || changed_pps || has_pending), pair)
     }
