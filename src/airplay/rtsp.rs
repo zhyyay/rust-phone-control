@@ -6264,6 +6264,13 @@ pub fn serve_with_fairplay_provider(
                 }
             }
             ("SETUP", _, "RTSP/1.0") => {
+                tracing::info!(
+                    cseq = %request.cseq,
+                    request_body_bytes = request.body.len(),
+                    fairplay_authenticated = fairplay_key_message.is_some(),
+                    pair_verify_complete = pair_verify_shared_secret.is_some(),
+                    "AirPlay RTSP SETUP request received"
+                );
                 match handle_setup_request_with_mode(
                     &request.body,
                     peer_ip,
@@ -6279,6 +6286,15 @@ pub fn serve_with_fairplay_provider(
                     fairplay_provider.as_deref(),
                 ) {
                     Ok(body) => {
+                        let video_listener_active = media_receiver
+                            .as_ref()
+                            .is_some_and(MediaSession::is_running);
+                        tracing::info!(
+                            cseq = %request.cseq,
+                            video_listener_active,
+                            audio_listener_active = audio_receiver.is_some(),
+                            "AirPlay RTSP SETUP negotiation completed"
+                        );
                         // A successful session-level SETUP replaces the RTSP
                         // session itself, so do not echo the previous Session ID.
                         reset_rtsp_session_id_for_setup(&mut rtsp_session_id, &request.body);
