@@ -588,7 +588,8 @@ impl FairPlaySdkSessionLease {
             state: Box::new(state),
             phase: std::sync::atomic::AtomicU8::new(Self::CHALLENGE_ISSUED),
             cleanup: std::sync::Mutex::new(Some(Box::new(cleanup))),
-            module_guard: std::sync::Mutex::new(None),\n            runtime_lease: std::sync::Mutex::new(None),
+            runtime_lease: std::sync::Mutex::new(None),
+            module_guard: std::sync::Mutex::new(None),
         })
     }
 
