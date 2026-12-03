@@ -106,7 +106,9 @@ impl BleInputController {
         self.refresh_subscription_state();
 
         let operation_generation = self.service.subscription_generation();
-        if expected_generation.is_some_and(|expected| expected != operation_generation) {
+        if expected_generation
+            .is_some_and(|expected| !queued_event_generation_matches(expected, operation_generation))
+        {
             return Ok(());
         }
 
@@ -525,6 +527,10 @@ fn combine_release_results(mouse: Result<()>, keyboard: Result<()>) -> Result<()
     }
 }
 
+fn queued_event_generation_matches(expected: u64, actual: u64) -> bool {
+    expected == actual
+}
+
 fn refresh_input_state(
     state: &mut ControllerInputState,
     observed_generation: &mut u64,
@@ -727,6 +733,13 @@ mod tests {
             .to_string();
         assert!(error.contains("mouse release failed"));
         assert!(error.contains("keyboard release failed"));
+    }
+
+    #[test]
+    fn queued_events_are_rejected_after_subscription_generation_changes() {
+        assert!(super::queued_event_generation_matches(7, 7));
+        assert!(!super::queued_event_generation_matches(7, 8));
+        assert!(!super::queued_event_generation_matches(8, 7));
     }
 
     #[test]
