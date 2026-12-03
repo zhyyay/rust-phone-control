@@ -60,6 +60,8 @@ use windows_062::core::{BOOL, Interface, PCSTR, PCWSTR};
 static PRESENTED_FRAMES: AtomicU64 = AtomicU64::new(0);
 static UPLOADED_FRAMES: AtomicU64 = AtomicU64::new(0);
 static DEVICE_RECOVERIES: AtomicU64 = AtomicU64::new(0);
+/// Device and swap-chain replacements completed during surface synchronization.
+static DEVICE_RESOURCE_RECOVERIES: AtomicU64 = AtomicU64::new(0);
 static DEVICE_RECOVERY_FAILURES: AtomicU64 = AtomicU64::new(0);
 static RENDER_ERRORS: AtomicU64 = AtomicU64::new(0);
 static RENDER_UPLOAD_FAILURES: AtomicU64 = AtomicU64::new(0);
@@ -742,11 +744,12 @@ fn fit_video_viewport(
 }
 
 /// Process-wide D3D11 counters; safe to read from the GPUI diagnostics poll.
-pub(crate) fn preview_metrics() -> (u64, u64, u64, u64, u64, u64, u64, u64, u64, u32, u32, u64, u8) {
+pub(crate) fn preview_metrics() -> (u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u32, u32, u64, u8) {
     (
         PRESENTED_FRAMES.load(Ordering::Relaxed),
         UPLOADED_FRAMES.load(Ordering::Relaxed),
         DEVICE_RECOVERIES.load(Ordering::Relaxed),
+        DEVICE_RESOURCE_RECOVERIES.load(Ordering::Relaxed),
         DEVICE_RECOVERY_FAILURES.load(Ordering::Relaxed),
         RENDER_ERRORS.load(Ordering::Relaxed),
         RENDER_UPLOAD_FAILURES.load(Ordering::Relaxed),
@@ -1256,19 +1259,20 @@ fn ensure_swap_chain_with_recovery(hwnd: HWND, width: u32, height: u32) -> anyho
             error.context("could not recreate the native video swap chain after device removal")
         );
     }
-    replacement
-        .validate_swap_chain_resources(hwnd, width, height)
-        .context("replacement D3D11 swap-chain resource validation failed")?;
+    if let Err(error) = replacement.validate_swap_chain_resources(hwnd, width, height) {
+        DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
+        return Err(error.context("replacement D3D11 swap-chain resource validation failed"));
+    }
 
     THREAD_RENDERER.with(|renderer| {
         *renderer.borrow_mut() = Some(replacement);
     });
     DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
-    DEVICE_RECOVERIES.fetch_add(1, Ordering::Relaxed);
+    DEVICE_RESOURCE_RECOVERIES.fetch_add(1, Ordering::Relaxed);
     tracing::info!(
         width,
         height,
-        "D3D11 device and swap chain recovered during surface synchronization"
+        "D3D11 device and swap chain resources recovered during surface synchronization"
     );
     Ok(())
 }
