@@ -472,6 +472,13 @@ fn is_control_command(command: &Command) -> bool {
     )
 }
 
+fn command_survives_worker_restart(command: &Command) -> bool {
+    // Input commands carry a subscription generation local to their service instance.
+    // Replaying one into a replacement worker could accidentally match a new instance's
+    // generation (an ABA collision), so only lifecycle intent may cross worker restart.
+    matches!(command, Command::Start | Command::Stop)
+}
+
 fn send(command: Command) -> Result<()> {
     let mut slot = command_sender()
         .lock()
@@ -504,14 +511,29 @@ fn send(command: Command) -> Result<()> {
                     return Err(spawn_error).context("restarting failed BLE controller worker");
                 }
             };
-            if let Err(send_error) = send_to_worker(&replacement, command) {
-                WORKER_STATE.store(WORKER_ERROR, Ordering::Release);
-                return Err(anyhow::anyhow!(
-                    "replacement BLE controller worker could not accept the command: {send_error}"
-                ));
+
+            let should_requeue = command_survives_worker_restart(&command);
+            if should_requeue {
+                if let Err(send_error) = send_to_worker(&replacement, command) {
+                    WORKER_STATE.store(WORKER_ERROR, Ordering::Release);
+                    return Err(anyhow::anyhow!(
+                        "replacement BLE controller worker could not accept the lifecycle command: {send_error}"
+                    ));
+                }
+            } else {
+                tracing::warn!(
+                    "Discarded BLE input command because its originating worker stopped; reconnect before sending more input"
+                );
             }
+
             *slot = Some(replacement);
-            Ok(())
+            if should_requeue {
+                Ok(())
+            } else {
+                Err(anyhow::anyhow!(
+                    "BLE worker restarted; discarded input command from the previous service instance"
+                ))
+            }
         }
     }
 }
@@ -655,6 +677,23 @@ pub fn type_sample() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{Command, PointerMoveBatch, PointerMoveQueue};
+
+    #[test]
+    fn only_lifecycle_commands_survive_worker_restart() {
+        assert!(super::command_survives_worker_restart(&Command::Start));
+        assert!(super::command_survives_worker_restart(&Command::Stop));
+        assert!(!super::command_survives_worker_restart(&Command::ReleaseAll(3)));
+        assert!(!super::command_survives_worker_restart(&Command::PointerMove(1)));
+        assert!(!super::command_survives_worker_restart(&Command::LeftClick(3)));
+        assert!(!super::command_survives_worker_restart(&Command::TypeText(
+            "stale".into(),
+            3,
+        )));
+        assert!(!super::command_survives_worker_restart(&Command::Dispatch(
+            InputEvent::ReleaseAll,
+            3,
+        )));
+    }
 
     #[test]
     fn input_is_ignored_until_worker_and_phone_hid_are_ready() {
