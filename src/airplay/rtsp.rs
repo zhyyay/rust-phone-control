@@ -10641,28 +10641,58 @@ pub fn serve_with_fairplay_provider(
     tracing::info!("AirPlay RTSP session started");
 
     loop {
-        let Some(request) = read_request(&mut stream, &mut pending)? else {
-            tracing::info!("AirPlay RTSP peer closed the session");
-            invalidate_rtsp_connection_context(
-                &mut event_channel,
-                &mut timing_client,
-                &mut media_receiver,
-                &mut audio_receiver,
-                &mut fairplay_ekey,
-                &mut fairplay_eiv,
-                &mut fairplay_key_message,
-                &mut fairplay_initial,
-                &mut fairplay_challenge,
-                &mut fairplay_session,
-                &mut pair_verify_session,
-                &mut pair_verify_shared_secret,
-                &mut mix_pair_verify_shared_secret,
-                &mut rtsp_session_id,
-                &mut record_received,
-                &mut pair_setup_srp,
-                &mut pair_setup_session_key,
-            );
-            return Ok(());
+        let request = match read_request(&mut stream, &mut pending) {
+            Ok(Some(request)) => request,
+            Ok(None) => {
+                tracing::info!("AirPlay RTSP peer closed the session");
+                invalidate_rtsp_connection_context(
+                    &mut event_channel,
+                    &mut timing_client,
+                    &mut media_receiver,
+                    &mut audio_receiver,
+                    &mut fairplay_ekey,
+                    &mut fairplay_eiv,
+                    &mut fairplay_key_message,
+                    &mut fairplay_initial,
+                    &mut fairplay_challenge,
+                    &mut fairplay_session,
+                    &mut pair_verify_session,
+                    &mut pair_verify_shared_secret,
+                    &mut mix_pair_verify_shared_secret,
+                    &mut rtsp_session_id,
+                    &mut record_received,
+                    &mut pair_setup_srp,
+                    &mut pair_setup_session_key,
+                );
+                return Ok(());
+            }
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    error_kind = ?error.kind(),
+                    "AirPlay RTSP request read failed; invalidating connection context"
+                );
+                invalidate_rtsp_connection_context(
+                    &mut event_channel,
+                    &mut timing_client,
+                    &mut media_receiver,
+                    &mut audio_receiver,
+                    &mut fairplay_ekey,
+                    &mut fairplay_eiv,
+                    &mut fairplay_key_message,
+                    &mut fairplay_initial,
+                    &mut fairplay_challenge,
+                    &mut fairplay_session,
+                    &mut pair_verify_session,
+                    &mut pair_verify_shared_secret,
+                    &mut mix_pair_verify_shared_secret,
+                    &mut rtsp_session_id,
+                    &mut record_received,
+                    &mut pair_setup_srp,
+                    &mut pair_setup_session_key,
+                );
+                return Err(error);
+            }
         };
 
         // Media workers may terminate independently (for example after an
