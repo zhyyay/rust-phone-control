@@ -210,6 +210,52 @@ impl DecoderRecoveryPolicy {
     }
 }
 
+const DECODER_INIT_MAX_CONSECUTIVE_FAILURES: u8 = 3;
+const DECODER_INIT_BASE_BACKOFF: Duration = Duration::from_secs(1);
+const DECODER_INIT_MAX_BACKOFF: Duration = Duration::from_secs(4);
+
+/// Throttles duplicate-avcC retries after Media Foundation activation failures.
+#[derive(Default)]
+struct DecoderInitializationRetryPolicy {
+    consecutive_failures: u8,
+    next_retry_at: Option<Instant>,
+    circuit_open: bool,
+}
+
+impl DecoderInitializationRetryPolicy {
+    fn allow_retry(&self, now: Instant) -> bool {
+        !self.circuit_open && self.next_retry_at.map_or(true, |next| now >= next)
+    }
+
+    fn record_failure(&mut self, now: Instant) {
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        self.circuit_open =
+            self.consecutive_failures >= DECODER_INIT_MAX_CONSECUTIVE_FAILURES;
+        let shift = u32::from(self.consecutive_failures.saturating_sub(1)).min(2);
+        let backoff = DECODER_INIT_BASE_BACKOFF
+            .checked_mul(1u32 << shift)
+            .unwrap_or(DECODER_INIT_MAX_BACKOFF)
+            .min(DECODER_INIT_MAX_BACKOFF);
+        self.next_retry_at = now.checked_add(backoff);
+        tracing::warn!(
+            consecutive_failures = self.consecutive_failures,
+            retry_backoff_ms = backoff.as_millis() as u64,
+            circuit_open = self.circuit_open,
+            "AirPlay decoder initialization retry policy updated"
+        );
+    }
+
+    fn record_success(&mut self) {
+        self.consecutive_failures = 0;
+        self.next_retry_at = None;
+        self.circuit_open = false;
+    }
+
+    fn reset_for_new_configuration(&mut self) {
+        self.record_success();
+    }
+}
+
 impl DecoderRecoveryStats {
     fn record_attempt(&mut self, reason: &'static str, succeeded: bool, now: Instant) {
         self.attempts = self.attempts.saturating_add(1);
@@ -1097,6 +1143,7 @@ fn process_media_packets(
     let mut decoder_recovery_stats = DecoderRecoveryStats::default();
     let mut decoder_recovery_policy = DecoderRecoveryPolicy::default();
     let mut decoder_init_policy = super::video::DecoderInitializationPolicy::default();
+    let mut decoder_init_retry_policy = DecoderInitializationRetryPolicy::default();
     let mut processor = super::video::MirrorStreamProcessor::new();
     let mut presentation_clock = super::video::MirrorPresentationClock::new();
     let mut last_presentation_timestamp_report = Instant::now();
@@ -2375,11 +2422,22 @@ fn process_media_packets(
             )
             && previous_configuration.as_ref() == processor.configuration();
 
-        let initialize_decoder = decoder_init_policy.should_initialize(
-            is_codec_configuration,
-            duplicate_configuration,
-            frame_pipeline.is_some(),
-        );
+        let is_valid_codec_configuration = is_codec_configuration
+            && matches!(
+                &outcome,
+                super::video::MirrorPacketOutcome::CodecConfigurationUpdated { .. }
+            );
+        if is_valid_codec_configuration && !duplicate_configuration {
+            decoder_init_retry_policy.reset_for_new_configuration();
+        }
+        let initialization_retry_allowed = !duplicate_configuration
+            || decoder_init_retry_policy.allow_retry(Instant::now());
+        let initialize_decoder = initialization_retry_allowed
+            && decoder_init_policy.should_initialize(
+                is_codec_configuration,
+                duplicate_configuration,
+                frame_pipeline.is_some(),
+            );
 
         if duplicate_configuration && !initialize_decoder {
             tracing::trace!(
@@ -4883,12 +4941,14 @@ fn process_media_packets(
                                     decoder_initialization_successes =
                                         decoder_initialization_successes.saturating_add(1);
                                     decoder_init_policy.record_success();
+                                    decoder_init_retry_policy.record_success();
                                     frame_pipeline = Some(pipeline);
                                     tracing::info!(
                                         "Windows H.264 decoder pipeline initialized from stream SPS"
                                     );
                                 }
                                 Err(error) => {
+                                    decoder_init_retry_policy.record_failure(Instant::now());
                                     decoder_initialization_failures =
                                         decoder_initialization_failures.saturating_add(1);
                                     tracing::warn!(
@@ -4899,6 +4959,7 @@ fn process_media_packets(
                                 }
                             }
                         } else {
+                            decoder_init_retry_policy.record_failure(Instant::now());
                             tracing::warn!(
                                 attempts = decoder_init_policy.attempts(),
                                 "Media Foundation is unavailable; decoded-frame preview cannot start"
@@ -4914,6 +4975,7 @@ fn process_media_packets(
                 // represented the active sender stream.
                 frame_pipeline = None;
                 decoder_init_policy.reset();
+                decoder_init_retry_policy.reset_for_new_configuration();
                 // An invalid replacement configuration also ends the previous
                 // decoder reference state. If a valid avcC record arrives later,
                 // require a fresh IDR instead of feeding a delta picture into
@@ -7330,6 +7392,43 @@ mod tests {
             Some(now - Duration::from_secs(30)),
             now
         ));
+    }
+
+    #[test]
+    fn decoder_initialization_retry_policy_backs_off_and_opens_after_three_failures() {
+        use std::time::{Duration, Instant};
+
+        let start = Instant::now();
+        let mut policy = super::DecoderInitializationRetryPolicy::default();
+        assert!(policy.allow_retry(start));
+        policy.record_failure(start);
+        assert!(!policy.allow_retry(start + Duration::from_millis(500)));
+        assert!(policy.allow_retry(start + Duration::from_secs(1)));
+        policy.record_failure(start + Duration::from_secs(1));
+        assert!(!policy.allow_retry(start + Duration::from_secs(2)));
+        assert!(policy.allow_retry(start + Duration::from_secs(3)));
+        policy.record_failure(start + Duration::from_secs(3));
+        assert!(policy.circuit_open);
+        assert!(!policy.allow_retry(start + Duration::from_secs(30)));
+
+        policy.reset_for_new_configuration();
+        assert!(!policy.circuit_open);
+        assert_eq!(policy.consecutive_failures, 0);
+        assert!(policy.allow_retry(start + Duration::from_secs(30)));
+    }
+
+    #[test]
+    fn decoder_initialization_retry_policy_resets_after_success() {
+        use std::time::{Duration, Instant};
+
+        let start = Instant::now();
+        let mut policy = super::DecoderInitializationRetryPolicy::default();
+        policy.record_failure(start);
+        policy.record_failure(start + Duration::from_secs(1));
+        policy.record_success();
+        assert_eq!(policy.consecutive_failures, 0);
+        assert!(!policy.circuit_open);
+        assert!(policy.allow_retry(start + Duration::from_secs(1)));
     }
 
     #[test]
