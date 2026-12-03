@@ -439,6 +439,19 @@ pub fn derive_fairplay_stream_keys(
 /// Implementations must cryptographically authenticate M3 before returning
 /// keys. Unauthenticated compatibility behavior is not supported.
 pub trait FairPlaySapProvider: Send + Sync {
+    /// Validate that this provider can complete the entire negotiated path
+    /// before the receiver advertises itself to iOS.
+    ///
+    /// Providers using the default stream-key resolver must expose an
+    /// authorized ekey unwrapper. A provider that implements
+    /// resolve_stream_keys() itself may override this check, but must still
+    /// authenticate the ekey and return the actual per-stream AES material.
+    fn validate_configuration(&self) -> Result<(), FairPlayProviderError> {
+        self.key_unwrapper()
+            .map(|_| ())
+            .ok_or(FairPlayProviderError::KeyUnwrapUnavailable)
+    }
+
     /// Process the sender's initial FPLY record and return the receiver challenge.
     fn begin(&self, initial: &FairPlayMessage) -> Result<FairPlayChallenge, FairPlayProviderError>;
 
@@ -840,6 +853,15 @@ mod tests {
         ) -> Result<FairPlayKeys, FairPlayProviderError> {
             Err(FairPlayProviderError::Unavailable)
         }
+    }
+
+    #[test]
+    fn provider_configuration_requires_an_authorized_stream_key_path() {
+        assert!(matches!(
+            NoStreamKeyProvider.validate_configuration(),
+            Err(FairPlayProviderError::KeyUnwrapUnavailable)
+        ));
+        assert!(ResolverTestProvider.validate_configuration().is_ok());
     }
 
     #[test]
