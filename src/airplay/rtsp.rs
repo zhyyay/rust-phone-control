@@ -10347,6 +10347,9 @@ fn process_media_packets(
                                 }
 
                                 if cipher_state_lost {
+                                    // No frame can complete a pending decoder-recovery
+                                    // measurement once the stream cipher is invalid.
+                                    decoder_recovery_stats.cancel_pending_first_frame();
                                     // A partially advanced CTR context cannot be
                                     // recovered within this media session. Stop the
                                     // listener and worker rather than silently
@@ -16910,5 +16913,26 @@ mod tests {
         assert!(response.starts_with("RTSP/1.0 200"), "{response}");
         drop(writer);
         server.join().expect("RTSP server thread exits");
+    }
+}
+
+
+#[cfg(test)]
+mod decoder_recovery_terminal_state_tests {
+    use super::DecoderRecoveryStats;
+    use std::time::Instant;
+
+    #[test]
+    fn terminal_stream_cipher_failure_cancels_pending_first_frame_measurement() {
+        let mut stats = DecoderRecoveryStats::default();
+        stats.record_attempt("decoder_submission_error", true, Instant::now());
+        assert!(stats.pending_first_frame_since.is_some());
+
+        // A terminal media-session failure means a future frame can no longer
+        // arrive, so teardown must not leave a recovery sample pending.
+        stats.cancel_pending_first_frame();
+        assert!(stats.pending_first_frame_since.is_none());
+        stats.record_first_frame(1, Instant::now());
+        assert_eq!(stats.first_frame_recovery_samples, 0);
     }
 }
