@@ -336,7 +336,9 @@ impl Render for PhoneControlApp {
                 this.fallback_worker_cancel.store(true, Ordering::Release);
 
                 // GPUI invokes quit observers before clearing its window map,
-                crate::video_renderer::destroy_native_video_surface();
+                if !crate::video_renderer::destroy_native_video_surface() {
+                    tracing::error!("Native preview child could not be destroyed during application quit");
+                }
                 // but awaits their returned futures only after the windows have
                 // been cleared. Release window-backed preview resources now,
                 // synchronously in the observer, rather than in the future.
@@ -1409,7 +1411,11 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                 tracing::warn!(error = %format!("{error:#}"), "Native video child surface synchronization failed");
                             }
                         }
-                        None => crate::video_renderer::destroy_native_video_surface(),
+                        None => {
+                            if !crate::video_renderer::destroy_native_video_surface() {
+                                tracing::warn!("Native preview child cleanup failed after preview bounds disappeared");
+                            }
+                        },
                     }
                 })
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| {
