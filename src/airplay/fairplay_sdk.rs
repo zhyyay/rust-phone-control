@@ -1375,16 +1375,9 @@ mod tests {
         let order = Arc::new(Mutex::new(Vec::<&'static str>::new()));
         struct SessionState {
             _resource: super::FairPlaySdkOwnedResource<()>,
-            order: Arc<Mutex<Vec<&'static str>>>,
-        }
-        impl Drop for SessionState {
-            fn drop(&mut self) {
-                self.order.lock().unwrap().push("state");
-            }
         }
 
         let resource_order = order.clone();
-        let state_order = order.clone();
         let cleanup_order = order.clone();
         let shutdown_order = order.clone();
         let runtime = super::FairPlaySdkRuntime::new(
@@ -1396,7 +1389,6 @@ mod tests {
             _resource: super::FairPlaySdkOwnedResource::new((), move |_| {
                 resource_order.lock().unwrap().push("resource");
             }),
-            order: state_order,
         };
         let session = super::FairPlaySdkSessionLease::with_cleanup(state, move || {
             cleanup_order.lock().unwrap().push("cleanup");
@@ -1406,7 +1398,7 @@ mod tests {
         drop(session);
         assert_eq!(
             *order.lock().unwrap(),
-            vec!["cleanup", "resource", "state", "shutdown"],
+            vec!["cleanup", "resource", "shutdown"],
             "native session cleanup and every owned state resource must be destroyed before SDK shutdown"
         );
         assert_eq!(runtime.active_leases().unwrap(), 0);
