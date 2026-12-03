@@ -165,6 +165,84 @@ impl FairPlaySdkLibrary {
 }
 
 
+/// Errors detected while validating data returned by a native SDK.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FairPlaySdkBoundaryError {
+    OutputTooShort { reported: usize, minimum: usize },
+    OutputTooLong { reported: usize, maximum: usize },
+    OutputExceedsCapacity { reported: usize, capacity: usize },
+}
+
+impl fmt::Display for FairPlaySdkBoundaryError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OutputTooShort { reported, minimum } => write!(
+                formatter,
+                "FairPlay SDK output is too short: {reported} bytes, minimum {minimum}"
+            ),
+            Self::OutputTooLong { reported, maximum } => write!(
+                formatter,
+                "FairPlay SDK output is too long: {reported} bytes, maximum {maximum}"
+            ),
+            Self::OutputExceedsCapacity { reported, capacity } => write!(
+                formatter,
+                "FairPlay SDK reported {reported} output bytes for a {capacity}-byte buffer"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for FairPlaySdkBoundaryError {}
+
+/// Validate a vendor-reported output length before reading or copying bytes.
+///
+/// The caller must obtain `reported_len` from the vendor's documented output
+/// parameter and pass the actual initialized slice, not merely its allocation
+/// capacity. No SDK-specific length or protocol constant is assumed here.
+pub fn validate_sdk_output<'a>(
+    initialized_output: &'a [u8],
+    reported_len: usize,
+    minimum: usize,
+    maximum: usize,
+) -> Result<&'a [u8], FairPlaySdkBoundaryError> {
+    if reported_len > initialized_output.len() {
+        return Err(FairPlaySdkBoundaryError::OutputExceedsCapacity {
+            reported: reported_len,
+            capacity: initialized_output.len(),
+        });
+    }
+    if reported_len < minimum {
+        return Err(FairPlaySdkBoundaryError::OutputTooShort {
+            reported: reported_len,
+            minimum,
+        });
+    }
+    if reported_len > maximum {
+        return Err(FairPlaySdkBoundaryError::OutputTooLong {
+            reported: reported_len,
+            maximum,
+        });
+    }
+    Ok(&initialized_output[..reported_len])
+}
+
+/// Map a vendor status using constants and semantics from its official ABI.
+///
+/// The success value and error mapper are supplied by the vendor-specific
+/// adapter. This helper intentionally assigns no numeric meaning to any
+/// status code.
+pub fn map_sdk_status<S: Copy + PartialEq>(
+    status: S,
+    success_status: S,
+    map_vendor_error: impl FnOnce(S) -> super::fairplay::FairPlayProviderError,
+) -> Result<(), super::fairplay::FairPlayProviderError> {
+    if status == success_status {
+        Ok(())
+    } else {
+        Err(map_vendor_error(status))
+    }
+}
+
 /// Authorization state reported by the vendor-documented SDK API.
 ///
 /// `Authorized` is an assertion from the vendor adapter, not a local
