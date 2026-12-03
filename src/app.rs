@@ -1888,7 +1888,7 @@ fn decoded_frame_to_bmp(
             uv_stride: frame.uv_stride,
             data: &frame.data,
         }
-        .to_bgra_cancellable(is_cancelled)
+        .to_bgra_cancellable_with_color_matrix(frame.color_matrix, is_cancelled)
         .map_err(|_| "NV12 fallback conversion failed")
         .and_then(|bgra| bgra_frame_to_bmp(&bgra, is_cancelled)),
     }
