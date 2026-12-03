@@ -69,6 +69,14 @@ static PRESENT_FAILURES: AtomicU64 = AtomicU64::new(0);
 static LAST_PRESENT_HRESULT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static DEVICE_REMOVAL_HRESULT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static DEVICE_RECOVERY_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
+/// Public recovery phase for the preview status line.
+static DEVICE_RECOVERY_STATE: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(0);
+const RECOVERY_STATE_READY: u8 = 0;
+const RECOVERY_STATE_IN_PROGRESS: u8 = 1;
+const RECOVERY_STATE_BACKOFF: u8 = 2;
+const RECOVERY_STATE_RECOVERED: u8 = 3;
+
 
 /// Per-frame CPU-side D3D11 upload and swap-chain Present durations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -650,6 +658,7 @@ fn record_recovery_failure(error: anyhow::Error, stage: &'static str) -> anyhow:
         DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| {
             retry_after.set(Some(Instant::now() + delay));
         });
+        DEVICE_RECOVERY_STATE.store(RECOVERY_STATE_BACKOFF, Ordering::Release);
         tracing::warn!(
             failure_streak = next,
             retry_delay_secs = delay.as_secs(),
@@ -690,7 +699,7 @@ fn fit_video_viewport(
 }
 
 /// Process-wide D3D11 counters; safe to read from the GPUI diagnostics poll.
-pub(crate) fn preview_metrics() -> (u64, u64, u64, u64, u64, u64, u64, u64, u64, u32, u32, u64) {
+pub(crate) fn preview_metrics() -> (u64, u64, u64, u64, u64, u64, u64, u64, u64, u32, u32, u64, u8) {
     (
         PRESENTED_FRAMES.load(Ordering::Relaxed),
         UPLOADED_FRAMES.load(Ordering::Relaxed),
@@ -704,6 +713,7 @@ pub(crate) fn preview_metrics() -> (u64, u64, u64, u64, u64, u64, u64, u64, u64,
         LAST_PRESENT_HRESULT.load(Ordering::Relaxed),
         DEVICE_REMOVAL_HRESULT.load(Ordering::Relaxed),
         DEVICE_RECOVERY_ATTEMPTS.load(Ordering::Relaxed),
+        DEVICE_RECOVERY_STATE.load(Ordering::Acquire),
     )
 }
 
@@ -1410,8 +1420,10 @@ pub(crate) fn upload_nv12_frame(
             let cooling_down = DEVICE_RECOVERY_RETRY_AFTER
                 .with(|retry_after| recovery_cooldown_active(now, retry_after.get()));
             if cooling_down {
+                DEVICE_RECOVERY_STATE.store(RECOVERY_STATE_BACKOFF, Ordering::Release);
                 return Err(original_error);
             }
+            DEVICE_RECOVERY_STATE.store(RECOVERY_STATE_IN_PROGRESS, Ordering::Release);
             let retry_delay = DEVICE_RECOVERY_FAILURE_STREAK
                 .with(|streak| recovery_backoff_delay(streak.get()));
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| {
@@ -1473,6 +1485,7 @@ pub(crate) fn upload_nv12_frame(
             // on every incoming frame.
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
             DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| streak.set(0));
+            DEVICE_RECOVERY_STATE.store(RECOVERY_STATE_RECOVERED, Ordering::Release);
             DEVICE_RECOVERIES.fetch_add(1, Ordering::Relaxed);
             tracing::info!(
                 width,
@@ -1614,8 +1627,10 @@ pub(crate) fn upload_bgra_frame(
             let cooling_down = DEVICE_RECOVERY_RETRY_AFTER
                 .with(|retry_after| recovery_cooldown_active(now, retry_after.get()));
             if cooling_down {
+                DEVICE_RECOVERY_STATE.store(RECOVERY_STATE_BACKOFF, Ordering::Release);
                 return Err(original_error);
             }
+            DEVICE_RECOVERY_STATE.store(RECOVERY_STATE_IN_PROGRESS, Ordering::Release);
             let retry_delay = DEVICE_RECOVERY_FAILURE_STREAK
                 .with(|streak| recovery_backoff_delay(streak.get()));
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| {
@@ -1676,6 +1691,7 @@ pub(crate) fn upload_bgra_frame(
             // a frame successfully; a failed retry must not cause rebuild churn.
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
             DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| streak.set(0));
+            DEVICE_RECOVERY_STATE.store(RECOVERY_STATE_RECOVERED, Ordering::Release);
             DEVICE_RECOVERIES.fetch_add(1, Ordering::Relaxed);
             tracing::info!(
                 width,
