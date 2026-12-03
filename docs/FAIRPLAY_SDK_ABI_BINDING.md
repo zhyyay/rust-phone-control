@@ -311,3 +311,16 @@ key material. The tests
 `session_audit_sink_receives_ordered_lifecycle_events` and
 `panicking_session_audit_sink_does_not_interrupt_cleanup` cover event order
 and panic isolation.
+
+
+### RTSP SETUP correlation
+
+The RTSP handler creates an `airplay_rtsp_setup` tracing span keyed by the
+request CSeq. FairPlay stream-key resolution and media-listener negotiation
+run inside that span, so subscribers that record span context can correlate
+the SDK's start/result events with the corresponding RTSP SETUP. The RTSP
+handler records request prerequisites (whether FairPlay and Pair-Verify are
+complete), the final HTTP-style RTSP status on rejection, and whether the
+video listener is active after successful negotiation. These diagnostics
+omit request bodies and all cryptographic material. CSeq is a per-connection
+protocol sequence value, not a cryptographic or device identifier.
