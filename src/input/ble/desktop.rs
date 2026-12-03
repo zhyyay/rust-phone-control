@@ -444,6 +444,19 @@ fn clear_pointer_move_queue(queue: &mut PointerMoveQueue) {
     queue.batches.clear();
 }
 
+fn retain_pointer_moves_for_worker_epoch(queue: &mut PointerMoveQueue, worker_epoch: u64) {
+    queue
+        .batches
+        .retain(|batch| batch.worker_epoch == worker_epoch);
+    if queue.open_batch.is_some_and(|open_id| {
+        !queue.batches.iter().any(|batch| {
+            batch.id == open_id && batch.worker_epoch == worker_epoch
+        })
+    }) {
+        queue.open_batch = None;
+    }
+}
+
 fn clear_pointer_moves() {
     let mut queue = pointer_moves()
         .lock()
@@ -494,14 +507,7 @@ fn queue_pointer_move(dx: i16, dy: i16) -> Result<()> {
 
     // A worker restart invalidates queued batch IDs even if the new phone
     // subscription later reuses the same generation number.
-    queue.batches.retain(|batch| batch.worker_epoch == worker_epoch);
-    if queue.open_batch.is_some_and(|open_id| {
-        !queue.batches.iter().any(|batch| {
-            batch.id == open_id && batch.worker_epoch == worker_epoch
-        })
-    }) {
-        queue.open_batch = None;
-    }
+    retain_pointer_moves_for_worker_epoch(&mut queue, worker_epoch);
 
     if let Some(open_id) = queue.open_batch
         && let Some(batch) = queue.batches.iter_mut().find(|batch| batch.id == open_id)
@@ -964,7 +970,7 @@ mod tests {
                 },
             ]),
         };
-        queue.batches.retain(|batch| batch.worker_epoch == 5);
+        super::retain_pointer_moves_for_worker_epoch(&mut queue, 5);
         assert_eq!(queue.batches.len(), 1);
         assert_eq!(queue.batches[0].id, 2);
         assert_eq!(queue.open_batch, Some(2));
