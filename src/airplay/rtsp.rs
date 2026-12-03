@@ -10819,8 +10819,8 @@ pub fn serve_with_fairplay_provider(
                             &mut fairplay_initial,
                             &mut fairplay_challenge,
                             &mut fairplay_session,
-                        &mut rtsp_session_id,
-                        &mut record_received,
+                            &mut rtsp_session_id,
+                            &mut record_received,
                         );
 
                         let Some(provider) = fairplay_provider.as_ref() else {
@@ -10899,8 +10899,8 @@ pub fn serve_with_fairplay_provider(
                                 &mut fairplay_initial,
                                 &mut fairplay_challenge,
                                 &mut fairplay_session,
-                            &mut rtsp_session_id,
-                            &mut record_received,
+                                &mut rtsp_session_id,
+                                &mut record_received,
                             );
                             let response = fairplay_error_response(403, "Forbidden", &request.cseq);
                             write_response(&mut stream, &response, 403)?;
@@ -10925,8 +10925,8 @@ pub fn serve_with_fairplay_provider(
                                 &mut fairplay_initial,
                                 &mut fairplay_challenge,
                                 &mut fairplay_session,
-                            &mut rtsp_session_id,
-                            &mut record_received,
+                                &mut rtsp_session_id,
+                                &mut record_received,
                             );
                             let response =
                                 fairplay_error_response(400, "Bad Request", &request.cseq);
@@ -10979,8 +10979,8 @@ pub fn serve_with_fairplay_provider(
                                     &mut fairplay_initial,
                                     &mut fairplay_challenge,
                                     &mut fairplay_session,
-                                &mut rtsp_session_id,
-                                &mut record_received,
+                                    &mut rtsp_session_id,
+                                    &mut record_received,
                                 );
                                 let status = fairplay_provider_error_status(&error);
                                 tracing::warn!(%error, status, "FairPlay SAP provider rejected M3");
@@ -11016,8 +11016,8 @@ pub fn serve_with_fairplay_provider(
                             &mut fairplay_initial,
                             &mut fairplay_challenge,
                             &mut fairplay_session,
-                        &mut rtsp_session_id,
-                        &mut record_received,
+                            &mut rtsp_session_id,
+                            &mut record_received,
                         );
                         let response = fairplay_error_response(400, "Bad Request", &request.cseq);
                         write_response(&mut stream, &response, 400)?;
@@ -11039,8 +11039,8 @@ pub fn serve_with_fairplay_provider(
                             &mut fairplay_initial,
                             &mut fairplay_challenge,
                             &mut fairplay_session,
-                        &mut rtsp_session_id,
-                        &mut record_received,
+                            &mut rtsp_session_id,
+                            &mut record_received,
                         );
                         let response = fairplay_error_response(400, "Bad Request", &request.cseq);
                         write_response(&mut stream, &response, 400)?;
