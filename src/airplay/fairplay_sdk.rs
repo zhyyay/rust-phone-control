@@ -688,6 +688,7 @@ pub struct FairPlaySdkSessionCloseStats {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FairPlaySdkSessionAuditEvent {
     SessionCreated,
+    SessionPhaseChanged { phase: FairPlaySdkSessionPhase },
     ResourceRegistered { label: String, retained_count: usize },
     ResourceReleased { label: String, panicked: bool },
     SessionClosed { resources_registered: usize, resources_released: usize, resources_panicked: usize, resources_pending: usize },
@@ -709,6 +710,22 @@ impl FairPlaySdkSessionAuditSink for TracingFairPlaySdkSessionAuditSink {
         match event {
             FairPlaySdkSessionAuditEvent::SessionCreated => {
                 tracing::info!(target: "airplay::fairplay_sdk", "FairPlay SDK session created");
+            }
+            FairPlaySdkSessionAuditEvent::SessionPhaseChanged { phase } => {
+                match phase {
+                    FairPlaySdkSessionPhase::ChallengeIssued => {
+                        tracing::debug!(target: "airplay::fairplay_sdk", phase = "challenge_issued", "FairPlay SDK session phase changed");
+                    }
+                    FairPlaySdkSessionPhase::Authenticating => {
+                        tracing::info!(target: "airplay::fairplay_sdk", phase = "authenticating", "FairPlay SDK session phase changed");
+                    }
+                    FairPlaySdkSessionPhase::Authenticated => {
+                        tracing::info!(target: "airplay::fairplay_sdk", phase = "authenticated", "FairPlay SDK session phase changed");
+                    }
+                    FairPlaySdkSessionPhase::Failed => {
+                        tracing::warn!(target: "airplay::fairplay_sdk", phase = "failed", "FairPlay SDK session phase changed");
+                    }
+                }
             }
             FairPlaySdkSessionAuditEvent::ResourceRegistered { label, retained_count } => {
                 tracing::debug!(
@@ -1058,7 +1075,9 @@ impl FairPlaySdkSessionLease {
             std::sync::atomic::Ordering::AcqRel,
             std::sync::atomic::Ordering::Acquire,
         )
-        .map(|_| ())
+        .map(|_| {
+            self.record_phase(FairPlaySdkSessionPhase::Authenticating);
+        })
         .map_err(|_| super::fairplay::FairPlayProviderError::AuthenticationFailed)
     }
 
@@ -1069,12 +1088,26 @@ impl FairPlaySdkSessionLease {
             std::sync::atomic::Ordering::AcqRel,
             std::sync::atomic::Ordering::Acquire,
         )
-        .map(|_| ())
+        .map(|_| {
+            self.record_phase(FairPlaySdkSessionPhase::Authenticated);
+        })
         .map_err(|_| super::fairplay::FairPlayProviderError::AuthenticationFailed)
     }
 
     fn mark_failed(&self) {
-        self.phase.store(Self::FAILED, std::sync::atomic::Ordering::Release);
+        let previous = self.phase.swap(Self::FAILED, std::sync::atomic::Ordering::AcqRel);
+        if previous != Self::FAILED {
+            self.record_phase(FairPlaySdkSessionPhase::Failed);
+        }
+    }
+
+    fn record_phase(&self, phase: FairPlaySdkSessionPhase) {
+        if let Some(sink) = &self.audit_sink {
+            let event = FairPlaySdkSessionAuditEvent::SessionPhaseChanged { phase };
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                sink.record(event);
+            }));
+        }
     }
 
     fn require_authenticated(&self) -> Result<(), super::fairplay::FairPlayProviderError> {
