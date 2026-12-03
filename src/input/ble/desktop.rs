@@ -343,7 +343,12 @@ fn spawn_worker() -> Result<WorkerSenders> {
                             if input_command_epoch_matches(&Command::LeftClick(expected_generation, expected_worker_epoch), WORKER_EPOCH.load(Ordering::Acquire))
                                 && running.subscription_generation() == expected_generation
                             {
-                                running.click(MouseButtons::LEFT).await?;
+                                running
+                                    .click_for_generation(
+                                        MouseButtons::LEFT,
+                                        expected_generation,
+                                    )
+                                    .await?;
                             } else {
                                 tracing::debug!(expected_generation, actual_generation = running.subscription_generation(), expected_worker_epoch, actual_worker_epoch = WORKER_EPOCH.load(Ordering::Acquire), "Discarded stale BLE click command");
                             }
