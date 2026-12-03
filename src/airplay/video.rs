@@ -2206,6 +2206,22 @@ mod tests {
     }
 
     #[test]
+    fn maps_sps_vui_matrix_and_full_range_flag() {
+        assert_eq!(avc_color_matrix_from_vui(1, false), AvcColorMatrix::Bt709);
+        assert_eq!(avc_color_matrix_from_vui(1, true), AvcColorMatrix::Bt709Full);
+        assert_eq!(avc_color_matrix_from_vui(6, false), AvcColorMatrix::Bt601);
+        assert_eq!(avc_color_matrix_from_vui(6, true), AvcColorMatrix::Bt601Full);
+        assert_eq!(
+            avc_color_matrix_from_vui(2, false),
+            AvcColorMatrix::Unspecified
+        );
+        assert_eq!(
+            avc_color_matrix_from_vui(2, true),
+            AvcColorMatrix::UnspecifiedFull
+        );
+    }
+
+    #[test]
     fn rejects_invalid_sps_dimensions() {
         assert_eq!(
             parse_h264_sps_dimensions(&[0x68, 0, 0, 0]),
