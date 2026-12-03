@@ -452,6 +452,12 @@ impl Render for PhoneControlApp {
                     let clear_events = crate::airplay::video_preview_clear_events();
                     let mailbox_cleared = clear_events != last_mailbox_clear_events;
                     last_mailbox_clear_events = clear_events;
+                    if mailbox_cleared {
+                        // A new receiver runtime owns a fresh mailbox whose sequence
+                        // starts over. Do not compare its frames with the previous
+                        // session's last observed sequence.
+                        latest_observed_frame_sequence = 0;
+                    }
 
                     // Keep decoder output in its native format. Do not spend CPU
                     // converting every frame into a GPUI bitmap: the bitmap is
