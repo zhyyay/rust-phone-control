@@ -1332,7 +1332,7 @@ mod tests {
     fn h264_parameter_set_stager_reuses_last_valid_pair_after_recovery() {
         let sps = [0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e, 0x95, 0xa8, 0x14, 0x01];
         let pps = [0, 0, 0, 1, 0x68, 0xce];
-        let slice = [0, 0, 0, 1, 0x41, 0x80];
+        let slice = [0, 0, 0, 1, 0x41, 0xe0];
         let mut stager = H264ParameterSetStager::default();
 
         let (_, initial) = stager.push(&[sps.as_slice(), pps.as_slice()].concat(), None);
@@ -1379,7 +1379,7 @@ mod tests {
     fn h264_sps_replacement_and_pps_in_same_access_unit_are_order_independent() {
         let sps_old = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
         let sps_new = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x29, 0x4a, 0xa8, 0x14, 0x01];
-        let pps = [0, 0, 0, 1, 0x68, 0xce];
+        let pps = [0, 0, 0, 1, 0x68, 0x4a];
 
         for access_unit in [
             [sps_new.as_slice(), pps.as_slice()].concat(),
@@ -1434,7 +1434,7 @@ mod tests {
         // An unchanged PPS that references SPS id 0 cannot complete an
         // SPS id 1 update. The matching PPS arrives in a later access unit.
         let (saw_old_pps, old_pair) = stager.push(&pps_a, Some(&active_a));
-        assert!(saw_old_pps);
+        assert!(!saw_old_pps, "an unchanged cached PPS is not a new update");
         assert!(old_pair.is_none());
         let (saw_new_pps, pair_b) = stager.push(&pps_b, Some(&active_a));
         assert!(saw_new_pps);
