@@ -242,12 +242,12 @@ fn spawn_worker() -> Result<WorkerSenders> {
                         }
                         Command::ReleaseAll(expected_generation, expected_worker_epoch) => {
                             if let Some(running) = controller.as_ref() {
-                                if expected_worker_epoch == WORKER_EPOCH.load(Ordering::Acquire)
+                                if worker_epoch_matches(expected_worker_epoch, WORKER_EPOCH.load(Ordering::Acquire))
                                     && running.subscription_generation() == expected_generation
                                 {
                                     running.release_all().await?;
                                 } else {
-                                    tracing::debug!(expected_generation, actual_generation = running.subscription_generation(), "Discarded stale BLE release command");
+                                    tracing::debug!(expected_generation, actual_generation = running.subscription_generation(), expected_worker_epoch, actual_worker_epoch = WORKER_EPOCH.load(Ordering::Acquire), "Discarded stale BLE release command");
                                 }
                             }
                         }
@@ -335,7 +335,7 @@ fn spawn_worker() -> Result<WorkerSenders> {
                                     .dispatch_for_generation(event, expected_generation)
                                     .await?;
                             } else {
-                                tracing::debug!(expected_generation, actual_generation = running.subscription_generation(), "Discarded stale BLE input command");
+                                tracing::debug!(expected_generation, actual_generation = running.subscription_generation(), expected_worker_epoch, actual_worker_epoch = WORKER_EPOCH.load(Ordering::Acquire), "Discarded stale BLE input command");
                             }
                         }
                         Command::LeftClick(expected_generation, expected_worker_epoch) => {
@@ -345,7 +345,7 @@ fn spawn_worker() -> Result<WorkerSenders> {
                             {
                                 running.click(MouseButtons::LEFT).await?;
                             } else {
-                                tracing::debug!(expected_generation, actual_generation = running.subscription_generation(), "Discarded stale BLE click command");
+                                tracing::debug!(expected_generation, actual_generation = running.subscription_generation(), expected_worker_epoch, actual_worker_epoch = WORKER_EPOCH.load(Ordering::Acquire), "Discarded stale BLE click command");
                             }
                         }
                         Command::TypeText(value, expected_generation, expected_worker_epoch) => {
@@ -355,7 +355,7 @@ fn spawn_worker() -> Result<WorkerSenders> {
                             {
                                 running.type_text_for_generation(&value, expected_generation).await?;
                             } else {
-                                tracing::debug!(expected_generation, actual_generation = running.subscription_generation(), "Discarded stale BLE text command");
+                                tracing::debug!(expected_generation, actual_generation = running.subscription_generation(), expected_worker_epoch, actual_worker_epoch = WORKER_EPOCH.load(Ordering::Acquire), "Discarded stale BLE text command");
                             }
                         }
                     }
@@ -577,6 +577,10 @@ fn send_to_worker(
     } else {
         sender.normal.try_send(command)
     }
+}
+
+fn worker_epoch_matches(expected: u64, actual: u64) -> bool {
+    expected == actual
 }
 
 fn is_control_command(command: &Command) -> bool {
@@ -890,6 +894,12 @@ mod tests {
         assert!(super::is_control_command(&Command::Stop));
         assert!(!super::is_control_command(&Command::ReleaseAll(7, 0)));
         assert!(!super::is_control_command(&Command::PointerMove(1)));
+    }
+
+    #[test]
+    fn queued_input_from_previous_worker_epoch_is_rejected() {
+        assert!(super::worker_epoch_matches(8, 8));
+        assert!(!super::worker_epoch_matches(7, 8));
     }
 
     #[test]
