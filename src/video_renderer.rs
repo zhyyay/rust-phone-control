@@ -1130,6 +1130,10 @@ fn install_native_preview_input(hwnd: HWND) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn gpui_parent_changed(previous_parent: isize, new_parent: isize) -> bool {
+    previous_parent != 0 && previous_parent != new_parent
+}
+
 /// Resolve GPUI's current Windows window handle and initialize the thread-local D3D11 device.
 ///
 /// The HWND is borrowed from GPUI and is never destroyed or re-parented by this module.
@@ -1141,7 +1145,20 @@ pub(crate) fn initialize_for_window(window: &gpui_kit::Window) -> anyhow::Result
         other => return Err(anyhow!("expected a Win32 window handle, got {other:?}")),
     };
 
-    GPUI_PARENT_HWND.with(|parent| parent.set(hwnd as isize));
+    let new_parent = hwnd as isize;
+    let previous_parent = GPUI_PARENT_HWND.with(Cell::get);
+    if gpui_parent_changed(previous_parent, new_parent) {
+        // The GPUI top-level HWND was recreated. Tear down the child and its
+        // HWND-bound swap chain while the old parent is still the recorded
+        // owner; the D3D11 device itself can remain on this render thread.
+        tracing::info!(
+            previous_parent = format!("{previous_parent:#x}"),
+            new_parent = format!("{new_parent:#x}"),
+            "GPUI parent HWND changed; rebuilding native preview surface"
+        );
+        destroy_native_video_surface();
+    }
+    GPUI_PARENT_HWND.with(|parent| parent.set(new_parent));
 
     THREAD_RENDERER.with(|renderer| {
         let mut renderer = renderer.borrow_mut();
@@ -3382,6 +3399,13 @@ mod viewport_tests {
         assert_close(viewport[1], 0.0);
         assert_close(viewport[2], 1080.0);
         assert_close(viewport[3], 1080.0);
+    }
+
+    #[test]
+    fn parent_window_change_requires_native_surface_recreation() {
+        assert!(!super::gpui_parent_changed(0, 100));
+        assert!(!super::gpui_parent_changed(100, 100));
+        assert!(super::gpui_parent_changed(100, 200));
     }
 
     #[test]
