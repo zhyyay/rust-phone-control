@@ -84,6 +84,12 @@ fn input_ready() -> bool {
     )
 }
 
+fn reset_worker_observables_after_disconnect() {
+    CONNECTION_STATE.store(0, Ordering::Release);
+    SUBSCRIPTION_GENERATION.store(0, Ordering::Release);
+    WORKER_STATE.store(WORKER_ERROR, Ordering::Release);
+}
+
 /// Returns the latest BLE worker lifecycle state for the desktop status panel.
 pub fn lifecycle_status() -> &'static str {
     match WORKER_STATE.load(Ordering::Acquire) {
@@ -502,9 +508,7 @@ fn send(command: Command) -> Result<()> {
         Err(TrySendError::Disconnected(command)) => {
             // The old worker can no longer publish authoritative subscription state.
             // Reset every UI-visible connection field before a replacement is exposed.
-            CONNECTION_STATE.store(0, Ordering::Release);
-            SUBSCRIPTION_GENERATION.store(0, Ordering::Release);
-            WORKER_STATE.store(WORKER_ERROR, Ordering::Release);
+            reset_worker_observables_after_disconnect();
             *slot = None;
             let replacement = match spawn_worker() {
                 Ok(replacement) => replacement,
@@ -686,9 +690,7 @@ mod tests {
         super::SUBSCRIPTION_GENERATION.store(42, super::Ordering::Release);
         super::WORKER_STATE.store(super::WORKER_ADVERTISING, super::Ordering::Release);
 
-        super::CONNECTION_STATE.store(0, super::Ordering::Release);
-        super::SUBSCRIPTION_GENERATION.store(0, super::Ordering::Release);
-        super::WORKER_STATE.store(super::WORKER_ERROR, super::Ordering::Release);
+        super::reset_worker_observables_after_disconnect();
 
         assert_eq!(super::connection_state(), super::BleConnectionState::Disconnected);
         assert_eq!(super::subscription_generation(), 0);
