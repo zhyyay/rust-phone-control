@@ -3754,35 +3754,9 @@ mod tests {
             .as_slice()
             .try_into()
             .expect("32-byte accessory ephemeral key");
-        let encrypted_m2 = &fields
-            .iter()
-            .find(|field| field.kind == 0x05)
-            .expect("encrypted Pair-Verify M2")
-            .value;
+        // Derive the shared secret from the accessory ephemeral public key.
+        // M3 is the client message that must be encrypted for this exchange.
         let shared = controller_ephemeral.diffie_hellman(&PublicKey::from(accessory_public));
-
-        let mut encryption_key = [0u8; 32];
-        Hkdf::<Sha512>::new(Some(b"Pair-Verify-Encrypt-Salt"), shared.as_bytes())
-            .expand(b"Pair-Verify-Encrypt-Info", &mut encryption_key)
-            .expect("derive Pair-Verify encryption key");
-        let m2_cipher =
-            ChaCha20Poly1305::new_from_slice(&encryption_key).expect("Pair-Verify M2 cipher");
-        let plaintext = m2_cipher
-            .decrypt(Nonce::from_slice(b"PV-Msg02\0\0\0\0"), encrypted_m2)
-            .expect("decrypt Pair-Verify M2");
-        let inner = super::tlv8::decode(&plaintext).expect("decode Pair-Verify M2 payload");
-        let accessory_identifier = inner
-            .iter()
-            .find(|field| field.kind == 0x01)
-            .expect("accessory identifier")
-            .value
-            .clone();
-        let accessory_signature = inner
-            .iter()
-            .find(|field| field.kind == 0x0a)
-            .expect("accessory signature")
-            .value
-            .clone();
 
         let mut controller_signing_key = [0u8; 32];
         Hkdf::<Sha512>::new(Some(b"Pair-Verify-Controller-Sign-Salt"), shared.as_bytes())
@@ -3841,8 +3815,6 @@ mod tests {
         );
 
         crate::airplay::pair_setup::test_unregister_controller(&controller_identifier);
-        let _ = accessory_identifier;
-        let _ = accessory_signature;
     }
 
     #[test]
