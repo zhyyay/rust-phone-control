@@ -1341,7 +1341,9 @@ mod tests {
         let resumed = resumed.expect("cached configuration should resume decoder");
         assert_eq!(resumed, active);
 
-        let replacement_sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x29, 0x4a, 0xa8, 0x14, 0x01];
+        // Keep seq_parameter_set_id=0 while changing SPS bytes. The cached
+        // PPS references SPS 0 and must be invalidated by this replacement.
+        let replacement_sps = [0, 0, 0, 1, 0x67, 0x42, 0, 0x1f, 0x95, 0xa8, 0x14, 0x01];
         let (_, incomplete) = stager.push(&replacement_sps, Some(&active));
         assert!(incomplete.is_none());
         let (_, after_invalidation) = stager.push(&slice, None);
