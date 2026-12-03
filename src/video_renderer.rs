@@ -674,6 +674,18 @@ fn finish_recovery_followup_frame<T, E>(
     frame_result
 }
 
+/// Count one failed recovery operation at its outer boundary.
+/// Inner helpers return errors without touching global recovery counters.
+fn count_recovery_failure<T, E>(
+    counter: &AtomicU64,
+    result: Result<T, E>,
+) -> Result<T, E> {
+    if result.is_err() {
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
+    result
+}
+
 fn reset_recovery_lifecycle_state() {
     DEVICE_RECOVERY_STATE.store(RECOVERY_STATE_READY, Ordering::Release);
     DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
@@ -1372,13 +1384,11 @@ fn recreate_device_after_removal(
     {
         Ok(device) => device,
         Err(error) => {
-            DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
             tracing::error!(error = %format!("{error:#}"), "D3D11 device recovery failed");
             return Err(error);
         }
     };
     if let Err(error) = replacement.ensure_swap_chain(hwnd, surface_width, surface_height) {
-        DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
         tracing::error!(error = %format!("{error:#}"), "D3D11 swap-chain recovery failed");
         return Err(
             error.context("could not recreate the native video swap chain after device removal")
@@ -1488,16 +1498,16 @@ pub(crate) fn upload_nv12_frame(
                 removal_hresult = format!("0x{removal_hresult:08X}"),
                 "Starting D3D11 device recreation"
             );
-            recreate_device_after_removal(
+            let recreate_result = recreate_device_after_removal(
                 HWND(child_raw as *mut c_void),
                 surface_width,
                 surface_height,
                 &reason,
-)
-            .map_err(|error| {
-                DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
-                record_recovery_failure(error, "D3D11 device recreation failed after device removal")
-            })?;
+            );
+            count_recovery_failure(&DEVICE_RECOVERY_FAILURES, recreate_result)
+                .map_err(|error| {
+                    record_recovery_failure(error, "D3D11 device recreation failed after device removal")
+                })?;
             let retry_result = THREAD_RENDERER
                 .with(|renderer| {
                     let mut renderer = renderer.borrow_mut();
@@ -1711,16 +1721,16 @@ pub(crate) fn upload_bgra_frame(
                 removal_hresult = format!("0x{removal_hresult:08X}"),
                 "Starting D3D11 device recreation"
             );
-            recreate_device_after_removal(
+            let recreate_result = recreate_device_after_removal(
                 HWND(child_raw as *mut c_void),
                 surface_width,
                 surface_height,
                 &reason,
-)
-            .map_err(|error| {
-                DEVICE_RECOVERY_FAILURES.fetch_add(1, Ordering::Relaxed);
-                record_recovery_failure(error, "D3D11 device recreation failed after device removal")
-            })?;
+            );
+            count_recovery_failure(&DEVICE_RECOVERY_FAILURES, recreate_result)
+                .map_err(|error| {
+                    record_recovery_failure(error, "D3D11 device recreation failed after device removal")
+                })?;
             let retry_result = THREAD_RENDERER
                 .with(|renderer| {
                     let mut renderer = renderer.borrow_mut();
@@ -3084,6 +3094,23 @@ mod viewport_tests {
             state.load(std::sync::atomic::Ordering::Acquire),
             super::RECOVERY_STATE_RECOVERED,
         );
+    }
+
+    #[test]
+    fn recovery_failure_counter_increments_once_for_an_error() {
+        let failures = std::sync::atomic::AtomicU64::new(0);
+        let result: Result<(), &'static str> =
+            super::count_recovery_failure(&failures, Err("device recreation failed"));
+        assert_eq!(result, Err("device recreation failed"));
+        assert_eq!(failures.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn recovery_failure_counter_does_not_increment_for_success() {
+        let failures = std::sync::atomic::AtomicU64::new(0);
+        let result = super::count_recovery_failure(&failures, Ok::<_, &'static str>(()));
+        assert_eq!(result, Ok(()));
+        assert_eq!(failures.load(std::sync::atomic::Ordering::Relaxed), 0);
     }
 
     #[test]
