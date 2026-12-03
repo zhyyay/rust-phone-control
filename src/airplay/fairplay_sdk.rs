@@ -473,11 +473,40 @@ pub struct FairPlaySdkOwnedResource<T: Send + Sync + 'static> {
     release: Option<Box<dyn FnOnce(T) + Send + Sync + 'static>>,
     executor: std::sync::Arc<dyn FairPlaySdkReleaseExecutor>,
     release_observation: Option<std::sync::Arc<FairPlaySdkReleaseObservation>>,
+    diagnostic_label: String,
 }
 impl<T: Send + Sync + 'static> FairPlaySdkOwnedResource<T> {
     /// Construct a resource released inline on the dropping thread.
     pub fn new(resource: T, release: impl FnOnce(T) + Send + Sync + 'static) -> Self {
-        Self::with_executor(resource, release, std::sync::Arc::new(FairPlaySdkInlineReleaseExecutor))
+        Self::with_label(resource, "unspecified", release)
+    }
+    /// Construct a resource with a short, non-sensitive diagnostic label.
+    pub fn with_label(
+        resource: T,
+        diagnostic_label: impl AsRef<str>,
+        release: impl FnOnce(T) + Send + Sync + 'static,
+    ) -> Self {
+        Self::with_label_and_executor(
+            resource, diagnostic_label, release,
+            std::sync::Arc::new(FairPlaySdkInlineReleaseExecutor),
+        )
+    }
+    /// Construct a resource with a vendor-documented executor and diagnostic label.
+    pub fn with_label_and_executor(
+        resource: T,
+        diagnostic_label: impl AsRef<str>,
+        release: impl FnOnce(T) + Send + Sync + 'static,
+        executor: std::sync::Arc<dyn FairPlaySdkReleaseExecutor>,
+    ) -> Self {
+        let mut label = diagnostic_label.as_ref().chars().take(64).collect::<String>();
+        if label.trim().is_empty() { label = "unspecified".to_owned(); }
+        Self {
+            resource: Some(resource),
+            release: Some(Box::new(release)),
+            executor,
+            release_observation: None,
+            diagnostic_label: label,
+        }
     }
     /// Construct a resource with an executor selected from vendor documentation.
     pub fn with_executor(
@@ -485,8 +514,9 @@ impl<T: Send + Sync + 'static> FairPlaySdkOwnedResource<T> {
         release: impl FnOnce(T) + Send + Sync + 'static,
         executor: std::sync::Arc<dyn FairPlaySdkReleaseExecutor>,
     ) -> Self {
-        Self { resource: Some(resource), release: Some(Box::new(release)), executor, release_observation: None }
+        Self::with_label_and_executor(resource, "unspecified", release, executor)
     }
+    fn diagnostic_label(&self) -> &str { &self.diagnostic_label }
     fn observe_release(&mut self, observation: std::sync::Arc<FairPlaySdkReleaseObservation>) {
         self.release_observation = Some(observation);
     }
@@ -523,6 +553,7 @@ impl<T: Send + Sync + 'static> fmt::Debug for FairPlaySdkOwnedResource<T> {
         formatter.debug_struct("FairPlaySdkOwnedResource")
             .field("resource", &"[OPAQUE]")
             .field("release", &self.release.is_some())
+            .field("diagnostic_label", &self.diagnostic_label)
             .finish()
     }
 }
@@ -621,6 +652,7 @@ pub enum FairPlaySdkSessionPhase {
 /// value is dropped and can release its native SDK handle. Never put
 /// process-global handles or another client's state in this lease.
 struct FairPlaySdkSessionResourceEntry {
+    diagnostic_label: String,
     release_order: i32,
     registration_order: u64,
     resource: Box<dyn std::any::Any + Send + Sync>,
@@ -631,11 +663,21 @@ struct FairPlaySdkSessionResourceEntry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FairPlaySdkSessionCloseStats {
     pub cleanup_panicked: bool,
+    pub resources_registered: usize,
     pub resources_released: usize,
     pub resources_panicked: usize,
     /// Resources handed to an asynchronous executor whose callback has not completed yet.
     pub resources_pending: usize,
+    /// Resource counts grouped by caller-supplied, non-sensitive labels.
+    pub resources_by_label: Vec<FairPlaySdkResourceLabelCount>,
     pub elapsed_micros: u128,
+}
+
+/// Count of session resources associated with one diagnostic label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FairPlaySdkResourceLabelCount {
+    pub label: String,
+    pub count: usize,
 }
 
 struct FairPlaySdkSessionResources {
@@ -720,10 +762,13 @@ impl FairPlaySdkSessionLease {
             left.release_order.cmp(&right.release_order)
                 .then_with(|| right.registration_order.cmp(&left.registration_order))
         });
+        let resources_registered = resources.len();
         let mut resources_released = 0;
         let mut resources_panicked = 0;
         let mut resources_pending = 0;
+        let mut resources_by_label = std::collections::BTreeMap::<String, usize>::new();
         for entry in resources {
+            *resources_by_label.entry(entry.diagnostic_label.clone()).or_default() += 1;
             let outer_panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 drop(entry.resource);
             })).is_err();
@@ -738,9 +783,13 @@ impl FairPlaySdkSessionLease {
         }
         let stats = FairPlaySdkSessionCloseStats {
             cleanup_panicked,
+            resources_registered,
             resources_released,
             resources_panicked,
             resources_pending,
+            resources_by_label: resources_by_label.into_iter()
+                .map(|(label, count)| FairPlaySdkResourceLabelCount { label, count })
+                .collect(),
             elapsed_micros: started.elapsed().as_micros(),
         };
         *self.close_stats.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(stats);
@@ -793,6 +842,7 @@ impl FairPlaySdkSessionLease {
         let mut resource = resource;
         resource.observe_release(release_observation.clone());
         registry.resources.push(FairPlaySdkSessionResourceEntry {
+            diagnostic_label: resource.diagnostic_label().to_owned(),
             release_order,
             registration_order,
             resource: Box::new(resource),
@@ -804,6 +854,18 @@ impl FairPlaySdkSessionLease {
     /// Number of currently registered resources, intended for diagnostics/tests.
     pub fn retained_resource_count(&self) -> usize {
         self.resources.lock().map(|registry| registry.resources.len()).unwrap_or(0)
+    }
+
+    /// Snapshot currently retained resource counts by non-sensitive label.
+    pub fn retained_resource_counts_by_label(&self) -> Vec<FairPlaySdkResourceLabelCount> {
+        let Ok(registry) = self.resources.lock() else { return Vec::new(); };
+        let mut counts = std::collections::BTreeMap::<String, usize>::new();
+        for entry in &registry.resources {
+            *counts.entry(entry.diagnostic_label.clone()).or_default() += 1;
+        }
+        counts.into_iter()
+            .map(|(label, count)| FairPlaySdkResourceLabelCount { label, count })
+            .collect()
     }
 
     /// Attach the DLL lifetime guard before exposing this lease to RTSP.
