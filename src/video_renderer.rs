@@ -2059,7 +2059,7 @@ pub(crate) fn upload_bgra_frame(
                     )
                 },
             )?;
-            let retry_result = THREAD_RENDERER
+            let (upload_time, present_time) = THREAD_RENDERER
                 .with(|renderer| {
                     let mut renderer = renderer.borrow_mut();
                     let device = renderer
@@ -2110,7 +2110,7 @@ pub(crate) fn upload_bgra_frame(
                 present_ms = present_time.as_secs_f64() * 1000.0,
                 "First BGRA frame presented successfully after device recreation"
             );
-            retry_result
+            (upload_time, present_time)
         }
     };
 
@@ -2931,7 +2931,7 @@ float4 PSMain(VertexOutput input) : SV_Target {{
             self.immediate_context.Draw(3, 0);
             self.immediate_context
                 .PSSetShaderResources(0, Some(&[None]));
-            swap_chain.Present(1, DXGI_PRESENT(0)).map_err(|error| {
+            swap_chain.Present(1, DXGI_PRESENT(0)).ok().map_err(|error| {
                 let hresult = error.code().0 as u32;
                 PRESENT_FAILURES.fetch_add(1, Ordering::Relaxed);
                 LAST_PRESENT_HRESULT.store(hresult, Ordering::Relaxed);
