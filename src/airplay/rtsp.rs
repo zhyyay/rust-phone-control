@@ -13500,6 +13500,56 @@ mod tests {
     }
 
     #[test]
+    fn active_media_worker_keeps_its_rtsp_authorization_context() {
+        let peer_ip = "127.0.0.1".parse().expect("loopback IP");
+        let mut media_receiver = Some(
+            super::MediaSession::start(peer_ip).expect("start media session"),
+        );
+        let mut event_channel = None;
+        let mut timing_client = None;
+        let mut audio_receiver = None;
+        let mut fairplay_ekey = Some(Zeroizing::new([0x11; 72]));
+        let mut fairplay_eiv = Some(Zeroizing::new([0x22; 16]));
+        let mut fairplay_key_message = None;
+        let mut fairplay_initial = None;
+        let mut fairplay_challenge = None;
+        let mut fairplay_session = Some(super::super::fairplay::FairPlaySession::new());
+        let mut pair_verify_session = None;
+        let mut pair_verify_shared_secret = Some(Zeroizing::new([0x33; 32]));
+        let mut mix_pair_verify_shared_secret = true;
+        let mut rtsp_session_id = Some("active-session".to_owned());
+        let mut record_received = true;
+
+        assert!(!super::reap_failed_media_session(
+            &mut event_channel,
+            &mut timing_client,
+            &mut media_receiver,
+            &mut audio_receiver,
+            &mut fairplay_ekey,
+            &mut fairplay_eiv,
+            &mut fairplay_key_message,
+            &mut fairplay_initial,
+            &mut fairplay_challenge,
+            &mut fairplay_session,
+            &mut pair_verify_session,
+            &mut pair_verify_shared_secret,
+            &mut mix_pair_verify_shared_secret,
+            &mut rtsp_session_id,
+            &mut record_received,
+        ));
+        assert!(media_receiver.is_some());
+        assert!(fairplay_ekey.is_some());
+        assert!(fairplay_eiv.is_some());
+        assert!(fairplay_session.is_some());
+        assert!(pair_verify_shared_secret.is_some());
+        assert!(mix_pair_verify_shared_secret);
+        assert_eq!(rtsp_session_id.as_deref(), Some("active-session"));
+        assert!(record_received);
+
+        media_receiver.take();
+    }
+
+    #[test]
     fn failed_media_worker_reaps_the_entire_rtsp_session() {
         let peer_ip = "127.0.0.1".parse().expect("loopback IP");
         let mut media_receiver = Some(
