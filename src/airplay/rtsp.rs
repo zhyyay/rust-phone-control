@@ -2185,7 +2185,7 @@ pub fn serve_with_fairplay_provider(
                             );
                             mix_pair_verify_shared_secret = false;
                             let response = pair_verify::error_response();
-                            write_response(&mut stream, &response, 400)?;
+                            write_binary_error_response(&mut stream, &request.cseq, &response, 400)?;
                             continue;
                         }
                     };
@@ -2201,7 +2201,7 @@ pub fn serve_with_fairplay_provider(
                     );
                     mix_pair_verify_shared_secret = false;
                     let response = pair_verify::error_response();
-                    write_response(&mut stream, &response, 400)?;
+                    write_binary_error_response(&mut stream, &request.cseq, &response, 400)?;
                     continue;
                 }
                 // A new Pair-Verify M1 starts a fresh authenticated transport
@@ -3221,15 +3221,6 @@ mod fairplay_provider_status_tests {
     }
 }
 
-fn parse_pair_verify_mix_header(value: Option<&str>) -> Result<Option<bool>, &'static str> {
-    match value.map(str::trim) {
-        None => Ok(None),
-        Some("0") => Ok(Some(false)),
-        Some("1") => Ok(Some(true)),
-        Some(_) => Err("invalid Pair-Verify FairPlay mix header"),
-    }
-}
-
 fn fairplay_provider_error_status(error: &super::fairplay::FairPlayProviderError) -> u16 {
     match error {
         super::fairplay::FairPlayProviderError::Unavailable
@@ -3266,6 +3257,24 @@ fn write_response(stream: &mut TcpStream, response: &str, status: u16) -> std::i
         response_bytes = response.len(),
         "AirPlay RTSP response sent"
     );
+    Ok(())
+}
+
+fn write_binary_error_response(
+    stream: &mut TcpStream,
+    cseq: &str,
+    body: &[u8],
+    status: u16,
+) -> std::io::Result<()> {
+    let header = format!(
+        "RTSP/1.0 {status} {}\\r\\nCSeq: {cseq}\\r\\nServer: RustPhoneControl/0.1\\r\\nContent-Type: application/octet-stream\\r\\nContent-Length: {}\\r\\n\\r\\n",
+        reason_phrase(status),
+        body.len()
+    );
+    stream.write_all(header.as_bytes())?;
+    stream.write_all(body)?;
+    stream.flush()?;
+    tracing::info!(status, response_bytes = header.len() + body.len(), "AirPlay binary RTSP error response sent");
     Ok(())
 }
 
