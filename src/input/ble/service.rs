@@ -135,23 +135,17 @@ impl BleHidService {
                         }
 
                         match reader.ReadByte()? {
-                            0x00 => {
+                            0x00 | 0x01 => {
                                 let _transition = transition_lock
                                     .lock()
                                     .unwrap_or_else(|p| p.into_inner());
-                                suspended.store(true, Ordering::Release);
-                                reset_cached_reports(
+                                apply_control_point_transition(
+                                    reader.ReadByte()?,
+                                    &suspended,
                                     &mouse_state,
                                     &keyboard_state,
                                     &subscription_generation,
                                 );
-                            }
-                            0x01 => {
-                                let _transition = transition_lock
-                                    .lock()
-                                    .unwrap_or_else(|p| p.into_inner());
-                                suspended.store(false, Ordering::Release);
-                                subscription_generation.fetch_add(1, Ordering::AcqRel);
                             }
                             _ => {
                                 if request.Option()? == GattWriteOption::WriteWithResponse {
@@ -537,6 +531,33 @@ impl Drop for BleHidService {
     }
 }
 
+fn apply_control_point_transition(
+    value: u8,
+    suspended: &AtomicBool,
+    mouse_state: &Mutex<Vec<u8>>,
+    keyboard_state: &Mutex<Vec<u8>>,
+    subscription_generation: &AtomicU64,
+) -> bool {
+    let should_suspend = match value {
+        0x00 => true,
+        0x01 => false,
+        _ => return false,
+    };
+
+    if suspended.load(Ordering::Acquire) == should_suspend {
+        return false;
+    }
+
+    suspended.store(should_suspend, Ordering::Release);
+    if should_suspend {
+        reset_cached_reports(mouse_state, keyboard_state, subscription_generation);
+    } else {
+        // Invalidate any notification started before the resume transition.
+        subscription_generation.fetch_add(1, Ordering::AcqRel);
+    }
+    true
+}
+
 fn reset_cached_reports(
     mouse_state: &Mutex<Vec<u8>>,
     keyboard_state: &Mutex<Vec<u8>>,
@@ -595,6 +616,48 @@ mod connection_state_tests {
         assert_eq!(*mouse.lock().unwrap(), vec![0; MOUSE_REPORT_LEN]);
         assert_eq!(*keyboard.lock().unwrap(), vec![0; KEYBOARD_REPORT_LEN]);
         assert_eq!(generation.load(Ordering::Acquire), 8);
+    }
+
+    #[test]
+    fn control_point_transitions_are_idempotent_and_clear_reports_on_suspend() {
+        use std::sync::{
+            Mutex,
+            atomic::{AtomicBool, AtomicU64, Ordering},
+        };
+
+        let suspended = AtomicBool::new(false);
+        let mouse = Mutex::new(vec![1; MOUSE_REPORT_LEN]);
+        let keyboard = Mutex::new(vec![2; KEYBOARD_REPORT_LEN]);
+        let generation = AtomicU64::new(4);
+
+        assert!(super::apply_control_point_transition(
+            0x00, &suspended, &mouse, &keyboard, &generation
+        ));
+        assert!(suspended.load(Ordering::Acquire));
+        assert_eq!(*mouse.lock().unwrap(), vec![0; MOUSE_REPORT_LEN]);
+        assert_eq!(*keyboard.lock().unwrap(), vec![0; KEYBOARD_REPORT_LEN]);
+        assert_eq!(generation.load(Ordering::Acquire), 5);
+
+        // Repeated suspend writes must not churn generations or report state.
+        assert!(!super::apply_control_point_transition(
+            0x00, &suspended, &mouse, &keyboard, &generation
+        ));
+        assert_eq!(generation.load(Ordering::Acquire), 5);
+
+        assert!(super::apply_control_point_transition(
+            0x01, &suspended, &mouse, &keyboard, &generation
+        ));
+        assert!(!suspended.load(Ordering::Acquire));
+        assert_eq!(generation.load(Ordering::Acquire), 6);
+
+        // Repeated resume writes are also no-ops.
+        assert!(!super::apply_control_point_transition(
+            0x01, &suspended, &mouse, &keyboard, &generation
+        ));
+        assert_eq!(generation.load(Ordering::Acquire), 6);
+        assert!(!super::apply_control_point_transition(
+            0x7F, &suspended, &mouse, &keyboard, &generation
+        ));
     }
 
     #[test]
