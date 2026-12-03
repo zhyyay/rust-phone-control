@@ -287,29 +287,48 @@ impl BleHidService {
         })
     }
 
-    /// Sends a five-byte mouse input report to subscribed GATT clients.
-    pub async fn send_mouse_report(&self, report: MouseReport) -> Result<()> {
-        if self.stopped.load(Ordering::Acquire) {
-            bail!("BLE HID service has stopped");
-        }
-        if self.suspended.load(Ordering::Acquire) {
+    /// Sends a mouse report only while the originating HID subscription is current.
+    ///
+    /// The generation is checked before updating cached state and again after the
+    /// asynchronous Windows notification completes. A transition during the native
+    /// call makes its completion stale and prevents it from being treated as success
+    /// or triggering recovery against a replacement peer.
+    pub async fn send_mouse_report_for_generation(
+        &self,
+        report: MouseReport,
+        expected_generation: u64,
+    ) -> Result<()> {
+        if !self.delivery_generation_is_current(expected_generation) {
             return Ok(());
         }
         let report_bytes = report.as_bytes();
         *self.mouse_state.lock().unwrap_or_else(|p| p.into_inner()) = report_bytes.to_vec();
+        if !self.delivery_generation_is_current(expected_generation) {
+            return Ok(());
+        }
         let buffer = buffer_from_bytes(&report_bytes)?;
-        let results = self
-            .mouse_report
-            .NotifyValueAsync(&buffer)?
-            .await
-            .context("sending mouse HID notification")?;
+        let notification = self.mouse_report.NotifyValueAsync(&buffer)?;
+        let results = match notification.await {
+            Ok(results) => results,
+            Err(error) if !self.delivery_generation_is_current(expected_generation) => {
+                tracing::debug!(expected_generation, "Discarded stale mouse HID notification failure");
+                return Ok(());
+            }
+            Err(error) => return Err(error).context("sending mouse HID notification"),
+        };
+        if !self.delivery_generation_is_current(expected_generation) {
+            return Ok(());
+        }
 
         for index in 0..results.Size()? {
+            if !self.delivery_generation_is_current(expected_generation) {
+                return Ok(());
+            }
             let result = results.GetAt(index)?;
             let status = result.Status()?;
             if status != GattCommunicationStatus::Success {
                 bail!(
-                    "mouse HID notification failed for a subscribed client: {status:?}                      (protocol error: {:?})",
+                    "mouse HID notification failed for a subscribed client: {status:?} (protocol error: {:?})",
                     result.ProtocolError()
                 );
             }
@@ -317,37 +336,72 @@ impl BleHidService {
         Ok(())
     }
 
-    /// Sends an eight-byte keyboard input report to subscribed GATT clients.
-    pub async fn send_keyboard_report(&self, report: KeyboardReport) -> Result<()> {
-        if self.stopped.load(Ordering::Acquire) {
-            bail!("BLE HID service has stopped");
-        }
-        if self.suspended.load(Ordering::Acquire) {
+    /// Sends an eight-byte keyboard report only while the originating HID subscription is current.
+    pub async fn send_keyboard_report_for_generation(
+        &self,
+        report: KeyboardReport,
+        expected_generation: u64,
+    ) -> Result<()> {
+        if !self.delivery_generation_is_current(expected_generation) {
             return Ok(());
         }
         let report_bytes = report.as_bytes();
-        *self
-            .keyboard_state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner()) = report_bytes.to_vec();
+        *self.keyboard_state.lock().unwrap_or_else(|p| p.into_inner()) = report_bytes.to_vec();
+        if !self.delivery_generation_is_current(expected_generation) {
+            return Ok(());
+        }
         let buffer = buffer_from_bytes(&report_bytes)?;
-        let results = self
-            .keyboard_report
-            .NotifyValueAsync(&buffer)?
-            .await
-            .context("sending keyboard HID notification")?;
+        let notification = self.keyboard_report.NotifyValueAsync(&buffer)?;
+        let results = match notification.await {
+            Ok(results) => results,
+            Err(error) if !self.delivery_generation_is_current(expected_generation) => {
+                tracing::debug!(expected_generation, "Discarded stale keyboard HID notification failure");
+                return Ok(());
+            }
+            Err(error) => return Err(error).context("sending keyboard HID notification"),
+        };
+        if !self.delivery_generation_is_current(expected_generation) {
+            return Ok(());
+        }
 
         for index in 0..results.Size()? {
+            if !self.delivery_generation_is_current(expected_generation) {
+                return Ok(());
+            }
             let result = results.GetAt(index)?;
             let status = result.Status()?;
             if status != GattCommunicationStatus::Success {
                 bail!(
-                    "keyboard HID notification failed for a subscribed client: {status:?}                      (protocol error: {:?})",
+                    "keyboard HID notification failed for a subscribed client: {status:?} (protocol error: {:?})",
                     result.ProtocolError()
                 );
             }
         }
         Ok(())
+    }
+
+    /// Sends a five-byte mouse input report using the currently observed subscription.
+    pub async fn send_mouse_report(&self, report: MouseReport) -> Result<()> {
+        if self.stopped.load(Ordering::Acquire) {
+            bail!("BLE HID service has stopped");
+        }
+        let generation = self.subscription_generation();
+        self.send_mouse_report_for_generation(report, generation).await
+    }
+
+    /// Sends an eight-byte keyboard input report using the currently observed subscription.
+    pub async fn send_keyboard_report(&self, report: KeyboardReport) -> Result<()> {
+        if self.stopped.load(Ordering::Acquire) {
+            bail!("BLE HID service has stopped");
+        }
+        let generation = self.subscription_generation();
+        self.send_keyboard_report_for_generation(report, generation).await
+    }
+
+    fn delivery_generation_is_current(&self, expected_generation: u64) -> bool {
+        !self.stopped.load(Ordering::Acquire)
+            && !self.suspended.load(Ordering::Acquire)
+            && self.subscription_generation.load(Ordering::Acquire) == expected_generation
     }
 
     /// Returns whether the HID host has suspended input reports.
