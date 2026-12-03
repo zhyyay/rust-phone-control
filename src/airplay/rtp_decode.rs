@@ -48,6 +48,12 @@ pub struct ExternalDecodeStats {
     pub mft_output_samples: u64,
     /// Successful MFT ProcessOutput calls that returned no sample.
     pub mft_output_without_sample: u64,
+    /// Failed MFT ProcessInput calls.
+    pub mft_input_failures: u64,
+    /// Failed MFT ProcessOutput calls, excluding NEED_MORE_INPUT and stream changes.
+    pub mft_output_failures: u64,
+    /// MFT output stream renegotiation events.
+    pub mft_stream_changes: u64,
     pub decoder_initializations: u64,
     pub decoder_reinitializations: u64,
     pub decoder_initialization_failures: u64,
@@ -80,8 +86,18 @@ static LAST_FRAME_UNIX_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::Ato
 
 pub fn stats() -> ExternalDecodeStats {
     use std::sync::atomic::Ordering::Relaxed;
-    let (mft_input_accepted, mft_need_more_input, mft_output_samples, mft_output_without_sample) =
-        super::decoder::mft_diagnostics();
+    let (
+        mft_input_accepted,
+        mft_need_more_input,
+        mft_output_samples,
+        mft_output_without_sample,
+        mft_input_failures,
+        mft_output_failures,
+        mft_stream_changes,
+        mft_input_failures,
+        mft_output_failures,
+        mft_stream_changes,
+    ) = super::decoder::mft_diagnostics();
     ExternalDecodeStats {
         access_units_received: DECODE_AUS.load(Relaxed),
         bytes_received: DECODE_BYTES.load(Relaxed),
