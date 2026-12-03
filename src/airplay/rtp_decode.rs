@@ -233,62 +233,80 @@ fn h264_pps_ids(nal: &[u8]) -> Option<(u32, u32)> {
 /// of being combined with the other half of the previously active config.
 #[derive(Debug, Default)]
 struct H264ParameterSetStager {
-    pending_sps: Option<Vec<u8>>,
-    pending_pps: Option<Vec<u8>>,
+    // H.264 permits up to 32 SPS and 256 PPS identifiers. Retain candidates
+    // independently so an access unit carrying several configurations does
+    // not silently overwrite all but its last parameter set.
+    sps_by_id: std::collections::BTreeMap<u32, Vec<u8>>,
+    pps_by_id: std::collections::BTreeMap<u32, (u32, Vec<u8>)>,
 }
 
 impl H264ParameterSetStager {
-    /// Returns whether this access unit carried a parameter set and, once both
-    /// halves have arrived, the newly staged pair.
+    /// Cache all valid parameter sets in the access unit and return a complete
+    /// SPS/PPS pair only when the PPS references that SPS identifier.
     fn push(
         &mut self,
         bytes: &[u8],
         active: Option<&(Vec<u8>, Vec<u8>)>,
     ) -> (bool, Option<(Vec<u8>, Vec<u8>)>) {
-        let mut observed_sps = None;
-        let mut observed_pps = None;
+        let mut changed = false;
+        let mut observed_sps_ids = Vec::new();
+        let mut observed_pps_ids = Vec::new();
+
         for unit in split_annex_b(bytes) {
             match classify_nal(VideoCodec::H264, unit.bytes) {
-                NalUnitKind::H264Sps if unit.bytes.len() >= 4 => {
-                    observed_sps = Some(unit.bytes.to_vec());
+                NalUnitKind::H264Sps => {
+                    if let Some(id) = h264_sps_id(unit.bytes) {
+                        let candidate = unit.bytes.to_vec();
+                        if self.sps_by_id.get(&id) != Some(&candidate) {
+                            changed |= active.map_or(true, |(sps, _)| sps != &candidate);
+                            self.sps_by_id.insert(id, candidate);
+                        }
+                        observed_sps_ids.push(id);
+                    }
                 }
-                NalUnitKind::H264Pps if unit.bytes.len() >= 2 => {
-                    observed_pps = Some(unit.bytes.to_vec());
+                NalUnitKind::H264Pps => {
+                    if let Some((pps_id, sps_id)) = h264_pps_ids(unit.bytes) {
+                        let candidate = unit.bytes.to_vec();
+                        let differs = self.pps_by_id.get(&pps_id)
+                            .map_or(true, |(old_sps_id, old_pps)| {
+                                *old_sps_id != sps_id || old_pps != &candidate
+                            });
+                        if differs {
+                            changed |= active.map_or(true, |(_, pps)| pps != &candidate);
+                            self.pps_by_id.insert(pps_id, (sps_id, candidate));
+                        }
+                        observed_pps_ids.push(pps_id);
+                    }
                 }
                 _ => {}
             }
         }
 
-        let changed_sps = observed_sps.as_ref().is_some_and(|candidate| {
-            active.map_or(true, |(sps, _)| sps != candidate)
-        });
-        let changed_pps = observed_pps.as_ref().is_some_and(|candidate| {
-            active.map_or(true, |(_, pps)| pps != candidate)
-        });
-        let has_pending = self.pending_sps.is_some() || self.pending_pps.is_some();
-        let saw_parameter_set = observed_sps.is_some() || observed_pps.is_some();
-        if changed_sps || changed_pps || has_pending {
-            if let Some(sps) = observed_sps {
-                self.pending_sps = Some(sps);
-            }
-            if let Some(pps) = observed_pps {
-                self.pending_pps = Some(pps);
+        // Prefer a pair touched by this access unit, then fall back to any
+        // complete cached pair. This supports SPS-first and PPS-first delivery.
+        let mut candidate_pps_ids = observed_pps_ids;
+        for pps_id in self.pps_by_id.keys() {
+            if !candidate_pps_ids.contains(pps_id) {
+                candidate_pps_ids.push(*pps_id);
             }
         }
-
-        let pair = match (&self.pending_sps, &self.pending_pps) {
-            (Some(sps), Some(pps)) => {
-                let sps_id = h264_sps_id(sps);
-                let pps_sps_id = h264_pps_ids(pps).map(|(_, sps_id)| sps_id);
-                if sps_id.is_some() && sps_id == pps_sps_id {
-                    Some((self.pending_sps.take().expect("staged SPS"), self.pending_pps.take().expect("staged PPS")))
-                } else {
-                    None
-                }
+        let mut pair = None;
+        for pps_id in candidate_pps_ids {
+            let Some((sps_id, pps)) = self.pps_by_id.get(&pps_id) else {
+                continue;
+            };
+            let Some(sps) = self.sps_by_id.get(sps_id) else {
+                continue;
+            };
+            if active.is_some_and(|(active_sps, active_pps)| {
+                active_sps == sps && active_pps == pps
+            }) {
+                continue;
             }
-            _ => None,
-        };
-        (saw_parameter_set && (changed_sps || changed_pps || has_pending), pair)
+            pair = Some((sps.clone(), pps.clone()));
+            break;
+        }
+        (changed, pair)
     }
 }
 
