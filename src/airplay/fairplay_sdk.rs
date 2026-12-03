@@ -670,6 +670,7 @@ mod tests {
         fail_m3: bool,
         return_foreign_context: bool,
         resolve_calls: std::sync::atomic::AtomicUsize,
+        finish_calls: std::sync::atomic::AtomicUsize,
     }
 
     impl super::FairPlaySdkProviderAdapter for MockSdkAdapter {
@@ -704,6 +705,8 @@ mod tests {
             super::super::fairplay::FairPlayKeys,
             super::super::fairplay::FairPlayProviderError,
         > {
+            self.finish_calls
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             if self.fail_m3 {
                 return Err(super::super::fairplay::FairPlayProviderError::AuthenticationFailed);
             }
@@ -844,6 +847,39 @@ mod tests {
                 .expect("lease remains attached to original exchange")
                 .phase(),
             super::FairPlaySdkSessionPhase::Failed
+        );
+    }
+
+    #[test]
+    fn bridge_rejects_setup_before_m3_and_poisoned_exchange_cannot_authenticate() {
+        use super::super::fairplay::FairPlaySapProvider;
+
+        let adapter = std::sync::Arc::new(MockSdkAdapter::default());
+        let bridge = super::FairPlaySdkProviderBridge::new(adapter.clone());
+        let m1 = test_m1();
+        let m3 = test_m3();
+        let challenge = bridge.begin(&m1).expect("M1 accepted");
+
+        let setup = bridge.resolve_stream_keys(
+            &[0u8; 164],
+            challenge.session_context.as_ref(),
+            Some(&[0u8; 72]),
+            Some(&[0u8; 16]),
+            None,
+            false,
+            1,
+        );
+        assert!(setup.is_err(), "SETUP must wait for M3 authentication");
+        assert!(bridge.finish(&m1, &challenge, &m3).is_err());
+        assert_eq!(
+            adapter.finish_calls.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "a poisoned exchange must not reach the SDK M3 verifier"
+        );
+        assert_eq!(
+            adapter.resolve_calls.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "pre-authentication SETUP must not reach the SDK key resolver"
         );
     }
 
