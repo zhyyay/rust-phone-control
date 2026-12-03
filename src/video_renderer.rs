@@ -64,6 +64,67 @@ static DEVICE_RECOVERY_FAILURES: AtomicU64 = AtomicU64::new(0);
 static RENDER_ERRORS: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Default)]
+struct RenderStageHistogram {
+    buckets: [u64; 64],
+    count: u64,
+}
+
+impl RenderStageHistogram {
+    fn record(&mut self, duration: Duration) {
+        let nanos = duration.as_nanos().min(u64::MAX as u128) as u64;
+        let bucket = if nanos <= 1 { 0 } else {
+            (u64::BITS - nanos.leading_zeros() - 1) as usize
+        };
+        self.buckets[bucket] = self.buckets[bucket].saturating_add(1);
+        self.count = self.count.saturating_add(1);
+    }
+
+    fn percentile_upper_ms(&self, percentile: u32) -> f64 {
+        if self.count == 0 { return 0.0; }
+        let rank = (self.count as u128 * percentile as u128 + 99) / 100;
+        let mut cumulative = 0u128;
+        for (index, count) in self.buckets.iter().enumerate() {
+            cumulative += *count as u128;
+            if cumulative >= rank {
+                let upper = if index == 63 { u64::MAX } else {
+                    (1u64 << (index + 1)).saturating_sub(1)
+                };
+                return upper as f64 / 1_000_000.0;
+            }
+        }
+        0.0
+    }
+
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
+#[cfg(test)]
+mod render_stage_histogram_tests {
+    use super::RenderStageHistogram;
+    use std::time::Duration;
+
+    #[test]
+    fn reports_upper_bound_percentiles_for_upload_and_present_stages() {
+        let mut histogram = RenderStageHistogram::default();
+        for millis in [1, 2, 3, 8, 16, 32, 80] {
+            histogram.record(Duration::from_millis(millis));
+        }
+        assert_eq!(histogram.count, 7);
+        assert!(histogram.percentile_upper_ms(50) >= 8.0);
+        assert!(histogram.percentile_upper_ms(95) >= 64.0);
+        assert!(histogram.percentile_upper_ms(99) >= 64.0);
+    }
+
+    #[test]
+    fn empty_histogram_has_zero_percentiles() {
+        let histogram = RenderStageHistogram::default();
+        assert_eq!(histogram.percentile_upper_ms(95), 0.0);
+    }
+}
+
+#[derive(Default)]
 struct PresentIntervalStats {
     buckets: [u64; 64],
     count: u64,
@@ -1352,6 +1413,8 @@ pub(crate) fn upload_nv12_frame(
         device.stats_upload_max_ms = device.stats_upload_max_ms.max(upload_ms);
         device.stats_present_total_ms += present_ms;
         device.stats_present_max_ms = device.stats_present_max_ms.max(present_ms);
+        device.stats_upload_latency.record(upload_time);
+        device.stats_present_latency.record(present_time);
         let elapsed = device.stats_window_started.elapsed();
         if elapsed >= Duration::from_secs(1) {
             let frames = device.stats_frames as f64;
@@ -1361,6 +1424,12 @@ pub(crate) fn upload_nv12_frame(
                 upload_max_ms = device.stats_upload_max_ms,
                 present_avg_ms = device.stats_present_total_ms / frames,
                 present_max_ms = device.stats_present_max_ms,
+                upload_p50_upper_ms = device.stats_upload_latency.percentile_upper_ms(50),
+                upload_p95_upper_ms = device.stats_upload_latency.percentile_upper_ms(95),
+                upload_p99_upper_ms = device.stats_upload_latency.percentile_upper_ms(99),
+                present_p50_upper_ms = device.stats_present_latency.percentile_upper_ms(50),
+                present_p95_upper_ms = device.stats_present_latency.percentile_upper_ms(95),
+                present_p99_upper_ms = device.stats_present_latency.percentile_upper_ms(99),
                 frames = device.stats_frames,
                 "D3D11 NV12 preview performance"
             );
@@ -1369,6 +1438,8 @@ pub(crate) fn upload_nv12_frame(
             device.stats_upload_max_ms = 0.0;
             device.stats_present_total_ms = 0.0;
             device.stats_present_max_ms = 0.0;
+            device.stats_upload_latency.reset();
+            device.stats_present_latency.reset();
             device.stats_window_started = Instant::now();
         }
         Ok(())
@@ -1553,6 +1624,8 @@ pub(crate) struct D3d11Device {
     stats_upload_max_ms: f64,
     stats_present_total_ms: f64,
     stats_present_max_ms: f64,
+    stats_upload_latency: RenderStageHistogram,
+    stats_present_latency: RenderStageHistogram,
     present_interval_stats: PresentIntervalStats,
     display_frame_stats: DisplayFrameStats,
     _thread_affinity: PhantomData<Rc<()>>,
@@ -1651,6 +1724,8 @@ impl D3d11Device {
             stats_upload_max_ms: 0.0,
             stats_present_total_ms: 0.0,
             stats_present_max_ms: 0.0,
+            stats_upload_latency: RenderStageHistogram::default(),
+            stats_present_latency: RenderStageHistogram::default(),
             present_interval_stats: PresentIntervalStats::default(),
             display_frame_stats: DisplayFrameStats::default(),
             _thread_affinity: PhantomData,
