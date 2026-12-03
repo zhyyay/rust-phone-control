@@ -4418,15 +4418,21 @@ mod tests {
             clients.push((writer, reader, marker));
         }
 
-        // Start both exchanges before completing either one, forcing the
-        // server to retain two independent M1/M2 contexts concurrently.
+        // Authenticate each transport before starting FairPlay. Pair-Verify
+        // M1 intentionally resets RTSP/FairPlay state on a new context.
+        for (writer, reader, _) in &mut clients {
+            complete_pair_verify(reader, writer, 1, exchange);
+        }
+
+        // Start both FairPlay exchanges before completing either one, forcing
+        // the server to retain two independent M1/M2 contexts concurrently.
         for (writer, reader, marker) in &mut clients {
             let mut m1 = vec![0u8; 16];
             m1[..4].copy_from_slice(b"FPLY");
             m1[4..8].copy_from_slice(&[3, 1, 1, 0]);
             m1[8..12].copy_from_slice(&4u32.to_be_bytes());
             m1[12..16].copy_from_slice(&[0x02, 0x00, *marker, 0xbb]);
-            let (status, m2) = exchange(reader, writer, "POST", "/fp-setup", 1, &m1);
+            let (status, m2) = exchange(reader, writer, "POST", "/fp-setup", 3, &m1);
             assert!(status.starts_with("RTSP/1.0 200"), "{status}");
             assert_eq!(m2[14..], [*marker; 128]);
         }
@@ -4443,7 +4449,7 @@ mod tests {
         // Complete in reverse order to detect accidental cross-connection
         // state sharing rather than merely sequential session reuse.
         for (writer, reader, marker) in clients.iter_mut().rev() {
-            let (status, m4) = exchange(reader, writer, "POST", "/fp-setup", 2, &m3);
+            let (status, m4) = exchange(reader, writer, "POST", "/fp-setup", 4, &m3);
             assert!(status.starts_with("RTSP/1.0 200"), "{status}");
             assert_eq!(&m4[12..], &[0x75; 20]);
         }
@@ -4451,12 +4457,6 @@ mod tests {
         let mut finished = provider.finished_contexts.lock().unwrap().clone();
         finished.sort_unstable();
         assert_eq!(finished, vec![0x11, 0x22]);
-
-        // Pair-Verify is independent per RTSP connection and must complete
-        // before either session may request encrypted video stream keys.
-        for (writer, reader, _) in &mut clients {
-            complete_pair_verify(reader, writer, 3, exchange);
-        }
 
         // Continue both independent RTSP sessions through session SETUP and
         // video stream SETUP. The stream-key callback must receive the opaque
@@ -5587,8 +5587,6 @@ mod tests {
             .expect("set RTSP response timeout");
 
         let sender = UdpSocket::bind("127.0.0.1:0").expect("bind timing sender");
-        complete_pair_verify(&mut reader, &mut writer, 3, exchange);
-
         let mut session = Dictionary::new();
         session.insert(
             "sessionUUID".into(),
@@ -7381,6 +7379,10 @@ mod tests {
             .unwrap();
         let mut reader = BufReader::new(writer.try_clone().unwrap());
 
+        // Pair-Verify starts the transport authentication context and clears
+        // prior session state, so it must precede the FairPlay M1/M3 exchange.
+        complete_pair_verify(&mut reader, &mut writer, 1, exchange);
+
         let mut m1 = vec![0u8; 16];
         m1[..4].copy_from_slice(b"FPLY");
         m1[4..8].copy_from_slice(&[3, 1, 1, 0]);
@@ -7756,7 +7758,7 @@ mod tests {
         m1[4..8].copy_from_slice(&[3, 1, 1, 0]);
         m1[8..12].copy_from_slice(&4u32.to_be_bytes());
         m1[12..16].copy_from_slice(&[0x02, 0x00, 0x02, 0xbb]);
-        let (m2_status, m2) = exchange(&mut reader, &mut writer, "POST", "/fp-setup", 1, &m1);
+        let (m2_status, m2) = exchange(&mut reader, &mut writer, "POST", "/fp-setup", 3, &m1);
         assert!(m2_status.starts_with("RTSP/1.0 200"), "{m2_status}");
         assert_eq!(m2.len(), 142);
 
@@ -7768,7 +7770,7 @@ mod tests {
         m3[13..16].copy_from_slice(b"KEY");
         m3[16..144].fill(0x64);
         m3[144..164].fill(0x75);
-        let (m4_status, m4) = exchange(&mut reader, &mut writer, "POST", "/fp-setup", 2, &m3);
+        let (m4_status, m4) = exchange(&mut reader, &mut writer, "POST", "/fp-setup", 4, &m3);
         assert!(m4_status.starts_with("RTSP/1.0 200"), "{m4_status}");
         assert_eq!(
             m4.len(),
