@@ -912,6 +912,37 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
+    fn owned_sdk_resource_releases_exactly_once() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        let released = Arc::new(AtomicUsize::new(0));
+        let resource = super::FairPlaySdkOwnedResource::new(
+            String::from("opaque-handle"),
+            {
+                let released = Arc::clone(&released);
+                move |handle| {
+                    assert_eq!(handle, "opaque-handle");
+                    released.fetch_add(1, Ordering::SeqCst);
+                }
+            },
+        );
+        assert_eq!(resource.get(), "opaque-handle");
+        drop(resource);
+        assert_eq!(released.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn owned_sdk_resource_contains_release_callback_panics() {
+        let resource = super::FairPlaySdkOwnedResource::new(7_u32, |_| {
+            panic!("vendor release callback panic");
+        });
+        drop(resource);
+    }
+
+    #[test]
     fn sdk_session_lease_releases_vendor_state_after_last_reference() {
         use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
