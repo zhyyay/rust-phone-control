@@ -508,13 +508,20 @@ pub trait FairPlaySapProvider: Send + Sync {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-/// A provider that has passed the complete startup-readiness check.
+/// Backend boundary for a native or dynamically loaded authorized SAP SDK.
 ///
-/// Construct this at the application boundary before publishing the built-in
-/// receiver. Keeping the validated provider in one value prevents call sites
-/// from accidentally treating an arbitrary, unvalidated trait object as ready.
+/// Implementations own SDK/library handles and must make shutdown safe after
+/// successful initialization. If initialize() fails partway through, the
+/// backend is responsible for rolling back its own partial initialization.
+pub trait FairPlayProviderBackend: Send + Sync {
+    fn initialize(&self) -> Result<Arc<dyn FairPlaySapProvider>, FairPlayProviderError>;
+    fn shutdown(&self) -> Result<(), FairPlayProviderError>;
+}
+
+/// A provider that has passed startup validation and owns its SDK lifetime.
 pub struct FairPlayProviderRuntime {
     provider: Arc<dyn FairPlaySapProvider>,
+    backend: Option<Arc<dyn FairPlayProviderBackend>>,
 }
 
 impl FairPlayProviderRuntime {
@@ -522,11 +529,39 @@ impl FairPlayProviderRuntime {
         provider: Arc<dyn FairPlaySapProvider>,
     ) -> Result<Self, FairPlayProviderError> {
         provider.validate_configuration()?;
-        Ok(Self { provider })
+        Ok(Self { provider, backend: None })
+    }
+
+    /// Initialize the SDK backend, validate its provider, and retain the
+    /// backend until the receiver has stopped all client sessions.
+    pub fn initialize_with_backend(
+        backend: Arc<dyn FairPlayProviderBackend>,
+    ) -> Result<Self, FairPlayProviderError> {
+        let provider = backend.initialize()?;
+        if let Err(error) = provider.validate_configuration() {
+            if let Err(shutdown_error) = backend.shutdown() {
+                tracing::warn!(
+                    error = %shutdown_error,
+                    "FairPlay SDK shutdown failed after provider validation error"
+                );
+            }
+            return Err(error);
+        }
+        Ok(Self { provider, backend: Some(backend) })
     }
 
     pub(crate) fn provider(&self) -> Arc<dyn FairPlaySapProvider> {
         Arc::clone(&self.provider)
+    }
+}
+
+impl Drop for FairPlayProviderRuntime {
+    fn drop(&mut self) {
+        if let Some(backend) = self.backend.take() {
+            if let Err(error) = backend.shutdown() {
+                tracing::warn!(error = %error, "FairPlay SDK shutdown failed");
+            }
+        }
     }
 }
 
@@ -932,6 +967,52 @@ mod tests {
                 iv: Zeroizing::new([0x5A; 16]),
             })
         }
+    }
+
+    struct TestProviderBackend {
+        initialize_calls: std::sync::atomic::AtomicUsize,
+        shutdown_calls: std::sync::atomic::AtomicUsize,
+        provider: Arc<dyn FairPlaySapProvider>,
+    }
+
+    impl FairPlayProviderBackend for TestProviderBackend {
+        fn initialize(&self) -> Result<Arc<dyn FairPlaySapProvider>, FairPlayProviderError> {
+            self.initialize_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(Arc::clone(&self.provider))
+        }
+
+        fn shutdown(&self) -> Result<(), FairPlayProviderError> {
+            self.shutdown_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn provider_backend_is_shutdown_when_validation_fails() {
+        let backend = Arc::new(TestProviderBackend {
+            initialize_calls: std::sync::atomic::AtomicUsize::new(0),
+            shutdown_calls: std::sync::atomic::AtomicUsize::new(0),
+            provider: Arc::new(NoStreamKeyProvider),
+        });
+        let result = FairPlayProviderRuntime::initialize_with_backend(backend.clone());
+        assert!(matches!(result, Err(FairPlayProviderError::KeyUnwrapUnavailable)));
+        assert_eq!(backend.initialize_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(backend.shutdown_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn provider_backend_stays_alive_until_runtime_is_dropped() {
+        let backend = Arc::new(TestProviderBackend {
+            initialize_calls: std::sync::atomic::AtomicUsize::new(0),
+            shutdown_calls: std::sync::atomic::AtomicUsize::new(0),
+            provider: Arc::new(CustomResolverProvider),
+        });
+        let runtime = FairPlayProviderRuntime::initialize_with_backend(backend.clone())
+            .expect("backend provider validates");
+        assert_eq!(backend.initialize_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(backend.shutdown_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        drop(runtime);
+        assert_eq!(backend.shutdown_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]
