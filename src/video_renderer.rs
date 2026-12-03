@@ -752,7 +752,11 @@ fn reset_recovery_lifecycle_state() {
 }
 
 
-fn record_recovery_failure(\n    error: anyhow::Error,\n    stage: &'static str,\n    generation: u64,\n) -> anyhow::Error {
+fn record_recovery_failure(
+    error: anyhow::Error,
+    stage: &'static str,
+    generation: u64,
+) -> anyhow::Error {
     DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| {
         let next = streak.get().saturating_add(1);
         streak.set(next);
