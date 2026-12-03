@@ -767,8 +767,8 @@ mod tests {
     fn bridge_completes_m1_m2_m3_and_multiple_setup_key_resolutions() {
         use super::super::fairplay::FairPlaySapProvider;
 
-        let adapter = MockSdkAdapter::default();
-        let bridge = test_bridge(adapter);
+        let adapter = std::sync::Arc::new(MockSdkAdapter::default());
+        let bridge = super::FairPlaySdkProviderBridge::new(adapter.clone());
         bridge.validate_configuration().expect("SDK descriptor is valid");
         let m1 = test_m1();
         let m3 = test_m3();
@@ -796,6 +796,11 @@ mod tests {
                 )
                 .expect("authenticated exchange resolves stream keys");
         }
+        assert_eq!(
+            adapter.resolve_calls.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "both stream IDs must be independently resolved"
+        );
     }
 
     #[test]
