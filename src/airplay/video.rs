@@ -2793,7 +2793,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn annex_b_empty_nal_is_detected_between_start_codes() {
         let stream = [
             0, 0, 0, 1, 0x67, 0x42, 0,
