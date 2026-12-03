@@ -2931,16 +2931,19 @@ float4 PSMain(VertexOutput input) : SV_Target {{
             self.immediate_context.Draw(3, 0);
             self.immediate_context
                 .PSSetShaderResources(0, Some(&[None]));
-            swap_chain.Present(1, DXGI_PRESENT(0)).ok().map_err(|error| {
-                let hresult = error.code().0 as u32;
-                PRESENT_FAILURES.fetch_add(1, Ordering::Relaxed);
-                LAST_PRESENT_HRESULT.store(hresult, Ordering::Relaxed);
-                tracing::error!(
-                    hresult = format!("0x{hresult:08X}"),
-                    "IDXGISwapChain::Present failed for BGRA frame"
-                );
-                error
-            })
+            swap_chain
+                .Present(1, DXGI_PRESENT(0))
+                .ok()
+                .map_err(|error| {
+                    let hresult = error.code().0 as u32;
+                    PRESENT_FAILURES.fetch_add(1, Ordering::Relaxed);
+                    LAST_PRESENT_HRESULT.store(hresult, Ordering::Relaxed);
+                    tracing::error!(
+                        hresult = format!("0x{hresult:08X}"),
+                        "IDXGISwapChain::Present failed for BGRA frame"
+                    );
+                    error
+                })
         }
         .context("D3D11 BGRA draw completed but Present failed")?;
         self.record_submitted_present(expected_refresh);

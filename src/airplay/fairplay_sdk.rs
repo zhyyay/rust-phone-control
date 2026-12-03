@@ -3067,8 +3067,10 @@ mod tests {
     impl super::FairPlaySdkProviderAdapter for MockSdkAdapter {
         fn descriptor(
             &self,
-        ) -> Result<super::FairPlaySdkDescriptor, super::super::super::fairplay::FairPlayProviderError>
-        {
+        ) -> Result<
+            super::FairPlaySdkDescriptor,
+            super::super::super::fairplay::FairPlayProviderError,
+        > {
             if self.panic_descriptor {
                 panic!("mock descriptor panic");
             }
@@ -3118,7 +3120,9 @@ mod tests {
                 panic!("mock finish panic");
             }
             if self.fail_m3 {
-                return Err(super::super::super::fairplay::FairPlayProviderError::AuthenticationFailed);
+                return Err(
+                    super::super::super::fairplay::FairPlayProviderError::AuthenticationFailed,
+                );
             }
             let session_context = if self.return_foreign_context {
                 let foreign = super::FairPlaySdkSessionLease::new(MockVendorSession {
@@ -3152,9 +3156,11 @@ mod tests {
                 panic!("mock resolver panic");
             }
             if self.fail_resolve {
-                return Err(super::super::super::fairplay::FairPlayProviderError::Internal(
-                    "mock resolver failure".to_owned(),
-                ));
+                return Err(
+                    super::super::super::fairplay::FairPlayProviderError::Internal(
+                        "mock resolver failure".to_owned(),
+                    ),
+                );
             }
             let lease = session_context
                 .downcast_ref::<super::FairPlaySdkSessionLease>()
