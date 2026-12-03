@@ -2930,8 +2930,16 @@ mod tests {
     #[test]
     fn windows_adapter_shell_keeps_library_owned_and_validates_descriptor() {
         let path = std::path::PathBuf::from(r"C:\Windows\System32\kernel32.dll");
-        let library = FairPlaySdkLibrary::load(path, &["GetCurrentProcessId"])
-            .expect("system DLL export should be discoverable");
+        let library = FairPlaySdkLibrary::load(
+            path,
+            &[
+                "GetCurrentProcessId",
+                "GetCurrentThreadId",
+                "GetTickCount",
+                "GetModuleHandleW",
+            ],
+        )
+        .expect("system DLL exports should be discoverable");
         let abi = FairPlaySdkAbiContract::new(
             "GetCurrentProcessId",
             "GetCurrentThreadId",
