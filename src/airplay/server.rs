@@ -8,11 +8,13 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 
-use super::{config, fairplay::{FairPlayProviderRuntime, FairPlaySapProvider}, rtsp};
+use super::{config, fairplay::{FairPlayProviderBackend, FairPlayProviderRuntime, FairPlaySapProvider}, rtsp};
 
 pub struct ControlServer {
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
+    // Kept until Drop has stopped and joined the listener/client workers.
+    fairplay_runtime: Option<Arc<FairPlayProviderRuntime>>,
 }
 
 impl ControlServer {
@@ -23,12 +25,21 @@ impl ControlServer {
     /// Start the listener with an explicitly supplied authorized FairPlay SAP
     /// provider. The default start() path remains fail-closed.
     pub fn start_with_fairplay_provider(provider: Arc<dyn FairPlaySapProvider>) -> Result<Self> {
-        let runtime = FairPlayProviderRuntime::initialize(provider)
-            .context("FairPlay SAP provider is not ready for complete stream-key negotiation")?;
-        Self::start_inner(Some(runtime.provider()))
+        let runtime = Arc::new(FairPlayProviderRuntime::initialize(provider)
+            .context("FairPlay SAP provider is not ready for complete stream-key negotiation")?);
+        Self::start_inner(Some(runtime))
     }
 
-    fn start_inner(fairplay_provider: Option<Arc<dyn FairPlaySapProvider>>) -> Result<Self> {
+    /// Start with an SDK backend whose lifetime is tied to this server.
+    pub fn start_with_fairplay_backend(
+        backend: Arc<dyn FairPlayProviderBackend>,
+    ) -> Result<Self> {
+        let runtime = Arc::new(FairPlayProviderRuntime::initialize_with_backend(backend)
+            .context("FairPlay SAP SDK backend failed initialization or readiness validation")?);
+        Self::start_inner(Some(runtime))
+    }
+
+    fn start_inner(fairplay_runtime: Option<Arc<FairPlayProviderRuntime>>) -> Result<Self> {
         let listener = TcpListener::bind(("0.0.0.0", config::TCP_PORT))
             .with_context(|| format!("bind AirPlay TCP port {}", config::TCP_PORT))?;
         listener
@@ -37,6 +48,7 @@ impl ControlServer {
 
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop);
+        let fairplay_provider = fairplay_runtime.as_ref().map(|runtime| runtime.provider());
         let worker = thread::Builder::new()
             .name("airplay-control".to_owned())
             .spawn(move || run_listener(listener, worker_stop, fairplay_provider))
@@ -46,6 +58,7 @@ impl ControlServer {
         Ok(Self {
             stop,
             worker: Some(worker),
+            fairplay_runtime,
         })
     }
 }
