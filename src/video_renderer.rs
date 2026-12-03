@@ -1231,6 +1231,9 @@ fn ensure_swap_chain_with_recovery(hwnd: HWND, width: u32, height: u32) -> anyho
             error.context("could not recreate the native video swap chain after device removal")
         );
     }
+    replacement
+        .validate_swap_chain_resources(hwnd, width, height)
+        .context("replacement D3D11 swap-chain resource validation failed")?;
 
     THREAD_RENDERER.with(|renderer| {
         *renderer.borrow_mut() = Some(replacement);
@@ -1368,6 +1371,9 @@ fn recreate_device_after_removal(
             error.context("could not recreate the native video swap chain after device removal")
         );
     }
+    replacement
+        .validate_swap_chain_resources(hwnd, surface_width, surface_height)
+        .context("replacement D3D11 swap-chain resource validation failed")?;
 
     THREAD_RENDERER.with(|renderer| {
         *renderer.borrow_mut() = Some(replacement);
@@ -1396,6 +1402,9 @@ pub(crate) fn upload_nv12_frame(
             RENDER_UPLOAD_FAILURES.fetch_add(1, Ordering::Relaxed);
             error.context("D3D11 frame upload stage failed")
         })?;
+        device
+            .validate_uploaded_frame_resources(width, height, true)
+            .context("NV12 GPU resource validation failed")?;
         let upload_time = upload_started.elapsed();
         UPLOADED_FRAMES.fetch_add(1, Ordering::Relaxed);
         device
@@ -1486,6 +1495,9 @@ pub(crate) fn upload_nv12_frame(
             RENDER_UPLOAD_FAILURES.fetch_add(1, Ordering::Relaxed);
             error.context("D3D11 frame upload stage failed")
         })?;
+        device
+            .validate_uploaded_frame_resources(width, height, true)
+            .context("NV12 GPU resource validation failed")?;
                     let upload_time = upload_started.elapsed();
                     UPLOADED_FRAMES.fetch_add(1, Ordering::Relaxed);
                     device
@@ -1605,6 +1617,9 @@ pub(crate) fn upload_bgra_frame(
             RENDER_UPLOAD_FAILURES.fetch_add(1, Ordering::Relaxed);
             error.context("D3D11 frame upload stage failed")
         })?;
+        device
+            .validate_uploaded_frame_resources(width, height, false)
+            .context("BGRA GPU resource validation failed")?;
         let upload_time = upload_started.elapsed();
         UPLOADED_FRAMES.fetch_add(1, Ordering::Relaxed);
         device
@@ -1694,6 +1709,9 @@ pub(crate) fn upload_bgra_frame(
             RENDER_UPLOAD_FAILURES.fetch_add(1, Ordering::Relaxed);
             error.context("D3D11 frame upload stage failed")
         })?;
+        device
+            .validate_uploaded_frame_resources(width, height, false)
+            .context("BGRA GPU resource validation failed")?;
                     let upload_time = upload_started.elapsed();
                     UPLOADED_FRAMES.fetch_add(1, Ordering::Relaxed);
                     device
@@ -2055,6 +2073,53 @@ impl D3d11Device {
             }
         }
 
+        Ok(())
+    }
+
+    /// Verify that the replacement device owns a complete HWND-bound swap chain.
+    fn validate_swap_chain_resources(
+        &self,
+        hwnd: HWND,
+        width: u32,
+        height: u32,
+    ) -> anyhow::Result<()> {
+        if self.swap_chain.is_none() {
+            bail!("recovery validation: swap chain is missing");
+        }
+        if self.render_target_view.is_none() {
+            bail!("recovery validation: swap-chain render target is missing");
+        }
+        if self.swap_chain_hwnd != hwnd.0 as isize {
+            bail!("recovery validation: swap chain is bound to a different native surface");
+        }
+        if self.swap_chain_size != Some((width, height)) {
+            bail!("recovery validation: swap-chain dimensions do not match the requested surface");
+        }
+        Ok(())
+    }
+
+    /// Verify that the current decoded frame has a complete texture/SRV pair.
+    fn validate_uploaded_frame_resources(
+        &self,
+        width: u32,
+        height: u32,
+        is_nv12: bool,
+    ) -> anyhow::Result<()> {
+        if is_nv12 {
+            if self.nv12_y_texture.is_none()
+                || self.nv12_uv_texture.is_none()
+                || self._nv12_y_view.is_none()
+                || self._nv12_uv_view.is_none()
+                || self.nv12_texture_size != Some((width, height))
+            {
+                bail!("recovery validation: NV12 plane textures or shader views are incomplete");
+            }
+        } else if self.video_texture.is_none()
+            || self._video_shader_view.is_none()
+            || self.video_texture_size != Some((width, height))
+        {
+            bail!("recovery validation: BGRA texture or shader view is incomplete");
+        }
         Ok(())
     }
 
