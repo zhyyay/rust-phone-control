@@ -146,3 +146,10 @@ This loader does not guess vendor function signatures, call undocumented exports
 ## SDK identity, authorization, and capability contract
 
 The Windows loader is intentionally separate from SDK readiness. A vendor-specific adapter should populate `FairPlaySdkDescriptor` only from documented SDK identity, authorization, and capability APIs. `Unknown` authorization is a hard failure; DLL presence or export presence is not authorization. The `Authorized` value is an adapter-reported vendor state, not an independent proof, so qualification must retain the vendor's licensing evidence. Baseline secure mirroring requires M1/M2 challenge support, M3 authentication, and either authorized ekey unwrapping or provider-owned stream-key resolution. The SDK descriptor exposes `validate_for_secure_mirroring()` for this baseline and `validate_for_mode(true)` for a negotiated mixed Pair-Verify session. The latter rejects an SDK that does not explicitly report `pair_verify_mixed_mode`; legacy mode does not require that capability. Do not infer capabilities from symbol names alone.
+
+
+## Typed vendor adapter bridge
+
+`FairPlaySdkProviderAdapter` is the ABI-independent contract for a vendor-specific implementation. It exposes only the receiver operations needed for M1/M2 challenge creation, M3 authentication, and per-connection stream-key resolution. `FairPlaySdkProviderBridge` implements `FairPlaySapProvider` by delegating to that adapter and checking the SDK descriptor before startup and before resolving each stream.
+
+A concrete adapter must still be written against the vendor's exact documented ABI and own all SDK handles and per-session opaque state. The bridge does not implement SAP cryptography, does not make an unverified SDK authorized, and does not supply a default adapter. The bridge checks that SETUP ekey/eiv are present and that mixed Pair-Verify has its required secret; the vendor adapter remains responsible for authenticating ekey and producing the actual stream key/IV. Descriptor authorization rejection maps to an authentication failure; missing mixed-mode support maps to unsupported mode.
