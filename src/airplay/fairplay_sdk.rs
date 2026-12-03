@@ -586,6 +586,39 @@ mod tests {
     }
 
     #[test]
+    fn sdk_exchange_requires_single_m3_authentication_before_stream_keys() {
+        use super::{FairPlaySdkSessionLease, FairPlaySdkSessionPhase};
+
+        let lease = FairPlaySdkSessionLease::new(());
+        assert_eq!(lease.phase(), FairPlaySdkSessionPhase::ChallengeIssued);
+        lease.begin_authentication().expect("first M3 may authenticate");
+        assert_eq!(lease.phase(), FairPlaySdkSessionPhase::Authenticating);
+        assert!(
+            lease.begin_authentication().is_err(),
+            "a second M3 must not reuse the same challenge"
+        );
+        lease.mark_authenticated().expect("successful M3 completes exchange");
+        assert_eq!(lease.phase(), FairPlaySdkSessionPhase::Authenticated);
+        lease.require_authenticated().expect("SETUP follows authenticated M3");
+        lease.mark_failed();
+        assert_eq!(lease.phase(), FairPlaySdkSessionPhase::Failed);
+        assert!(
+            lease.require_authenticated().is_err(),
+            "a failed exchange must never resolve stream keys"
+        );
+    }
+
+    #[test]
+    fn sdk_exchange_cannot_resolve_stream_keys_before_m3() {
+        let lease = super::FairPlaySdkSessionLease::new(());
+        assert!(lease.require_authenticated().is_err());
+        assert_eq!(
+            lease.phase(),
+            super::FairPlaySdkSessionPhase::ChallengeIssued
+        );
+    }
+
+    #[test]
     fn rejects_relative_sdk_path_before_loading() {
         let error = FairPlaySdkLibrary::load("vendor-sdk.dll", &[])
             .expect_err("relative paths must not be searched");
