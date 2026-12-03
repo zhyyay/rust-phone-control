@@ -217,6 +217,22 @@ fn h264_sps_id(nal: &[u8]) -> Option<u32> {
     (id <= 31).then_some(id)
 }
 
+/// Parse pic_parameter_set_id from a primary H.264 coded slice NAL.
+fn h264_slice_pps_id(nal: &[u8]) -> Option<u32> {
+    let nal_type = nal.first().copied()? & 0x1f;
+    // Slice data partitions B/C do not carry the slice header. Extension
+    // slice types need additional header parsing and are intentionally ignored.
+    if !matches!(nal_type, 1 | 2 | 5) {
+        return None;
+    }
+    let rbsp = h264_rbsp(nal)?;
+    let mut bits = H264BitReader::new(&rbsp);
+    bits.read_ue()?; // first_mb_in_slice
+    bits.read_ue()?; // slice_type
+    let pps_id = bits.read_ue()?;
+    (pps_id <= 255).then_some(pps_id)
+}
+
 /// Parse pic_parameter_set_id and seq_parameter_set_id from an H.264 PPS NAL.
 fn h264_pps_ids(nal: &[u8]) -> Option<(u32, u32)> {
     if nal.first().map(|header| header & 0x1f) != Some(8) {
@@ -252,12 +268,18 @@ impl H264ParameterSetStager {
         let mut changed = false;
         let mut observed_sps_ids = Vec::new();
         let mut observed_pps_ids = Vec::new();
+        let mut observed_slice_pps_ids = Vec::new();
         let mut sps_candidates = Vec::new();
         let mut pps_candidates = Vec::new();
 
         // Collect first, then apply SPS updates before PPS updates. This makes
         // invalidation independent of NAL order within the access unit.
         for unit in split_annex_b(bytes) {
+            if let Some(pps_id) = h264_slice_pps_id(unit.bytes) {
+                if !observed_slice_pps_ids.contains(&pps_id) {
+                    observed_slice_pps_ids.push(pps_id);
+                }
+            }
             match classify_nal(VideoCodec::H264, unit.bytes) {
                 NalUnitKind::H264Sps if unit.bytes.len() <= MAX_PARAMETER_SET_BYTES => {
                     if let Some(id) = h264_sps_id(unit.bytes) {
@@ -303,8 +325,14 @@ impl H264ParameterSetStager {
         // Only consider pairs touched by this access unit: either its PPS
         // arrived now, or its referenced SPS arrived now. This avoids reviving
         // an unrelated stale cached pair after a partial configuration update.
-        let mut candidate_pps_ids = observed_pps_ids;
-        if active.is_none() {
+        // A coded slice names the PPS it actually uses. When present, do
+        // not fall back to a different cached PPS if that identifier is absent.
+        let mut candidate_pps_ids = if observed_slice_pps_ids.is_empty() {
+            observed_pps_ids
+        } else {
+            observed_slice_pps_ids
+        };
+        if candidate_pps_ids.is_empty() && active.is_none() {
             if let Some((_, last_pps_id)) = self.last_pair_ids {
                 if self.pps_by_id.contains_key(&last_pps_id) && !candidate_pps_ids.contains(&last_pps_id) {
                     candidate_pps_ids.push(last_pps_id);
@@ -809,6 +837,31 @@ mod tests {
         let sps_two = [0, 0, 0, 1, 0x67, 0x64, 0, 0x32, 0x60, 0xa8, 0x14, 0x01];
         let (_, no_pair) = stager.push(&sps_two, Some(&second));
         assert!(no_pair.is_none());
+    }
+
+    #[test]
+    fn h264_slice_selects_the_pps_identifier_it_references() {
+        let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
+        let pps_zero = [0, 0, 0, 1, 0x68, 0x4a];
+        // ue(1), ue(0): PPS id 1 references SPS id 0.
+        let pps_one = [0, 0, 0, 1, 0x68, 0x50];
+        // first_mb_in_slice=0, slice_type=0, pic_parameter_set_id=1.
+        let slice_pps_one = [0, 0, 0, 1, 0x41, 0xd0];
+        let mut stager = H264ParameterSetStager::default();
+
+        let config = [
+            sps.as_slice(),
+            pps_zero.as_slice(),
+            pps_one.as_slice(),
+        ]
+        .concat();
+        let (_, first_pair) = stager.push(&config, None);
+        let first_pair = first_pair.expect("first complete configuration");
+        assert_eq!(h264_pps_ids(&first_pair.1), Some((0, 0)));
+
+        let (_, selected_pair) = stager.push(&slice_pps_one, Some(&first_pair));
+        let selected_pair = selected_pair.expect("slice-referenced PPS configuration");
+        assert_eq!(h264_pps_ids(&selected_pair.1), Some((1, 0)));
     }
 
     #[test]
