@@ -4935,12 +4935,22 @@ fn process_media_packets(
                 super::video::MirrorPacketOutcome::CodecConfigurationUpdated { .. }
             )
             && previous_configuration.as_ref() == processor.configuration();
-
-        let initialize_decoder = decoder_init_policy.should_initialize(
-            is_codec_configuration,
-            duplicate_configuration,
-            frame_pipeline.is_some(),
-        );
+        let is_valid_codec_configuration = is_codec_configuration
+            && matches!(
+                &outcome,
+                super::video::MirrorPacketOutcome::CodecConfigurationUpdated { .. }
+            );
+        if is_valid_codec_configuration && !duplicate_configuration {
+            decoder_init_retry_policy.reset_for_new_configuration();
+        }
+        let initialization_retry_allowed = !duplicate_configuration
+            || decoder_init_retry_policy.allow_retry(Instant::now());
+        let initialize_decoder = initialization_retry_allowed
+            && decoder_init_policy.should_initialize(
+                is_valid_codec_configuration,
+                duplicate_configuration,
+                frame_pipeline.is_some(),
+            );
 
         if duplicate_configuration && !initialize_decoder {
             tracing::trace!(
@@ -4968,6 +4978,7 @@ fn process_media_packets(
                 sps_count,
                 pps_count,
             } => {
+                decoder_pipeline_state.transition(DecoderPipelineStage::Initializing, "valid AVC configuration accepted");
                 codec_configurations = codec_configurations.saturating_add(1);
                 // A newly accepted avcC record supersedes the previous decoder
                 // configuration. Never keep decoding with stale dimensions or
