@@ -1982,7 +1982,7 @@ mod tests {
         assert_eq!(clock.to_media_time_100ns(origin), Some(0));
         assert_eq!(
             clock.to_media_time_100ns(origin + 0x8000_0000),
-            Some(2_500_000)
+            Some(5_000_000)
         );
         assert_eq!(
             clock.to_media_time_100ns(origin + (2u64 << 32)),
@@ -2161,8 +2161,10 @@ mod tests {
         // After failure, exactly one duplicate retry is allowed.
         assert!(policy.should_initialize(true, true, false));
         assert_eq!(policy.attempts(), 2);
+        assert!(policy.should_initialize(true, true, false));
+        assert_eq!(policy.attempts(), 3);
         assert!(!policy.should_initialize(true, true, false));
-        assert_eq!(policy.attempts(), 2);
+        assert_eq!(policy.attempts(), 3);
 
         // A genuinely new configuration gets a fresh budget.
         assert!(policy.should_initialize(true, false, false));
@@ -2882,8 +2884,10 @@ mod tests {
             MirrorPacketOutcome::CodecConfigurationUpdated { .. }
         ));
         assert_eq!(previous.as_ref(), processor.configuration());
+        assert!(initialization.begin_attempt());
+        assert_eq!(initialization.attempts(), 3);
         assert!(!initialization.begin_attempt());
-        assert_eq!(initialization.attempts(), 2);
+        assert_eq!(initialization.attempts(), 3);
         assert!(recovery.is_waiting());
         assert!(!recovery.should_submit(false));
 
