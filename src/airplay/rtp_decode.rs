@@ -1037,8 +1037,8 @@ mod tests {
 
     #[test]
     fn h264_access_unit_with_multiple_slices_using_one_pps_is_accepted() {
-        let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
-        let pps_zero = [0, 0, 0, 1, 0x68, 0x4a];
+        let sps = [0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e, 0x95, 0xa8, 0x14, 0x01];
+        let pps_zero = [0, 0, 0, 1, 0x68, 0xce];
         let pps_one = [0, 0, 0, 1, 0x68, 0x50];
         let slice_pps_one = [0, 0, 0, 1, 0x41, 0xd0];
         let mut stager = H264ParameterSetStager::default();
@@ -1054,8 +1054,8 @@ mod tests {
 
     #[test]
     fn h264_slice_with_unknown_pps_does_not_fall_back_to_cached_pair() {
-        let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
-        let pps = [0, 0, 0, 1, 0x68, 0x4a];
+        let sps = [0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e, 0x95, 0xa8, 0x14, 0x01];
+        let pps = [0, 0, 0, 1, 0x68, 0xce];
         // pic_parameter_set_id=2; no PPS with that identifier is cached.
         let slice_unknown_pps = [0, 0, 0, 1, 0x41, 0xb0];
         let mut stager = H264ParameterSetStager::default();
@@ -1071,8 +1071,8 @@ mod tests {
 
     #[test]
     fn h264_access_unit_with_multiple_slice_pps_ids_is_rejected() {
-        let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
-        let pps_zero = [0, 0, 0, 1, 0x68, 0x4a];
+        let sps = [0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e, 0x95, 0xa8, 0x14, 0x01];
+        let pps_zero = [0, 0, 0, 1, 0x68, 0xce];
         let pps_one = [0, 0, 0, 1, 0x68, 0x50];
         // Both slices are valid but reference different PPS identifiers.
         let slice_pps_zero = [0, 0, 0, 1, 0x41, 0xe0];
@@ -1092,8 +1092,8 @@ mod tests {
 
     #[test]
     fn h264_access_unit_with_mixed_slice_classes_is_rejected() {
-        let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
-        let pps = [0, 0, 0, 1, 0x68, 0x4a];
+        let sps = [0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e, 0x95, 0xa8, 0x14, 0x01];
+        let pps = [0, 0, 0, 1, 0x68, 0xce];
         // first_mb_in_slice=0, PPS id=0:
         // slice_type=0 (P) vs slice_type=2 (B).
         let p_slice = [0, 0, 0, 1, 0x41, 0xe0];
@@ -1112,8 +1112,8 @@ mod tests {
 
     #[test]
     fn h264_access_unit_with_mixed_idr_and_non_idr_slices_is_rejected() {
-        let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
-        let pps = [0, 0, 0, 1, 0x68, 0x4a];
+        let sps = [0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e, 0x95, 0xa8, 0x14, 0x01];
+        let pps = [0, 0, 0, 1, 0x68, 0xce];
         let non_idr = [0, 0, 0, 1, 0x41, 0xe0];
         let idr = [0, 0, 0, 1, 0x65, 0xe0];
         let mut stager = H264ParameterSetStager::default();
@@ -1130,8 +1130,8 @@ mod tests {
 
     #[test]
     fn h264_access_unit_with_inconsistent_nal_ref_idc_is_rejected() {
-        let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
-        let pps = [0, 0, 0, 1, 0x68, 0x4a];
+        let sps = [0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e, 0x95, 0xa8, 0x14, 0x01];
+        let pps = [0, 0, 0, 1, 0x68, 0xce];
         // Both are non-IDR P slices with the same PPS, but their NAL
         // reference IDC values differ (1 versus 2).
         let reference_one = [0, 0, 0, 1, 0x21, 0xe0];
@@ -1161,9 +1161,9 @@ mod tests {
 
     #[test]
     fn h264_parameter_set_stager_rejects_empty_annex_b_nal() {
-        let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
+        let sps = [0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e, 0x95, 0xa8, 0x14, 0x01];
         let empty_nal = [0, 0, 1];
-        let pps = [0, 0, 0, 1, 0x68, 0x4a];
+        let pps = [0, 0, 0, 1, 0x68, 0xce];
         let mut stager = H264ParameterSetStager::default();
 
         let malformed = [sps.as_slice(), empty_nal.as_slice(), pps.as_slice()].concat();
@@ -1176,8 +1176,8 @@ mod tests {
 
     #[test]
     fn h264_access_unit_with_unparseable_primary_slice_is_rejected() {
-        let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
-        let pps = [0, 0, 0, 1, 0x68, 0x4a];
+        let sps = [0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e, 0x95, 0xa8, 0x14, 0x01];
+        let pps = [0, 0, 0, 1, 0x68, 0xce];
         let malformed_slice = [0, 0, 0, 1, 0x41, 0x00];
         let mut stager = H264ParameterSetStager::default();
         let (_, active) = stager.push(&[sps.as_slice(), pps.as_slice()].concat(), None);
@@ -1283,7 +1283,7 @@ mod tests {
     #[test]
     fn h264_idr_slice_rejects_zero_nal_ref_idc() {
         // NAL type 5 with nal_ref_idc=0 is not a valid IDR slice header.
-        let malformed_idr = [0x25, 0xe0];
+        let malformed_idr = [0x05, 0xe0];
         assert_eq!(h264_slice_info(&malformed_idr), None);
     }
 
@@ -1310,8 +1310,8 @@ mod tests {
 
     #[test]
     fn h264_slice_selects_the_pps_identifier_it_references() {
-        let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
-        let pps_zero = [0, 0, 0, 1, 0x68, 0x4a];
+        let sps = [0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e, 0x95, 0xa8, 0x14, 0x01];
+        let pps_zero = [0, 0, 0, 1, 0x68, 0xce];
         // ue(1), ue(0): PPS id 1 references SPS id 0.
         let pps_one = [0, 0, 0, 1, 0x68, 0x50];
         // first_mb_in_slice=0, slice_type=0, pic_parameter_set_id=1.
@@ -1330,8 +1330,8 @@ mod tests {
 
     #[test]
     fn h264_parameter_set_stager_reuses_last_valid_pair_after_recovery() {
-        let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
-        let pps = [0, 0, 0, 1, 0x68, 0x4a];
+        let sps = [0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e, 0x95, 0xa8, 0x14, 0x01];
+        let pps = [0, 0, 0, 1, 0x68, 0xce];
         let slice = [0, 0, 0, 1, 0x41, 0x80];
         let mut stager = H264ParameterSetStager::default();
 
@@ -1379,7 +1379,7 @@ mod tests {
     fn h264_sps_replacement_and_pps_in_same_access_unit_are_order_independent() {
         let sps_old = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
         let sps_new = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x29, 0x4a, 0xa8, 0x14, 0x01];
-        let pps = [0, 0, 0, 1, 0x68, 0x4a];
+        let pps = [0, 0, 0, 1, 0x68, 0xce];
 
         for access_unit in [
             [sps_new.as_slice(), pps.as_slice()].concat(),
