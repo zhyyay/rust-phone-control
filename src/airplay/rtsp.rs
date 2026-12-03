@@ -4801,6 +4801,8 @@ fn process_media_packets(
     let mut decoder_recovery_stats = DecoderRecoveryStats::default();
     let mut decoder_recovery_policy = DecoderRecoveryPolicy::default();
     let mut decoder_init_policy = super::video::DecoderInitializationPolicy::default();
+    let mut decoder_init_retry_policy = DecoderInitializationRetryPolicy::default();
+    let mut decoder_pipeline_state = DecoderPipelineState::default();
     let mut processor = super::video::MirrorStreamProcessor::new();
     let mut presentation_clock = super::video::MirrorPresentationClock::new();
     let mut last_presentation_timestamp_report = Instant::now();
@@ -4816,8 +4818,7 @@ fn process_media_packets(
                 let now = Instant::now();
                 let output_stalled = !idr_recovery_gate.is_waiting()
                     && output_progress_watchdog.should_recover(now);
-                decoder_pipeline_state.transition(DecoderPipelineStage::Recovering, "decoder recovery triggered");
-                    if let Some((reason, succeeded)) = recover_stalled_decoder(
+                if let Some((reason, succeeded)) = recover_stalled_decoder(
                     &mut idr_recovery_gate,
                     &mut idr_wait_started_at,
                     &mut first_frame_wait_started_at,
@@ -4829,7 +4830,12 @@ fn process_media_packets(
                     output_stalled,
                     &mut decoder_recovery_policy,
                 ) {
+                    decoder_pipeline_state.transition(DecoderPipelineStage::Recovering, "decoder recovery triggered");
                     decoder_recovery_stats.record_attempt(reason, succeeded, now);
+                    decoder_pipeline_state.transition(
+                        if succeeded { DecoderPipelineStage::AwaitingIdr } else { DecoderPipelineStage::Backoff },
+                        "decoder recovery attempt completed",
+                    );
                     output_progress_watchdog.reset();
                 }
                 continue;
