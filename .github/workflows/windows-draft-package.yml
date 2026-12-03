@@ -1,6 +1,8 @@
 name: Windows Draft Package
 
 on:
+  push:
+    branches: ["feature/phase1-foundation"]
   workflow_dispatch:
 
 permissions:
