@@ -36,6 +36,8 @@ pub struct ExternalDecodeStats {
     pub idr_access_units_seen: u64,
     pub access_units_waiting_for_idr: u64,
     pub decoder_input_access_units: u64,
+    /// Successfully submitted access units that produced no immediately available output frame.
+    pub decoder_access_units_without_output: u64,
     pub decoder_initializations: u64,
     pub decoder_reinitializations: u64,
     pub decoder_initialization_failures: u64,
@@ -54,6 +56,7 @@ static PPS_NALS_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU6
 static IDR_AUS_SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static AUS_WAITING_FOR_IDR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DECODER_INPUT_AUS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static DECODER_AUS_WITHOUT_OUTPUT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DECODER_INITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DECODER_REINITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DECODER_INIT_FAILURES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -74,6 +77,7 @@ pub fn stats() -> ExternalDecodeStats {
         idr_access_units_seen: IDR_AUS_SEEN.load(Relaxed),
         access_units_waiting_for_idr: AUS_WAITING_FOR_IDR.load(Relaxed),
         decoder_input_access_units: DECODER_INPUT_AUS.load(Relaxed),
+        decoder_access_units_without_output: DECODER_AUS_WITHOUT_OUTPUT.load(Relaxed),
         decoder_initializations: DECODER_INITS.load(Relaxed),
         decoder_reinitializations: DECODER_REINITS.load(Relaxed),
         decoder_initialization_failures: DECODER_INIT_FAILURES.load(Relaxed),
@@ -95,6 +99,7 @@ fn reset_stats() {
     IDR_AUS_SEEN.store(0, Relaxed);
     AUS_WAITING_FOR_IDR.store(0, Relaxed);
     DECODER_INPUT_AUS.store(0, Relaxed);
+    DECODER_AUS_WITHOUT_OUTPUT.store(0, Relaxed);
     DECODER_INITS.store(0, Relaxed);
     DECODER_REINITS.store(0, Relaxed);
     DECODER_INIT_FAILURES.store(0, Relaxed);
@@ -894,7 +899,9 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
                     "External H.264 access unit decoded"
                 );
             }
-            Ok(_) => {}
+            Ok(_) => {
+                DECODER_AUS_WITHOUT_OUTPUT.fetch_add(1, Ordering::Relaxed);
+            }
             Err(error) => {
                 DECODE_ERRORS.fetch_add(1, Ordering::Relaxed);
                 tracing::warn!(%error, "External H.264 decode failed; scheduling decoder recovery with backoff");
