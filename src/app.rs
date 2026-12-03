@@ -396,6 +396,7 @@ impl Render for PhoneControlApp {
                 let mut preview_latency_window_started_at = Instant::now();
                 let mut mailbox_age_latency = PreviewLatencyHistogram::default();
                 let mut d3d11_upload_latency = PreviewLatencyHistogram::default();
+                let mut d3d11_present_latency = PreviewLatencyHistogram::default();
                 let mut fallback_conversion_latency = PreviewLatencyHistogram::default();
                 let mut mailbox_age_total_ms = 0.0f64;
                 let mut mailbox_age_max_ms = 0.0f64;
@@ -764,6 +765,7 @@ impl Render for PhoneControlApp {
                             // Entity::update runs on GPUI's foreground executor.
                             // D3D11 immediate-context calls stay on the GPUI
                             // thread that initialized the native renderer.
+                            let mut render_timings = None;
                             let native_present = if crate::airplay::is_video_frame_generation_current(generation)
                                 .unwrap_or(false)
                             {
@@ -793,8 +795,9 @@ impl Render for PhoneControlApp {
                             let upload_elapsed = upload_started.elapsed();
                             let (display_path, used_fallback, conversion_elapsed) =
                                 match native_present {
-                                    Ok(()) if crate::airplay::is_video_frame_generation_current(generation)
+                                    Ok(timings) if crate::airplay::is_video_frame_generation_current(generation)
                                         .unwrap_or(false) => {
+                                        render_timings = Some(timings);
                                         crate::airplay::mark_video_preview_submitted(sequence);
                                         // The native child surface owns the visible image.
                                         // Cancel stale CPU conversion work and discard any
@@ -810,13 +813,13 @@ impl Render for PhoneControlApp {
                                         fallback_displayed_dimensions = None;
                                         ("D3D11 原生预览", false, Duration::ZERO)
                                     }
-                                    Ok(()) | Err(_) if !crate::airplay::is_video_frame_generation_current(generation)
+                                    Ok(_) | Err(_) if !crate::airplay::is_video_frame_generation_current(generation)
                                         .unwrap_or(false) => {
                                         crate::video_renderer::hide_native_video_surface();
                                         this.preview_image = None;
                                         ("等待当前投屏会话的视频帧", false, Duration::ZERO)
                                     }
-                                    Ok(()) => {
+                                    Ok(_) => {
                                         crate::video_renderer::hide_native_video_surface();
                                         this.preview_image = None;
                                         ("等待当前投屏会话的视频帧", false, Duration::ZERO)
@@ -948,7 +951,12 @@ impl Render for PhoneControlApp {
                                     }
                                 };
                             mailbox_age_latency.record(mailbox_age);
-                            d3d11_upload_latency.record(upload_elapsed);
+                            d3d11_upload_latency.record(
+                                render_timings.map(|timings| timings.upload).unwrap_or(upload_elapsed),
+                            );
+                            if let Some(timings) = render_timings {
+                                d3d11_present_latency.record(timings.present);
+                            }
                             if used_fallback && !conversion_elapsed.is_zero() {
                                 fallback_conversion_latency.record(conversion_elapsed);
                             }
@@ -988,6 +996,7 @@ impl Render for PhoneControlApp {
                                 }
                                 mailbox_age_latency = PreviewLatencyHistogram::default();
                                 d3d11_upload_latency = PreviewLatencyHistogram::default();
+                                d3d11_present_latency = PreviewLatencyHistogram::default();
                                 fallback_conversion_latency = PreviewLatencyHistogram::default();
                                 preview_latency_window_started_at = Instant::now();
                             }
@@ -997,7 +1006,9 @@ impl Render for PhoneControlApp {
                                 pts_delta_ms,
                                 mailbox_age_ms = mailbox_age.as_secs_f64() * 1000.0,
                                 fallback_conversion_ms = conversion_elapsed.as_secs_f64() * 1000.0,
-                                d3d11_upload_ms = upload_elapsed.as_secs_f64() * 1000.0,
+                                d3d11_upload_ms = render_timings.map(|timings| timings.upload.as_secs_f64() * 1000.0),
+                                d3d11_present_ms = render_timings.map(|timings| timings.present.as_secs_f64() * 1000.0),
+                                d3d11_total_ms = upload_elapsed.as_secs_f64() * 1000.0,
                                 fallback_frame = used_fallback,
                                 "Video frame pipeline latency and source PTS"
                             );
