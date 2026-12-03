@@ -158,26 +158,37 @@ impl H264ParameterSetStager {
         bytes: &[u8],
         active: Option<&(Vec<u8>, Vec<u8>)>,
     ) -> (bool, Option<(Vec<u8>, Vec<u8>)>) {
-        let mut saw_parameter_set = false;
+        let mut observed_sps = None;
+        let mut observed_pps = None;
         for unit in split_annex_b(bytes) {
             match classify_nal(VideoCodec::H264, unit.bytes) {
                 NalUnitKind::H264Sps if unit.bytes.len() >= 4 => {
-                    let unchanged = active.is_some_and(|(sps, _)| sps.as_slice() == unit.bytes);
-                    if !unchanged || self.pending_pps.is_some() {
-                        saw_parameter_set = true;
-                        self.pending_sps = Some(unit.bytes.to_vec());
-                    }
+                    observed_sps = Some(unit.bytes.to_vec());
                 }
                 NalUnitKind::H264Pps if unit.bytes.len() >= 2 => {
-                    let unchanged = active.is_some_and(|(_, pps)| pps.as_slice() == unit.bytes);
-                    if !unchanged || self.pending_sps.is_some() {
-                        saw_parameter_set = true;
-                        self.pending_pps = Some(unit.bytes.to_vec());
-                    }
+                    observed_pps = Some(unit.bytes.to_vec());
                 }
                 _ => {}
             }
         }
+
+        let changed_sps = observed_sps.as_ref().is_some_and(|candidate| {
+            active.is_none_or(|(sps, _)| sps != candidate)
+        });
+        let changed_pps = observed_pps.as_ref().is_some_and(|candidate| {
+            active.is_none_or(|(_, pps)| pps != candidate)
+        });
+        let has_pending = self.pending_sps.is_some() || self.pending_pps.is_some();
+        let saw_parameter_set = observed_sps.is_some() || observed_pps.is_some();
+        if changed_sps || changed_pps || has_pending {
+            if let Some(sps) = observed_sps {
+                self.pending_sps = Some(sps);
+            }
+            if let Some(pps) = observed_pps {
+                self.pending_pps = Some(pps);
+            }
+        }
+
         let pair = match (self.pending_sps.take(), self.pending_pps.take()) {
             (Some(sps), Some(pps)) => Some((sps, pps)),
             (sps, pps) => {
@@ -186,7 +197,7 @@ impl H264ParameterSetStager {
                 None
             }
         };
-        (saw_parameter_set, pair)
+        (saw_parameter_set && (changed_sps || changed_pps || has_pending), pair)
     }
 }
 
