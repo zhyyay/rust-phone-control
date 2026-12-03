@@ -2870,5 +2870,4 @@ mod tests {
             "both stream IDs must be independently resolved"
         );
     }
-
-    #[test]
+}
