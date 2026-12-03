@@ -2185,7 +2185,12 @@ pub fn serve_with_fairplay_provider(
                             );
                             mix_pair_verify_shared_secret = false;
                             let response = pair_verify::error_response();
-                            write_binary_error_response(&mut stream, &request.cseq, &response, 400)?;
+                            write_binary_error_response(
+                                &mut stream,
+                                &request.cseq,
+                                &response,
+                                400,
+                            )?;
                             continue;
                         }
                     };
@@ -3274,7 +3279,11 @@ fn write_binary_error_response(
     stream.write_all(header.as_bytes())?;
     stream.write_all(body)?;
     stream.flush()?;
-    tracing::info!(status, response_bytes = header.len() + body.len(), "AirPlay binary RTSP error response sent");
+    tracing::info!(
+        status,
+        response_bytes = header.len() + body.len(),
+        "AirPlay binary RTSP error response sent"
+    );
     Ok(())
 }
 

@@ -821,7 +821,9 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
             if decoder_retry_is_deferred(
                 failed_configuration
                     .as_ref()
-                    .is_some_and(|(failed_sps, failed_pps)| failed_sps == &sps && failed_pps == &pps),
+                    .is_some_and(|(failed_sps, failed_pps)| {
+                        failed_sps == &sps && failed_pps == &pps
+                    }),
                 decoder_init_retry_at,
                 std::time::Instant::now(),
             ) {

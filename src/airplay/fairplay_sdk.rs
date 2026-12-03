@@ -1068,7 +1068,7 @@ impl FairPlaySdkSessionLease {
         *self
             .close_stats
             .lock()
-             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(stats.clone());
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(stats.clone());
         if let Some(sink) = &self.audit_sink {
             let event = FairPlaySdkSessionAuditEvent::SessionClosed {
                 resources_registered: stats.resources_registered,
@@ -1337,7 +1337,9 @@ impl fmt::Debug for FairPlaySdkSessionLease {
 pub trait FairPlaySdkProviderAdapter: Send + Sync {
     /// Return a non-secret identity, authorization, and capability snapshot
     /// obtained from documented SDK APIs.
-    fn descriptor(&self) -> Result<FairPlaySdkDescriptor, crate::airplay::fairplay::FairPlayProviderError>;
+    fn descriptor(
+        &self,
+    ) -> Result<FairPlaySdkDescriptor, crate::airplay::fairplay::FairPlayProviderError>;
 
     /// Create a fresh context for this exact RTSP exchange. The bridge
     /// requires a `FairPlaySdkSessionLease` so SDK resources are released
@@ -1345,7 +1347,10 @@ pub trait FairPlaySdkProviderAdapter: Send + Sync {
     fn begin(
         &self,
         initial: &crate::airplay::fairplay::FairPlayMessage,
-    ) -> Result<crate::airplay::fairplay::FairPlayChallenge, crate::airplay::fairplay::FairPlayProviderError>;
+    ) -> Result<
+        crate::airplay::fairplay::FairPlayChallenge,
+        crate::airplay::fairplay::FairPlayProviderError,
+    >;
 
     /// Authenticate M3 against the supplied exchange exactly once. The
     /// returned keys context must retain the same lease (clone the challenge
@@ -1355,7 +1360,10 @@ pub trait FairPlaySdkProviderAdapter: Send + Sync {
         initial: &crate::airplay::fairplay::FairPlayMessage,
         challenge: &crate::airplay::fairplay::FairPlayChallenge,
         key_message: &crate::airplay::fairplay::FairPlayMessage,
-    ) -> Result<crate::airplay::fairplay::FairPlayKeys, crate::airplay::fairplay::FairPlayProviderError>;
+    ) -> Result<
+        crate::airplay::fairplay::FairPlayKeys,
+        crate::airplay::fairplay::FairPlayProviderError,
+    >;
 
     /// Resolve the actual stream AES material. Implementations must bind the
     /// result to the authenticated session context and connection ID, verify
@@ -1369,7 +1377,10 @@ pub trait FairPlaySdkProviderAdapter: Send + Sync {
         pair_verify_shared_secret: Option<&[u8; 32]>,
         mix_pair_verify_shared_secret: bool,
         stream_connection_id: u64,
-    ) -> Result<crate::airplay::fairplay::FairPlayStreamKeys, crate::airplay::fairplay::FairPlayProviderError>;
+    ) -> Result<
+        crate::airplay::fairplay::FairPlayStreamKeys,
+        crate::airplay::fairplay::FairPlayProviderError,
+    >;
 }
 
 /// Typed names for the vendor-documented SDK entry points.
@@ -1451,9 +1462,10 @@ pub struct FairPlaySdkFunctionTable {
     pub begin: std::sync::Arc<
         dyn Fn(
                 &crate::airplay::fairplay::FairPlayMessage,
-            )
-                -> Result<crate::airplay::fairplay::FairPlayChallenge, crate::airplay::fairplay::FairPlayProviderError>
-            + Send
+            ) -> Result<
+                crate::airplay::fairplay::FairPlayChallenge,
+                crate::airplay::fairplay::FairPlayProviderError,
+            > + Send
             + Sync,
     >,
     pub finish: std::sync::Arc<
@@ -1461,9 +1473,10 @@ pub struct FairPlaySdkFunctionTable {
                 &crate::airplay::fairplay::FairPlayMessage,
                 &crate::airplay::fairplay::FairPlayChallenge,
                 &crate::airplay::fairplay::FairPlayMessage,
-            )
-                -> Result<crate::airplay::fairplay::FairPlayKeys, crate::airplay::fairplay::FairPlayProviderError>
-            + Send
+            ) -> Result<
+                crate::airplay::fairplay::FairPlayKeys,
+                crate::airplay::fairplay::FairPlayProviderError,
+            > + Send
             + Sync,
     >,
     pub resolve_stream_keys: std::sync::Arc<
@@ -1509,7 +1522,10 @@ impl FairPlaySdkFunctionTable {
     pub fn call_begin(
         &self,
         initial: &crate::airplay::fairplay::FairPlayMessage,
-    ) -> Result<crate::airplay::fairplay::FairPlayChallenge, crate::airplay::fairplay::FairPlayProviderError> {
+    ) -> Result<
+        crate::airplay::fairplay::FairPlayChallenge,
+        crate::airplay::fairplay::FairPlayProviderError,
+    > {
         catch_adapter_panic(|| (self.begin)(initial))
     }
 
@@ -1518,7 +1534,10 @@ impl FairPlaySdkFunctionTable {
         initial: &crate::airplay::fairplay::FairPlayMessage,
         challenge: &crate::airplay::fairplay::FairPlayChallenge,
         key_message: &crate::airplay::fairplay::FairPlayMessage,
-    ) -> Result<crate::airplay::fairplay::FairPlayKeys, crate::airplay::fairplay::FairPlayProviderError> {
+    ) -> Result<
+        crate::airplay::fairplay::FairPlayKeys,
+        crate::airplay::fairplay::FairPlayProviderError,
+    > {
         catch_adapter_panic(|| (self.finish)(initial, challenge, key_message))
     }
 
@@ -1531,7 +1550,10 @@ impl FairPlaySdkFunctionTable {
         pair_verify_shared_secret: Option<&[u8; 32]>,
         mix_pair_verify_shared_secret: bool,
         stream_connection_id: u64,
-    ) -> Result<crate::airplay::fairplay::FairPlayStreamKeys, crate::airplay::fairplay::FairPlayProviderError> {
+    ) -> Result<
+        crate::airplay::fairplay::FairPlayStreamKeys,
+        crate::airplay::fairplay::FairPlayProviderError,
+    > {
         catch_adapter_panic(|| {
             (self.resolve_stream_keys)(
                 key_message,
@@ -1631,14 +1653,19 @@ impl FairPlayWindowsSdkAdapter {
 
 #[cfg(windows)]
 impl FairPlaySdkProviderAdapter for FairPlayWindowsSdkAdapter {
-    fn descriptor(&self) -> Result<FairPlaySdkDescriptor, crate::airplay::fairplay::FairPlayProviderError> {
+    fn descriptor(
+        &self,
+    ) -> Result<FairPlaySdkDescriptor, crate::airplay::fairplay::FairPlayProviderError> {
         self.functions.call_descriptor()
     }
 
     fn begin(
         &self,
         initial: &crate::airplay::fairplay::FairPlayMessage,
-    ) -> Result<crate::airplay::fairplay::FairPlayChallenge, crate::airplay::fairplay::FairPlayProviderError> {
+    ) -> Result<
+        crate::airplay::fairplay::FairPlayChallenge,
+        crate::airplay::fairplay::FairPlayProviderError,
+    > {
         // Acquire before entering the vendor begin callback so SDK initialization
         // is complete before any per-session native object is created.
         let runtime_lease = self
@@ -1666,7 +1693,10 @@ impl FairPlaySdkProviderAdapter for FairPlayWindowsSdkAdapter {
         initial: &crate::airplay::fairplay::FairPlayMessage,
         challenge: &crate::airplay::fairplay::FairPlayChallenge,
         key_message: &crate::airplay::fairplay::FairPlayMessage,
-    ) -> Result<crate::airplay::fairplay::FairPlayKeys, crate::airplay::fairplay::FairPlayProviderError> {
+    ) -> Result<
+        crate::airplay::fairplay::FairPlayKeys,
+        crate::airplay::fairplay::FairPlayProviderError,
+    > {
         self.functions.call_finish(initial, challenge, key_message)
     }
 
@@ -1679,7 +1709,10 @@ impl FairPlaySdkProviderAdapter for FairPlayWindowsSdkAdapter {
         pair_verify_shared_secret: Option<&[u8; 32]>,
         mix_pair_verify_shared_secret: bool,
         stream_connection_id: u64,
-    ) -> Result<crate::airplay::fairplay::FairPlayStreamKeys, crate::airplay::fairplay::FairPlayProviderError> {
+    ) -> Result<
+        crate::airplay::fairplay::FairPlayStreamKeys,
+        crate::airplay::fairplay::FairPlayProviderError,
+    > {
         self.functions.call_resolve_stream_keys(
             key_message,
             session_context,
@@ -1714,7 +1747,8 @@ impl FairPlaySdkProviderBridge {
 
     fn lock_adapter(
         &self,
-    ) -> Result<std::sync::MutexGuard<'_, ()>, crate::airplay::fairplay::FairPlayProviderError> {
+    ) -> Result<std::sync::MutexGuard<'_, ()>, crate::airplay::fairplay::FairPlayProviderError>
+    {
         self.call_gate.lock().map_err(|_| {
             crate::airplay::fairplay::FairPlayProviderError::Internal(
                 "FairPlay SDK adapter call gate was poisoned".to_owned(),
@@ -1748,7 +1782,9 @@ fn map_descriptor_error(
 }
 
 impl crate::airplay::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
-    fn validate_configuration(&self) -> Result<(), crate::airplay::fairplay::FairPlayProviderError> {
+    fn validate_configuration(
+        &self,
+    ) -> Result<(), crate::airplay::fairplay::FairPlayProviderError> {
         let _guard = self.lock_adapter()?;
         let descriptor = catch_adapter_panic(|| self.adapter.descriptor())?;
         descriptor
@@ -1759,7 +1795,10 @@ impl crate::airplay::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge
     fn begin(
         &self,
         initial: &crate::airplay::fairplay::FairPlayMessage,
-    ) -> Result<crate::airplay::fairplay::FairPlayChallenge, crate::airplay::fairplay::FairPlayProviderError> {
+    ) -> Result<
+        crate::airplay::fairplay::FairPlayChallenge,
+        crate::airplay::fairplay::FairPlayProviderError,
+    > {
         let _guard = self.lock_adapter()?;
         let challenge = catch_adapter_panic(|| self.adapter.begin(initial))?;
         let lease = challenge
@@ -1780,7 +1819,10 @@ impl crate::airplay::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge
         initial: &crate::airplay::fairplay::FairPlayMessage,
         challenge: &crate::airplay::fairplay::FairPlayChallenge,
         key_message: &crate::airplay::fairplay::FairPlayMessage,
-    ) -> Result<crate::airplay::fairplay::FairPlayKeys, crate::airplay::fairplay::FairPlayProviderError> {
+    ) -> Result<
+        crate::airplay::fairplay::FairPlayKeys,
+        crate::airplay::fairplay::FairPlayProviderError,
+    > {
         let _guard = self.lock_adapter()?;
         let lease = challenge
             .session_context
@@ -1819,7 +1861,10 @@ impl crate::airplay::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge
         pair_verify_shared_secret: Option<&[u8; 32]>,
         mix_pair_verify_shared_secret: bool,
         stream_connection_id: u64,
-    ) -> Result<crate::airplay::fairplay::FairPlayStreamKeys, crate::airplay::fairplay::FairPlayProviderError> {
+    ) -> Result<
+        crate::airplay::fairplay::FairPlayStreamKeys,
+        crate::airplay::fairplay::FairPlayProviderError,
+    > {
         let _guard = self.lock_adapter()?;
         let lease = session_context
             .downcast_ref::<FairPlaySdkSessionLease>()
@@ -3067,10 +3112,8 @@ mod tests {
     impl super::FairPlaySdkProviderAdapter for MockSdkAdapter {
         fn descriptor(
             &self,
-        ) -> Result<
-            super::FairPlaySdkDescriptor,
-            crate::airplay::fairplay::FairPlayProviderError,
-        > {
+        ) -> Result<super::FairPlaySdkDescriptor, crate::airplay::fairplay::FairPlayProviderError>
+        {
             if self.panic_descriptor {
                 panic!("mock descriptor panic");
             }
@@ -3120,9 +3163,7 @@ mod tests {
                 panic!("mock finish panic");
             }
             if self.fail_m3 {
-                return Err(
-                    crate::airplay::fairplay::FairPlayProviderError::AuthenticationFailed,
-                );
+                return Err(crate::airplay::fairplay::FairPlayProviderError::AuthenticationFailed);
             }
             let session_context = if self.return_foreign_context {
                 let foreign = super::FairPlaySdkSessionLease::new(MockVendorSession {
@@ -3156,11 +3197,9 @@ mod tests {
                 panic!("mock resolver panic");
             }
             if self.fail_resolve {
-                return Err(
-                    crate::airplay::fairplay::FairPlayProviderError::Internal(
-                        "mock resolver failure".to_owned(),
-                    ),
-                );
+                return Err(crate::airplay::fairplay::FairPlayProviderError::Internal(
+                    "mock resolver failure".to_owned(),
+                ));
             }
             let lease = session_context
                 .downcast_ref::<super::FairPlaySdkSessionLease>()
