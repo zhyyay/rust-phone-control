@@ -385,7 +385,7 @@ impl BleHidService {
         };
         let results = match notification.await {
             Ok(results) => results,
-            Err(error) if !self.delivery_generation_is_current(expected_generation) => {
+            Err(_error) if !self.delivery_generation_is_current(expected_generation) => {
                 tracing::debug!(
                     expected_generation,
                     "Discarded stale keyboard HID notification failure"
@@ -813,7 +813,7 @@ mod connection_state_tests {
     fn stopped_report_reads_return_neutral_bytes() {
         use std::sync::{
             Mutex,
-            atomic::{AtomicBool, Ordering},
+            atomic::AtomicBool,
         };
 
         let stopped = AtomicBool::new(true);
