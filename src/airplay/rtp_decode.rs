@@ -812,6 +812,26 @@ mod tests {
     }
 
     #[test]
+    fn h264_parameter_set_stager_reuses_last_valid_pair_after_recovery() {
+        let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
+        let pps = [0, 0, 0, 1, 0x68, 0x4a];
+        let slice = [0, 0, 0, 1, 0x41, 0x80];
+        let mut stager = H264ParameterSetStager::default();
+
+        let (_, initial) = stager.push(&[sps.as_slice(), pps.as_slice()].concat(), None);
+        let active = initial.expect("initial configuration");
+        let (_, resumed) = stager.push(&slice, None);
+        let resumed = resumed.expect("cached configuration should resume decoder");
+        assert_eq!(resumed, active);
+
+        let replacement_sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x29, 0x4a, 0xa8, 0x14, 0x01];
+        let (_, incomplete) = stager.push(&replacement_sps, Some(&active));
+        assert!(incomplete.is_none());
+        let (_, after_invalidation) = stager.push(&slice, None);
+        assert!(after_invalidation.is_none(), "invalidated PPS must not be reused");
+    }
+
+    #[test]
     fn h264_sps_replacement_requires_a_fresh_referencing_pps() {
         let sps_old = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
         let sps_new = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x29, 0x4a, 0xa8, 0x14, 0x01];
