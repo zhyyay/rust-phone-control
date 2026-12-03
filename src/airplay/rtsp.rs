@@ -3185,8 +3185,8 @@ mod fairplay_setup_fail_closed_tests {
             "audio receiver must remain untouched"
         );
         assert!(
-            event_channel.is_none(),
-            "stream SETUP must not create event channel"
+            event_channel.is_some(),
+            "failed stream SETUP must preserve the existing session event channel"
         );
         assert!(
             timing_client.is_none(),
