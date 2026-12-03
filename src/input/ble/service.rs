@@ -323,7 +323,7 @@ impl BleHidService {
         };
         let results = match notification.await {
             Ok(results) => results,
-            Err(error) if !self.delivery_generation_is_current(expected_generation) => {
+            Err(_error) if !self.delivery_generation_is_current(expected_generation) => {
                 tracing::debug!(expected_generation, "Discarded stale mouse HID notification failure");
                 return Ok(());
             }
@@ -412,9 +412,12 @@ impl BleHidService {
     }
 
     fn delivery_generation_is_current(&self, expected_generation: u64) -> bool {
-        !self.stopped.load(Ordering::Acquire)
-            && !self.suspended.load(Ordering::Acquire)
-            && self.subscription_generation.load(Ordering::Acquire) == expected_generation
+        delivery_generation_matches(
+            self.subscription_generation.load(Ordering::Acquire),
+            expected_generation,
+            self.suspended.load(Ordering::Acquire),
+            self.stopped.load(Ordering::Acquire),
+        )
     }
 
     /// Returns whether the HID host has suspended input reports.
@@ -508,6 +511,15 @@ fn reset_cached_reports(
     subscription_generation.fetch_add(1, Ordering::AcqRel);
 }
 
+fn delivery_generation_matches(
+    current_generation: u64,
+    expected_generation: u64,
+    suspended: bool,
+    stopped: bool,
+) -> bool {
+    !stopped && !suspended && current_generation == expected_generation
+}
+
 fn connection_state_from_flags(
     mouse_subscribed: bool,
     keyboard_subscribed: bool,
@@ -528,7 +540,7 @@ fn connection_state_from_flags(
 
 #[cfg(test)]
 mod connection_state_tests {
-    use super::{BleConnectionState, connection_state_from_flags};
+    use super::{BleConnectionState, connection_state_from_flags, delivery_generation_matches};
     use crate::input::ble::reports::{KEYBOARD_REPORT_LEN, MOUSE_REPORT_LEN};
 
     #[test]
@@ -547,6 +559,14 @@ mod connection_state_tests {
         assert_eq!(*mouse.lock().unwrap(), vec![0; MOUSE_REPORT_LEN]);
         assert_eq!(*keyboard.lock().unwrap(), vec![0; KEYBOARD_REPORT_LEN]);
         assert_eq!(generation.load(Ordering::Acquire), 8);
+    }
+
+    #[test]
+    fn delivery_requires_matching_generation_and_active_service() {
+        assert!(delivery_generation_matches(9, 9, false, false));
+        assert!(!delivery_generation_matches(10, 9, false, false));
+        assert!(!delivery_generation_matches(9, 9, true, false));
+        assert!(!delivery_generation_matches(9, 9, false, true));
     }
 
     #[test]
