@@ -1058,11 +1058,15 @@ mod tests {
         initialize_calls: std::sync::atomic::AtomicUsize,
         shutdown_calls: std::sync::atomic::AtomicUsize,
         provider: Arc<dyn FairPlaySapProvider>,
+        fail_initialize: bool,
     }
 
     impl FairPlayProviderBackend for TestProviderBackend {
         fn initialize(&self) -> Result<Arc<dyn FairPlaySapProvider>, FairPlayProviderError> {
             self.initialize_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if self.fail_initialize {
+                return Err(FairPlayProviderError::Internal("mock partial initialization failure".into()));
+            }
             Ok(Arc::clone(&self.provider))
         }
 
@@ -1092,6 +1096,7 @@ mod tests {
             initialize_calls: std::sync::atomic::AtomicUsize::new(0),
             shutdown_calls: std::sync::atomic::AtomicUsize::new(0),
             provider: Arc::new(NoStreamKeyProvider),
+            fail_initialize: false,
         });
         let result = FairPlayProviderRuntime::initialize_with_backend(backend.clone());
         assert!(matches!(result, Err(FairPlayProviderError::KeyUnwrapUnavailable)));
@@ -1105,6 +1110,7 @@ mod tests {
             initialize_calls: std::sync::atomic::AtomicUsize::new(0),
             shutdown_calls: std::sync::atomic::AtomicUsize::new(0),
             provider: Arc::new(CustomResolverProvider),
+            fail_initialize: false,
         });
         let runtime = FairPlayProviderRuntime::initialize_with_backend(backend.clone())
             .expect("backend provider validates");
@@ -1112,6 +1118,67 @@ mod tests {
         assert_eq!(backend.shutdown_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
         drop(runtime);
         assert_eq!(backend.shutdown_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+
+    #[test]
+    fn provider_backend_is_shutdown_after_partial_initialization_failure() {
+        let backend = Arc::new(TestProviderBackend {
+            initialize_calls: std::sync::atomic::AtomicUsize::new(0),
+            shutdown_calls: std::sync::atomic::AtomicUsize::new(0),
+            provider: Arc::new(CustomResolverProvider),
+            fail_initialize: true,
+        });
+        let result = FairPlayProviderRuntime::initialize_with_backend(backend.clone());
+        assert!(matches!(result, Err(FairPlayProviderError::Internal(_))));
+        assert_eq!(backend.initialize_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(backend.shutdown_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    struct DropOrderProvider(Arc<std::sync::atomic::AtomicUsize>);
+    impl Drop for DropOrderProvider {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    impl FairPlaySapProvider for DropOrderProvider {
+        fn validate_configuration(&self) -> Result<(), FairPlayProviderError> { Ok(()) }
+        fn begin(&self, _: &FairPlayMessage) -> Result<FairPlayChallenge, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+        fn finish(&self, _: &FairPlayMessage, _: &FairPlayChallenge, _: &FairPlayMessage)
+            -> Result<FairPlayKeys, FairPlayProviderError> {
+            Err(FairPlayProviderError::Unavailable)
+        }
+    }
+    struct DropOrderBackend {
+        provider_dropped: Arc<std::sync::atomic::AtomicUsize>,
+        shutdown_observed_drop: std::sync::atomic::AtomicBool,
+    }
+    impl FairPlayProviderBackend for DropOrderBackend {
+        fn initialize(&self) -> Result<Arc<dyn FairPlaySapProvider>, FairPlayProviderError> {
+            Ok(Arc::new(DropOrderProvider(Arc::clone(&self.provider_dropped))))
+        }
+        fn shutdown(&self) -> Result<(), FairPlayProviderError> {
+            self.shutdown_observed_drop.store(
+                self.provider_dropped.load(std::sync::atomic::Ordering::SeqCst) == 1,
+                std::sync::atomic::Ordering::SeqCst
+            );
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn provider_reference_is_dropped_before_backend_shutdown() {
+        let backend = Arc::new(DropOrderBackend {
+            provider_dropped: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            shutdown_observed_drop: std::sync::atomic::AtomicBool::new(false),
+        });
+        let runtime = FairPlayProviderRuntime::initialize_with_backend(backend.clone())
+            .expect("provider initializes");
+        drop(runtime);
+        assert_eq!(backend.provider_dropped.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(backend.shutdown_observed_drop.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     #[test]
