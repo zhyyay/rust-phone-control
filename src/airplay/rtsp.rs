@@ -9879,10 +9879,44 @@ fn process_media_packets(
             } => {
                 decoder_pipeline_state.transition(DecoderPipelineStage::Initializing, "valid AVC configuration accepted");
                 codec_configurations = codec_configurations.saturating_add(1);
-                // A newly accepted avcC record supersedes the previous decoder
-                // configuration. Never keep decoding with stale dimensions or
-                // parameter sets if the new stream configuration is unusable.
-                frame_pipeline = None;
+                // Apply changed SPS/PPS and colorimetry to the existing worker-owned
+                // pipeline when possible. The pipeline builds the replacement MFT
+                // before swapping, so a failed reconfiguration cannot partially
+                // overwrite the active decoder state.
+                let reconfigured_existing_pipeline =
+                    if let (Some(pipeline), Some(configuration)) =
+                        (frame_pipeline.as_mut(), processor.configuration())
+                    {
+                        match pipeline.reconfigure_from_avc_configuration(configuration) {
+                            Ok(changed) => {
+                                if changed {
+                                    decoder_pipeline_state.transition(
+                                        DecoderPipelineStage::AwaitingIdr,
+                                        "decoder reconfigured from updated AVC configuration",
+                                    );
+                                    decoder_init_policy.record_success();
+                                    decoder_init_retry_policy.record_success();
+                                    tracing::info!(
+                                        "Existing H.264 decoder pipeline updated from stream SPS/PPS"
+                                    );
+                                }
+                                true
+                            }
+                            Err(error) => {
+                                tracing::warn!(
+                                    %error,
+                                    "Could not reconfigure existing H.264 decoder; attempting fresh initialization"
+                                );
+                                frame_pipeline = None;
+                                false
+                            }
+                        }
+                    } else {
+                        false
+                    };
+                if !reconfigured_existing_pipeline {
+                    frame_pipeline = None;
+                }
                 // A new avcC configuration invalidates the decoder's reference
                 // pictures. Even when the replacement decoder initializes
                 // successfully below, the next usable picture must be an IDR;
@@ -9908,7 +9942,7 @@ fn process_media_packets(
                     received,
                     "AirPlay H.264 codec configuration accepted"
                 );
-                if initialize_decoder {
+                if initialize_decoder && frame_pipeline.is_none() {
                     if let Some(configuration) = processor.configuration() {
                         match configuration.video_dimensions() {
                             Ok(Some(dimensions)) => tracing::info!(
