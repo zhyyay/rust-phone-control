@@ -489,7 +489,7 @@ impl<T: Send + Sync + 'static> Drop for FairPlaySdkOwnedResource<T> {
         }
     }
 }
-impl fmt::Debug for FairPlaySdkOwnedResource<impl Send + Sync + 'static> {
+impl<T: Send + Sync + 'static> fmt::Debug for FairPlaySdkOwnedResource<T> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("FairPlaySdkOwnedResource")
             .field("resource", &"[OPAQUE]")
