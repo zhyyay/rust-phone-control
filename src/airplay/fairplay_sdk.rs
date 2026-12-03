@@ -2895,7 +2895,7 @@ mod tests {
                 move || Ok(descriptor.clone())
             }),
             begin: std::sync::Arc::new(|_| {
-                Err(super::fairplay::FairPlayProviderError::Unavailable)
+                Err(super::super::fairplay::FairPlayProviderError::Unavailable)
             }),
             finish: std::sync::Arc::new(|_, _, _| {
                 Err(super::fairplay::FairPlayProviderError::Unavailable)
