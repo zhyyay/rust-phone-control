@@ -50,3 +50,21 @@ pointer internally.
 Vendor status codes must likewise be mapped using the vendor's documented
 constants and semantics. This layer intentionally defines no guessed numeric
 error codes or ownership rules.
+
+## Status and output validation
+
+Use `map_sdk_status` with the success constant and error mapping taken from
+the vendor's official header/documentation. The helper does not assume that
+zero, a negative value, or any other integer has a universal meaning.
+
+Before consuming a native output buffer, use `validate_sdk_output` with the
+vendor-reported initialized length and documented minimum/maximum bounds.
+Pass only the initialized slice, not the allocation capacity. Reject lengths
+that exceed the initialized slice or the adapter's documented limit before
+copying, parsing, or exposing the bytes to protocol code.
+
+The adapter remains responsible for initializing the buffer, validating any
+separate required-size query, and checking native pointers before constructing
+a Rust slice. Never create a Rust slice from a null, dangling, or untrusted
+pointer, and never assume a buffer is initialized merely because it was
+allocated.
