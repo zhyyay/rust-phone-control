@@ -676,7 +676,7 @@ pub fn type_sample() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, PointerMoveBatch, PointerMoveQueue};
+    use super::{Command, InputEvent, PointerMoveBatch, PointerMoveQueue};
 
     #[test]
     fn only_lifecycle_commands_survive_worker_restart() {
