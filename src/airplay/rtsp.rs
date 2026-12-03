@@ -1109,6 +1109,7 @@ fn process_media_packets(
                 // successfully below, the next usable picture must be an IDR;
                 // otherwise a delta frame would be submitted against an empty
                 // reference state and the preview could remain blank.
+                output_progress_watchdog.reset();
                 idr_recovery_gate.begin_wait();
                 idr_wait_started_at = Some(Instant::now());
                 first_frame_wait_started_at = None;
@@ -1392,6 +1393,7 @@ fn process_media_packets(
 
                                 match recovery {
                                     Ok(()) => {
+                                        output_progress_watchdog.reset();
                                         idr_recovery_gate.begin_wait();
                                         idr_wait_started_at = Some(Instant::now());
                                         first_frame_wait_started_at = None;
@@ -1404,6 +1406,7 @@ fn process_media_packets(
                                         )
                                     }
                                     Err(recovery_error) => {
+                                        output_progress_watchdog.reset();
                                         // A replacement decoder has no reference pictures.
                                         // If it is initialized again after this failure, require
                                         // a fresh IDR before submitting any delta access units.
@@ -1448,6 +1451,7 @@ fn process_media_packets(
                             // wait for a newly negotiated stream key/configuration.
                             mirror_cipher = None;
                             frame_pipeline = None;
+                            output_progress_watchdog.reset();
                             reset_after_mirror_stream_reset(
                                 &frames,
                                 &mut idr_recovery_gate,
