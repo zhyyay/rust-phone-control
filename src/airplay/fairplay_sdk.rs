@@ -42,9 +42,25 @@ impl std::error::Error for FairPlaySdkLoadError {}
 /// Owns a loaded vendor DLL after checking the exact exports requested by
 /// the vendor-specific adapter. No function pointer escapes this type.
 pub struct FairPlaySdkLibrary {
-    library: Library,
+    library: std::sync::Arc<Library>,
     path: PathBuf,
     verified_exports: Vec<String>,
+}
+
+/// Cloneable lifetime guard for a loaded SDK module.
+///
+/// Session cleanup closures should capture this guard whenever they may call
+/// native code during teardown. The DLL is unloaded only after the final guard
+/// and the main library owner have both been dropped.
+#[derive(Clone)]
+pub struct FairPlaySdkModuleGuard {
+    _library: std::sync::Arc<Library>,
+}
+
+impl fmt::Debug for FairPlaySdkModuleGuard {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("FairPlaySdkModuleGuard").finish_non_exhaustive()
+    }
 }
 
 impl FairPlaySdkLibrary {
@@ -95,10 +111,20 @@ impl FairPlaySdkLibrary {
         }
 
         Ok(Self {
-            library,
+            library: std::sync::Arc::new(library),
             path: path.to_path_buf(),
             verified_exports: required_exports.iter().map(|name| (*name).to_owned()).collect(),
         })
+    }
+
+    /// Retain the loaded DLL beyond this loader object's lifetime.
+    ///
+    /// Capture the returned guard in every session cleanup closure that may
+    /// invoke a function from the SDK module.
+    pub fn module_guard(&self) -> FairPlaySdkModuleGuard {
+        FairPlaySdkModuleGuard {
+            _library: self.library.clone(),
+        }
     }
 
     pub fn path(&self) -> &Path {
