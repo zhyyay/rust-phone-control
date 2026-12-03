@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use super::decoder::{H264FramePipeline, MediaFoundationRuntime};
 use super::video::{
-    AvcConfiguration, CodecParameterSets, VideoCodec, access_unit_contains_h264_idr,
+    AvcConfiguration, NalUnitKind, VideoCodec, access_unit_contains_h264_idr, classify_nal,
+    split_annex_b,
 };
 
 const IDLE_SLEEP: Duration = Duration::from_millis(3);
@@ -141,6 +142,44 @@ fn h264_parameter_and_keyframe_counts(bytes: &[u8]) -> (u64, u64, bool) {
     (sps, pps, idr)
 }
 
+/// Collect SPS and PPS as a pair. A lone update is kept pending instead
+/// of being combined with the other half of the previously active config.
+#[derive(Debug, Default)]
+struct H264ParameterSetStager {
+    pending_sps: Option<Vec<u8>>,
+    pending_pps: Option<Vec<u8>>,
+}
+
+impl H264ParameterSetStager {
+    /// Returns whether this access unit carried a parameter set and, once both
+    /// halves have arrived, the newly staged pair.
+    fn push(&mut self, bytes: &[u8]) -> (bool, Option<(Vec<u8>, Vec<u8>)>) {
+        let mut saw_parameter_set = false;
+        for unit in split_annex_b(bytes) {
+            match classify_nal(VideoCodec::H264, unit.bytes) {
+                NalUnitKind::H264Sps if unit.bytes.len() >= 4 => {
+                    saw_parameter_set = true;
+                    self.pending_sps = Some(unit.bytes.to_vec());
+                }
+                NalUnitKind::H264Pps if unit.bytes.len() >= 2 => {
+                    saw_parameter_set = true;
+                    self.pending_pps = Some(unit.bytes.to_vec());
+                }
+                _ => {}
+            }
+        }
+        let pair = match (self.pending_sps.take(), self.pending_pps.take()) {
+            (Some(sps), Some(pps)) => Some((sps, pps)),
+            (sps, pps) => {
+                self.pending_sps = sps;
+                self.pending_pps = pps;
+                None
+            }
+        };
+        (saw_parameter_set, pair)
+    }
+}
+
 fn should_submit_access_unit(waiting_for_idr: &mut bool, bytes: &[u8]) -> bool {
     let is_idr = access_unit_contains_h264_idr(bytes);
     if *waiting_for_idr && !is_idr {
@@ -199,7 +238,7 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
             return;
         }
     };
-    let mut parameter_sets = CodecParameterSets::default();
+    let mut parameter_set_stager = H264ParameterSetStager::default();
     let mut last_access_unit_at: Option<std::time::Instant> = None;
     let mut active_configuration: Option<(Vec<u8>, Vec<u8>)> = None;
     let mut pipeline: Option<H264FramePipeline<'_>> = None;
@@ -235,7 +274,7 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
             }
             pipeline = None;
             active_configuration = None;
-            parameter_sets = CodecParameterSets::default();
+            parameter_set_stager = H264ParameterSetStager::default();
             failed_configuration = None;
             decoder_recovery_failures = 0;
             decoder_init_retry_at = None;
@@ -378,18 +417,33 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
         if contains_idr {
             IDR_AUS_SEEN.fetch_add(1, Ordering::Relaxed);
         }
-        parameter_sets.update_from_annex_b(VideoCodec::H264, &access_unit.bytes);
-        if !parameter_sets.is_ready(VideoCodec::H264) {
+        let (saw_parameter_set, completed_pair) =
+            parameter_set_stager.push(&access_unit.bytes);
+        let Some((sps, pps)) = completed_pair else {
+            if saw_parameter_set {
+                // Never decode with a mixed new/old SPS+PPS pair. A partial
+                // update invalidates the old reference chain until its mate
+                // arrives and a complete replacement configuration is built.
+                decoder_waiting_for_idr = true;
+                pipeline = None;
+                active_configuration = None;
+                failed_configuration = None;
+                decoder_recovery_failures = 0;
+                decoder_init_retry_at = None;
+                if let Err(error) = frames.clear() {
+                    tracing::warn!(%error, "Could not clear stale frame while awaiting paired H.264 parameter sets");
+                }
+                FIRST_FRAME_MS.store(0, Ordering::Relaxed);
+                OUTPUT_WIDTH.store(0, Ordering::Relaxed);
+                OUTPUT_HEIGHT.store(0, Ordering::Relaxed);
+                LAST_FRAME_UNIX_MS.store(0, Ordering::Relaxed);
+            }
             tracing::debug!(
-                has_sps = parameter_sets.sps.is_some(),
-                has_pps = parameter_sets.pps.is_some(),
-                "Waiting for H.264 SPS/PPS before decoder initialization"
+                saw_parameter_set,
+                "Waiting for a complete H.264 SPS/PPS pair"
             );
             continue;
-        }
-
-        let sps = parameter_sets.sps.as_ref().expect("ready SPS");
-        let pps = parameter_sets.pps.as_ref().expect("ready PPS");
+        };
         let configuration_changed = active_configuration
             .as_ref()
             .map_or(true, |(active_sps, active_pps)| {
