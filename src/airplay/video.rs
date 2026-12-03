@@ -3046,6 +3046,42 @@ mod tests {
     }
 
     #[test]
+    fn latest_frame_mailbox_rejects_invalid_nv12_dimensions_and_plane_strides() {
+        let mailbox = LatestFrameMailbox::new();
+        let frame = |width, height, y_stride, uv_stride| OwnedNv12Frame {
+            width,
+            height,
+            y_stride,
+            uv_stride,
+            presentation_time_100ns: None,
+            color_matrix: AvcColorMatrix::Unspecified,
+            data: Vec::new(),
+        };
+
+        assert_eq!(
+            mailbox.publish_nv12(frame(0, 2, 0, 0)),
+            Err(FrameMailboxError::ZeroDimension)
+        );
+        assert_eq!(
+            mailbox.publish_nv12(frame(4, 3, 4, 4)),
+            Err(FrameMailboxError::InvalidDimensions)
+        );
+        assert_eq!(
+            mailbox.publish_nv12(frame(3, 4, 3, 3)),
+            Err(FrameMailboxError::InvalidDimensions)
+        );
+        assert_eq!(
+            mailbox.publish_nv12(frame(4, 4, 3, 4)),
+            Err(FrameMailboxError::InvalidStride)
+        );
+        assert_eq!(
+            mailbox.publish_nv12(frame(4, 4, 4, 3)),
+            Err(FrameMailboxError::InvalidStride)
+        );
+        assert!(!mailbox.has_pending_frame().unwrap());
+    }
+
+    #[test]
     fn latest_frame_mailbox_rejects_truncated_nv12_buffer() {
         let mailbox = LatestFrameMailbox::new();
         assert_eq!(
