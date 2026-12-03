@@ -33,3 +33,20 @@ unverified names.
 
 This layer provides typed symbol lifetime management; it is not itself a
 FairPlay implementation or evidence that a particular SDK is compatible.
+
+## Native resource ownership
+
+Use `FairPlaySdkOwnedResource<T>` to attach a single release callback to an
+opaque vendor resource. The callback must use the vendor-documented release
+function and the matching allocator. The wrapper is non-cloneable, invokes
+release once on drop, and contains Rust panics from the release callback.
+
+The wrapper does not make an unsafe native destructor safe: the adapter must
+still ensure the handle is valid, the correct SDK instance owns it, and release
+occurs on any required SDK thread. Do not pass a Rust closure across the C ABI;
+the closure stays in receiver-side Rust and calls the documented function
+pointer internally.
+
+Vendor status codes must likewise be mapped using the vendor's documented
+constants and semantics. This layer intentionally defines no guessed numeric
+error codes or ownership rules.
