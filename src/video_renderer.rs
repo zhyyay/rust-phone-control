@@ -661,6 +661,19 @@ fn mark_recovery_normal_after_followup_frame(state: &std::sync::atomic::AtomicU8
         .is_ok()
 }
 
+/// Complete the follow-up-frame transition only after every frame stage succeeds.
+/// Keeping the Result in this helper makes the failure path testable without D3D11.
+fn finish_recovery_followup_frame<T, E>(
+    state: &std::sync::atomic::AtomicU8,
+    recovery_was_completed_before_frame: bool,
+    frame_result: Result<T, E>,
+) -> Result<T, E> {
+    if frame_result.is_ok() && recovery_was_completed_before_frame {
+        mark_recovery_normal_after_followup_frame(state);
+    }
+    frame_result
+}
+
 fn reset_recovery_lifecycle_state() {
     DEVICE_RECOVERY_STATE.store(RECOVERY_STATE_READY, Ordering::Release);
     DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
@@ -1587,11 +1600,13 @@ pub(crate) fn upload_nv12_frame(
     });
     stats_result?;
 
-    // A recovery frame must remain visibly marked as recovered. Only a later
-    // frame that also completes upload, draw, and Present may return to READY.
-    if recovery_was_completed_before_frame {
-        mark_recovery_normal_after_followup_frame(&DEVICE_RECOVERY_STATE);
-    }
+    // A recovery frame remains visibly marked as recovered. The follow-up
+    // transition occurs only after upload, draw, Present, and stats all succeed.
+    finish_recovery_followup_frame(
+        &DEVICE_RECOVERY_STATE,
+        recovery_was_completed_before_frame,
+        stats_result,
+    )?;
 
     let child_raw = NATIVE_VIDEO_CHILD_HWND.with(Cell::get);
     if child_raw != 0 {
@@ -3033,6 +3048,40 @@ mod viewport_tests {
         assert!(super::mark_recovery_normal_after_followup_frame(&state));
         assert_eq!(state.load(std::sync::atomic::Ordering::Acquire), super::RECOVERY_STATE_READY);
         assert!(!super::mark_recovery_normal_after_followup_frame(&state));
+    }
+
+    #[test]
+    fn failed_followup_frame_keeps_recovered_state() {
+        let state = std::sync::atomic::AtomicU8::new(super::RECOVERY_STATE_RECOVERED);
+        let result: Result<(), &'static str> =
+            super::finish_recovery_followup_frame(&state, true, Err("present failed"));
+        assert_eq!(result, Err("present failed"));
+        assert_eq!(
+            state.load(std::sync::atomic::Ordering::Acquire),
+            super::RECOVERY_STATE_RECOVERED,
+        );
+    }
+
+    #[test]
+    fn successful_followup_frame_clears_recovered_state() {
+        let state = std::sync::atomic::AtomicU8::new(super::RECOVERY_STATE_RECOVERED);
+        let result = super::finish_recovery_followup_frame(&state, true, Ok::<_, &'static str>(()));
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            state.load(std::sync::atomic::Ordering::Acquire),
+            super::RECOVERY_STATE_READY,
+        );
+    }
+
+    #[test]
+    fn frame_before_recovery_does_not_change_recovery_state() {
+        let state = std::sync::atomic::AtomicU8::new(super::RECOVERY_STATE_RECOVERED);
+        let result = super::finish_recovery_followup_frame(&state, false, Ok::<_, &'static str>(()));
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            state.load(std::sync::atomic::Ordering::Acquire),
+            super::RECOVERY_STATE_RECOVERED,
+        );
     }
 
     #[test]
