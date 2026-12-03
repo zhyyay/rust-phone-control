@@ -472,9 +472,16 @@ impl BleHidService {
         self.stopped.store(true, Ordering::Release);
         self.suspended.store(true, Ordering::Release);
         let _transition = self
-                .subscription_transition_lock
-                .lock()
-                .unwrap_or_else(|p| p.into_inner());
+            .subscription_transition_lock
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+
+        // A successful stop is terminal for this service instance. Keep the flag
+        // false on failure so a later stop call or Drop can retry native cleanup.
+        if self.advertising_stopped.load(Ordering::Acquire) {
+            return Ok(());
+        }
+
         reset_cached_reports(
             &self.mouse_state,
             &self.keyboard_state,
