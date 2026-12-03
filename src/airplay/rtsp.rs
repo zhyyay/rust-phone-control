@@ -10808,13 +10808,18 @@ pub fn serve_with_fairplay_provider(
                         // the previous key before invalidating the key material;
                         // otherwise the old stream could keep decoding after
                         // this connection has begun a fresh FairPlay exchange.
-                        media_receiver = None;
-                        fairplay_ekey = None;
-                        fairplay_eiv = None;
-                        fairplay_key_message = None;
-                        fairplay_initial = None;
-                        fairplay_challenge = None;
-                        fairplay_session = None;
+                        invalidate_fairplay_exchange(
+                            &mut event_channel,
+                            &mut timing_client,
+                            &mut media_receiver,
+                            &mut audio_receiver,
+                            &mut fairplay_ekey,
+                            &mut fairplay_eiv,
+                            &mut fairplay_key_message,
+                            &mut fairplay_initial,
+                            &mut fairplay_challenge,
+                            &mut fairplay_session,
+                        );
 
                         let Some(provider) = fairplay_provider.as_ref() else {
                             #[cfg(windows)]
@@ -10881,13 +10886,18 @@ pub fn serve_with_fairplay_provider(
                             super::set_pipeline_stage(3);
                             // A late or unsolicited M3 cannot inherit any
                             // wrapped key material from an earlier exchange.
-                            media_receiver = None;
-                            fairplay_ekey = None;
-                            fairplay_eiv = None;
-                            fairplay_key_message = None;
-                            fairplay_initial = None;
-                            fairplay_challenge = None;
-                            fairplay_session = None;
+                            invalidate_fairplay_exchange(
+                                &mut event_channel,
+                                &mut timing_client,
+                                &mut media_receiver,
+                                &mut audio_receiver,
+                                &mut fairplay_ekey,
+                                &mut fairplay_eiv,
+                                &mut fairplay_key_message,
+                                &mut fairplay_initial,
+                                &mut fairplay_challenge,
+                                &mut fairplay_session,
+                            );
                             let response = fairplay_error_response(403, "Forbidden", &request.cseq);
                             write_response(&mut stream, &response, 403)?;
                             continue;
@@ -10900,13 +10910,18 @@ pub fn serve_with_fairplay_provider(
                             super::set_pipeline_stage(3);
                             // A rejected M3 invalidates every piece of material
                             // from this exchange, including the wrapped key and IV.
-                            media_receiver = None;
-                            fairplay_ekey = None;
-                            fairplay_eiv = None;
-                            fairplay_key_message = None;
-                            fairplay_initial = None;
-                            fairplay_challenge = None;
-                            fairplay_session = None;
+                            invalidate_fairplay_exchange(
+                                &mut event_channel,
+                                &mut timing_client,
+                                &mut media_receiver,
+                                &mut audio_receiver,
+                                &mut fairplay_ekey,
+                                &mut fairplay_eiv,
+                                &mut fairplay_key_message,
+                                &mut fairplay_initial,
+                                &mut fairplay_challenge,
+                                &mut fairplay_session,
+                            );
                             let response =
                                 fairplay_error_response(400, "Bad Request", &request.cseq);
                             write_response(&mut stream, &response, 400)?;
@@ -10947,13 +10962,18 @@ pub fn serve_with_fairplay_provider(
                             Err(error) => {
                                 // Authentication failure invalidates the entire
                                 // exchange, not just its derived media key.
-                                media_receiver = None;
-                                fairplay_ekey = None;
-                                fairplay_eiv = None;
-                                fairplay_key_message = None;
-                                fairplay_initial = None;
-                                fairplay_challenge = None;
-                                fairplay_session = None;
+                                invalidate_fairplay_exchange(
+                                    &mut event_channel,
+                                    &mut timing_client,
+                                    &mut media_receiver,
+                                    &mut audio_receiver,
+                                    &mut fairplay_ekey,
+                                    &mut fairplay_eiv,
+                                    &mut fairplay_key_message,
+                                    &mut fairplay_initial,
+                                    &mut fairplay_challenge,
+                                    &mut fairplay_session,
+                                );
                                 let status = fairplay_provider_error_status(&error);
                                 tracing::warn!(%error, status, "FairPlay SAP provider rejected M3");
                                 #[cfg(windows)]
@@ -10977,13 +10997,18 @@ pub fn serve_with_fairplay_provider(
                         // An out-of-order record invalidates the in-flight
                         // negotiation. Do not leave previously derived keys
                         // available after a protocol violation.
-                        media_receiver = None;
-                        fairplay_ekey = None;
-                        fairplay_eiv = None;
-                        fairplay_key_message = None;
-                        fairplay_initial = None;
-                        fairplay_challenge = None;
-                        fairplay_session = None;
+                        invalidate_fairplay_exchange(
+                            &mut event_channel,
+                            &mut timing_client,
+                            &mut media_receiver,
+                            &mut audio_receiver,
+                            &mut fairplay_ekey,
+                            &mut fairplay_eiv,
+                            &mut fairplay_key_message,
+                            &mut fairplay_initial,
+                            &mut fairplay_challenge,
+                            &mut fairplay_session,
+                        );
                         let response = fairplay_error_response(400, "Bad Request", &request.cseq);
                         write_response(&mut stream, &response, 400)?;
                     }
@@ -10993,13 +11018,18 @@ pub fn serve_with_fairplay_provider(
                         super::set_pipeline_stage(3);
                         // Malformed FairPlay input is a hard boundary: discard
                         // every key and negotiation object from this exchange.
-                        media_receiver = None;
-                        fairplay_ekey = None;
-                        fairplay_eiv = None;
-                        fairplay_key_message = None;
-                        fairplay_initial = None;
-                        fairplay_challenge = None;
-                        fairplay_session = None;
+                        invalidate_fairplay_exchange(
+                            &mut event_channel,
+                            &mut timing_client,
+                            &mut media_receiver,
+                            &mut audio_receiver,
+                            &mut fairplay_ekey,
+                            &mut fairplay_eiv,
+                            &mut fairplay_key_message,
+                            &mut fairplay_initial,
+                            &mut fairplay_challenge,
+                            &mut fairplay_session,
+                        );
                         let response = fairplay_error_response(400, "Bad Request", &request.cseq);
                         write_response(&mut stream, &response, 400)?;
                     }
@@ -11389,6 +11419,29 @@ fn reap_failed_media_session(
     true
 }
 
+
+fn invalidate_fairplay_exchange(
+    event_channel: &mut Option<EventChannel>,
+    timing_client: &mut Option<TimingClient>,
+    media_receiver: &mut Option<MediaSession>,
+    audio_receiver: &mut Option<AudioSession>,
+    fairplay_ekey: &mut Option<Zeroizing<[u8; 72]>>,
+    fairplay_eiv: &mut Option<Zeroizing<[u8; 16]>>,
+    fairplay_key_message: &mut Option<AuthenticatedFairPlayExchange>,
+    fairplay_initial: &mut Option<super::fairplay::FairPlayMessage>,
+    fairplay_challenge: &mut Option<super::fairplay::FairPlayChallenge>,
+    fairplay_session: &mut Option<super::fairplay::FairPlaySession>,
+) {
+    // FairPlay keys authorize the complete media session, not only video.
+    // Stop every endpoint before dropping the exchange and its key material.
+    stop_session_channels(event_channel, timing_client, media_receiver, audio_receiver);
+    *fairplay_ekey = None;
+    *fairplay_eiv = None;
+    *fairplay_key_message = None;
+    *fairplay_initial = None;
+    *fairplay_challenge = None;
+    *fairplay_session = None;
+}
 
 fn reset_rtsp_control_session_for_setup(
     session_id: &mut Option<String>,
