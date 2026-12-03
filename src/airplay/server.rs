@@ -23,6 +23,9 @@ impl ControlServer {
     /// Start the listener with an explicitly supplied authorized FairPlay SAP
     /// provider. The default start() path remains fail-closed.
     pub fn start_with_fairplay_provider(provider: Arc<dyn FairPlaySapProvider>) -> Result<Self> {
+        provider
+            .validate_configuration()
+            .context("FairPlay SAP provider is not ready for complete stream-key negotiation")?;
         Self::start_inner(Some(provider))
     }
 
