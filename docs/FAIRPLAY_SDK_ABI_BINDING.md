@@ -218,3 +218,20 @@ Rust unwinding panics; it cannot recover from process aborts, access violations,
 or other native faults that terminate the process. The regression test
 `session_resource_panic_does_not_skip_later_releases` verifies that a later
 resource is still released after an earlier release callback panics.
+
+
+### Session teardown diagnostics
+
+After `FairPlaySdkSessionLease::close()` completes, callers can inspect
+`close_stats()`. The snapshot reports whether the session cleanup callback
+panicked, the number of resources released successfully, the number whose
+release callback panicked, and total teardown elapsed time in microseconds.
+The snapshot is absent until the first close completes and remains stable for
+subsequent idempotent close calls. Resource panic accounting is recorded inside
+the owned-resource wrapper because its destructor contains callback panics;
+the session therefore distinguishes a contained vendor callback panic from a
+successful release. These counters describe Rust-level teardown outcomes and
+cannot detect native faults that abort the process. Regression tests
+`session_close_stats_count_successful_and_panicking_resources` and
+`session_close_stats_record_cleanup_panic_without_skipping_resources`
+cover the reported counts and continued cleanup.
