@@ -746,20 +746,62 @@ pub fn decrypt_access_unit_to_annex_b(
 /// sample times are signed 100-nanosecond units, so using the raw header value
 /// directly would produce incorrect timing (and overflow). The first timestamp
 /// establishes zero; wrapping subtraction handles the NTP seconds-era rollover.
+/// Cumulative diagnostics for sender timestamps observed in TCP packet order.
+///
+/// Packet-order regressions are diagnostic only: H.264 presentation timestamps
+/// can be reordered relative to decode/transport order, so these counters never
+/// reject a packet or change the timestamp passed to Media Foundation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MirrorTimestampDiagnostics {
+    pub samples: u64,
+    pub duplicate_timestamps: u64,
+    pub backwards_or_ambiguous_steps: u64,
+    pub forward_gaps_over_one_second: u64,
+    pub invalid_origin_deltas: u64,
+}
+
+/// Converts sender NTP timestamps into a stream-relative Media Foundation time base.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MirrorPresentationClock {
     origin: Option<u64>,
+    previous: Option<u64>,
+    diagnostics: MirrorTimestampDiagnostics,
 }
 
 impl MirrorPresentationClock {
     pub fn new() -> Self { Self::default() }
 
+    pub fn diagnostics(&self) -> MirrorTimestampDiagnostics {
+        self.diagnostics
+    }
+
     /// Convert an NTP 32.32 timestamp to 100-nanosecond units from stream start.
     /// Returns None for a timestamp more than half an NTP era from the origin.
+    /// Packet-order anomalies are counted but deliberately do not affect acceptance.
     pub fn to_media_time_100ns(&mut self, timestamp: u64) -> Option<i64> {
+        self.diagnostics.samples = self.diagnostics.samples.saturating_add(1);
+        if let Some(previous) = self.previous {
+            let step = timestamp.wrapping_sub(previous);
+            if step == 0 {
+                self.diagnostics.duplicate_timestamps =
+                    self.diagnostics.duplicate_timestamps.saturating_add(1);
+            } else if step > i64::MAX as u64 {
+                self.diagnostics.backwards_or_ambiguous_steps =
+                    self.diagnostics.backwards_or_ambiguous_steps.saturating_add(1);
+            } else if step > (1u64 << 32) {
+                self.diagnostics.forward_gaps_over_one_second =
+                    self.diagnostics.forward_gaps_over_one_second.saturating_add(1);
+            }
+        }
+        self.previous = Some(timestamp);
+
         let origin = *self.origin.get_or_insert(timestamp);
         let delta = timestamp.wrapping_sub(origin);
-        if delta > i64::MAX as u64 { return None; }
+        if delta > i64::MAX as u64 {
+            self.diagnostics.invalid_origin_deltas =
+                self.diagnostics.invalid_origin_deltas.saturating_add(1);
+            return None;
+        }
         let units = (u128::from(delta) * 10_000_000u128) >> 32;
         i64::try_from(units).ok()
     }
