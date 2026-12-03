@@ -71,9 +71,9 @@ static PRESENT_FAILURES: AtomicU64 = AtomicU64::new(0);
 static LAST_PRESENT_HRESULT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static DEVICE_REMOVAL_HRESULT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static DEVICE_RECOVERY_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
-/// Public recovery phase for the preview status line.
-static DEVICE_RECOVERY_STATE: std::sync::atomic::AtomicU8 =
-    std::sync::atomic::AtomicU8::new(RECOVERY_STATE_READY);
+/// Generation-tagged recovery phase. Packing both values into one atomic
+/// prevents an older frame from clearing the state of a newer recovery.
+static DEVICE_RECOVERY_STATE: AtomicU64 = AtomicU64::new(pack_recovery_state(0, RECOVERY_STATE_READY));
 const RECOVERY_STATE_READY: u8 = 0;
 const RECOVERY_STATE_IN_PROGRESS: u8 = 1;
 const RECOVERY_STATE_BACKOFF: u8 = 2;
@@ -652,11 +652,48 @@ fn recovery_backoff_delay(failure_streak: u32) -> Duration {
     Duration::from_secs(2_u64.saturating_mul(1_u64 << failure_streak.min(4)).min(30))
 }
 
-fn mark_recovery_normal_after_followup_frame(state: &std::sync::atomic::AtomicU8) -> bool {
+const RECOVERY_STATE_BITS: u32 = 8;
+const RECOVERY_STATE_MASK: u64 = (1 << RECOVERY_STATE_BITS) - 1;
+
+const fn pack_recovery_state(generation: u64, state: u8) -> u64 {
+    (generation << RECOVERY_STATE_BITS) | state as u64
+}
+
+fn recovery_state_value(snapshot: u64) -> u8 {
+    (snapshot & RECOVERY_STATE_MASK) as u8
+}
+
+/// Store a phase without changing the generation that owns the transition.
+fn store_recovery_state(state: &AtomicU64, next_state: u8) {
+    let mut current = state.load(Ordering::Acquire);
+    loop {
+        let generation = current >> RECOVERY_STATE_BITS;
+        let next = pack_recovery_state(generation, next_state);
+        match state.compare_exchange_weak(current, next, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return,
+            Err(observed) => current = observed,
+        }
+    }
+}
+
+/// Start a new recovery epoch and return its generation token.
+fn start_recovery_attempt(state: &AtomicU64) -> u64 {
+    let mut current = state.load(Ordering::Acquire);
+    loop {
+        let generation = (current >> RECOVERY_STATE_BITS).wrapping_add(1);
+        let next = pack_recovery_state(generation, RECOVERY_STATE_IN_PROGRESS);
+        match state.compare_exchange_weak(current, next, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) => return generation,
+            Err(observed) => current = observed,
+        }
+    }
+}
+
+fn mark_recovery_normal_after_followup_frame(state: &AtomicU64, generation: u64) -> bool {
     state
         .compare_exchange(
-            RECOVERY_STATE_RECOVERED,
-            RECOVERY_STATE_READY,
+            pack_recovery_state(generation, RECOVERY_STATE_RECOVERED),
+            pack_recovery_state(generation, RECOVERY_STATE_READY),
             Ordering::AcqRel,
             Ordering::Acquire,
         )
@@ -664,14 +701,16 @@ fn mark_recovery_normal_after_followup_frame(state: &std::sync::atomic::AtomicU8
 }
 
 /// Complete the follow-up-frame transition only after every frame stage succeeds.
-/// Keeping the Result in this helper makes the failure path testable without D3D11.
+/// The generation token prevents an older in-flight frame from clearing a newer recovery.
 fn finish_recovery_followup_frame<T, E>(
-    state: &std::sync::atomic::AtomicU8,
-    recovery_was_completed_before_frame: bool,
+    state: &AtomicU64,
+    recovery_generation_before_frame: Option<u64>,
     frame_result: Result<T, E>,
 ) -> Result<T, E> {
-    if frame_result.is_ok() && recovery_was_completed_before_frame {
-        mark_recovery_normal_after_followup_frame(state);
+    if frame_result.is_ok() {
+        if let Some(generation) = recovery_generation_before_frame {
+            mark_recovery_normal_after_followup_frame(state, generation);
+        }
     }
     frame_result
 }
@@ -689,7 +728,9 @@ fn count_recovery_failure<T, E>(
 }
 
 fn reset_recovery_lifecycle_state() {
-    DEVICE_RECOVERY_STATE.store(RECOVERY_STATE_READY, Ordering::Release);
+    let current = DEVICE_RECOVERY_STATE.load(Ordering::Acquire);
+    let generation = (current >> RECOVERY_STATE_BITS).wrapping_add(1);
+    DEVICE_RECOVERY_STATE.store(pack_recovery_state(generation, RECOVERY_STATE_READY), Ordering::Release);
     DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
     DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| streak.set(0));
 }
@@ -703,7 +744,7 @@ fn record_recovery_failure(error: anyhow::Error, stage: &'static str) -> anyhow:
         DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| {
             retry_after.set(Some(Instant::now() + delay));
         });
-        DEVICE_RECOVERY_STATE.store(RECOVERY_STATE_BACKOFF, Ordering::Release);
+        store_recovery_state(&DEVICE_RECOVERY_STATE, RECOVERY_STATE_BACKOFF);
         tracing::warn!(
             failure_streak = next,
             retry_delay_secs = delay.as_secs(),
@@ -779,7 +820,7 @@ pub(crate) fn preview_metrics() -> PreviewMetrics {
         last_present_hresult: LAST_PRESENT_HRESULT.load(Ordering::Relaxed),
         device_removal_hresult: DEVICE_REMOVAL_HRESULT.load(Ordering::Relaxed),
         recovery_attempts: DEVICE_RECOVERY_ATTEMPTS.load(Ordering::Relaxed),
-        recovery_state: DEVICE_RECOVERY_STATE.load(Ordering::Acquire),
+        recovery_state: recovery_state_value(DEVICE_RECOVERY_STATE.load(Ordering::Acquire)),
     }
 }
 
@@ -1438,8 +1479,10 @@ pub(crate) fn upload_nv12_frame(
     data: &[u8],
     color_matrix: crate::airplay::AvcColorMatrix,
 ) -> anyhow::Result<RenderFrameTimings> {
-    let recovery_was_completed_before_frame =
-        DEVICE_RECOVERY_STATE.load(Ordering::Acquire) == RECOVERY_STATE_RECOVERED;
+    let recovery_snapshot = DEVICE_RECOVERY_STATE.load(Ordering::Acquire);
+    let recovery_generation_before_frame =
+        (recovery_state_value(recovery_snapshot) == RECOVERY_STATE_RECOVERED)
+            .then_some(recovery_snapshot >> RECOVERY_STATE_BITS);
     let initial_result = THREAD_RENDERER.with(|renderer| {
         let mut renderer = renderer.borrow_mut();
         let device = renderer
@@ -1497,10 +1540,10 @@ pub(crate) fn upload_nv12_frame(
             let cooling_down = DEVICE_RECOVERY_RETRY_AFTER
                 .with(|retry_after| recovery_cooldown_active(now, retry_after.get()));
             if cooling_down {
-                DEVICE_RECOVERY_STATE.store(RECOVERY_STATE_BACKOFF, Ordering::Release);
+                store_recovery_state(&DEVICE_RECOVERY_STATE, RECOVERY_STATE_BACKOFF);
                 return Err(original_error);
             }
-            DEVICE_RECOVERY_STATE.store(RECOVERY_STATE_IN_PROGRESS, Ordering::Release);
+            start_recovery_attempt(&DEVICE_RECOVERY_STATE);
             let retry_delay = DEVICE_RECOVERY_FAILURE_STREAK
                 .with(|streak| recovery_backoff_delay(streak.get()));
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| {
@@ -1565,7 +1608,7 @@ pub(crate) fn upload_nv12_frame(
             // on every incoming frame.
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
             DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| streak.set(0));
-            DEVICE_RECOVERY_STATE.store(RECOVERY_STATE_RECOVERED, Ordering::Release);
+            store_recovery_state(&DEVICE_RECOVERY_STATE, RECOVERY_STATE_RECOVERED);
             DEVICE_RECOVERIES.fetch_add(1, Ordering::Relaxed);
             tracing::info!(
                 width,
@@ -1638,7 +1681,7 @@ pub(crate) fn upload_nv12_frame(
     // transition occurs only after upload, draw, Present, and stats all succeed.
     finish_recovery_followup_frame(
         &DEVICE_RECOVERY_STATE,
-        recovery_was_completed_before_frame,
+        recovery_generation_before_frame,
         stats_result,
     )?;
 
@@ -1662,8 +1705,10 @@ pub(crate) fn upload_bgra_frame(
     stride: usize,
     data: &[u8],
 ) -> anyhow::Result<RenderFrameTimings> {
-    let recovery_was_completed_before_frame =
-        DEVICE_RECOVERY_STATE.load(Ordering::Acquire) == RECOVERY_STATE_RECOVERED;
+    let recovery_snapshot = DEVICE_RECOVERY_STATE.load(Ordering::Acquire);
+    let recovery_generation_before_frame =
+        (recovery_state_value(recovery_snapshot) == RECOVERY_STATE_RECOVERED)
+            .then_some(recovery_snapshot >> RECOVERY_STATE_BITS);
     let initial_result = THREAD_RENDERER.with(|renderer| {
         let mut renderer = renderer.borrow_mut();
         let device = renderer
@@ -1720,10 +1765,10 @@ pub(crate) fn upload_bgra_frame(
             let cooling_down = DEVICE_RECOVERY_RETRY_AFTER
                 .with(|retry_after| recovery_cooldown_active(now, retry_after.get()));
             if cooling_down {
-                DEVICE_RECOVERY_STATE.store(RECOVERY_STATE_BACKOFF, Ordering::Release);
+                store_recovery_state(&DEVICE_RECOVERY_STATE, RECOVERY_STATE_BACKOFF);
                 return Err(original_error);
             }
-            DEVICE_RECOVERY_STATE.store(RECOVERY_STATE_IN_PROGRESS, Ordering::Release);
+            start_recovery_attempt(&DEVICE_RECOVERY_STATE);
             let retry_delay = DEVICE_RECOVERY_FAILURE_STREAK
                 .with(|streak| recovery_backoff_delay(streak.get()));
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| {
@@ -1787,7 +1832,7 @@ pub(crate) fn upload_bgra_frame(
             // a frame successfully; a failed retry must not cause rebuild churn.
             DEVICE_RECOVERY_RETRY_AFTER.with(|retry_after| retry_after.set(None));
             DEVICE_RECOVERY_FAILURE_STREAK.with(|streak| streak.set(0));
-            DEVICE_RECOVERY_STATE.store(RECOVERY_STATE_RECOVERED, Ordering::Release);
+            store_recovery_state(&DEVICE_RECOVERY_STATE, RECOVERY_STATE_RECOVERED);
             DEVICE_RECOVERIES.fetch_add(1, Ordering::Relaxed);
             tracing::info!(
                 width,
@@ -1841,7 +1886,7 @@ pub(crate) fn upload_bgra_frame(
     // transition occurs only after upload, draw, Present, and stats all succeed.
     finish_recovery_followup_frame(
         &DEVICE_RECOVERY_STATE,
-        recovery_was_completed_before_frame,
+        recovery_generation_before_frame,
         stats_result,
     )?;
 
@@ -3080,44 +3125,97 @@ mod viewport_tests {
 
     #[test]
     fn recovered_state_returns_to_ready_on_followup_frame() {
-        let state = std::sync::atomic::AtomicU8::new(super::RECOVERY_STATE_RECOVERED);
-        assert!(super::mark_recovery_normal_after_followup_frame(&state));
-        assert_eq!(state.load(std::sync::atomic::Ordering::Acquire), super::RECOVERY_STATE_READY);
-        assert!(!super::mark_recovery_normal_after_followup_frame(&state));
+        let generation = 7;
+        let state = std::sync::atomic::AtomicU64::new(super::pack_recovery_state(
+            generation,
+            super::RECOVERY_STATE_RECOVERED,
+        ));
+        assert!(super::mark_recovery_normal_after_followup_frame(&state, generation));
+        let snapshot = state.load(std::sync::atomic::Ordering::Acquire);
+        assert_eq!(super::recovery_state_value(snapshot), super::RECOVERY_STATE_READY);
+        assert_eq!(snapshot >> super::RECOVERY_STATE_BITS, generation);
+        assert!(!super::mark_recovery_normal_after_followup_frame(&state, generation));
     }
 
     #[test]
     fn failed_followup_frame_keeps_recovered_state() {
-        let state = std::sync::atomic::AtomicU8::new(super::RECOVERY_STATE_RECOVERED);
+        let generation = 3;
+        let state = std::sync::atomic::AtomicU64::new(super::pack_recovery_state(
+            generation,
+            super::RECOVERY_STATE_RECOVERED,
+        ));
         let result: Result<(), &'static str> =
-            super::finish_recovery_followup_frame(&state, true, Err("present failed"));
+            super::finish_recovery_followup_frame(&state, Some(generation), Err("present failed"));
         assert_eq!(result, Err("present failed"));
         assert_eq!(
-            state.load(std::sync::atomic::Ordering::Acquire),
+            super::recovery_state_value(state.load(std::sync::atomic::Ordering::Acquire)),
             super::RECOVERY_STATE_RECOVERED,
         );
     }
 
     #[test]
     fn successful_followup_frame_clears_recovered_state() {
-        let state = std::sync::atomic::AtomicU8::new(super::RECOVERY_STATE_RECOVERED);
-        let result = super::finish_recovery_followup_frame(&state, true, Ok::<_, &'static str>(()));
+        let generation = 5;
+        let state = std::sync::atomic::AtomicU64::new(super::pack_recovery_state(
+            generation,
+            super::RECOVERY_STATE_RECOVERED,
+        ));
+        let result = super::finish_recovery_followup_frame(
+            &state,
+            Some(generation),
+            Ok::<_, &'static str>(()),
+        );
         assert_eq!(result, Ok(()));
         assert_eq!(
-            state.load(std::sync::atomic::Ordering::Acquire),
+            super::recovery_state_value(state.load(std::sync::atomic::Ordering::Acquire)),
             super::RECOVERY_STATE_READY,
         );
     }
 
     #[test]
     fn frame_before_recovery_does_not_change_recovery_state() {
-        let state = std::sync::atomic::AtomicU8::new(super::RECOVERY_STATE_RECOVERED);
-        let result = super::finish_recovery_followup_frame(&state, false, Ok::<_, &'static str>(()));
+        let generation = 5;
+        let state = std::sync::atomic::AtomicU64::new(super::pack_recovery_state(
+            generation,
+            super::RECOVERY_STATE_RECOVERED,
+        ));
+        let result = super::finish_recovery_followup_frame(&state, None, Ok::<_, &'static str>(()));
         assert_eq!(result, Ok(()));
         assert_eq!(
-            state.load(std::sync::atomic::Ordering::Acquire),
+            super::recovery_state_value(state.load(std::sync::atomic::Ordering::Acquire)),
             super::RECOVERY_STATE_RECOVERED,
         );
+    }
+
+    #[test]
+    fn stale_followup_frame_cannot_clear_a_new_recovery_generation() {
+        let old_generation = 10;
+        let new_generation = 11;
+        let state = std::sync::atomic::AtomicU64::new(super::pack_recovery_state(
+            new_generation,
+            super::RECOVERY_STATE_RECOVERED,
+        ));
+        let result = super::finish_recovery_followup_frame(
+            &state,
+            Some(old_generation),
+            Ok::<_, &'static str>(()),
+        );
+        assert_eq!(result, Ok(()));
+        let snapshot = state.load(std::sync::atomic::Ordering::Acquire);
+        assert_eq!(snapshot >> super::RECOVERY_STATE_BITS, new_generation);
+        assert_eq!(super::recovery_state_value(snapshot), super::RECOVERY_STATE_RECOVERED);
+    }
+
+    #[test]
+    fn starting_recovery_advances_generation_and_marks_in_progress() {
+        let state = std::sync::atomic::AtomicU64::new(super::pack_recovery_state(
+            2,
+            super::RECOVERY_STATE_RECOVERED,
+        ));
+        assert_eq!(super::start_recovery_attempt(&state), 3);
+        let snapshot = state.load(std::sync::atomic::Ordering::Acquire);
+        assert_eq!(snapshot >> super::RECOVERY_STATE_BITS, 3);
+        assert_eq!(super::recovery_state_value(snapshot), super::RECOVERY_STATE_IN_PROGRESS);
     }
 
     #[test]
