@@ -134,13 +134,14 @@ impl BleHidService {
                             return Ok::<(), windows_062::core::Error>(());
                         }
 
-                        match reader.ReadByte()? {
+                        let control_point_value = reader.ReadByte()?;
+                        match control_point_value {
                             0x00 | 0x01 => {
                                 let _transition = transition_lock
                                     .lock()
                                     .unwrap_or_else(|p| p.into_inner());
                                 apply_control_point_transition(
-                                    reader.ReadByte()?,
+                                    control_point_value,
                                     &suspended,
                                     &mouse_state,
                                     &keyboard_state,
