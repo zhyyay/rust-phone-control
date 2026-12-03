@@ -463,11 +463,16 @@ impl FairPlaySdkReleaseExecutor for FairPlaySdkInlineReleaseExecutor {
 /// The release callback must use the vendor-documented destructor and allocator.
 /// Configure a non-inline executor only when authorized SDK documentation
 /// explicitly specifies a required execution context.
+struct FairPlaySdkReleaseObservation {
+    panicked: std::sync::atomic::AtomicBool,
+    completed: std::sync::atomic::AtomicBool,
+}
+
 pub struct FairPlaySdkOwnedResource<T: Send + Sync + 'static> {
     resource: Option<T>,
     release: Option<Box<dyn FnOnce(T) + Send + Sync + 'static>>,
     executor: std::sync::Arc<dyn FairPlaySdkReleaseExecutor>,
-    panic_observer: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    release_observation: Option<std::sync::Arc<FairPlaySdkReleaseObservation>>,
 }
 impl<T: Send + Sync + 'static> FairPlaySdkOwnedResource<T> {
     /// Construct a resource released inline on the dropping thread.
@@ -480,10 +485,10 @@ impl<T: Send + Sync + 'static> FairPlaySdkOwnedResource<T> {
         release: impl FnOnce(T) + Send + Sync + 'static,
         executor: std::sync::Arc<dyn FairPlaySdkReleaseExecutor>,
     ) -> Self {
-        Self { resource: Some(resource), release: Some(Box::new(release)), executor, panic_observer: None }
+        Self { resource: Some(resource), release: Some(Box::new(release)), executor, release_observation: None }
     }
-    fn observe_release_panics(&mut self, observer: std::sync::Arc<std::sync::atomic::AtomicBool>) {
-        self.panic_observer = Some(observer);
+    fn observe_release(&mut self, observation: std::sync::Arc<FairPlaySdkReleaseObservation>) {
+        self.release_observation = Some(observation);
     }
 
     /// Borrow the opaque resource without transferring ownership.
@@ -492,13 +497,14 @@ impl<T: Send + Sync + 'static> FairPlaySdkOwnedResource<T> {
 impl<T: Send + Sync + 'static> Drop for FairPlaySdkOwnedResource<T> {
     fn drop(&mut self) {
         if let (Some(resource), Some(release)) = (self.resource.take(), self.release.take()) {
-            let panic_observer = self.panic_observer.take();
+            let release_observation = self.release_observation.take();
             let mut task = Some(Box::new(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| release(resource)));
-                if result.is_err() {
-                    if let Some(observer) = panic_observer {
-                        observer.store(true, std::sync::atomic::Ordering::Release);
+                if let Some(observation) = release_observation {
+                    if result.is_err() {
+                        observation.panicked.store(true, std::sync::atomic::Ordering::Release);
                     }
+                    observation.completed.store(true, std::sync::atomic::Ordering::Release);
                 }
             }) as FairPlaySdkReleaseTask);
             // If dispatch rejects or panics before taking ownership, retain the
@@ -618,7 +624,7 @@ struct FairPlaySdkSessionResourceEntry {
     release_order: i32,
     registration_order: u64,
     resource: Box<dyn std::any::Any + Send + Sync>,
-    release_panicked: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    release_observation: std::sync::Arc<FairPlaySdkReleaseObservation>,
 }
 
 /// Immutable summary recorded after a session has completed teardown.
@@ -627,6 +633,8 @@ pub struct FairPlaySdkSessionCloseStats {
     pub cleanup_panicked: bool,
     pub resources_released: usize,
     pub resources_panicked: usize,
+    /// Resources handed to an asynchronous executor whose callback has not completed yet.
+    pub resources_pending: usize,
     pub elapsed_micros: u128,
 }
 
@@ -714,20 +722,25 @@ impl FairPlaySdkSessionLease {
         });
         let mut resources_released = 0;
         let mut resources_panicked = 0;
+        let mut resources_pending = 0;
         for entry in resources {
             let outer_panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 drop(entry.resource);
             })).is_err();
-            if outer_panic || entry.release_panicked.load(std::sync::atomic::Ordering::Acquire) {
+            let completed = entry.release_observation.completed.load(std::sync::atomic::Ordering::Acquire);
+            if outer_panic || (completed && entry.release_observation.panicked.load(std::sync::atomic::Ordering::Acquire)) {
                 resources_panicked += 1;
-            } else {
+            } else if completed {
                 resources_released += 1;
+            } else {
+                resources_pending += 1;
             }
         }
         let stats = FairPlaySdkSessionCloseStats {
             cleanup_panicked,
             resources_released,
             resources_panicked,
+            resources_pending,
             elapsed_micros: started.elapsed().as_micros(),
         };
         *self.close_stats.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(stats);
@@ -773,14 +786,17 @@ impl FairPlaySdkSessionLease {
             .ok_or_else(|| super::fairplay::FairPlayProviderError::Internal(
                 "FairPlay SDK session resource registration counter exhausted".to_owned(),
             ))?;
-        let release_panicked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let release_observation = std::sync::Arc::new(FairPlaySdkReleaseObservation {
+            panicked: std::sync::atomic::AtomicBool::new(false),
+            completed: std::sync::atomic::AtomicBool::new(false),
+        });
         let mut resource = resource;
-        resource.observe_release_panics(release_panicked.clone());
+        resource.observe_release(release_observation.clone());
         registry.resources.push(FairPlaySdkSessionResourceEntry {
             release_order,
             registration_order,
             resource: Box::new(resource),
-            release_panicked,
+            release_observation,
         });
         Ok(())
     }
