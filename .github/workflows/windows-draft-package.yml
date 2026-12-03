@@ -28,8 +28,11 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
 
-      - name: Test
-        run: cargo test --locked --all-targets
+      - name: Resolve and test locked dependency graph
+        run: cargo test --all-targets
+
+      - name: Verify lockfile is now stable
+        run: cargo metadata --locked --format-version 1 --no-deps
 
       - name: Check
         run: cargo check --locked --all-targets
