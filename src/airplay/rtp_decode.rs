@@ -153,17 +153,27 @@ struct H264ParameterSetStager {
 impl H264ParameterSetStager {
     /// Returns whether this access unit carried a parameter set and, once both
     /// halves have arrived, the newly staged pair.
-    fn push(&mut self, bytes: &[u8]) -> (bool, Option<(Vec<u8>, Vec<u8>)>) {
+    fn push(
+        &mut self,
+        bytes: &[u8],
+        active: Option<&(Vec<u8>, Vec<u8>)>,
+    ) -> (bool, Option<(Vec<u8>, Vec<u8>)>) {
         let mut saw_parameter_set = false;
         for unit in split_annex_b(bytes) {
             match classify_nal(VideoCodec::H264, unit.bytes) {
                 NalUnitKind::H264Sps if unit.bytes.len() >= 4 => {
-                    saw_parameter_set = true;
-                    self.pending_sps = Some(unit.bytes.to_vec());
+                    let unchanged = active.is_some_and(|(sps, _)| sps.as_slice() == unit.bytes);
+                    if !unchanged || self.pending_pps.is_some() {
+                        saw_parameter_set = true;
+                        self.pending_sps = Some(unit.bytes.to_vec());
+                    }
                 }
                 NalUnitKind::H264Pps if unit.bytes.len() >= 2 => {
-                    saw_parameter_set = true;
-                    self.pending_pps = Some(unit.bytes.to_vec());
+                    let unchanged = active.is_some_and(|(_, pps)| pps.as_slice() == unit.bytes);
+                    if !unchanged || self.pending_sps.is_some() {
+                        saw_parameter_set = true;
+                        self.pending_pps = Some(unit.bytes.to_vec());
+                    }
                 }
                 _ => {}
             }
@@ -418,7 +428,7 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
             IDR_AUS_SEEN.fetch_add(1, Ordering::Relaxed);
         }
         let (saw_parameter_set, completed_pair) =
-            parameter_set_stager.push(&access_unit.bytes);
+            parameter_set_stager.push(&access_unit.bytes, active_configuration.as_ref());
         let Some((sps, pps)) = completed_pair else {
             if saw_parameter_set {
                 // Never decode with a mixed new/old SPS+PPS pair. A partial
@@ -612,6 +622,43 @@ pub(super) fn run(media_foundation: Arc<MediaFoundationRuntime>, running: Arc<At
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn h264_parameter_set_stager_never_mixes_a_partial_new_pair_with_old_config() {
+        let sps_a = [0, 0, 0, 1, 0x67, 0x42, 0, 0x1e];
+        let pps_a = [0, 0, 0, 1, 0x68, 0xce];
+        let sps_b = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28];
+        let pps_b = [0, 0, 0, 1, 0x68, 0xaa];
+        let mut stager = H264ParameterSetStager::default();
+
+        let (_, pair_a) = stager.push(
+            &[sps_a.as_slice(), pps_a.as_slice()].concat(),
+            None,
+        );
+        let active_a = pair_a.expect("initial pair");
+        assert_eq!(active_a.0, sps_a[4..]);
+        assert_eq!(active_a.1, pps_a[4..]);
+
+        let (saw_sps, partial) = stager.push(&sps_b, Some(&active_a));
+        assert!(saw_sps);
+        assert!(partial.is_none());
+
+        // The unchanged old PPS is not accepted until the changed SPS is
+        // pending; once observed, it completes a coherent staged pair.
+        let (saw_pps, pair_b) = stager.push(&pps_a, Some(&active_a));
+        assert!(saw_pps);
+        let active_b = pair_b.expect("completed replacement pair");
+        assert_eq!(active_b.0, sps_b[4..]);
+        assert_eq!(active_b.1, pps_a[4..]);
+
+        // Repeated unchanged parameter sets do not create a false reconfigure.
+        let (saw_unchanged, unchanged_pair) = stager.push(
+            &[sps_b.as_slice(), pps_a.as_slice()].concat(),
+            Some(&active_b),
+        );
+        assert!(!saw_unchanged);
+        assert!(unchanged_pair.is_none());
+    }
 
     #[test]
     fn decoder_initialization_retry_uses_bounded_exponential_backoff() {
