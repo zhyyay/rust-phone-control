@@ -1078,6 +1078,27 @@ mod tests {
     }
 
     #[test]
+    fn sdk_output_buffer_returns_only_validated_zeroizing_bytes() {
+        let mut output = super::FairPlaySdkOutputBuffer::new(vec![0; 8]);
+        output.as_mut_slice()[..3].copy_from_slice(&[0x41, 0x42, 0x43]);
+        let bytes = output.finish(3, 1, 8).expect("valid SDK output");
+        assert_eq!(bytes.as_slice(), &[0x41, 0x42, 0x43]);
+    }
+
+    #[test]
+    fn sdk_output_buffer_rejects_invalid_length_and_is_consumed() {
+        let output = super::FairPlaySdkOutputBuffer::new(vec![0; 4]);
+        let error = output.finish(5, 0, 8).expect_err("reported length exceeds buffer");
+        assert!(matches!(
+            error,
+            super::FairPlaySdkBoundaryError::OutputExceedsCapacity {
+                reported: 5,
+                capacity: 4
+            }
+        ));
+    }
+
+    #[test]
     fn owned_sdk_resource_releases_exactly_once() {
         use std::sync::{
             atomic::{AtomicUsize, Ordering},
