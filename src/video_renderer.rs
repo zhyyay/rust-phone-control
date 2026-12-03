@@ -2135,7 +2135,9 @@ pub(crate) struct D3d11Device {
     pixel_shader: Option<ID3D11PixelShader>,
     nv12_pixel_shader: Option<ID3D11PixelShader>,
     nv12_shader_uses_bt709: Option<bool>,
+    nv12_shader_uses_full_range: Option<bool>,
     nv12_color_matrix_override: Option<bool>,
+    nv12_full_range_override: bool,
     sampler: Option<ID3D11SamplerState>,
     stats_window_started: Instant,
     stats_frames: u64,
@@ -2235,7 +2237,9 @@ impl D3d11Device {
             pixel_shader: None,
             nv12_pixel_shader: None,
             nv12_shader_uses_bt709: None,
+            nv12_shader_uses_full_range: None,
             nv12_color_matrix_override: None,
+            nv12_full_range_override: false,
             sampler: None,
             stats_window_started: Instant::now(),
             stats_frames: 0,
@@ -2589,12 +2593,18 @@ impl D3d11Device {
             width,
             height,
         );
-        if self.nv12_pixel_shader.is_some() && self.nv12_shader_uses_bt709 == Some(use_bt709) {
+        let full_range = self.nv12_full_range_override;
+        let range_source = if full_range { "SPS VUI full-range" } else { "limited-range" };
+        if self.nv12_pixel_shader.is_some()
+            && self.nv12_shader_uses_bt709 == Some(use_bt709)
+            && self.nv12_shader_uses_full_range == Some(full_range)
+        {
             return Ok(());
         }
         self.nv12_pixel_shader = None;
         self.nv12_shader_uses_bt709 = None;
-        let coefficients = nv12_color_coefficients(use_bt709);
+        self.nv12_shader_uses_full_range = None;
+        let parameters = nv12_color_conversion_parameters(use_bt709, full_range);
         let source = format!(
             r#"
 struct VertexOutput {{
@@ -2605,19 +2615,21 @@ Texture2D<float> luma_plane : register(t0);
 Texture2D<float2> chroma_plane : register(t1);
 SamplerState video_sampler : register(s0);
 float4 PSMain(VertexOutput input) : SV_Target {{
-    float y = max(luma_plane.Sample(video_sampler, input.uv).r * 255.0 - 16.0, 0.0);
+    float y_sample = luma_plane.Sample(video_sampler, input.uv).r * 255.0;
+    float y = max(y_sample - {4}, 0.0);
     float2 chroma = chroma_plane.Sample(video_sampler, input.uv).rg * 255.0 - 128.0;
     float cb = chroma.x;
     float cr = chroma.y;
     float3 rgb = float3(
-        (1.164383 * y + {0} * cr) / 255.0,
-        (1.164383 * y + {1} * cb + {2} * cr) / 255.0,
-        (1.164383 * y + {3} * cb) / 255.0
+        ({5} * y + {0} * cr) / 255.0,
+        ({5} * y + {1} * cb + {2} * cr) / 255.0,
+        ({5} * y + {3} * cb) / 255.0
     );
     return float4(saturate(rgb), 1.0);
 }}
 "#,
-            coefficients.0, coefficients.1, coefficients.2, coefficients.3
+            parameters.0, parameters.1, parameters.2, parameters.3,
+            parameters.4, parameters.5
         );
         let source = source.as_bytes();
         let mut bytecode: Option<ID3DBlob> = None;
@@ -2654,9 +2666,11 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         self.nv12_pixel_shader =
             Some(shader.ok_or_else(|| anyhow!("D3D11 returned no NV12 pixel shader"))?);
         self.nv12_shader_uses_bt709 = Some(use_bt709);
+        self.nv12_shader_uses_full_range = Some(full_range);
         tracing::info!(
             matrix = if use_bt709 { "BT.709" } else { "BT.601" },
             matrix_source,
+            range_source,
             width,
             height,
             "D3D11 NV12 color-conversion shader created"
@@ -3013,11 +3027,16 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         data: &[u8],
         color_matrix: crate::airplay::AvcColorMatrix,
     ) -> anyhow::Result<()> {
-        self.nv12_color_matrix_override = match color_matrix {
-            crate::airplay::AvcColorMatrix::Bt601 => Some(false),
-            crate::airplay::AvcColorMatrix::Bt709 => Some(true),
-            crate::airplay::AvcColorMatrix::Unspecified => None,
+        let (matrix_override, full_range) = match color_matrix {
+            crate::airplay::AvcColorMatrix::Bt601 => (Some(false), false),
+            crate::airplay::AvcColorMatrix::Bt709 => (Some(true), false),
+            crate::airplay::AvcColorMatrix::Bt601Full => (Some(false), true),
+            crate::airplay::AvcColorMatrix::Bt709Full => (Some(true), true),
+            crate::airplay::AvcColorMatrix::Unspecified => (None, false),
+            crate::airplay::AvcColorMatrix::UnspecifiedFull => (None, true),
         };
+        self.nv12_color_matrix_override = matrix_override;
+        self.nv12_full_range_override = full_range;
         let layout = nv12_upload_layout(width, height, y_stride, uv_stride)?;
         let y_bytes = layout.y_bytes;
         let uv_required = layout.uv_required;
@@ -3213,12 +3232,16 @@ fn select_nv12_color_matrix(override_bt709: Option<bool>, width: u32, height: u3
     override_bt709.unwrap_or(width >= 1280 || height >= 720)
 }
 
-/// Limited-range Y'CbCr conversion coefficients for the selected matrix.
-fn nv12_color_coefficients(use_bt709: bool) -> (f32, f32, f32, f32) {
-    if use_bt709 {
-        (1.792741_f32, -0.213249_f32, -0.532909_f32, 2.112402_f32)
-    } else {
-        (1.596027_f32, -0.391762_f32, -0.812968_f32, 2.017232_f32)
+/// Return Y'CbCr coefficients, luma offset, and luma scale for NV12 conversion.
+fn nv12_color_conversion_parameters(
+    use_bt709: bool,
+    full_range: bool,
+) -> (f32, f32, f32, f32, f32, f32) {
+    match (use_bt709, full_range) {
+        (false, false) => (1.596027, -0.391762, -0.812968, 2.017232, 16.0, 1.164383),
+        (true, false) => (1.792741, -0.213249, -0.532909, 2.112402, 16.0, 1.164383),
+        (false, true) => (1.402000, -0.344136, -0.714136, 1.772000, 0.0, 1.0),
+        (true, true) => (1.574800, -0.187324, -0.468124, 1.855600, 0.0, 1.0),
     }
 }
 
@@ -3351,20 +3374,42 @@ mod viewport_tests {
 
     #[test]
     fn nv12_color_coefficients_match_limited_range_bt601() {
-        let coefficients = super::nv12_color_coefficients(false);
-        assert!((coefficients.0 - 1.596027).abs() < 0.000001);
-        assert!((coefficients.1 - -0.391762).abs() < 0.000001);
-        assert!((coefficients.2 - -0.812968).abs() < 0.000001);
-        assert!((coefficients.3 - 2.017232).abs() < 0.000001);
+        let parameters = super::nv12_color_conversion_parameters(false, false);
+        assert!((parameters.0 - 1.596027).abs() < 0.000001);
+        assert!((parameters.1 - -0.391762).abs() < 0.000001);
+        assert!((parameters.2 - -0.812968).abs() < 0.000001);
+        assert!((parameters.3 - 2.017232).abs() < 0.000001);
+        assert_eq!((parameters.4, parameters.5), (16.0, 1.164383));
     }
 
     #[test]
     fn nv12_color_coefficients_match_limited_range_bt709() {
-        let coefficients = super::nv12_color_coefficients(true);
-        assert!((coefficients.0 - 1.792741).abs() < 0.000001);
-        assert!((coefficients.1 - -0.213249).abs() < 0.000001);
-        assert!((coefficients.2 - -0.532909).abs() < 0.000001);
-        assert!((coefficients.3 - 2.112402).abs() < 0.000001);
+        let parameters = super::nv12_color_conversion_parameters(true, false);
+        assert!((parameters.0 - 1.792741).abs() < 0.000001);
+        assert!((parameters.1 - -0.213249).abs() < 0.000001);
+        assert!((parameters.2 - -0.532909).abs() < 0.000001);
+        assert!((parameters.3 - 2.112402).abs() < 0.000001);
+        assert_eq!((parameters.4, parameters.5), (16.0, 1.164383));
+    }
+
+    #[test]
+    fn nv12_color_coefficients_match_full_range_bt601() {
+        let parameters = super::nv12_color_conversion_parameters(false, true);
+        assert!((parameters.0 - 1.402000).abs() < 0.000001);
+        assert!((parameters.1 - -0.344136).abs() < 0.000001);
+        assert!((parameters.2 - -0.714136).abs() < 0.000001);
+        assert!((parameters.3 - 1.772000).abs() < 0.000001);
+        assert_eq!((parameters.4, parameters.5), (0.0, 1.0));
+    }
+
+    #[test]
+    fn nv12_color_coefficients_match_full_range_bt709() {
+        let parameters = super::nv12_color_conversion_parameters(true, true);
+        assert!((parameters.0 - 1.574800).abs() < 0.000001);
+        assert!((parameters.1 - -0.187324).abs() < 0.000001);
+        assert!((parameters.2 - -0.468124).abs() < 0.000001);
+        assert!((parameters.3 - 1.855600).abs() < 0.000001);
+        assert_eq!((parameters.4, parameters.5), (0.0, 1.0));
     }
 
     #[test]
