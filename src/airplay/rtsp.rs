@@ -308,6 +308,20 @@ impl DecoderPipelineState {
     }
 }
 
+/// Reset both retry budgets only when the sender supplies a genuinely new,
+/// valid AVC configuration. Duplicate avcC packets and TCP reconnects must
+/// not reopen a circuit that is already protecting the active configuration.
+fn reset_decoder_retry_policies_for_configuration(
+    is_new_configuration: bool,
+    initialization: &mut DecoderInitializationRetryPolicy,
+    recovery: &mut DecoderRecoveryPolicy,
+) {
+    if is_new_configuration {
+        initialization.reset_for_new_configuration();
+        recovery.reset_for_new_configuration();
+    }
+}
+
 impl DecoderRecoveryStats {
     fn record_attempt(&mut self, reason: &'static str, succeeded: bool, now: Instant) {
         self.attempts = self.attempts.saturating_add(1);
@@ -4867,7 +4881,6 @@ fn process_media_packets(
                 // presentation state from the previous TCP peer.
                 output_progress_watchdog.reset();
                 decoder_recovery_stats.cancel_pending_first_frame();
-                decoder_recovery_policy.reset_for_new_configuration();
                 reset_after_mirror_stream_reset(
                     &frames,
                     &mut idr_recovery_gate,
@@ -4964,9 +4977,11 @@ fn process_media_packets(
                 &outcome,
                 super::video::MirrorPacketOutcome::CodecConfigurationUpdated { .. }
             );
-        if is_valid_codec_configuration && !duplicate_configuration {
-            decoder_init_retry_policy.reset_for_new_configuration();
-        }
+        reset_decoder_retry_policies_for_configuration(
+            is_valid_codec_configuration && !duplicate_configuration,
+            &mut decoder_init_retry_policy,
+            &mut decoder_recovery_policy,
+        );
         let initialization_retry_allowed = !duplicate_configuration
             || decoder_init_retry_policy.allow_retry(Instant::now());
         let initialize_decoder = initialization_retry_allowed
@@ -5015,7 +5030,6 @@ fn process_media_packets(
                 // reference state and the preview could remain blank.
                 output_progress_watchdog.reset();
                 decoder_recovery_stats.cancel_pending_first_frame();
-                decoder_recovery_policy.reset_for_new_configuration();
                 idr_recovery_gate.begin_wait();
                 idr_wait_started_at = Some(Instant::now());
                 first_frame_wait_started_at = None;
@@ -5097,7 +5111,6 @@ fn process_media_packets(
                 // represented the active sender stream.
                 frame_pipeline = None;
                 decoder_init_policy.reset();
-                decoder_init_retry_policy.reset_for_new_configuration();
                 // An invalid replacement configuration also ends the previous
                 // decoder reference state. If a valid avcC record arrives later,
                 // require a fresh IDR instead of feeding a delta picture into
@@ -7630,6 +7643,39 @@ mod tests {
         assert_eq!(policy.consecutive_failures, 0);
         assert!(!policy.circuit_open);
         assert!(policy.allow_retry(start + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn duplicate_or_invalid_configuration_does_not_reset_decoder_retry_circuits() {
+        let now = Instant::now();
+        let mut initialization = super::DecoderInitializationRetryPolicy::default();
+        let mut recovery = super::DecoderRecoveryPolicy::default();
+
+        for offset in 0..3 {
+            initialization.record_failure(now + Duration::from_secs(offset));
+            recovery.record_attempt(now + Duration::from_secs(offset));
+        }
+        assert!(initialization.circuit_open);
+        assert!(recovery.circuit_open);
+
+        super::reset_decoder_retry_policies_for_configuration(
+            false,
+            &mut initialization,
+            &mut recovery,
+        );
+        assert!(initialization.circuit_open);
+        assert!(recovery.circuit_open);
+
+        super::reset_decoder_retry_policies_for_configuration(
+            true,
+            &mut initialization,
+            &mut recovery,
+        );
+        assert!(!initialization.circuit_open);
+        assert!(!recovery.circuit_open);
+        assert_eq!(initialization.consecutive_failures, 0);
+        assert_eq!(recovery.consecutive_attempts_without_frame, 0);
+        assert!(recovery.recent_attempts.is_empty());
     }
 
     #[test]
