@@ -1068,7 +1068,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn h264_parameter_set_stager_rejects_nonzero_annex_b_prefix() {
         let malformed = [0x55, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
         let mut stager = H264ParameterSetStager::default();
@@ -1079,6 +1078,7 @@ mod tests {
         assert!(stager.pps_by_id.is_empty());
     }
 
+    #[test]
     fn h264_parameter_set_stager_rejects_empty_annex_b_nal() {
         let sps = [0, 0, 0, 1, 0x67, 0x4d, 0, 0x28, 0x4a, 0xa8, 0x14, 0x01];
         let empty_nal = [0, 0, 1];
