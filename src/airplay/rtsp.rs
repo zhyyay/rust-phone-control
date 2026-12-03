@@ -9899,6 +9899,11 @@ fn process_media_packets(
                                     tracing::info!(
                                         "Existing H.264 decoder pipeline updated from stream SPS/PPS"
                                     );
+                                } else {
+                                    decoder_pipeline_state.transition(
+                                        DecoderPipelineStage::AwaitingIdr,
+                                        "duplicate AVC configuration matches active decoder",
+                                    );
                                 }
                                 true
                             }
@@ -9907,7 +9912,6 @@ fn process_media_packets(
                                     %error,
                                     "Could not reconfigure existing H.264 decoder; attempting fresh initialization"
                                 );
-                                frame_pipeline = None;
                                 false
                             }
                         }
