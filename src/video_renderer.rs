@@ -1847,7 +1847,7 @@ impl D3d11Device {
                     .ok_or_else(|| anyhow!("DXGI swap chain unexpectedly absent"))?;
                 // SAFETY: swap chain belongs to this renderer and all old RTV refs
                 // have been dropped before resizing its buffers.
-                unsafe {
+                let resize_result = unsafe {
                     swap_chain.ResizeBuffers(
                         0,
                         width,
@@ -1855,8 +1855,21 @@ impl D3d11Device {
                         DXGI_FORMAT_UNKNOWN,
                         DXGI_SWAP_CHAIN_FLAG(0),
                     )
+                };
+                if let Err(error) = resize_result {
+                    // ResizeBuffers can leave this HWND-bound chain unusable
+                    // for the requested dimensions (for example, a driver or
+                    // compositor rejects the resize). We already unbound the
+                    // back buffer and released our RTV above, so discard the
+                    // chain and let the next frame create a fresh one rather
+                    // than retrying the same broken chain on every frame.
+                    self.swap_chain = None;
+                    self.swap_chain_size = None;
+                    self.swap_chain_hwnd = 0;
+                    return Err(error).context(
+                        "IDXGISwapChain::ResizeBuffers failed; discarded the old swap chain",
+                    );
                 }
-                .context("IDXGISwapChain::ResizeBuffers failed")?;
                 // Record the successful buffer resize before RTV creation. If
                 // GetBuffer/CreateRenderTargetView fails, the next sync retries
                 // RTV creation without issuing ResizeBuffers a second time.
