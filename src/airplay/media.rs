@@ -455,6 +455,7 @@ fn receive_media_loop(
                                 peer_addr,
                                 packet_type: packet.packet_type,
                                 timestamp: packet.timestamp,
+                                received_at: std::time::Instant::now(),
                                 payload: packet.payload.to_vec(),
                             };
                             match sender.try_send(owned) {
