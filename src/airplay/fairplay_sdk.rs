@@ -689,6 +689,10 @@ pub struct FairPlaySdkSessionCloseStats {
 pub enum FairPlaySdkSessionAuditEvent {
     SessionCreated,
     SessionPhaseChanged { phase: FairPlaySdkSessionPhase },
+    StreamKeyResolutionStarted,
+    StreamKeyResolutionFinished {
+        failure: Option<super::fairplay::FairPlayProviderFailureClass>,
+    },
     ResourceRegistered { label: String, retained_count: usize },
     ResourceReleased { label: String, panicked: bool },
     SessionClosed { resources_registered: usize, resources_released: usize, resources_panicked: usize, resources_pending: usize },
@@ -726,6 +730,19 @@ impl FairPlaySdkSessionAuditSink for TracingFairPlaySdkSessionAuditSink {
                         tracing::warn!(target: "airplay::fairplay_sdk", phase = "failed", "FairPlay SDK session phase changed");
                     }
                 }
+            }
+            FairPlaySdkSessionAuditEvent::StreamKeyResolutionStarted => {
+                tracing::info!(target: "airplay::fairplay_sdk", "FairPlay stream-key resolution started");
+            }
+            FairPlaySdkSessionAuditEvent::StreamKeyResolutionFinished { failure: None } => {
+                tracing::info!(target: "airplay::fairplay_sdk", "FairPlay stream-key resolution succeeded");
+            }
+            FairPlaySdkSessionAuditEvent::StreamKeyResolutionFinished { failure: Some(class) } => {
+                tracing::warn!(
+                    target: "airplay::fairplay_sdk",
+                    failure_class = ?class,
+                    "FairPlay stream-key resolution failed"
+                );
             }
             FairPlaySdkSessionAuditEvent::ResourceRegistered { label, retained_count } => {
                 tracing::debug!(
@@ -1104,6 +1121,32 @@ impl FairPlaySdkSessionLease {
     fn record_phase(&self, phase: FairPlaySdkSessionPhase) {
         if let Some(sink) = &self.audit_sink {
             let event = FairPlaySdkSessionAuditEvent::SessionPhaseChanged { phase };
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                sink.record(event);
+            }));
+        }
+    }
+
+    fn record_stream_key_resolution(&self, failure: Option<super::fairplay::FairPlayProviderFailureClass>) {
+        if let Some(sink) = &self.audit_sink {
+            let event = match failure {
+                None => FairPlaySdkSessionAuditEvent::StreamKeyResolutionStarted,
+                Some(class) => FairPlaySdkSessionAuditEvent::StreamKeyResolutionFinished {
+                    failure: Some(class),
+                },
+            };
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                sink.record(event);
+            }));
+        }
+    }
+
+    fn record_stream_key_resolution_finished(
+        &self,
+        failure: Option<super::fairplay::FairPlayProviderFailureClass>,
+    ) {
+        if let Some(sink) = &self.audit_sink {
+            let event = FairPlaySdkSessionAuditEvent::StreamKeyResolutionFinished { failure };
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 sink.record(event);
             }));
@@ -1614,10 +1657,12 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
             .downcast_ref::<FairPlaySdkSessionLease>()
             .ok_or(super::fairplay::FairPlayProviderError::AuthenticationFailed)?;
         if let Err(error) = lease.require_authenticated() {
+            lease.record_stream_key_resolution_finished(Some(error.failure_class()));
             lease.mark_failed();
             return Err(error);
         }
 
+        lease.record_stream_key_resolution(None);
         let result = catch_adapter_panic(|| {
             let descriptor = self.adapter.descriptor()?;
             descriptor
@@ -1639,8 +1684,12 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
                 stream_connection_id,
             )
         });
-        if result.is_err() {
-            lease.mark_failed();
+        match &result {
+            Ok(_) => lease.record_stream_key_resolution_finished(None),
+            Err(error) => {
+                lease.record_stream_key_resolution_finished(Some(error.failure_class()));
+                lease.mark_failed();
+            }
         }
         result
     }
