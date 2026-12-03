@@ -169,7 +169,7 @@ impl DecoderRecoveryPolicy {
     fn allow_attempt(&mut self, now: Instant) -> bool {
         self.recent_attempts.retain(|attempt| {
             now.checked_duration_since(*attempt)
-                .is_none_or(|elapsed| elapsed < DECODER_RECOVERY_ATTEMPT_WINDOW)
+                .map_or(true, |elapsed| elapsed < DECODER_RECOVERY_ATTEMPT_WINDOW)
         });
         if self.circuit_open || self.next_allowed_at.is_some_and(|next| now < next) {
             return false;
@@ -7362,7 +7362,7 @@ mod tests {
         let start = Instant::now();
         let mut policy = super::DecoderRecoveryPolicy::default();
         for index in 0..4 {
-            let now = start + Duration::from_secs(index * 20);
+            let now = start + Duration::from_secs(index * 10);
             assert!(policy.allow_attempt(now));
             policy.record_attempt(now);
         }
