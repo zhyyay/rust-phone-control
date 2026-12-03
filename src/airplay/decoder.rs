@@ -37,6 +37,39 @@ const MF_E_TRANSFORM_NEED_MORE_INPUT_HR: i32 = 0xC00D_6D72u32 as i32;
 const MF_E_NO_SAMPLE_TIMESTAMP_HR: i32 = 0xC00D_36C8u32 as i32;
 
 #[cfg(windows)]
+static MFT_INPUT_ACCEPTED: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+#[cfg(windows)]
+static MFT_NEED_MORE_INPUT: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+#[cfg(windows)]
+static MFT_OUTPUT_SAMPLES: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+#[cfg(windows)]
+static MFT_OUTPUT_WITHOUT_SAMPLE: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(windows)]
+pub(super) fn mft_diagnostics() -> (u64, u64, u64, u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (
+        MFT_INPUT_ACCEPTED.load(Relaxed),
+        MFT_NEED_MORE_INPUT.load(Relaxed),
+        MFT_OUTPUT_SAMPLES.load(Relaxed),
+        MFT_OUTPUT_WITHOUT_SAMPLE.load(Relaxed),
+    )
+}
+
+#[cfg(windows)]
+pub(super) fn reset_mft_diagnostics() {
+    use std::sync::atomic::Ordering::Relaxed;
+    MFT_INPUT_ACCEPTED.store(0, Relaxed);
+    MFT_NEED_MORE_INPUT.store(0, Relaxed);
+    MFT_OUTPUT_SAMPLES.store(0, Relaxed);
+    MFT_OUTPUT_WITHOUT_SAMPLE.store(0, Relaxed);
+}
+
+#[cfg(windows)]
 #[link(name = "mfplat")]
 unsafe extern "system" {
     fn MFStartup(version: u32, flags: u32) -> i32;
@@ -808,6 +841,7 @@ impl<'runtime> H264Decoder<'runtime> {
         self.latency.record("process_input", process_input_started.elapsed());
         process_input_result
             .map_err(|error| MediaFoundationError::ProcessInputFailed(error.code().0))?;
+        MFT_INPUT_ACCEPTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.timestamps.record_input(presentation_time_100ns);
         if !self.first_input_logged {
             tracing::info!(
@@ -1086,6 +1120,7 @@ impl<'runtime> H264Decoder<'runtime> {
 
             if let Err(error) = result {
                 if error.code().0 == MF_E_TRANSFORM_NEED_MORE_INPUT_HR {
+                    MFT_NEED_MORE_INPUT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     if !self.first_need_more_input_logged {
                         tracing::info!(
                             output_stream = self.output_stream,
@@ -1115,6 +1150,7 @@ impl<'runtime> H264Decoder<'runtime> {
                 return Err(MediaFoundationError::ProcessOutputFailed(error.code().0));
             }
             let Some(sample) = sample else {
+                MFT_OUTPUT_WITHOUT_SAMPLE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 tracing::debug!(
                     output_stream = self.output_stream,
                     output_status = status,
@@ -1123,6 +1159,7 @@ impl<'runtime> H264Decoder<'runtime> {
                 );
                 return Ok(None);
             };
+            MFT_OUTPUT_SAMPLES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             tracing::trace!(
                 output_stream = self.output_stream,
                 output_status = status,
