@@ -785,7 +785,13 @@ mod tests {
         let path = std::path::PathBuf::from(r"C:\Windows\System32\kernel32.dll");
         let library = FairPlaySdkLibrary::load(path, &["GetCurrentProcessId"])
             .expect("system DLL export should be discoverable");
-        let descriptor = FairPlaySdkDescriptor {
+        let abi = FairPlaySdkAbiContract::new(
+            "GetCurrentProcessId",
+            "GetCurrentThreadId",
+            "GetTickCount",
+            "GetModuleHandleW",
+        );
+                let descriptor = FairPlaySdkDescriptor {
             vendor: "test-vendor".into(),
             product: "test-fairplay-sdk".into(),
             version: "1.0".into(),
@@ -798,9 +804,10 @@ mod tests {
                 ..Default::default()
             },
         };
-        let adapter = FairPlayWindowsSdkAdapter::new(library, descriptor)
-            .expect("descriptor is complete");
+        let adapter = FairPlayWindowsSdkAdapter::new(library, descriptor, abi)
+            .expect("descriptor and ABI contract are complete");
         assert!(adapter.library().is_loaded());
+        assert_eq!(adapter.abi().export_names().len(), 4);
         assert!(adapter.library().has_export("GetCurrentProcessId"));
         assert_eq!(adapter.descriptor().expect("descriptor").vendor, "test-vendor");
     }
