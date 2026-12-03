@@ -396,7 +396,7 @@ impl Render for PhoneControlApp {
                 let mut last_mailbox_replaced = 0u64;
                 let mut last_mailbox_consumed = 0u64;
                 let mut last_mailbox_cleared = 0u64;
-                let mut last_mailbox_clear_events = 0u64;
+                let mut last_mailbox_clear_events = crate::airplay::video_preview_clear_events();
                 let mut last_metrics_mailbox_published = 0u64;
                 let mut last_metrics_mailbox_consumed = 0u64;
                 let mut last_metrics_mailbox_replaced = 0u64;
@@ -446,21 +446,12 @@ impl Render for PhoneControlApp {
                         pairing_refresh_ticks = 0;
                     }
 
-                    // Session teardown clears the mailbox even when its last frame was
-                    // already consumed. Observe that event to remove the texture and
-                    // any asynchronous bitmap fallback left by the previous session.
-                    let mailbox_cleared = match crate::airplay::video_frame_mailbox_stats() {
-                        Ok(Some(stats)) => {
-                            let cleared = stats.clear_events != last_mailbox_clear_events;
-                            last_mailbox_clear_events = stats.clear_events;
-                            cleared
-                        }
-                        Ok(None) => false,
-                        Err(error) => {
-                            tracing::debug!(%error, "Could not observe video mailbox clear events");
-                            false
-                        }
-                    };
+                    // Observe teardown independently of the receiver runtime. stop()
+                    // detaches that runtime before joining workers, so its mailbox stats
+                    // are no longer reachable by the time the UI poll runs.
+                    let clear_events = crate::airplay::video_preview_clear_events();
+                    let mailbox_cleared = clear_events != last_mailbox_clear_events;
+                    last_mailbox_clear_events = clear_events;
 
                     // Keep decoder output in its native format. Do not spend CPU
                     // converting every frame into a GPUI bitmap: the bitmap is
