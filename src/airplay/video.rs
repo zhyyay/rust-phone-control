@@ -842,7 +842,7 @@ impl Default for DecoderInitializationPolicy {
     fn default() -> Self {
         Self {
             attempts: 0,
-            max_attempts: 2,
+            max_attempts: 3,
         }
     }
 }
@@ -2021,14 +2021,16 @@ mod tests {
     }
 
     #[test]
-    fn decoder_initialization_policy_allows_only_two_attempts_per_configuration() {
+    fn decoder_initialization_policy_allows_only_three_attempts_per_configuration() {
         let mut policy = DecoderInitializationPolicy::default();
         assert!(policy.begin_attempt());
         assert_eq!(policy.attempts(), 1);
         assert!(policy.begin_attempt());
         assert_eq!(policy.attempts(), 2);
+        assert!(policy.begin_attempt());
+        assert_eq!(policy.attempts(), 3);
         assert!(!policy.begin_attempt());
-        assert_eq!(policy.attempts(), 2);
+        assert_eq!(policy.attempts(), 3);
 
         policy.reset();
         assert_eq!(policy.attempts(), 0);
