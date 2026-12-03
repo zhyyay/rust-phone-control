@@ -2363,41 +2363,59 @@ float4 PSMain(VertexOutput input) : SV_Target {{
             || self.video_texture.is_none()
             || self._video_shader_view.is_none()
         {
-            let desc = D3D11_TEXTURE2D_DESC {
-                Width: width,
-                Height: height,
-                MipLevels: 1,
-                ArraySize: 1,
-                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                SampleDesc: windows_062::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC {
-                    Count: 1,
-                    Quality: 0,
-                },
-                Usage: D3D11_USAGE_DEFAULT,
-                BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
-                CPUAccessFlags: 0,
-                MiscFlags: 0,
-            };
-            let mut texture = None;
-            // SAFETY: desc is fully initialized and the output slot is valid.
-            unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut texture)) }
-                .context("could not create the D3D11 BGRA video texture")?;
-            let texture = texture.ok_or_else(|| anyhow!("D3D11 returned no video texture"))?;
+            // Build the replacement off to the side. Publish texture, SRV,
+            // and dimensions together only after every D3D11 allocation succeeds.
+            let allocation = (|| -> anyhow::Result<_> {
+                let desc = D3D11_TEXTURE2D_DESC {
+                    Width: width,
+                    Height: height,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
+                    Usage: D3D11_USAGE_DEFAULT,
+                    BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                    CPUAccessFlags: 0,
+                    MiscFlags: 0,
+                };
+                let mut texture = None;
+                // SAFETY: desc is fully initialized and the output slot is valid.
+                unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut texture)) }
+                    .context("could not create the D3D11 BGRA video texture")?;
+                let texture =
+                    texture.ok_or_else(|| anyhow!("D3D11 returned no video texture"))?;
 
-            let mut shader_view = None;
-            // SAFETY: texture is a valid shader-resource texture created above.
-            unsafe {
-                self.device
-                    .CreateShaderResourceView(&texture, None, Some(&mut shader_view))
+                let mut shader_view = None;
+                // SAFETY: texture is a valid shader-resource texture created above.
+                unsafe {
+                    self.device
+                        .CreateShaderResourceView(&texture, None, Some(&mut shader_view))
+                }
+                .context("could not create the D3D11 video shader-resource view")?;
+                let shader_view = shader_view
+                    .ok_or_else(|| anyhow!("D3D11 returned no BGRA shader-resource view"))?;
+                Ok((texture, shader_view))
+            })();
+
+            match allocation {
+                Ok((texture, shader_view)) => {
+                    self.video_texture = Some(texture);
+                    self._video_shader_view = Some(shader_view);
+                    self.video_texture_size = Some((width, height));
+                    tracing::info!(width, height, "D3D11 BGRA video texture allocated");
+                }
+                Err(error) => {
+                    // Never leave an old-size frame drawable after a failed
+                    // replacement. The immediate context was unbound above.
+                    self.video_texture = None;
+                    self._video_shader_view = None;
+                    self.video_texture_size = None;
+                    return Err(error).context("BGRA texture allocation transaction failed");
+                }
             }
-            .context("could not create the D3D11 video shader-resource view")?;
-
-            let shader_view = shader_view
-                .ok_or_else(|| anyhow!("D3D11 returned no BGRA shader-resource view"))?;
-            self.video_texture = Some(texture);
-            self._video_shader_view = Some(shader_view);
-            self.video_texture_size = Some((width, height));
-            tracing::info!(width, height, "D3D11 video texture allocated");
         }
 
         let texture = self
@@ -2510,64 +2528,86 @@ float4 PSMain(VertexOutput input) : SV_Target {{
             || self._nv12_y_view.is_none()
             || self._nv12_uv_view.is_none()
         {
-            let make_desc = |texture_width, texture_height, format| D3D11_TEXTURE2D_DESC {
-                Width: texture_width,
-                Height: texture_height,
-                MipLevels: 1,
-                ArraySize: 1,
-                Format: format,
-                SampleDesc: DXGI_SAMPLE_DESC {
-                    Count: 1,
-                    Quality: 0,
-                },
-                Usage: D3D11_USAGE_DEFAULT,
-                BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
-                CPUAccessFlags: 0,
-                MiscFlags: 0,
-            };
-            let y_desc = make_desc(width, height, DXGI_FORMAT_R8_UNORM);
-            let uv_desc = make_desc(width / 2, height / 2, DXGI_FORMAT_R8G8_UNORM);
-            let mut y_texture = None;
-            let mut uv_texture = None;
-            // SAFETY: descriptors are fully initialized and output slots are valid.
-            unsafe {
-                self.device
-                    .CreateTexture2D(&y_desc, None, Some(&mut y_texture))
-                    .context("could not create the D3D11 NV12 Y texture")?;
-                self.device
-                    .CreateTexture2D(&uv_desc, None, Some(&mut uv_texture))
-                    .context("could not create the D3D11 NV12 UV texture")?;
+            // Allocate both planes and both SRVs as one transaction. None of
+            // the new resources become visible to draw_nv12_frame until all
+            // four COM objects have been created successfully.
+            let allocation = (|| -> anyhow::Result<_> {
+                let make_desc = |texture_width, texture_height, format| D3D11_TEXTURE2D_DESC {
+                    Width: texture_width,
+                    Height: texture_height,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: format,
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
+                    Usage: D3D11_USAGE_DEFAULT,
+                    BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                    CPUAccessFlags: 0,
+                    MiscFlags: 0,
+                };
+                let y_desc = make_desc(width, height, DXGI_FORMAT_R8_UNORM);
+                let uv_desc = make_desc(width / 2, height / 2, DXGI_FORMAT_R8G8_UNORM);
+                let mut y_texture = None;
+                let mut uv_texture = None;
+                // SAFETY: descriptors are fully initialized and output slots are valid.
+                unsafe {
+                    self.device
+                        .CreateTexture2D(&y_desc, None, Some(&mut y_texture))
+                        .context("could not create the D3D11 NV12 Y texture")?;
+                    self.device
+                        .CreateTexture2D(&uv_desc, None, Some(&mut uv_texture))
+                        .context("could not create the D3D11 NV12 UV texture")?;
+                }
+                let y_texture =
+                    y_texture.ok_or_else(|| anyhow!("D3D11 returned no NV12 Y texture"))?;
+                let uv_texture =
+                    uv_texture.ok_or_else(|| anyhow!("D3D11 returned no NV12 UV texture"))?;
+                let mut y_view = None;
+                let mut uv_view = None;
+                // SAFETY: both textures were created with D3D11_BIND_SHADER_RESOURCE.
+                unsafe {
+                    self.device
+                        .CreateShaderResourceView(&y_texture, None, Some(&mut y_view))
+                        .context("could not create the D3D11 NV12 Y shader view")?;
+                    self.device
+                        .CreateShaderResourceView(&uv_texture, None, Some(&mut uv_view))
+                        .context("could not create the D3D11 NV12 UV shader view")?;
+                }
+                let y_view = y_view
+                    .ok_or_else(|| anyhow!("D3D11 returned no NV12 Y shader-resource view"))?;
+                let uv_view = uv_view
+                    .ok_or_else(|| anyhow!("D3D11 returned no NV12 UV shader-resource view"))?;
+                Ok((y_texture, uv_texture, y_view, uv_view))
+            })();
+
+            match allocation {
+                Ok((y_texture, uv_texture, y_view, uv_view)) => {
+                    self.nv12_y_texture = Some(y_texture);
+                    self.nv12_uv_texture = Some(uv_texture);
+                    self._nv12_y_view = Some(y_view);
+                    self._nv12_uv_view = Some(uv_view);
+                    self.nv12_texture_size = Some((width, height));
+                    tracing::info!(
+                        width,
+                        height,
+                        y_stride,
+                        uv_stride,
+                        "D3D11 NV12 plane textures allocated"
+                    );
+                }
+                Err(error) => {
+                    // A partially allocated plane pair is never retained, and
+                    // stale dimensions cannot make an old frame drawable.
+                    self.nv12_y_texture = None;
+                    self.nv12_uv_texture = None;
+                    self._nv12_y_view = None;
+                    self._nv12_uv_view = None;
+                    self.nv12_texture_size = None;
+                    return Err(error).context("NV12 texture allocation transaction failed");
+                }
             }
-            let y_texture = y_texture.ok_or_else(|| anyhow!("D3D11 returned no NV12 Y texture"))?;
-            let uv_texture =
-                uv_texture.ok_or_else(|| anyhow!("D3D11 returned no NV12 UV texture"))?;
-            let mut y_view = None;
-            let mut uv_view = None;
-            // SAFETY: both textures were created with D3D11_BIND_SHADER_RESOURCE.
-            unsafe {
-                self.device
-                    .CreateShaderResourceView(&y_texture, None, Some(&mut y_view))
-                    .context("could not create the D3D11 NV12 Y shader view")?;
-                self.device
-                    .CreateShaderResourceView(&uv_texture, None, Some(&mut uv_view))
-                    .context("could not create the D3D11 NV12 UV shader view")?;
-            }
-            let y_view =
-                y_view.ok_or_else(|| anyhow!("D3D11 returned no NV12 Y shader-resource view"))?;
-            let uv_view =
-                uv_view.ok_or_else(|| anyhow!("D3D11 returned no NV12 UV shader-resource view"))?;
-            self.nv12_y_texture = Some(y_texture);
-            self.nv12_uv_texture = Some(uv_texture);
-            self._nv12_y_view = Some(y_view);
-            self._nv12_uv_view = Some(uv_view);
-            self.nv12_texture_size = Some((width, height));
-            tracing::info!(
-                width,
-                height,
-                y_stride,
-                uv_stride,
-                "D3D11 NV12 plane textures allocated"
-            );
         }
 
         let y_texture = self
