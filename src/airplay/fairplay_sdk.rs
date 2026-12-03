@@ -244,20 +244,76 @@ impl FairPlaySdkDescriptor {
 /// failed exchange, or session replacement), the contained value is dropped
 /// and can release its native SDK handle. Never put process-global handles or
 /// another client's state in this lease.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FairPlaySdkSessionPhase {
+    ChallengeIssued,
+    Authenticating,
+    Authenticated,
+    Failed,
+}
+
+/// RAII owner and one-way protocol state machine for a single SDK exchange.
 pub struct FairPlaySdkSessionLease {
     state: Box<dyn std::any::Any + Send + Sync>,
+    phase: std::sync::atomic::AtomicU8,
 }
 
 impl FairPlaySdkSessionLease {
-    /// Create a lease around a vendor-owned state object. Its `Drop`
-    /// implementation should release native resources and zeroize secrets.
+    const CHALLENGE_ISSUED: u8 = 0;
+    const AUTHENTICATING: u8 = 1;
+    const AUTHENTICATED: u8 = 2;
+    const FAILED: u8 = 3;
+
+    /// Create a lease after the adapter has successfully created the M2 challenge.
     pub fn new<T: std::any::Any + Send + Sync>(state: T) -> std::sync::Arc<Self> {
-        std::sync::Arc::new(Self { state: Box::new(state) })
+        std::sync::Arc::new(Self {
+            state: Box::new(state),
+            phase: std::sync::atomic::AtomicU8::new(Self::CHALLENGE_ISSUED),
+        })
     }
 
     /// Borrow the concrete vendor state without transferring ownership.
     pub fn state<T: std::any::Any>(&self) -> Option<&T> {
         self.state.downcast_ref::<T>()
+    }
+
+    pub fn phase(&self) -> FairPlaySdkSessionPhase {
+        match self.phase.load(std::sync::atomic::Ordering::Acquire) {
+            Self::CHALLENGE_ISSUED => FairPlaySdkSessionPhase::ChallengeIssued,
+            Self::AUTHENTICATING => FairPlaySdkSessionPhase::Authenticating,
+            Self::AUTHENTICATED => FairPlaySdkSessionPhase::Authenticated,
+            _ => FairPlaySdkSessionPhase::Failed,
+        }
+    }
+
+    fn begin_authentication(&self) -> Result<(), super::fairplay::FairPlayProviderError> {
+        self.phase.compare_exchange(
+            Self::CHALLENGE_ISSUED,
+            Self::AUTHENTICATING,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        ).map(|_| ()).map_err(|_| super::fairplay::FairPlayProviderError::AuthenticationFailed)
+    }
+
+    fn mark_authenticated(&self) -> Result<(), super::fairplay::FairPlayProviderError> {
+        self.phase.compare_exchange(
+            Self::AUTHENTICATING,
+            Self::AUTHENTICATED,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        ).map(|_| ()).map_err(|_| super::fairplay::FairPlayProviderError::AuthenticationFailed)
+    }
+
+    fn mark_failed(&self) {
+        self.phase.store(Self::FAILED, std::sync::atomic::Ordering::Release);
+    }
+
+    fn require_authenticated(&self) -> Result<(), super::fairplay::FairPlayProviderError> {
+        if self.phase() == FairPlaySdkSessionPhase::Authenticated {
+            Ok(())
+        } else {
+            Err(super::fairplay::FairPlayProviderError::AuthenticationFailed)
+        }
     }
 }
 
@@ -373,7 +429,17 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
         initial: &super::fairplay::FairPlayMessage,
     ) -> Result<super::fairplay::FairPlayChallenge, super::fairplay::FairPlayProviderError> {
         let _guard = self.lock_adapter()?;
-        self.adapter.begin(initial)
+        let challenge = self.adapter.begin(initial)?;
+        let lease = challenge.session_context
+            .downcast_ref::<FairPlaySdkSessionLease>()
+            .ok_or(super::fairplay::FairPlayProviderError::Internal(
+                "FairPlay SDK adapter must return a session lease".to_owned(),
+            ))?;
+        if lease.phase() != FairPlaySdkSessionPhase::ChallengeIssued {
+            lease.mark_failed();
+            return Err(super::fairplay::FairPlayProviderError::AuthenticationFailed);
+        }
+        Ok(challenge)
     }
 
     fn finish(
@@ -383,7 +449,27 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
         key_message: &super::fairplay::FairPlayMessage,
     ) -> Result<super::fairplay::FairPlayKeys, super::fairplay::FairPlayProviderError> {
         let _guard = self.lock_adapter()?;
-        self.adapter.finish(initial, challenge, key_message)
+        let lease = challenge.session_context
+            .downcast_ref::<FairPlaySdkSessionLease>()
+            .ok_or(super::fairplay::FairPlayProviderError::AuthenticationFailed)?;
+        lease.begin_authentication()?;
+
+        let keys = match self.adapter.finish(initial, challenge, key_message) {
+            Ok(keys) => keys,
+            Err(error) => {
+                lease.mark_failed();
+                return Err(error);
+            }
+        };
+        if !std::sync::Arc::ptr_eq(&challenge.session_context, &keys.session_context) {
+            lease.mark_failed();
+            return Err(super::fairplay::FairPlayProviderError::AuthenticationFailed);
+        }
+        if let Err(error) = lease.mark_authenticated() {
+            lease.mark_failed();
+            return Err(error);
+        }
+        Ok(keys)
     }
 
     fn resolve_stream_keys(
@@ -397,25 +483,36 @@ impl super::fairplay::FairPlaySapProvider for FairPlaySdkProviderBridge {
         stream_connection_id: u64,
     ) -> Result<super::fairplay::FairPlayStreamKeys, super::fairplay::FairPlayProviderError> {
         let _guard = self.lock_adapter()?;
-        let descriptor = self.adapter.descriptor()?;
-        descriptor
-            .validate_for_mode(mix_pair_verify_shared_secret)
-            .map_err(map_descriptor_error)?;
-        if ekey.is_none() || eiv.is_none() {
-            return Err(super::fairplay::FairPlayProviderError::InvalidMessage);
+        let lease = session_context
+            .downcast_ref::<FairPlaySdkSessionLease>()
+            .ok_or(super::fairplay::FairPlayProviderError::AuthenticationFailed)?;
+        lease.require_authenticated()?;
+
+        let result = (|| {
+            let descriptor = self.adapter.descriptor()?;
+            descriptor
+                .validate_for_mode(mix_pair_verify_shared_secret)
+                .map_err(map_descriptor_error)?;
+            if ekey.is_none() || eiv.is_none() {
+                return Err(super::fairplay::FairPlayProviderError::InvalidMessage);
+            }
+            if mix_pair_verify_shared_secret && pair_verify_shared_secret.is_none() {
+                return Err(super::fairplay::FairPlayProviderError::InvalidMessage);
+            }
+            self.adapter.resolve_stream_keys(
+                key_message,
+                session_context,
+                ekey,
+                eiv,
+                pair_verify_shared_secret,
+                mix_pair_verify_shared_secret,
+                stream_connection_id,
+            )
+        })();
+        if result.is_err() {
+            lease.mark_failed();
         }
-        if mix_pair_verify_shared_secret && pair_verify_shared_secret.is_none() {
-            return Err(super::fairplay::FairPlayProviderError::InvalidMessage);
-        }
-        self.adapter.resolve_stream_keys(
-            key_message,
-            session_context,
-            ekey,
-            eiv,
-            pair_verify_shared_secret,
-            mix_pair_verify_shared_secret,
-            stream_connection_id,
-        )
+        result
     }
 }
 
