@@ -1868,7 +1868,7 @@ pub fn serve_with_fairplay_provider(
         );
 
         let close_after_response =
-            request_should_close_after_response(&request.protocol, request.connection_close);
+            request_should_close_after_response(&request.protocol, request.header("Connection"));
 
         match (
             request.method.as_str(),
@@ -2475,9 +2475,21 @@ pub fn serve_with_fairplay_provider(
     }
 }
 
-/// Apply protocol defaults while honoring an explicit Connection: close header.
-fn request_should_close_after_response(protocol: &str, connection_close: bool) -> bool {
-    connection_close || protocol == "HTTP/1.0"
+/// Apply protocol defaults while honoring explicit Connection tokens.
+fn request_should_close_after_response(protocol: &str, connection: Option<&str>) -> bool {
+    let mut close = false;
+    let mut keep_alive = false;
+    if let Some(connection) = connection {
+        for token in connection.split(',').map(str::trim) {
+            if token.eq_ignore_ascii_case("close") {
+                close = true;
+            } else if token.eq_ignore_ascii_case("keep-alive") {
+                keep_alive = true;
+            }
+        }
+    }
+
+    close || (protocol == "HTTP/1.0" && !keep_alive)
 }
 
 fn parse_pair_verify_mix_header(value: Option<&str>) -> Result<Option<bool>, String> {
@@ -3753,17 +3765,30 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
-    fn response_connection_policy_keeps_http_11_alive_by_default() {
-        assert!(!super::request_should_close_after_response(
-            "RTSP/1.0", false
-        ));
-        assert!(!super::request_should_close_after_response(
-            "HTTP/1.1", false
-        ));
-        assert!(super::request_should_close_after_response("HTTP/1.1", true));
+    fn response_connection_policy_honors_protocol_defaults_and_tokens() {
+        assert!(!super::request_should_close_after_response("RTSP/1.0", None));
+        assert!(!super::request_should_close_after_response("HTTP/1.1", None));
         assert!(super::request_should_close_after_response(
-            "HTTP/1.0", false
+            "HTTP/1.1",
+            Some("keep-alive, CLOSE")
         ));
+        assert!(super::request_should_close_after_response("HTTP/1.1", Some("close")));
+        assert!(super::request_should_close_after_response("HTTP/1.0", None));
+        assert!(!super::request_should_close_after_response(
+            "HTTP/1.0",
+            Some("Keep-Alive")
+        ));
+        assert!(!super::request_should_close_after_response(
+            "HTTP/1.0",
+            Some("upgrade, keep-alive")
+        ));
+        assert!(
+            super::request_should_close_after_response(
+                "HTTP/1.0",
+                Some("keep-alive, close")
+            ),
+            "explicit close must take precedence over keep-alive"
+        );
     }
 
     #[test]
