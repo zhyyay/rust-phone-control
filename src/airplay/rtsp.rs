@@ -3821,6 +3821,60 @@ mod tests {
         sender.join().expect("join slow sender");
     }
 
+    #[test]
+    fn read_request_enforces_total_deadline_during_slow_body_trickle() {
+        use std::io::Write;
+        use std::net::{TcpListener, TcpStream};
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test listener");
+        let mut client = TcpStream::connect(listener.local_addr().expect("listener address"))
+            .expect("connect test client");
+        client.set_nodelay(true).expect("disable Nagle for fixture");
+        let (mut server, _) = listener.accept().expect("accept test client");
+
+        client
+            .write_all(
+                b"POST /fp-setup RTSP/1.0\r\nCSeq: 2\r\nContent-Length: 6\r\n\r\n",
+            )
+            .expect("write complete headers");
+
+        let sender = thread::spawn(move || {
+            // Every body fragment arrives within the 300ms budget of the
+            // preceding fragment, but the complete body exceeds the request
+            // assembly deadline.
+            thread::sleep(Duration::from_millis(120));
+            let _ = client.write_all(b"ab");
+            thread::sleep(Duration::from_millis(120));
+            let _ = client.write_all(b"cd");
+            thread::sleep(Duration::from_millis(120));
+            let _ = client.write_all(b"ef");
+        });
+
+        let started = Instant::now();
+        let mut pending = Vec::new();
+        let error = match super::read_request_with_timeout(
+            &mut server,
+            &mut pending,
+            Duration::from_millis(300),
+        ) {
+            Err(error) => error,
+            Ok(_) => panic!("slow body trickle unexpectedly completed"),
+        };
+        assert!(
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ),
+            "expected socket read timeout, got {error:?}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "request body deadline took too long to enforce"
+        );
+        sender.join().expect("join slow sender");
+    }
+
     fn complete_pair_verify<F>(
         reader: &mut std::io::BufReader<std::net::TcpStream>,
         writer: &mut std::net::TcpStream,
