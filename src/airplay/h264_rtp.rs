@@ -286,18 +286,17 @@ mod tests {
         let first = packet(u16::MAX, 5, false, &[0x61, 0xAA]);
         let last = packet(0, 5, true, &[0x61, 0xBB]);
         let mut depacketizer = H264RtpDepacketizer::new();
-        assert!(depacketizer
-            .push(&parse_rtp_packet(&first).unwrap())
-            .unwrap()
-            .is_none());
+        assert!(
+            depacketizer
+                .push(&parse_rtp_packet(&first).unwrap())
+                .unwrap()
+                .is_none()
+        );
         let output = depacketizer
             .push(&parse_rtp_packet(&last).unwrap())
             .unwrap()
             .unwrap();
-        assert_eq!(
-            output,
-            [0, 0, 0, 1, 0x61, 0xAA, 0, 0, 0, 1, 0x61, 0xBB]
-        );
+        assert_eq!(output, [0, 0, 0, 1, 0x61, 0xAA, 0, 0, 0, 1, 0x61, 0xBB]);
     }
 
     #[test]
@@ -305,10 +304,12 @@ mod tests {
         let stale = packet(10, 100, false, &[0x61, 0xAA]);
         let current = packet(11, 101, true, &[0x65, 0xBB]);
         let mut depacketizer = H264RtpDepacketizer::new();
-        assert!(depacketizer
-            .push(&parse_rtp_packet(&stale).unwrap())
-            .unwrap()
-            .is_none());
+        assert!(
+            depacketizer
+                .push(&parse_rtp_packet(&stale).unwrap())
+                .unwrap()
+                .is_none()
+        );
         let output = depacketizer
             .push(&parse_rtp_packet(&current).unwrap())
             .unwrap()
@@ -323,10 +324,12 @@ mod tests {
         let end = packet(22, 9, true, &[0x7c, 0x45, 0xCC]);
         let mut depacketizer = H264RtpDepacketizer::new();
         for bytes in [&start, &middle] {
-            assert!(depacketizer
-                .push(&parse_rtp_packet(bytes).unwrap())
-                .unwrap()
-                .is_none());
+            assert!(
+                depacketizer
+                    .push(&parse_rtp_packet(bytes).unwrap())
+                    .unwrap()
+                    .is_none()
+            );
         }
         let output = depacketizer
             .push(&parse_rtp_packet(&end).unwrap())
