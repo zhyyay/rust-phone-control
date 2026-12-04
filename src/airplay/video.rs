@@ -2734,6 +2734,40 @@ mod tests {
     }
 
     #[test]
+    fn heartbeat_and_control_metadata_preserve_active_codec_configuration() {
+        use super::super::media::ScreenMirrorPacketType;
+
+        let avcc = [
+            0x01, 0x64, 0xc0, 0x28, 0xff, 0xe1, 0x00, 0x04, 0x67, 0x64, 0xc0, 0x28, 0x01, 0x00,
+            0x02, 0x68, 0xee,
+        ];
+        let mut processor = MirrorStreamProcessor::new();
+
+        assert!(matches!(
+            processor.process_packet(ScreenMirrorPacketType::CodecConfiguration, &avcc),
+            MirrorPacketOutcome::CodecConfigurationUpdated { .. }
+        ));
+        let accepted_configuration = processor
+            .configuration()
+            .expect("valid codec configuration is active")
+            .clone();
+
+        assert_eq!(
+            processor.process_packet(ScreenMirrorPacketType::Heartbeat, &[]),
+            MirrorPacketOutcome::Heartbeat
+        );
+        assert_eq!(
+            processor.process_packet(ScreenMirrorPacketType::ControlMetadata, &[0xDE, 0xAD]),
+            MirrorPacketOutcome::ControlMetadata
+        );
+        assert_eq!(
+            processor.configuration(),
+            Some(&accepted_configuration),
+            "non-video control packets must not reset the active decoder configuration"
+        );
+    }
+
+    #[test]
     fn mirror_stream_processors_keep_codec_state_isolated_between_sessions() {
         use super::super::media::ScreenMirrorPacketType;
 
