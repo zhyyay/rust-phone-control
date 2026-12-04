@@ -1494,30 +1494,50 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         .flex_col()
                         .w(px(258.))
                         .h(px(516.))
+                        .p_1()
                         .rounded_xl()
-                        .bg(gpui_kit::rgb(0x05070D))
+                        .bg(gpui_kit::rgb(0xAEB8C6))
                         .border_1()
-                        .border_color(gpui_kit::rgb(0x64748B))
+                        .border_color(gpui_kit::rgb(0xE2E8F0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .w_full()
+                                .h(px(28.))
+                                .px_3()
+                                .bg(gpui_kit::rgb(0x05070D))
+                                .text_color(gpui_kit::rgb(0xFFFFFF))
+                                .child(Label::new("9:41"))
+                                .child(
+                                    div()
+                                        .w(px(88.))
+                                        .h(px(20.))
+                                        .rounded_full()
+                                        .bg(gpui_kit::rgb(0x000000))
+                                        .border_1()
+                                        .border_color(gpui_kit::rgb(0x202938)),
+                                )
+                                .child(Label::new("●  Wi-Fi  ▰")),
+                        )
+                        .child(preview_panel_for_app(app))
                         .child(
                             div()
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .w_full()
-                                .h(px(29.))
+                                .h(px(22.))
                                 .bg(gpui_kit::rgb(0x05070D))
                                 .child(
                                     div()
-                                        .w(px(88.))
-                                        .h(px(19.))
+                                        .w(px(82.))
+                                        .h(px(4.))
                                         .rounded_full()
-                                        .bg(gpui_kit::rgb(0x000000))
-                                        .border_1()
-                                        .border_color(gpui_kit::rgb(0x202938)),
+                                        .bg(gpui_kit::rgb(0xF8FAFC)),
                                 ),
                         )
-                        .child(preview_panel_for_app(app))
-                        .child(div().w_full().h(px(10.)).bg(gpui_kit::rgb(0x05070D)))
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| {
                             this.preview_pointer_position = Some((
                                 event.position.x.as_f32(),
@@ -2004,6 +2024,7 @@ fn preview_panel(
         .w_full()
         .min_h(px(0.))
         .p_1()
+        .rounded_xl()
         .bg(gpui_kit::rgb(0x05070D));
     let screen = if let Some(image) = image {
         div()
@@ -2012,7 +2033,7 @@ fn preview_panel(
             .justify_center()
             .w_full()
             .h_full()
-            .rounded_lg()
+            .rounded_xl()
             .child(img(image).w_full().h_full().object_fit(ObjectFit::Contain))
     } else {
         div()
