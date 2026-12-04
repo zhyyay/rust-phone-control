@@ -38,8 +38,7 @@ pub use fairplay::{
     parse_message as parse_fairplay_message,
 };
 mod latest_slot;
-#[allow(dead_code)]
-mod media;
+pub mod media;
 #[allow(dead_code)]
 mod mirror_crypto;
 mod pair_setup;
