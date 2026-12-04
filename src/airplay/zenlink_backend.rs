@@ -65,6 +65,20 @@ struct ZenLinkRuntime {
 
 static RUNTIME: OnceLock<Mutex<Option<ZenLinkRuntime>>> = OnceLock::new();
 
+struct StartupGuard {
+    armed: bool,
+}
+
+impl Drop for StartupGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            if let Err(error) = super::stop() {
+                tracing::warn!(%error, "could not roll back a failed ZenLink startup");
+            }
+        }
+    }
+}
+
 fn runtime_slot() -> &'static Mutex<Option<ZenLinkRuntime>> {
     RUNTIME.get_or_init(|| Mutex::new(None))
 }
@@ -94,9 +108,9 @@ pub(super) fn start() -> anyhow::Result<()> {
     // Initialize the existing Media Foundation runtime and GPUI frame mailbox,
     // but do not start the old in-tree RTSP listener or its mDNS advertisement.
     super::start_inner(None, false, None)?;
+    let mut startup_guard = StartupGuard { armed: true };
     let (media_foundation, frames) = super::media_pipeline_context()?;
     let Some(media_foundation) = media_foundation else {
-        let _ = super::stop();
         return Err(anyhow!(
             "Media Foundation is unavailable; ZenLink H.264 mirroring cannot be displayed"
         ));
@@ -110,6 +124,13 @@ pub(super) fn start() -> anyhow::Result<()> {
                 dll.display()
             )
         })?;
+
+    let data_dir = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("RustPhoneControl")
+        .join("zenlink-airplay");
+    std::fs::create_dir_all(&data_dir).context("could not create ZenLink identity directory")?;
 
     let decoder_running = Arc::new(AtomicBool::new(true));
     let (decoder_tx, decoder_rx) = mpsc::sync_channel(3);
@@ -125,13 +146,6 @@ pub(super) fn start() -> anyhow::Result<()> {
         tx: decoder_tx.clone(),
         dropped_frames: AtomicU64::new(0),
     });
-    let data_dir = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("RustPhoneControl")
-        .join("zenlink-airplay");
-    std::fs::create_dir_all(&data_dir).context("could not create ZenLink identity directory")?;
-
     let config = zenlink_airplay::server::Config {
         name: "Rust Phone Control".to_owned(),
         hevc: false, // The current target PC exposes H.264, but no HEVC decoder.
@@ -210,6 +224,7 @@ pub(super) fn start() -> anyhow::Result<()> {
         .lock()
         .map_err(|_| anyhow!("ZenLink runtime lock is poisoned"))?;
     *slot = Some(runtime);
+    startup_guard.armed = false;
     tracing::info!(
         port,
         "ZenLink legacy AirPlay receiver started; H.264 frames feed Media Foundation and GPUI"
