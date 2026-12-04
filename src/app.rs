@@ -1,3 +1,4 @@
+use gpui::{InteractiveElement, StatefulInteractiveElement};
 #[cfg(windows)]
 use gpui::MouseButton;
 use gpui_kit::component::{
@@ -1163,8 +1164,8 @@ impl Render for PhoneControlApp {
             .flex()
             .flex_col()
             .size_full()
-            .p_3()
-            .gap_3()
+            .p_2()
+            .gap_2()
             .bg(gpui_kit::rgb(0x0B1019))
             .text_color(gpui_kit::rgb(0xE7EDF7))
             .child(header)
@@ -1195,7 +1196,7 @@ fn render_header(app: &PhoneControlApp) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_between()
-        .h(px(62.))
+        .h(px(48.))
         .px_4()
         .rounded_xl()
         .bg(gpui_kit::rgb(0x151D2A))
@@ -1212,7 +1213,7 @@ fn render_header(app: &PhoneControlApp) -> impl IntoElement {
                         .items_center()
                         .justify_center()
                         .w(px(34.))
-                        .h(px(34.))
+                        .h(px(28.))
                         .rounded_lg()
                         .bg(gpui_kit::rgb(0x223B60))
                         .child(Label::new("▣")),
@@ -1253,7 +1254,7 @@ fn render_header(app: &PhoneControlApp) -> impl IntoElement {
 fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     // Keep the live preview in the first viewport. Security details are shown
     // only when there is an actionable approval or a recent approval result.
-    let mut workspace = div().flex().flex_col().flex_1().min_h(px(0.)).gap_3();
+    let mut workspace = div().flex().flex_col().flex_1().min_w(px(0.)).min_h(px(0.)).gap_2();
     if app.pending_airplay_controller.is_some() || !app.airplay_approval_status.is_empty() {
         workspace = workspace.child(pending_airplay_approval_panel(app, cx));
     }
@@ -1261,8 +1262,9 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
         div()
             .flex()
             .flex_1()
+            .min_w(px(0.))
             .min_h(px(0.))
-            .gap_3()
+            .gap_2()
             .child(render_left_sidebar(app, cx))
             .child(render_preview_column(app, cx))
             .child(render_right_controls(app, cx)),
@@ -1273,9 +1275,13 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
     div()
         .flex()
         .flex_col()
-        .w(px(224.))
+        .id("device-sidebar")
+        .w(px(190.))
+        .h_full()
+        .min_h(px(0.))
+        .overflow_y_scroll()
         .p_3()
-        .gap_3()
+        .gap_2()
         .rounded_xl()
         .bg(gpui_kit::rgb(0x151D2A))
         .border_1()
@@ -1405,7 +1411,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .flex()
                 .items_center()
                 .justify_between()
-                .px_4()
+                .px_3()
                 .py_3()
                 .child(
                     div()
@@ -1646,7 +1652,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                     div()
                         .flex()
                         .flex_col()
-                        .w(px(160.))
+                        .w(px(136.))
                         .gap_3()
                         .p_3()
                         .rounded_xl()
@@ -1713,9 +1719,13 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
     div()
         .flex()
         .flex_col()
-        .w(px(232.))
+        .id("control-sidebar")
+        .w(px(208.))
+        .h_full()
+        .min_h(px(0.))
+        .overflow_y_scroll()
         .p_3()
-        .gap_3()
+        .gap_2()
         .rounded_xl()
         .bg(gpui_kit::rgb(0x151D2A))
         .border_1()
