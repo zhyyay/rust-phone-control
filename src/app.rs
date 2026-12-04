@@ -1491,56 +1491,32 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .child(
                     div()
                         .flex()
-                        .w(px(248.))
+                        .w(px(226.))
                         .h(px(446.))
                         .rounded_xl()
                         .bg(gpui_kit::rgb(0x05070D))
                         .border_1()
                         .border_color(gpui_kit::rgb(0x64748B))
-                        .child(preview_panel_for_app(app))
-                        .on_children_prepainted(move |children, window, _cx| {
-                            let next = children.first().map(|bounds| {
-                                let scale = window.scale_factor();
-                                PreviewSurfaceBounds {
-                                    x: (bounds.origin.x.as_f32() * scale).round() as i32,
-                                    y: (bounds.origin.y.as_f32() * scale).round() as i32,
-                                    width: (bounds.size.width.as_f32() * scale).round() as i32,
-                                    height: (bounds.size.height.as_f32() * scale).round() as i32,
-                                }
-                            });
-
-                            if let Ok(mut current) = preview_surface_bounds.lock() {
-                                if *current != next {
-                                    *current = next;
-                                    if let Some(bounds) = next {
-                                        tracing::debug!(
-                                            x = bounds.x,
-                                            y = bounds.y,
-                                            width = bounds.width,
-                                            height = bounds.height,
-                                            "Measured GPUI video preview bounds in client-area device pixels"
-                                        );
-                                    } else {
-                                        tracing::debug!("GPUI video preview bounds are not currently available");
-                                    }
-                                }
-                            }
-
-                            match next {
-                                Some(bounds) => {
-                                    if let Err(error) = crate::video_renderer::sync_native_video_surface(
-                                        bounds.x, bounds.y, bounds.width, bounds.height,
-                                    ) {
-                                        tracing::warn!(error = %format!("{error:#}"), "Native video child surface synchronization failed");
-                                    }
-                                }
-                                None => {
-                                    if !crate::video_renderer::destroy_native_video_surface() {
-                                        tracing::warn!("Native preview child cleanup failed after preview bounds disappeared");
-                                    }
-                                },
-                            }
-                        })
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .w_full()
+                                .h(px(25.))
+                                .bg(gpui_kit::rgb(0x05070D))
+                                .child(
+                                    div()
+                                        .w(px(76.))
+                                        .h(px(17.))
+                                        .rounded_full()
+                                        .bg(gpui_kit::rgb(0x000000))
+                                        .border_1()
+                                        .border_color(gpui_kit::rgb(0x202938)),
+                                ),
+                        )
+                        .child(preview_panel_for_app(app, preview_surface_bounds.clone()))
+                        .child(div().w_full().h(px(8.)).bg(gpui_kit::rgb(0x05070D)))
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| {
                             this.preview_pointer_position = Some((
                                 event.position.x.as_f32(),
@@ -1999,29 +1975,38 @@ fn pending_airplay_approval_panel(
 }
 
 #[cfg(windows)]
-fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
-    preview_panel(app.preview_image.clone(), app.preview_status.clone())
+fn preview_panel_for_app(
+    app: &PhoneControlApp,
+    preview_surface_bounds: Arc<Mutex<Option<PreviewSurfaceBounds>>>,
+) -> impl IntoElement {
+    preview_panel(
+        app.preview_image.clone(),
+        app.preview_status.clone(),
+        preview_surface_bounds,
+    )
 }
 
 #[cfg(not(windows))]
-fn preview_panel_for_app(_: &PhoneControlApp) -> impl IntoElement {
+fn preview_panel_for_app(_: &PhoneControlApp, _: Arc<Mutex<Option<PreviewSurfaceBounds>>>) -> impl IntoElement {
     Label::new("AirPlay live preview is available on Windows")
 }
 
 #[cfg(windows)]
-fn preview_panel(image: Option<Arc<Image>>, status: String) -> impl IntoElement {
+fn preview_panel(
+    image: Option<Arc<Image>>,
+    status: String,
+    preview_surface_bounds: Arc<Mutex<Option<PreviewSurfaceBounds>>>,
+) -> impl IntoElement {
     // Keep the receiver surface portrait-oriented like a phone display.
     // Its bounds are measured by the parent and used by the native video child.
     let mut shell = div()
         .flex()
         .flex_col()
+        .flex_1()
         .w_full()
-        .h_full()
+        .min_h(px(0.))
         .p_1()
-        .rounded_xl()
-        .bg(gpui_kit::rgb(0x05070D))
-        .border_1()
-        .border_color(gpui_kit::rgb(0x34415A));
+        .bg(gpui_kit::rgb(0x05070D));
     let screen = if let Some(image) = image {
         div()
             .flex()
@@ -2051,6 +2036,48 @@ fn preview_panel(image: Option<Arc<Image>>, status: String) -> impl IntoElement 
                 status.as_str()
             }))
     };
+    let preview_surface_bounds_for_layout = Arc::clone(&preview_surface_bounds);
+    let screen = screen.on_children_prepainted(move |children, window, _cx| {
+        let next = children.first().map(|bounds| {
+            let scale = window.scale_factor();
+            PreviewSurfaceBounds {
+                x: (bounds.origin.x.as_f32() * scale).round() as i32,
+                y: (bounds.origin.y.as_f32() * scale).round() as i32,
+                width: (bounds.size.width.as_f32() * scale).round() as i32,
+                height: (bounds.size.height.as_f32() * scale).round() as i32,
+            }
+        });
+        if let Ok(mut current) = preview_surface_bounds_for_layout.lock() {
+            if *current != next {
+                *current = next;
+                if let Some(bounds) = next {
+                    tracing::debug!(
+                        x = bounds.x,
+                        y = bounds.y,
+                        width = bounds.width,
+                        height = bounds.height,
+                        "Measured GPUI video screen bounds inside the iPhone frame"
+                    );
+                } else {
+                    tracing::debug!("GPUI video screen bounds are not currently available");
+                }
+            }
+        }
+        match next {
+            Some(bounds) => {
+                if let Err(error) = crate::video_renderer::sync_native_video_surface(
+                    bounds.x, bounds.y, bounds.width, bounds.height,
+                ) {
+                    tracing::warn!(error = %format!("{error:#}"), "Native video child surface synchronization failed");
+                }
+            }
+            None => {
+                if !crate::video_renderer::destroy_native_video_surface() {
+                    tracing::warn!("Native preview child cleanup failed after preview bounds disappeared");
+                }
+            }
+        }
+    });
     shell = shell.child(screen);
     shell
 }
