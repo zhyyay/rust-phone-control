@@ -2775,8 +2775,7 @@ mod tests {
 
         let encrypted_payload = [0xD3, 0xF0, 0x1E, 0xA5, 0x77, 0x19];
         let mut wire_packet = vec![0u8; SCREEN_MIRROR_HEADER_SIZE + encrypted_payload.len()];
-        wire_packet[0..4]
-            .copy_from_slice(&(encrypted_payload.len() as u32).to_le_bytes());
+        wire_packet[0..4].copy_from_slice(&(encrypted_payload.len() as u32).to_le_bytes());
         wire_packet[4..6].copy_from_slice(&0u16.to_le_bytes());
         wire_packet[8..16].copy_from_slice(&0x0102_0304_0506_0708u64.to_le_bytes());
         wire_packet[SCREEN_MIRROR_HEADER_SIZE..].copy_from_slice(&encrypted_payload);
