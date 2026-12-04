@@ -1759,7 +1759,6 @@ struct Request {
     path: String,
     protocol: String,
     cseq: String,
-    connection_close: bool,
     headers: Vec<(String, String)>,
     body: Zeroizing<Vec<u8>>,
 }
@@ -1867,8 +1866,14 @@ pub fn serve_with_fairplay_provider(
             "AirPlay RTSP request parsed"
         );
 
-        let close_after_response =
-            request_should_close_after_response(&request.protocol, request.header("Connection"));
+        let close_after_response = request_should_close_after_response(
+            &request.protocol,
+            request
+                .headers
+                .iter()
+                .filter(|(name, _)| name.eq_ignore_ascii_case("connection"))
+                .map(|(_, value)| value.as_str()),
+        );
 
         match (
             request.method.as_str(),
@@ -2476,10 +2481,13 @@ pub fn serve_with_fairplay_provider(
 }
 
 /// Apply protocol defaults while honoring explicit Connection tokens.
-fn request_should_close_after_response(protocol: &str, connection: Option<&str>) -> bool {
+fn request_should_close_after_response<'a>(
+    protocol: &str,
+    connection_headers: impl IntoIterator<Item = &'a str>,
+) -> bool {
     let mut close = false;
     let mut keep_alive = false;
-    if let Some(connection) = connection {
+    for connection in connection_headers {
         for token in connection.split(',').map(str::trim) {
             if token.eq_ignore_ascii_case("close") {
                 close = true;
@@ -2625,7 +2633,6 @@ fn read_request_with_timeout(
     let mut content_length_seen = false;
     let mut cseq = "0".to_owned();
     let mut cseq_seen = false;
-    let mut connection_close = false;
     let mut headers = Vec::new();
 
     for line in lines {
@@ -2703,10 +2710,6 @@ fn read_request_with_timeout(
             }
             cseq_seen = true;
             cseq = value.to_owned();
-        } else if name.eq_ignore_ascii_case("Connection") {
-            connection_close = value
-                .split(',')
-                .any(|token| token.trim().eq_ignore_ascii_case("close"));
         }
         headers.push((name.to_ascii_lowercase(), value.to_owned()));
     }
@@ -2759,7 +2762,6 @@ fn read_request_with_timeout(
         path,
         protocol,
         cseq,
-        connection_close,
         headers,
         body,
     }))
@@ -3790,9 +3792,13 @@ mod tests {
             Some("upgrade, keep-alive")
         ));
         assert!(
-            super::request_should_close_after_response("HTTP/1.0", Some("keep-alive, close")),
-            "explicit close must take precedence over keep-alive"
+            super::request_should_close_after_response("HTTP/1.0", ["keep-alive", "close"]),
+            "explicit close must take precedence across repeated Connection headers"
         );
+        assert!(!super::request_should_close_after_response(
+            "HTTP/1.0",
+            ["upgrade", "keep-alive"]
+        ));
     }
 
     #[test]
