@@ -2229,7 +2229,7 @@ fn start_airplay_status() -> String {
     match crate::airplay::start() {
         Ok(()) => {
             tracing::info!("AirPlay start button completed successfully");
-            "Running · TCP 7000 · FairPlay provider unavailable; secure mirroring fails closed"
+            "Running · ZenLink legacy AirPlay · TCP 7100 · H.264 mirror"
                 .to_owned()
         }
         Err(error) => {

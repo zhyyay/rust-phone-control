@@ -57,6 +57,8 @@ mod srp;
 mod srp_ct;
 #[allow(dead_code)]
 mod timing;
+#[cfg(windows)]
+mod zenlink_backend;
 mod tlv8;
 #[allow(dead_code)]
 mod video;
@@ -403,7 +405,7 @@ pub fn setup_code() -> String {
 
 #[cfg(windows)]
 pub fn start() -> anyhow::Result<()> {
-    start_inner(None, true, None)
+    zenlink_backend::start()
 }
 
 /// Start the built-in receiver with a configured FairPlay SAP provider.
@@ -979,6 +981,7 @@ pub fn video_frame_mailbox_stats() -> anyhow::Result<Option<LatestFrameMailboxSt
 
 #[cfg(windows)]
 pub fn stop() -> anyhow::Result<()> {
+    zenlink_backend::stop()?;
     let _lifecycle = receiver_lifecycle()
         .lock()
         .map_err(|_| anyhow::anyhow!("AirPlay lifecycle lock is poisoned"))?;
