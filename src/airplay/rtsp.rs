@@ -5231,7 +5231,6 @@ mod tests {
             path: "/stream".into(),
             protocol: "RTSP/1.0".into(),
             cseq: "7".into(),
-            connection_close: false,
             headers: vec![("transport".into(), "RTP/AVP/UDP;unicast".into())],
             body: Zeroizing::default(),
         };
