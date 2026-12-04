@@ -3766,13 +3766,20 @@ mod tests {
 
     #[test]
     fn response_connection_policy_honors_protocol_defaults_and_tokens() {
-        assert!(!super::request_should_close_after_response("RTSP/1.0", None));
-        assert!(!super::request_should_close_after_response("HTTP/1.1", None));
+        assert!(!super::request_should_close_after_response(
+            "RTSP/1.0", None
+        ));
+        assert!(!super::request_should_close_after_response(
+            "HTTP/1.1", None
+        ));
         assert!(super::request_should_close_after_response(
             "HTTP/1.1",
             Some("keep-alive, CLOSE")
         ));
-        assert!(super::request_should_close_after_response("HTTP/1.1", Some("close")));
+        assert!(super::request_should_close_after_response(
+            "HTTP/1.1",
+            Some("close")
+        ));
         assert!(super::request_should_close_after_response("HTTP/1.0", None));
         assert!(!super::request_should_close_after_response(
             "HTTP/1.0",
@@ -3783,10 +3790,7 @@ mod tests {
             Some("upgrade, keep-alive")
         ));
         assert!(
-            super::request_should_close_after_response(
-                "HTTP/1.0",
-                Some("keep-alive, close")
-            ),
+            super::request_should_close_after_response("HTTP/1.0", Some("keep-alive, close")),
             "explicit close must take precedence over keep-alive"
         );
     }
