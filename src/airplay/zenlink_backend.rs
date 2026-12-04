@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Context};
+use anyhow::{Context, anyhow};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
@@ -45,7 +45,10 @@ impl zenlink_airplay::Sink for ZenLinkSink {
             Err(TrySendError::Full(_)) => {
                 let dropped = self.dropped_frames.fetch_add(1, Ordering::Relaxed) + 1;
                 if dropped == 1 || dropped % 120 == 0 {
-                    tracing::warn!(dropped, "ZenLink frame queue is full; dropping newest access unit");
+                    tracing::warn!(
+                        dropped,
+                        "ZenLink frame queue is full; dropping newest access unit"
+                    );
                 }
             }
             Err(TrySendError::Disconnected(_)) => {
@@ -117,13 +120,12 @@ pub(super) fn start() -> anyhow::Result<()> {
     };
 
     let dll = playfair_dll_path()?;
-    zenlink_airplay::fairplay::load(&dll)
-        .map_err(|error| {
-            anyhow!(
-                "could not load ZenLink PlayFair DLL at {}: {error}",
-                dll.display()
-            )
-        })?;
+    zenlink_airplay::fairplay::load(&dll).map_err(|error| {
+        anyhow!(
+            "could not load ZenLink PlayFair DLL at {}: {error}",
+            dll.display()
+        )
+    })?;
 
     let data_dir = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -209,7 +211,9 @@ pub(super) fn start() -> anyhow::Result<()> {
             let _ = decoder_tx.send(DecodeEvent::Stop);
             let _ = decoder_thread.join();
             let _ = super::stop();
-            return Err(anyhow!("ZenLink AirPlay server exited before startup completed: {error}"));
+            return Err(anyhow!(
+                "ZenLink AirPlay server exited before startup completed: {error}"
+            ));
         }
     };
 
