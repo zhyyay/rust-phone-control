@@ -3834,9 +3834,7 @@ mod tests {
         let (mut server, _) = listener.accept().expect("accept test client");
 
         client
-            .write_all(
-                b"POST /fp-setup RTSP/1.0\r\nCSeq: 2\r\nContent-Length: 6\r\n\r\n",
-            )
+            .write_all(b"POST /fp-setup RTSP/1.0\r\nCSeq: 2\r\nContent-Length: 6\r\n\r\n")
             .expect("write complete headers");
 
         let sender = thread::spawn(move || {
