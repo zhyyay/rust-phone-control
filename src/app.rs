@@ -1410,121 +1410,112 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .min_w(px(0.))
                 .min_h(px(0.))
                 .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .w(px(232.))
-                            .h(px(464.))
-                            .p_1()
-                            .rounded_xl()
-                            .bg(gpui_kit::rgb(0xAEB8C6))
-                            .border_1()
-                            .border_color(gpui_kit::rgb(0xE2E8F0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .w_full()
-                                    .h(px(28.))
-                                    .px_3()
-                                    .bg(gpui_kit::rgb(0x05070D))
-                                    .text_color(gpui_kit::rgb(0xFFFFFF))
-                                    .child(Label::new("9:41"))
-                                    .child(if app.preview_uses_dynamic_island {
-                                        div()
-                                            .w(px(88.))
-                                            .h(px(20.))
-                                            .rounded_full()
-                                            .bg(gpui_kit::rgb(0x000000))
-                                            .border_1()
-                                            .border_color(gpui_kit::rgb(0x202938))
-                                            .into_any_element()
-                                    } else {
-                                        div()
-                                            .w(px(132.))
-                                            .h(px(30.))
-                                            .rounded_bl(px(18.))
-                                            .rounded_br(px(18.))
-                                            .bg(gpui_kit::rgb(0x000000))
-                                            .into_any_element()
-                                    })
-                                    .child(Label::new("●  Wi-Fi  ▰")),
-                            )
-                            .child(preview_panel_for_app(app))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .w_full()
-                                    .h(px(22.))
-                                    .bg(gpui_kit::rgb(0x05070D))
-                                    .child(
-                                        div()
-                                            .w(px(82.))
-                                            .h(px(4.))
-                                            .rounded_full()
-                                            .bg(gpui_kit::rgb(0xF8FAFC)),
-                                    ),
-                            )
-                            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| {
-                                this.preview_pointer_position = Some((
-                                    event.position.x.as_f32(),
-                                    event.position.y.as_f32(),
-                                ));
-                                queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                                    InputEvent::PointerButtons(MouseButtons::LEFT),
-                                ));
-                            }))
-                            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
-                                if !event.dragging() {
-                                    return;
-                                }
-                                let current = (event.position.x.as_f32(), event.position.y.as_f32());
-                                if let Some(previous) = this.preview_pointer_position {
-                                    let dx = (current.0 - previous.0)
-                                        .round()
-                                        .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
-                                    let dy = (current.1 - previous.1)
-                                        .round()
-                                        .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
-                                    if dx != 0 || dy != 0 {
-                                        queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                                            InputEvent::PointerMove { dx, dy },
-                                        ));
-                                    }
-                                }
-                                this.preview_pointer_position = Some(current);
-                            }))
-                            .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| {
-                                this.preview_pointer_position = None;
-                                queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                                    InputEvent::PointerButtons(MouseButtons::NONE),
-                                ));
-                            }))
-                            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &gpui::MouseUpEvent, _, _| {
-                                this.preview_pointer_position = None;
-                                queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                                    InputEvent::PointerButtons(MouseButtons::NONE),
-                                ));
-                            }))
-                            .on_mouse_exit(cx.listener(|this, _: &MouseExitEvent, _, _| {
-                                if this.preview_pointer_position.take().is_some() {
-                                    queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                                        InputEvent::PointerButtons(MouseButtons::NONE),
-                                    ));
-                                }
-                            })),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .justify_center()
-                                    .gap_2()
-                                    .child(div().w(px(3.)).h(px(42.)).rounded_full().bg(gpui_kit::rgb(0x8793A3))),
-                            )
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .w(px(232.))
+                                                .h(px(464.))
+                                                .p_1()
+                                                .rounded_xl()
+                                                .bg(gpui_kit::rgb(0xAEB8C6))
+                                                .border_1()
+                                                .border_color(gpui_kit::rgb(0xE2E8F0))
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .w_full()
+                                                        .h(px(28.))
+                                                        .px_3()
+                                                        .bg(gpui_kit::rgb(0x05070D))
+                                                        .text_color(gpui_kit::rgb(0xFFFFFF))
+                                                        .child(Label::new("9:41"))
+                                                        .child(if app.preview_uses_dynamic_island {
+                                                            div()
+                                                                .w(px(88.))
+                                                                .h(px(20.))
+                                                                .rounded_full()
+                                                                .bg(gpui_kit::rgb(0x000000))
+                                                                .border_1()
+                                                                .border_color(gpui_kit::rgb(0x202938))
+                                                                .into_any_element()
+                                                        } else {
+                                                            div()
+                                                                .w(px(132.))
+                                                                .h(px(30.))
+                                                                .rounded_bl(px(18.))
+                                                                .rounded_br(px(18.))
+                                                                .bg(gpui_kit::rgb(0x000000))
+                                                                .into_any_element()
+                                                        })
+                                                        .child(Label::new("●  Wi-Fi  ▰")),
+                                                )
+                                                .child(preview_panel_for_app(app))
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .w_full()
+                                                        .h(px(22.))
+                                                        .bg(gpui_kit::rgb(0x05070D))
+                                                        .child(
+                                                            div()
+                                                                .w(px(82.))
+                                                                .h(px(4.))
+                                                                .rounded_full()
+                                                                .bg(gpui_kit::rgb(0xF8FAFC)),
+                                                        ),
+                                                )
+                                                .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| {
+                                                    this.preview_pointer_position = Some((
+                                                        event.position.x.as_f32(),
+                                                        event.position.y.as_f32(),
+                                                    ));
+                                                    queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                                                        InputEvent::PointerButtons(MouseButtons::LEFT),
+                                                    ));
+                                                }))
+                                                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
+                                                    if !event.dragging() {
+                                                        return;
+                                                    }
+                                                    let current = (event.position.x.as_f32(), event.position.y.as_f32());
+                                                    if let Some(previous) = this.preview_pointer_position {
+                                                        let dx = (current.0 - previous.0)
+                                                            .round()
+                                                            .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+                                                        let dy = (current.1 - previous.1)
+                                                            .round()
+                                                            .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+                                                        if dx != 0 || dy != 0 {
+                                                            queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                                                                InputEvent::PointerMove { dx, dy },
+                                                            ));
+                                                        }
+                                                    }
+                                                    this.preview_pointer_position = Some(current);
+                                                }))
+                                                .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| {
+                                                    this.preview_pointer_position = None;
+                                                    queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                                                        InputEvent::PointerButtons(MouseButtons::NONE),
+                                                    ));
+                                                }))
+                                                .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &gpui::MouseUpEvent, _, _| {
+                                                    this.preview_pointer_position = None;
+                                                    queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                                                        InputEvent::PointerButtons(MouseButtons::NONE),
+                                                    ));
+                                                }))
+                                                .on_mouse_exit(cx.listener(|this, _: &MouseExitEvent, _, _| {
+                                                    if this.preview_pointer_position.take().is_some() {
+                                                        queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                                                            InputEvent::PointerButtons(MouseButtons::NONE),
+                                                        ));
+                                                    }
+                                                }))
                 ),
         )
 }
