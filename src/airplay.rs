@@ -689,6 +689,11 @@ fn start_inner(
                     "another AirPlay receiver mode is already running; stop it before switching modes"
                 );
             }
+            if fairplay_provider.is_some() {
+                anyhow::bail!(
+                    "AirPlay receiver is already running; stop it before enabling or replacing the FairPlay provider"
+                );
+            }
             tracing::info!("Requested AirPlay receiver mode is already running");
             return Ok(());
         }
