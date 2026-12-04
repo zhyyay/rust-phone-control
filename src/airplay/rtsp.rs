@@ -1867,9 +1867,8 @@ pub fn serve_with_fairplay_provider(
             "AirPlay RTSP request parsed"
         );
 
-        let close_after_response = request.connection_close
-            || request.protocol == "HTTP/1.1"
-            || request.protocol == "HTTP/1.0";
+        let close_after_response =
+            request_should_close_after_response(&request.protocol, request.connection_close);
 
         match (
             request.method.as_str(),
@@ -2474,6 +2473,11 @@ pub fn serve_with_fairplay_provider(
             return Ok(());
         }
     }
+}
+
+/// Apply protocol defaults while honoring an explicit Connection: close header.
+fn request_should_close_after_response(protocol: &str, connection_close: bool) -> bool {
+    connection_close || protocol == "HTTP/1.0"
 }
 
 fn parse_pair_verify_mix_header(value: Option<&str>) -> Result<Option<bool>, String> {
@@ -3747,6 +3751,14 @@ mod tests {
         REQUEST_READ_TIMEOUT, parse_pair_verify_mix_header, request_read_timeout_remaining,
     };
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn response_connection_policy_keeps_http_11_alive_by_default() {
+        assert!(!super::request_should_close_after_response("RTSP/1.0", false));
+        assert!(!super::request_should_close_after_response("HTTP/1.1", false));
+        assert!(super::request_should_close_after_response("HTTP/1.1", true));
+        assert!(super::request_should_close_after_response("HTTP/1.0", false));
+    }
 
     #[test]
     fn request_assembly_deadline_decreases_and_expires() {
