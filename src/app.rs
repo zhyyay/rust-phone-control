@@ -1163,10 +1163,10 @@ impl Render for PhoneControlApp {
             .flex()
             .flex_col()
             .size_full()
-            .p_2()
-            .gap_2()
-            .bg(gpui_kit::rgb(0xF3F6FB))
-            .text_color(gpui_kit::rgb(0x253047))
+            .p_3()
+            .gap_3()
+            .bg(gpui_kit::rgb(0x0B1019))
+            .text_color(gpui_kit::rgb(0xE7EDF7))
             .child(header)
             .child(workspace)
             .child(footer);
@@ -1195,12 +1195,12 @@ fn render_header(app: &PhoneControlApp) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_between()
-        .h(px(54.))
-        .px_3()
+        .h(px(62.))
+        .px_4()
         .rounded_xl()
-        .bg(gpui_kit::rgb(0xFFFFFF))
+        .bg(gpui_kit::rgb(0x151D2A))
         .border_1()
-        .border_color(gpui_kit::rgb(0xE5EAF2))
+        .border_color(gpui_kit::rgb(0x273449))
         .child(
             div()
                 .flex()
@@ -1214,7 +1214,7 @@ fn render_header(app: &PhoneControlApp) -> impl IntoElement {
                         .w(px(34.))
                         .h(px(34.))
                         .rounded_lg()
-                        .bg(gpui_kit::rgb(0xEAF1FF))
+                        .bg(gpui_kit::rgb(0x223B60))
                         .child(Label::new("▣")),
                 )
                 .child(
@@ -1222,8 +1222,8 @@ fn render_header(app: &PhoneControlApp) -> impl IntoElement {
                         .flex()
                         .flex_col()
                         .gap_0()
-                        .child(Label::new("MirrorDeck"))
-                        .child(Label::new("WIRELESS IPHONE DISPLAY")),
+                        .child(Label::new("MirrorDeck  ·  无线投屏工作台"))
+                        .child(Label::new("AIRPLAY RECEIVER  /  DESKTOP")),
                 ),
         )
         .child(
@@ -1252,7 +1252,7 @@ fn render_header(app: &PhoneControlApp) -> impl IntoElement {
 fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     // Keep the live preview in the first viewport. Security details are shown
     // only when there is an actionable approval or a recent approval result.
-    let mut workspace = div().flex().flex_col().flex_1().gap_2();
+    let mut workspace = div().flex().flex_col().flex_1().gap_3();
     if app.pending_airplay_controller.is_some() || !app.airplay_approval_status.is_empty() {
         workspace = workspace.child(pending_airplay_approval_panel(app, cx));
     }
@@ -1260,7 +1260,7 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
         div()
             .flex()
             .flex_1()
-            .gap_2()
+            .gap_3()
             .child(render_left_sidebar(app, cx))
             .child(render_preview_column(app, cx))
             .child(render_right_controls(app, cx)),
@@ -1271,13 +1271,13 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
     div()
         .flex()
         .flex_col()
-        .w(px(218.))
+        .w(px(224.))
         .p_3()
         .gap_3()
         .rounded_xl()
-        .bg(gpui_kit::rgb(0xFFFFFF))
+        .bg(gpui_kit::rgb(0x151D2A))
         .border_1()
-        .border_color(gpui_kit::rgb(0xE5EAF2))
+        .border_color(gpui_kit::rgb(0x273449))
         .child(
             div()
                 .flex()
@@ -1299,9 +1299,9 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 .gap_2()
                 .p_3()
                 .rounded_lg()
-                .bg(gpui_kit::rgb(0xEEF4FF))
+                .bg(gpui_kit::rgb(0x1D2B40))
                 .border_1()
-                .border_color(gpui_kit::rgb(0xD7E5FF))
+                .border_color(gpui_kit::rgb(0x304763))
                 .child(Label::new("我的设备"))
                 .child(Label::new("▣  iPhone"))
                 .child(
@@ -1318,9 +1318,9 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 .gap_1()
                 .p_3()
                 .rounded_lg()
-                .bg(gpui_kit::rgb(0xF7F9FC))
+                .bg(gpui_kit::rgb(0x1B2635))
                 .border_1()
-                .border_color(gpui_kit::rgb(0xE9EEF5))
+                .border_color(gpui_kit::rgb(0x2A394D))
                 .child(Label::new("蓝牙 HID"))
                 .child(Label::new("通过蓝牙使用鼠标和键盘控制手机"))
                 .child(Label::new(app.ble_connection_status.as_str())),
@@ -1376,7 +1376,7 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 .gap_1()
                 .p_3()
                 .rounded_lg()
-                .bg(gpui_kit::rgb(0xF7F9FC))
+                .bg(gpui_kit::rgb(0x1B2635))
                 .child(Label::new("设备信息"))
                 .child(Label::new("电量       —"))
                 .child(Label::new("存储       —")),
@@ -1392,17 +1392,17 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
         .flex_col()
         .flex_1()
         .gap_2()
-        .rounded_lg()
-        .bg(gpui_kit::rgb(0xFFFFFF))
+        .rounded_xl()
+        .bg(gpui_kit::rgb(0x151D2A))
         .border_1()
-        .border_color(gpui_kit::rgb(0xE5EAF2))
+        .border_color(gpui_kit::rgb(0x273449))
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
                 .px_4()
-                .py_2()
+                .py_3()
                 .child(
                     div()
                         .flex()
@@ -1419,7 +1419,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         .px_3()
                         .py_1()
                         .rounded_full()
-                        .bg(gpui_kit::rgb(0xEAF8F0))
+                         .bg(gpui_kit::rgb(0x173B30))
                         .child(
                             div().w(px(8.)).h(px(8.)).rounded_full()
                                 .bg(gpui_kit::rgb(airplay_connection_indicator(app).1)),
@@ -1441,7 +1441,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         .gap_1()
                         .p_1()
                         .rounded_lg()
-                        .bg(gpui_kit::rgb(0xF2F5FA))
+                        .bg(gpui_kit::rgb(0x202C3D))
                         .child(
                             Button::new("mirror-refresh")
                                 .label("↻ 刷新")
@@ -1648,7 +1648,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         .rounded_xl()
                         .bg(gpui_kit::rgb(0xFFFFFF))
                         .border_1()
-                        .border_color(gpui_kit::rgb(0xDCE5F2))
+                        .border_color(gpui_kit::rgb(0x304158))
                         .child(
                             div()
                                 .flex()
@@ -1670,7 +1670,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                 .gap_1()
                                 .p_2()
                                 .rounded_lg()
-                                .bg(gpui_kit::rgb(0xF4F7FC))
+                                .bg(gpui_kit::rgb(0x202C3D))
                                 .child(Label::new("连接设备"))
                                 .child(Label::new("iPhone · AirPlay")),
                         )
@@ -1681,7 +1681,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                 .gap_1()
                                 .p_2()
                                 .rounded_lg()
-                                .bg(gpui_kit::rgb(0xF4F7FC))
+                                .bg(gpui_kit::rgb(0x202C3D))
                                 .child(Label::new("画面显示"))
                                 .child(Label::new("自动适配屏幕比例")),
                         )
@@ -1692,7 +1692,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                 .gap_1()
                                 .p_2()
                                 .rounded_lg()
-                                .bg(gpui_kit::rgb(0xF4F7FC))
+                                .bg(gpui_kit::rgb(0x202C3D))
                                 .child(Label::new("操作提示"))
                                 .child(Label::new("可直接点击或拖动手机画面")),
                         ),
@@ -1709,13 +1709,13 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
     div()
         .flex()
         .flex_col()
-        .w(px(248.))
-        .p_2()
-        .gap_2()
+        .w(px(232.))
+        .p_3()
+        .gap_3()
         .rounded_xl()
-        .bg(gpui_kit::rgb(0xFFFFFF))
+        .bg(gpui_kit::rgb(0x151D2A))
         .border_1()
-        .border_color(gpui_kit::rgb(0xE5EAF2))
+        .border_color(gpui_kit::rgb(0x273449))
         .child(Label::new("⌘  快捷控制"))
         .child(Label::new("鼠标控制 · 蓝牙 HID"))
         .child(
