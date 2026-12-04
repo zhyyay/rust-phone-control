@@ -2524,9 +2524,13 @@ fn optional_session_header(session_id: Option<&str>) -> String {
 }
 
 /// Return the remaining budget for assembling one RTSP request.
-fn request_read_timeout_remaining(started_at: Instant, now: Instant) -> io::Result<Duration> {
+fn request_read_timeout_remaining(
+    started_at: Instant,
+    now: Instant,
+    request_timeout: Duration,
+) -> io::Result<Duration> {
     let elapsed = now.checked_duration_since(started_at).unwrap_or_default();
-    REQUEST_READ_TIMEOUT
+    request_timeout
         .checked_sub(elapsed)
         .filter(|remaining| !remaining.is_zero())
         .ok_or_else(|| {
@@ -2539,6 +2543,14 @@ fn request_read_timeout_remaining(started_at: Instant, now: Instant) -> io::Resu
 
 /// Read one complete request and retain bytes belonging to a subsequent request.
 fn read_request(stream: &mut TcpStream, pending: &mut Vec<u8>) -> std::io::Result<Option<Request>> {
+    read_request_with_timeout(stream, pending, REQUEST_READ_TIMEOUT)
+}
+
+fn read_request_with_timeout(
+    stream: &mut TcpStream,
+    pending: &mut Vec<u8>,
+    request_timeout: Duration,
+) -> std::io::Result<Option<Request>> {
     let request_started_at = Instant::now();
     let mut chunk = [0u8; READ_CHUNK_BYTES];
 
@@ -2556,6 +2568,7 @@ fn read_request(stream: &mut TcpStream, pending: &mut Vec<u8>) -> std::io::Resul
         stream.set_read_timeout(Some(request_read_timeout_remaining(
             request_started_at,
             Instant::now(),
+            request_timeout,
         )?))?;
         let count = stream.read(&mut chunk)?;
         if count == 0 {
@@ -2707,6 +2720,7 @@ fn read_request(stream: &mut TcpStream, pending: &mut Vec<u8>) -> std::io::Resul
         stream.set_read_timeout(Some(request_read_timeout_remaining(
             request_started_at,
             Instant::now(),
+            request_timeout,
         )?))?;
         let count = stream.read(&mut chunk)?;
         if count == 0 {
@@ -3738,13 +3752,70 @@ mod tests {
     fn request_assembly_deadline_decreases_and_expires() {
         let started = Instant::now();
         assert_eq!(
-            request_read_timeout_remaining(started, started + Duration::from_secs(7))
-                .expect("remaining request budget"),
+            request_read_timeout_remaining(
+                started,
+                started + Duration::from_secs(7),
+                REQUEST_READ_TIMEOUT,
+            )
+            .expect("remaining request budget"),
             REQUEST_READ_TIMEOUT - Duration::from_secs(7)
         );
-        let expired = request_read_timeout_remaining(started, started + REQUEST_READ_TIMEOUT)
-            .expect_err("expired request budget must fail closed");
+        let expired = request_read_timeout_remaining(
+            started,
+            started + REQUEST_READ_TIMEOUT,
+            REQUEST_READ_TIMEOUT,
+        )
+        .expect_err("expired request budget must fail closed");
         assert_eq!(expired.kind(), std::io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn read_request_enforces_total_deadline_during_slow_header_trickle() {
+        use std::io::Write;
+        use std::net::{TcpListener, TcpStream};
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test listener");
+        let mut client = TcpStream::connect(listener.local_addr().expect("listener address"))
+            .expect("connect test client");
+        client.set_nodelay(true).expect("disable Nagle for fixture");
+        let (mut server, _) = listener.accept().expect("accept test client");
+
+        client
+            .write_all(b"OPTIONS * RTSP/1.0\\r\\nCSeq: 1\\r\\nX-Test:")
+            .expect("write initial partial headers");
+
+        let sender = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(80));
+            let _ = client.write_all(b" one");
+            thread::sleep(Duration::from_millis(80));
+            let _ = client.write_all(b" two");
+            thread::sleep(Duration::from_millis(80));
+            let _ = client.write_all(b"\\r\\n\\r\\n");
+        });
+
+        let started = Instant::now();
+        let mut pending = Vec::new();
+        let error = match super::read_request_with_timeout(
+            &mut server,
+            &mut pending,
+            Duration::from_millis(200),
+        ) {
+            Err(error) => error,
+            Ok(_) => panic!("slow header trickle unexpectedly completed"),
+        };
+        assert!(
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ),
+            "expected socket read timeout, got {error:?}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "request deadline took too long to enforce"
+        );
+        sender.join().expect("join slow sender");
     }
 
     fn complete_pair_verify<F>(
