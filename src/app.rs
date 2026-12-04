@@ -1515,7 +1515,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                         .border_color(gpui_kit::rgb(0x202938)),
                                 ),
                         )
-                        .child(preview_panel_for_app(app, preview_surface_bounds.clone()))
+                        .child(preview_panel_for_app(app))
                         .child(div().w_full().h(px(8.)).bg(gpui_kit::rgb(0x05070D)))
                         .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| {
                             this.preview_pointer_position = Some((
@@ -1975,19 +1975,16 @@ fn pending_airplay_approval_panel(
 }
 
 #[cfg(windows)]
-fn preview_panel_for_app(
-    app: &PhoneControlApp,
-    preview_surface_bounds: Arc<Mutex<Option<PreviewSurfaceBounds>>>,
-) -> impl IntoElement {
+fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
     preview_panel(
         app.preview_image.clone(),
         app.preview_status.clone(),
-        preview_surface_bounds,
+        Arc::clone(&app.preview_surface_bounds),
     )
 }
 
 #[cfg(not(windows))]
-fn preview_panel_for_app(_: &PhoneControlApp, _: Arc<Mutex<Option<PreviewSurfaceBounds>>>) -> impl IntoElement {
+fn preview_panel_for_app(_: &PhoneControlApp) -> impl IntoElement {
     Label::new("AirPlay live preview is available on Windows")
 }
 
