@@ -1473,8 +1473,8 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .child(
                     div()
                         .flex()
-                        .w(px(300.))
-                        .h(px(540.))
+                        .w(px(260.))
+                        .h(px(468.))
                         .rounded_xl()
                         .bg(gpui_kit::rgb(0x05070D))
                         .border_1()
