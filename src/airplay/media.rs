@@ -223,12 +223,9 @@ mod tests {
         let bytes = [
             0x90, 0x60, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, // fixed header
             0xBE, 0xDE, 0, 1, 0xAA, 0xBB, 0xCC, 0xDD, // extension
-            2, // invalid padding count: only one byte remains after extension
+            2,    // invalid padding count: only one byte remains after extension
         ];
-        assert_eq!(
-            parse_rtp_packet(&bytes),
-            Err(RtpParseError::InvalidPadding)
-        );
+        assert_eq!(parse_rtp_packet(&bytes), Err(RtpParseError::InvalidPadding));
     }
 
     #[test]
