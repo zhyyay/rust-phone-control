@@ -3776,7 +3776,7 @@ mod tests {
                 .expect("connect test client");
         let (mut server, _) = listener.accept().expect("accept test client");
 
-        let mut pending = b"OPTIONS * RTSP/1.0\\r\\nCSeq: 1\\r\\n\\r\\nOPTIONS * RTSP/1.0\\r\\nCSeq: 2\\r\\n\\r\\n".to_vec();
+        let mut pending = b"OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\nOPTIONS * RTSP/1.0\r\nCSeq: 2\r\n\r\n".to_vec();
         let first = super::read_request_with_timeout(
             &mut server,
             &mut pending,
