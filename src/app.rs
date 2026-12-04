@@ -1194,7 +1194,8 @@ fn render_header(app: &PhoneControlApp) -> impl IntoElement {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .size(px(34.))
+                        .w(px(34.))
+                        .h(px(34.))
                         .rounded_lg()
                         .bg(gpui_kit::rgb(0xEAF1FF))
                         .child(Label::new("◈")),
