@@ -1551,6 +1551,7 @@ fn process_media_packets(
                             // The CTR stream can no longer be trusted. Do not
                             // leave a decoder or preview that appears current;
                             // wait for a newly negotiated stream key/configuration.
+                            packet.payload.zeroize();
                             mirror_cipher = None;
                             frame_pipeline = None;
                             output_progress_watchdog.reset();
@@ -1572,6 +1573,9 @@ fn process_media_packets(
                             running.store(false, std::sync::atomic::Ordering::Release);
                             break;
                         } else {
+                            // This packet was decrypted only to advance CTR.
+                            // Its plaintext is not needed when no decoder exists.
+                            packet.payload.zeroize();
                             decrypted_access_units_discarded =
                                 decrypted_access_units_discarded.saturating_add(1);
                             tracing::trace!(
