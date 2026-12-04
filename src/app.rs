@@ -1383,10 +1383,28 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .flex()
                 .items_center()
                 .justify_between()
-                .px_3()
-                .py_1()
-                .child(Label::new("实时投屏"))
-                .child(Label::new(app.pipeline_status.as_str())),
+                .px_4()
+                .py_2()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_0()
+                        .child(Label::new("实时投屏"))
+                        .child(Label::new("LIVE PREVIEW  ·  AIRPLAY")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py_1()
+                        .rounded_full()
+                        .bg(gpui_kit::rgb(0xEAF8F0))
+                        .child(Label::new("●"))
+                        .child(Label::new(app.pipeline_status.as_str())),
+                ),
         )
         .child(
             div()
@@ -1396,33 +1414,44 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .gap_2()
                 .p_2()
                 .child(
-                    Button::new("mirror-refresh")
-                        .label("⟳")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.airplay_status = start_airplay_status();
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("mirror-screenshot")
-                        .label("▣")
-                        .on_click(|_, _, _| tracing::info!("Screenshot action requested")),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .p_1()
+                        .rounded_lg()
+                        .bg(gpui_kit::rgb(0xF2F5FA))
+                        .child(
+                            Button::new("mirror-refresh")
+                                .label("⟳ 刷新")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.airplay_status = start_airplay_status();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("mirror-screenshot")
+                                .label("▣ 截图")
+                                .on_click(|_, _, _| tracing::info!("Screenshot action requested")),
+                        ),
                 )
                 .child(
                     Button::new("mirror-start")
                         .primary()
-                        .label("启动")
+                        .label("▶ 开始接收")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.airplay_status = start_airplay_status();
                             cx.notify();
                         })),
                 )
-                .child(Button::new("mirror-stop").label("Ⅱ").on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.airplay_status = stop_airplay_status();
-                        cx.notify();
-                    },
-                )))
+                .child(
+                    Button::new("mirror-stop")
+                        .label("Ⅱ 停止")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.airplay_status = stop_airplay_status();
+                            cx.notify();
+                        })),
+                )
                 .child(
                     Button::new("mirror-copy-code")
                         .label("配对码")
@@ -1435,7 +1464,9 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .flex_1()
                 .items_center()
                 .justify_center()
-                .p_2()
+                .p_3()
+                .rounded_xl()
+                .bg(gpui_kit::rgb(0x111A2B))
                 .child(preview_panel_for_app(app))
                 .on_children_prepainted(move |children, window, _cx| {
                     let next = children.first().map(|bounds| {
@@ -1894,13 +1925,13 @@ fn preview_panel(image: Option<Arc<Image>>, status: String) -> impl IntoElement 
         .flex_col()
         .items_center()
         .justify_center()
-        .w(px(230.))
-        .h(px(460.))
+        .w(px(250.))
+        .h(px(500.))
         .p_2()
         .rounded_xl()
-        .bg(gpui_kit::rgb(0x0B1020))
+        .bg(gpui_kit::rgb(0x05070D))
         .border_1()
-        .border_color(gpui_kit::rgb(0x090A0E));
+        .border_color(gpui_kit::rgb(0x34415A));
     let screen = if let Some(image) = image {
         div()
             .flex()
