@@ -85,6 +85,12 @@ jobs:
           New-Item -ItemType Directory -Path (Join-Path $stage "LICENSES") | Out-Null
 
           Copy-Item $exe (Join-Path $stage "phone-desktop.exe")
+          $playfair = "vendor/zenlink/ZenshiroDev/resources/windows/native/playfair/playfair.dll"
+          $playfairLicense = "vendor/zenlink/ZenshiroDev/resources/windows/native/playfair/LICENSE.md"
+          if (-not (Test-Path $playfair -PathType Leaf)) { throw "ZenLink PlayFair runtime is missing: $playfair" }
+          if (-not (Test-Path $playfairLicense -PathType Leaf)) { throw "ZenLink PlayFair license is missing: $playfairLicense" }
+          Copy-Item $playfair (Join-Path $stage "playfair.dll")
+          Copy-Item $playfairLicense (Join-Path $stage "LICENSES/PLAYFAIR-GPL-3.0.md")
           Copy-Item "README.md" (Join-Path $stage "README.md")
           Copy-Item "LICENSE" (Join-Path $stage "LICENSE")
           Copy-Item "THIRD_PARTY_NOTICES.md" (Join-Path $stage "THIRD_PARTY_NOTICES.md")
@@ -94,7 +100,7 @@ jobs:
             "Draft Windows x64 build artifact for review only."
             "This ZIP is not an installer and is not a claim of portable runtime completeness."
             "The project currently declares GPL-3.0-only; no Apache-2.0 relicensing is implied."
-            "No FairPlay SAP provider, external receiver, codec DLL, or Windows system DLL is bundled by this workflow."
+            "ZenLink legacy AirPlay receiver is integrated and playfair.dll is bundled. This is not an Apple-authorized AirPlay 2 SAP SDK; HEVC and AirPlay audio output are not enabled in this draft."
             "The file manifest covers payload files and intentionally excludes the manifest and checksum file themselves."
             "Review the exact binary, dependency SBOM, runtime requirements, and all bundled notices before redistribution."
           ) | Set-Content -Path (Join-Path $stage "PACKAGE-METADATA.txt") -Encoding utf8

@@ -71,10 +71,7 @@ already GPL-3.0-only, and this integration does not relicense upstream files.
 
 The ZenLink receiver implements legacy AirPlay 1-style pair-verify/FairPlay
 and screen-mirroring streams. It is not an Apple-authorized AirPlay 2 SAP SDK
-and must not be described as universal AirPlay 2 support. The existing native
-receiver remains fail-closed until the ZenLink backend is explicitly wired to
-the desktop runtime and validated with physical iPhone devices. A successful
-pairing or RTSP exchange is not proof of decoded video output.
+and must not be described as universal AirPlay 2 support. The desktop's normal AirPlay Start action now runs the pinned ZenLink legacy receiver and bridges H.264 access units to Media Foundation/GPUI. HEVC and AAC-ELD playback remain disabled. Physical iPhone validation is still pending; a successful pairing or RTSP exchange is not proof of decoded video output.
 
 See `docs/FAIRPLAY_PROVIDER_INTEGRATION.md` and
 `docs/LICENSING_AUDIT.md` for the existing provider boundary and remaining work.

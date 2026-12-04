@@ -22,8 +22,15 @@ The root Cargo manifest references the upstream crate directly. CI checks out th
 
 ## Integration boundary
 
-This commit pins and compiles the upstream receiver as a dependency. It does not yet switch the desktop app's default receiver, start the upstream server, or connect its frame sink to the existing Media Foundation / GPUI display pipeline. Keep the current receiver fail-closed until the runtime bridge, DLL loading, lifecycle, port ownership, and real-device tests are complete.
+The desktop app's normal AirPlay Start action now starts the pinned ZenLink receiver on TCP 7100, loads the bundled PlayFair DLL, and runs its server on a dedicated Tokio runtime thread. Its H.264 sink is bridged to the existing Media Foundation `H264FramePipeline` and GPUI latest-frame mailbox. The old in-tree receiver is not started by the normal Start action; its explicit FairPlay-provider entry points remain available for controlled experiments.
 
 ## Video path
 
-ZenLink's sink delivers a decoder description (avcC/hvcC) and 4-byte length-prefixed access units after FairPlay key recovery and AES-CTR decryption. The desktop bridge must validate codec configuration, convert H.264 AVCC access units to Annex-B, feed the existing Media Foundation decoder, and publish decoded frames to the existing latest-frame mailbox. HEVC remains disabled until a working HEVC decoder is available on the target PC.
+ZenLink's sink delivers a decoder description (avcC/hvcC) and 4-byte length-prefixed access units after FairPlay key recovery and AES-CTR decryption. The bridge validates avcC, converts H.264 AVCC access units to Annex-B, feeds the existing Media Foundation decoder, and publishes decoded frames to the existing latest-frame mailbox. HEVC is deliberately not advertised because the target PC has no HEVC decoder. The current bridge also leaves ZenLink AAC-ELD audio output unconnected, so this integration is video-only for now.
+
+## Runtime caveats
+
+- The receiver uses ZenLink's legacy AirPlay 1-style pairing/FairPlay flow, not an Apple-authorized AirPlay 2 SAP SDK.
+- It advertises on TCP 7100; the previous built-in receiver used TCP 7000.
+- The upstream receiver is single-client and its legacy Pair-Verify behavior continues after a signature mismatch, matching its upstream implementation.
+- Real iPhone 12 and iPhone 17 validation is still required. Build success does not prove iOS compatibility or visible video.
