@@ -3816,13 +3816,10 @@ mod tests {
         let (mut server, _) = listener.accept().expect("accept test client");
 
         let mut pending = b"OPTIONS * HTTP/1.0\r\nCSeq: 7\r\nConnection: keep-alive\r\nconnection: upgrade\r\nConnection: close\r\n\r\n".to_vec();
-        let request = super::read_request_with_timeout(
-            &mut server,
-            &mut pending,
-            Duration::from_secs(1),
-        )
-        .expect("request parses")
-        .expect("request is present");
+        let request =
+            super::read_request_with_timeout(&mut server, &mut pending, Duration::from_secs(1))
+                .expect("request parses")
+                .expect("request is present");
 
         let connection_headers = request
             .headers
