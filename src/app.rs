@@ -1198,7 +1198,7 @@ fn render_header(app: &PhoneControlApp) -> impl IntoElement {
                         .h(px(34.))
                         .rounded_lg()
                         .bg(gpui_kit::rgb(0xEAF1FF))
-                        .child(Label::new("◈")),
+                        .child(Label::new("▣")),
                 )
                 .child(
                     div()
@@ -1323,7 +1323,7 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                         .on_click(|_, _, _| stop_ble()),
                 ),
         )
-        .child(Label::new("连接方式"))
+        .child(Label::new("⌁  连接方式"))
         .child(
             div()
                 .flex()
@@ -1423,7 +1423,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         .bg(gpui_kit::rgb(0xF2F5FA))
                         .child(
                             Button::new("mirror-refresh")
-                                .label("⟳ 刷新")
+                                .label("↻ 刷新")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.airplay_status = start_airplay_status();
                                     cx.notify();
@@ -1431,7 +1431,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         )
                         .child(
                             Button::new("mirror-screenshot")
-                                .label("▣ 截图")
+                                .label("▧ 截图")
                                 .on_click(|_, _, _| tracing::info!("Screenshot action requested")),
                         ),
                 )
@@ -1473,8 +1473,8 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .child(
                     div()
                         .flex()
-                        .w(px(350.))
-                        .h_full()
+                        .w(px(300.))
+                        .h(px(540.))
                         .rounded_xl()
                         .bg(gpui_kit::rgb(0x05070D))
                         .border_1()
@@ -1576,21 +1576,21 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                     div()
                         .flex()
                         .flex_col()
-                        .w(px(150.))
+                        .w(px(188.))
                         .gap_3()
-                        .p_3()
+                        .p_4()
                         .rounded_xl()
                         .bg(gpui_kit::rgb(0xFFFFFF))
                         .border_1()
                         .border_color(gpui_kit::rgb(0xDCE8F8))
-                        .child(Label::new("实时状态"))
-                        .child(Label::new("●  AirPlay"))
+                        .child(Label::new("◉  实时状态"))
+                        .child(Label::new("◉  AirPlay 无线连接"))
                         .child(Label::new(app.pipeline_status.as_str()))
-                        .child(Label::new("画面比例"))
+                        .child(Label::new("▣  画面比例"))
                         .child(Label::new("自动适配"))
                         .child(Label::new("连接方式"))
                         .child(Label::new("无线投屏"))
-                        .child(Label::new("提示"))
+                        .child(Label::new("✧  操作提示"))
                         .child(Label::new("在手机上操作，画面会同步显示")),
                 ),
         )
@@ -1612,8 +1612,8 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
         .bg(gpui_kit::rgb(0xFFFFFF))
         .border_1()
         .border_color(gpui_kit::rgb(0xE5EAF2))
-        .child(Label::new("快捷控制"))
-        .child(Label::new("鼠标控制 · 通过蓝牙发送指令"))
+        .child(Label::new("⌘  快捷控制"))
+        .child(Label::new("鼠标控制  ·  蓝牙 HID"))
         .child(
             div()
                 .flex()
@@ -1774,7 +1774,7 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .bg(gpui_kit::rgb(0xF5F5FF))
                 .border_1()
                 .border_color(gpui_kit::rgb(0xDCDFFF))
-                .child(Label::new("☁"))
+                .child(Label::new("⇧"))
                 .child(Label::new("拖拽文件到此处发送到手机")),
         )
         .child(Label::new("控制选项"))
@@ -1988,7 +1988,7 @@ fn preview_panel(image: Option<Arc<Image>>, status: String) -> impl IntoElement 
             .bg(gpui_kit::rgb(0x14233B))
             .child(Label::new("RUST PHONE CONTROL"))
             .child(Label::new("等待 iPhone 连接"))
-            .child(Label::new("打开控制中心 · 屏幕镜像"))
+            .child(Label::new("打开控制中心，选择屏幕镜像"))
             .child(Label::new(if status.is_empty() {
                 "接收服务就绪后，选择此电脑"
             } else {
