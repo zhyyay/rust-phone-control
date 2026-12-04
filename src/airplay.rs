@@ -32,8 +32,8 @@ pub use rtp_decode::ExternalDecodeStats;
 pub mod rtp_ipc;
 pub use fairplay::{
     FairPlayChallenge, FairPlayKeys, FairPlayMessage, FairPlayParseError, FairPlayProviderBackend,
-    FairPlayProviderError, FairPlayProviderFailureClass, FairPlayProviderReadiness,
-    FairPlayProviderRuntime, FairPlaySapProvider, MessagePhase,
+    FairPlayProviderBackend, FairPlayProviderError, FairPlayProviderFailureClass,
+    FairPlayProviderReadiness, FairPlayProviderRuntime, FairPlaySapProvider, MessagePhase,
     parse_message as parse_fairplay_message,
 };
 mod latest_slot;
@@ -109,6 +109,9 @@ struct ExternalReceiverLaunch {
 #[cfg(windows)]
 struct ReceiverRuntime {
     server: Option<server::ControlServer>,
+    // Keep a dynamically loaded SDK backend alive until the control server has
+    // stopped every RTSP session that may still call into it.
+    fairplay_provider_runtime: Option<FairPlayProviderRuntime>,
     advertisement: Option<discovery::Advertisement>,
     external_receiver: Option<external_receiver::ExternalReceiver>,
     external_receiver_launch: Option<ExternalReceiverLaunch>,
@@ -400,7 +403,7 @@ pub fn setup_code() -> String {
 
 #[cfg(windows)]
 pub fn start() -> anyhow::Result<()> {
-    start_inner(None, true)
+    start_inner(None, true, None)
 }
 
 /// Start the built-in receiver with a configured FairPlay SAP provider.
@@ -408,7 +411,20 @@ pub fn start() -> anyhow::Result<()> {
 /// configured.
 #[cfg(windows)]
 pub fn start_with_fairplay_provider(provider: Arc<dyn FairPlaySapProvider>) -> anyhow::Result<()> {
-    start_inner(Some(provider), true)
+    start_inner(Some(provider), true, None)
+}
+
+/// Initialize and retain an authorized native SDK backend for the full
+/// lifetime of the built-in receiver. The backend is shut down only after
+/// the RTSP server has stopped all client workers.
+#[cfg(windows)]
+pub fn start_with_fairplay_backend(
+    backend: Arc<dyn FairPlayProviderBackend>,
+) -> anyhow::Result<()> {
+    let provider_runtime = FairPlayProviderRuntime::initialize_with_backend(backend)
+        .map_err(|error| anyhow::anyhow!("FairPlay SDK backend initialization failed: {error}"))?;
+    let provider = provider_runtime.provider();
+    start_inner(Some(provider), true, Some(provider_runtime))
 }
 
 /// Start a separately installed AirPlay receiver and pass it a loopback
@@ -419,7 +435,7 @@ pub fn start_external_receiver(
     executable: impl AsRef<std::path::Path>,
     args: &[String],
 ) -> anyhow::Result<std::net::SocketAddr> {
-    start_inner(None, false)?;
+    start_inner(None, false, None)?;
 
     let _lifecycle = receiver_lifecycle()
         .lock()
@@ -658,6 +674,7 @@ pub fn external_receiver_status() -> anyhow::Result<Option<ExternalReceiverStatu
 fn start_inner(
     fairplay_provider: Option<Arc<dyn FairPlaySapProvider>>,
     start_builtin_receiver: bool,
+    fairplay_provider_runtime: Option<FairPlayProviderRuntime>,
 ) -> anyhow::Result<()> {
     let _lifecycle = receiver_lifecycle()
         .lock()
@@ -739,6 +756,7 @@ fn start_inner(
     PIPELINE_STAGE.store(1, Ordering::Release);
     *runtime = Some(ReceiverRuntime {
         server,
+        fairplay_provider_runtime,
         advertisement,
         external_receiver: None,
         external_receiver_launch: None,
@@ -986,6 +1004,7 @@ pub fn stop() -> anyhow::Result<()> {
 
     let ReceiverRuntime {
         server,
+        fairplay_provider_runtime,
         advertisement,
         external_receiver,
         external_receiver_launch: _,
@@ -1018,6 +1037,8 @@ pub fn stop() -> anyhow::Result<()> {
 
     tracing::info!("AirPlay shutdown: stopping control server and client workers");
     drop(server);
+    // The SDK backend must outlive every RTSP worker and provider session.
+    drop(fairplay_provider_runtime);
     // Client-session guards may restore the waiting label while workers exit.
     // Publish the stopped state only after every RTSP worker has been joined.
     PIPELINE_STAGE.store(0, Ordering::Release);
