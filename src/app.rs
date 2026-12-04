@@ -1464,100 +1464,135 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .flex_1()
                 .w_full()
                 .h_full()
+                .items_center()
+                .justify_center()
+                .gap_5()
+                .p_4()
                 .rounded_xl()
-                .bg(gpui_kit::rgb(0x080D18))
-                .child(preview_panel_for_app(app))
-                .on_children_prepainted(move |children, window, _cx| {
-                    let next = children.first().map(|bounds| {
-                        let scale = window.scale_factor();
-                        PreviewSurfaceBounds {
-                            x: (bounds.origin.x.as_f32() * scale).round() as i32,
-                            y: (bounds.origin.y.as_f32() * scale).round() as i32,
-                            width: (bounds.size.width.as_f32() * scale).round() as i32,
-                            height: (bounds.size.height.as_f32() * scale).round() as i32,
-                        }
-                    });
+                .bg(gpui_kit::rgb(0xEAF3FF))
+                .child(
+                    div()
+                        .flex()
+                        .w(px(350.))
+                        .h_full()
+                        .rounded_xl()
+                        .bg(gpui_kit::rgb(0x05070D))
+                        .border_1()
+                        .border_color(gpui_kit::rgb(0x34415A))
+                        .child(preview_panel_for_app(app))
+                        .on_children_prepainted(move |children, window, _cx| {
+                            let next = children.first().map(|bounds| {
+                                let scale = window.scale_factor();
+                                PreviewSurfaceBounds {
+                                    x: (bounds.origin.x.as_f32() * scale).round() as i32,
+                                    y: (bounds.origin.y.as_f32() * scale).round() as i32,
+                                    width: (bounds.size.width.as_f32() * scale).round() as i32,
+                                    height: (bounds.size.height.as_f32() * scale).round() as i32,
+                                }
+                            });
 
-                    if let Ok(mut current) = preview_surface_bounds.lock() {
-                        if *current != next {
-                            *current = next;
-                            if let Some(bounds) = next {
-                                tracing::debug!(
-                                    x = bounds.x,
-                                    y = bounds.y,
-                                    width = bounds.width,
-                                    height = bounds.height,
-                                    "Measured GPUI video preview bounds in client-area device pixels"
-                                );
-                            } else {
-                                tracing::debug!("GPUI video preview bounds are not currently available");
+                            if let Ok(mut current) = preview_surface_bounds.lock() {
+                                if *current != next {
+                                    *current = next;
+                                    if let Some(bounds) = next {
+                                        tracing::debug!(
+                                            x = bounds.x,
+                                            y = bounds.y,
+                                            width = bounds.width,
+                                            height = bounds.height,
+                                            "Measured GPUI video preview bounds in client-area device pixels"
+                                        );
+                                    } else {
+                                        tracing::debug!("GPUI video preview bounds are not currently available");
+                                    }
+                                }
                             }
-                        }
-                    }
 
-                    match next {
-                        Some(bounds) => {
-                            if let Err(error) = crate::video_renderer::sync_native_video_surface(
-                                bounds.x, bounds.y, bounds.width, bounds.height,
-                            ) {
-                                tracing::warn!(error = %format!("{error:#}"), "Native video child surface synchronization failed");
+                            match next {
+                                Some(bounds) => {
+                                    if let Err(error) = crate::video_renderer::sync_native_video_surface(
+                                        bounds.x, bounds.y, bounds.width, bounds.height,
+                                    ) {
+                                        tracing::warn!(error = %format!("{error:#}"), "Native video child surface synchronization failed");
+                                    }
+                                }
+                                None => {
+                                    if !crate::video_renderer::destroy_native_video_surface() {
+                                        tracing::warn!("Native preview child cleanup failed after preview bounds disappeared");
+                                    }
+                                },
                             }
-                        }
-                        None => {
-                            if !crate::video_renderer::destroy_native_video_surface() {
-                                tracing::warn!("Native preview child cleanup failed after preview bounds disappeared");
-                            }
-                        },
-                    }
-                })
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| {
-                    this.preview_pointer_position = Some((
-                        event.position.x.as_f32(),
-                        event.position.y.as_f32(),
-                    ));
-                    queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                        InputEvent::PointerButtons(MouseButtons::LEFT),
-                    ));
-                }))
-                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
-                    if !event.dragging() {
-                        return;
-                    }
-                    let current = (event.position.x.as_f32(), event.position.y.as_f32());
-                    if let Some(previous) = this.preview_pointer_position {
-                        let dx = (current.0 - previous.0)
-                            .round()
-                            .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
-                        let dy = (current.1 - previous.1)
-                            .round()
-                            .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
-                        if dx != 0 || dy != 0 {
-                            queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                                InputEvent::PointerMove { dx, dy },
+                        })
+                        .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| {
+                            this.preview_pointer_position = Some((
+                                event.position.x.as_f32(),
+                                event.position.y.as_f32(),
                             ));
-                        }
-                    }
-                    this.preview_pointer_position = Some(current);
-                }))
-                .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| {
-                    this.preview_pointer_position = None;
-                    queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                        InputEvent::PointerButtons(MouseButtons::NONE),
-                    ));
-                }))
-                .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &gpui::MouseUpEvent, _, _| {
-                    this.preview_pointer_position = None;
-                    queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                        InputEvent::PointerButtons(MouseButtons::NONE),
-                    ));
-                }))
-                .on_mouse_exit(cx.listener(|this, _: &MouseExitEvent, _, _| {
-                    if this.preview_pointer_position.take().is_some() {
-                        queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                            InputEvent::PointerButtons(MouseButtons::NONE),
-                        ));
-                    }
-                })),
+                            queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                                InputEvent::PointerButtons(MouseButtons::LEFT),
+                            ));
+                        }))
+                        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
+                            if !event.dragging() {
+                                return;
+                            }
+                            let current = (event.position.x.as_f32(), event.position.y.as_f32());
+                            if let Some(previous) = this.preview_pointer_position {
+                                let dx = (current.0 - previous.0)
+                                    .round()
+                                    .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+                                let dy = (current.1 - previous.1)
+                                    .round()
+                                    .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+                                if dx != 0 || dy != 0 {
+                                    queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                                        InputEvent::PointerMove { dx, dy },
+                                    ));
+                                }
+                            }
+                            this.preview_pointer_position = Some(current);
+                        }))
+                        .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| {
+                            this.preview_pointer_position = None;
+                            queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                                InputEvent::PointerButtons(MouseButtons::NONE),
+                            ));
+                        }))
+                        .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &gpui::MouseUpEvent, _, _| {
+                            this.preview_pointer_position = None;
+                            queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                                InputEvent::PointerButtons(MouseButtons::NONE),
+                            ));
+                        }))
+                        .on_mouse_exit(cx.listener(|this, _: &MouseExitEvent, _, _| {
+                            if this.preview_pointer_position.take().is_some() {
+                                queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                                    InputEvent::PointerButtons(MouseButtons::NONE),
+                                ));
+                            }
+                        })),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w(px(150.))
+                        .gap_3()
+                        .p_3()
+                        .rounded_xl()
+                        .bg(gpui_kit::rgb(0xFFFFFF))
+                        .border_1()
+                        .border_color(gpui_kit::rgb(0xDCE8F8))
+                        .child(Label::new("实时状态"))
+                        .child(Label::new("●  AirPlay"))
+                        .child(Label::new(app.pipeline_status.as_str()))
+                        .child(Label::new("画面比例"))
+                        .child(Label::new("自动适配"))
+                        .child(Label::new("连接方式"))
+                        .child(Label::new("无线投屏"))
+                        .child(Label::new("提示"))
+                        .child(Label::new("在手机上操作，画面会同步显示")),
+                ),
         )
         .child(Label::new(if app.preview_status.is_empty() {
             "投屏画面将在此处实时显示"
@@ -1919,16 +1954,15 @@ fn preview_panel_for_app(_: &PhoneControlApp) -> impl IntoElement {
 
 #[cfg(windows)]
 fn preview_panel(image: Option<Arc<Image>>, status: String) -> impl IntoElement {
-    // The native video child window is positioned from this element's measured
-    // bounds, so keep this as the first/only child of the preview stage and let
-    // it occupy the entire available canvas instead of a fixed phone-sized box.
+    // Keep the receiver surface portrait-oriented like a phone display.
+    // Its bounds are measured by the parent and used by the native video child.
     let mut shell = div()
         .flex()
         .flex_col()
         .w_full()
         .h_full()
         .p_1()
-        .rounded_lg()
+        .rounded_xl()
         .bg(gpui_kit::rgb(0x05070D))
         .border_1()
         .border_color(gpui_kit::rgb(0x34415A));
@@ -1949,13 +1983,14 @@ fn preview_panel(image: Option<Arc<Image>>, status: String) -> impl IntoElement 
             .justify_center()
             .w_full()
             .h_full()
-            .gap_2()
+            .gap_3()
             .rounded_lg()
-            .bg(gpui_kit::rgb(0x172033))
-            .child(Label::new("MirrorDeck"))
-            .child(Label::new("等待 iPhone 画面"))
+            .bg(gpui_kit::rgb(0x14233B))
+            .child(Label::new("RUST PHONE CONTROL"))
+            .child(Label::new("等待 iPhone 连接"))
+            .child(Label::new("打开控制中心 · 屏幕镜像"))
             .child(Label::new(if status.is_empty() {
-                "在 iPhone 控制中心选择屏幕镜像"
+                "接收服务就绪后，选择此电脑"
             } else {
                 status.as_str()
             }))
