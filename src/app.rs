@@ -1491,6 +1491,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .child(
                     div()
                         .flex()
+                        .flex_col()
                         .w(px(226.))
                         .h(px(446.))
                         .rounded_xl()
@@ -2024,14 +2025,24 @@ fn preview_panel(
             .gap_3()
             .rounded_lg()
             .bg(gpui_kit::rgb(0x14233B))
-            .child(Label::new("RUST PHONE CONTROL"))
-            .child(Label::new("等待 iPhone 连接"))
-            .child(Label::new("打开控制中心，选择屏幕镜像"))
-            .child(Label::new(if status.is_empty() {
-                "接收服务就绪后，选择此电脑"
-            } else {
-                status.as_str()
-            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .w_full()
+                    .h_full()
+                    .gap_3()
+                    .child(Label::new("RUST PHONE CONTROL"))
+                    .child(Label::new("等待 iPhone 连接"))
+                    .child(Label::new("打开控制中心，选择屏幕镜像"))
+                    .child(Label::new(if status.is_empty() {
+                        "接收服务就绪后，选择此电脑"
+                    } else {
+                        status.as_str()
+                    })),
+            )
     };
     let preview_surface_bounds_for_layout = Arc::clone(&preview_surface_bounds);
     let screen = screen.on_children_prepainted(move |children, window, _cx| {
