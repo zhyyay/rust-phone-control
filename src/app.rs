@@ -1510,7 +1510,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .flex()
                 .flex_1()
                 .w_full()
-                .h_full()
+                .min_h(px(0.))
                 .items_center()
                 .justify_center()
                 .gap_4()
