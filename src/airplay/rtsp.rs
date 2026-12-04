@@ -3754,10 +3754,16 @@ mod tests {
 
     #[test]
     fn response_connection_policy_keeps_http_11_alive_by_default() {
-        assert!(!super::request_should_close_after_response("RTSP/1.0", false));
-        assert!(!super::request_should_close_after_response("HTTP/1.1", false));
+        assert!(!super::request_should_close_after_response(
+            "RTSP/1.0", false
+        ));
+        assert!(!super::request_should_close_after_response(
+            "HTTP/1.1", false
+        ));
         assert!(super::request_should_close_after_response("HTTP/1.1", true));
-        assert!(super::request_should_close_after_response("HTTP/1.0", false));
+        assert!(super::request_should_close_after_response(
+            "HTTP/1.0", false
+        ));
     }
 
     #[test]
