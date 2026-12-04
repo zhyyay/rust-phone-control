@@ -373,6 +373,12 @@ mod tests {
         write!(client, "OPTIONS * RTSP/1.0\r\nCSeq: 32\r\n")
             .expect("write incomplete OPTIONS request");
         client.flush().expect("flush incomplete OPTIONS request");
+
+        // A second request must be served after the first connection was
+        // accepted. This prevents the test from stopping the listener before
+        // the incomplete request has reached a client handler.
+        options_round_trip(address, 33);
+
         stop.store(true, Ordering::Release);
         worker
             .join()
