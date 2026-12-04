@@ -34,6 +34,9 @@ use ::plist::{Dictionary, Value};
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 64 * 1024;
+// Bound the complete request assembly time, not just each individual socket read.
+// This prevents a peer from keeping a handler alive indefinitely by trickling bytes.
+const REQUEST_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const READ_CHUNK_BYTES: usize = 2048;
 // Bound queued media payload memory to 128 MiB at the maximum packet size.
 // A count-only queue of 128 packets could otherwise retain up to 2 GiB.
@@ -2520,8 +2523,20 @@ fn optional_session_header(session_id: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
+/// Return the remaining budget for assembling one RTSP request.
+fn request_read_timeout_remaining(started_at: Instant, now: Instant) -> io::Result<Duration> {
+    let elapsed = now.checked_duration_since(started_at).unwrap_or_default();
+    REQUEST_READ_TIMEOUT.checked_sub(elapsed).filter(|remaining| !remaining.is_zero()).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            "AirPlay request assembly exceeded its total time limit",
+        )
+    })
+}
+
 /// Read one complete request and retain bytes belonging to a subsequent request.
 fn read_request(stream: &mut TcpStream, pending: &mut Vec<u8>) -> std::io::Result<Option<Request>> {
+    let request_started_at = Instant::now();
     let mut chunk = [0u8; READ_CHUNK_BYTES];
 
     let header_end = loop {
@@ -2535,6 +2550,7 @@ fn read_request(stream: &mut TcpStream, pending: &mut Vec<u8>) -> std::io::Resul
             ));
         }
 
+        stream.set_read_timeout(Some(request_read_timeout_remaining(request_started_at, Instant::now())?))?;
         let count = stream.read(&mut chunk)?;
         if count == 0 {
             if pending.is_empty() {
@@ -2682,6 +2698,7 @@ fn read_request(stream: &mut TcpStream, pending: &mut Vec<u8>) -> std::io::Resul
     })?;
 
     while pending.len() < request_end {
+        stream.set_read_timeout(Some(request_read_timeout_remaining(request_started_at, Instant::now())?))?;
         let count = stream.read(&mut chunk)?;
         if count == 0 {
             return Err(std::io::Error::new(
@@ -3703,8 +3720,24 @@ fn txt_airplay_dictionary() -> Dictionary {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_pair_verify_mix_header;
-    use std::time::Instant;
+    use super::{parse_pair_verify_mix_header, request_read_timeout_remaining, REQUEST_READ_TIMEOUT};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn request_assembly_deadline_decreases_and_expires() {
+        let started = Instant::now();
+        assert_eq!(
+            request_read_timeout_remaining(started, started + Duration::from_secs(7))
+                .expect("remaining request budget"),
+            REQUEST_READ_TIMEOUT - Duration::from_secs(7)
+        );
+        let expired = request_read_timeout_remaining(
+            started,
+            started + REQUEST_READ_TIMEOUT,
+        )
+        .expect_err("expired request budget must fail closed");
+        assert_eq!(expired.kind(), std::io::ErrorKind::TimedOut);
+    }
 
     fn complete_pair_verify<F>(
         reader: &mut std::io::BufReader<std::net::TcpStream>,
