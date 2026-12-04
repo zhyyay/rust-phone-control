@@ -1462,11 +1462,10 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
             div()
                 .flex()
                 .flex_1()
-                .items_center()
-                .justify_center()
-                .p_3()
+                .w_full()
+                .h_full()
                 .rounded_xl()
-                .bg(gpui_kit::rgb(0x111A2B))
+                .bg(gpui_kit::rgb(0x080D18))
                 .child(preview_panel_for_app(app))
                 .on_children_prepainted(move |children, window, _cx| {
                     let next = children.first().map(|bounds| {
@@ -1920,15 +1919,16 @@ fn preview_panel_for_app(_: &PhoneControlApp) -> impl IntoElement {
 
 #[cfg(windows)]
 fn preview_panel(image: Option<Arc<Image>>, status: String) -> impl IntoElement {
+    // The native video child window is positioned from this element's measured
+    // bounds, so keep this as the first/only child of the preview stage and let
+    // it occupy the entire available canvas instead of a fixed phone-sized box.
     let mut shell = div()
         .flex()
         .flex_col()
-        .items_center()
-        .justify_center()
-        .w(px(250.))
-        .h(px(500.))
-        .p_2()
-        .rounded_xl()
+        .w_full()
+        .h_full()
+        .p_1()
+        .rounded_lg()
         .bg(gpui_kit::rgb(0x05070D))
         .border_1()
         .border_color(gpui_kit::rgb(0x34415A));
