@@ -3786,11 +3786,14 @@ mod tests {
             .expect("write initial partial headers");
 
         let sender = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(80));
+            // Each gap stays below the total budget, but the complete request
+            // takes longer than that budget. A per-read timeout alone would
+            // incorrectly allow this slow trickle to finish.
+            thread::sleep(Duration::from_millis(120));
             let _ = client.write_all(b" one");
-            thread::sleep(Duration::from_millis(80));
+            thread::sleep(Duration::from_millis(120));
             let _ = client.write_all(b" two");
-            thread::sleep(Duration::from_millis(80));
+            thread::sleep(Duration::from_millis(120));
             let _ = client.write_all(b"\r\n\r\n");
         });
 
@@ -3799,7 +3802,7 @@ mod tests {
         let error = match super::read_request_with_timeout(
             &mut server,
             &mut pending,
-            Duration::from_millis(200),
+            Duration::from_millis(300),
         ) {
             Err(error) => error,
             Ok(_) => panic!("slow header trickle unexpectedly completed"),
