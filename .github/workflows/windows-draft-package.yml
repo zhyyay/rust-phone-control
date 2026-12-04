@@ -18,11 +18,11 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Generate lockfile with pinned ZenLink submodule
-        run: cargo generate-lockfile
-
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Generate lockfile with pinned ZenLink submodule
+        run: cargo generate-lockfile
 
       - name: Dependency and license audit
         uses: EmbarkStudios/cargo-deny-action@v2
@@ -37,12 +37,17 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
           target: x86_64-pc-windows-msvc
           components: rustfmt
+
+      - name: Generate lockfile with pinned ZenLink submodule
+        run: cargo generate-lockfile
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
