@@ -44,13 +44,15 @@ pub fn derive_mirror_stream_key_material(
     key_hash.update(b"AirPlayStreamKey");
     key_hash.update(stream_id.as_bytes());
     key_hash.update(&eaes_hash[..16]);
-    let key_digest = key_hash.finalize();
+    let key_digest: zeroize::Zeroizing<[u8; 64]> =
+        zeroize::Zeroizing::new(key_hash.finalize().into());
 
     let mut iv_hash = Sha512::new();
     iv_hash.update(b"AirPlayStreamIv");
     iv_hash.update(stream_id.as_bytes());
     iv_hash.update(&eaes_hash[..16]);
-    let iv_digest = iv_hash.finalize();
+    let iv_digest: zeroize::Zeroizing<[u8; 64]> =
+        zeroize::Zeroizing::new(iv_hash.finalize().into());
 
     let mut key = [0u8; AES_BLOCK_BYTES];
     let mut iv = [0u8; AES_BLOCK_BYTES];
@@ -79,13 +81,15 @@ pub fn derive_legacy_mirror_stream_key_material(
     key_hash.update(b"AirPlayStreamKey");
     key_hash.update(stream_id.as_bytes());
     key_hash.update(unwrapped_fairplay_key);
-    let key_digest = key_hash.finalize();
+    let key_digest: zeroize::Zeroizing<[u8; 64]> =
+        zeroize::Zeroizing::new(key_hash.finalize().into());
 
     let mut iv_hash = Sha512::new();
     iv_hash.update(b"AirPlayStreamIV");
     iv_hash.update(stream_id.as_bytes());
     iv_hash.update(unwrapped_fairplay_key);
-    let iv_digest = iv_hash.finalize();
+    let iv_digest: zeroize::Zeroizing<[u8; 64]> =
+        zeroize::Zeroizing::new(iv_hash.finalize().into());
 
     let mut key = [0u8; AES_BLOCK_BYTES];
     let mut iv = [0u8; AES_BLOCK_BYTES];
