@@ -1233,21 +1233,21 @@ fn render_header(app: &PhoneControlApp) -> impl IntoElement {
 }
 
 fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .gap_3()
-        .child(pending_airplay_approval_panel(app, cx))
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .gap_3()
-                .child(render_left_sidebar(app, cx))
-                .child(render_preview_column(app, cx))
-                .child(render_right_controls(app, cx)),
-        )
+    // Keep the live preview in the first viewport. Security details are shown
+    // only when there is an actionable approval or a recent approval result.
+    let mut workspace = div().flex().flex_col().flex_1().gap_2();
+    if app.pending_airplay_controller.is_some() || !app.airplay_approval_status.is_empty() {
+        workspace = workspace.child(pending_airplay_approval_panel(app, cx));
+    }
+    workspace.child(
+        div()
+            .flex()
+            .flex_1()
+            .gap_2()
+            .child(render_left_sidebar(app, cx))
+            .child(render_preview_column(app, cx))
+            .child(render_right_controls(app, cx)),
+    )
 }
 
 fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
@@ -1378,8 +1378,16 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
         .bg(gpui_kit::rgb(0xFFFFFF))
         .border_1()
         .border_color(gpui_kit::rgb(0xE5EAF2))
-        .child(Label::new(app.pipeline_status.as_str()))
-        .child(Label::new(app.d3d11_metrics_label.as_str()))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .px_3()
+                .py_1()
+                .child(Label::new("实时投屏"))
+                .child(Label::new(app.pipeline_status.as_str())),
+        )
         .child(
             div()
                 .flex()
@@ -1886,8 +1894,8 @@ fn preview_panel(image: Option<Arc<Image>>, status: String) -> impl IntoElement 
         .flex_col()
         .items_center()
         .justify_center()
-        .w(px(260.))
-        .h(px(530.))
+        .w(px(230.))
+        .h(px(460.))
         .p_2()
         .rounded_xl()
         .bg(gpui_kit::rgb(0x0B1020))
