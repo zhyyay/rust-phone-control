@@ -3782,7 +3782,7 @@ mod tests {
         let (mut server, _) = listener.accept().expect("accept test client");
 
         client
-            .write_all(b"OPTIONS * RTSP/1.0\r\\nCSeq: 1\r\\nX-Test:")
+            .write_all(b"OPTIONS * RTSP/1.0\r\nCSeq: 1\r\nX-Test:")
             .expect("write initial partial headers");
 
         let sender = thread::spawn(move || {
@@ -3791,7 +3791,7 @@ mod tests {
             thread::sleep(Duration::from_millis(80));
             let _ = client.write_all(b" two");
             thread::sleep(Duration::from_millis(80));
-            let _ = client.write_all(b"\r\\n\r\\n");
+            let _ = client.write_all(b"\r\n\r\n");
         });
 
         let started = Instant::now();
