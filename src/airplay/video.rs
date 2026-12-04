@@ -2768,6 +2768,39 @@ mod tests {
     }
 
     #[test]
+    fn parsed_screen_mirror_video_reaches_processor_as_opaque_encrypted_payload() {
+        use super::super::media::{
+            SCREEN_MIRROR_HEADER_SIZE, ScreenMirrorPacketType, parse_screen_mirror_packet,
+        };
+
+        let encrypted_payload = [0xD3, 0xF0, 0x1E, 0xA5, 0x77, 0x19];
+        let mut wire_packet = vec![0u8; SCREEN_MIRROR_HEADER_SIZE + encrypted_payload.len()];
+        wire_packet[0..4]
+            .copy_from_slice(&(encrypted_payload.len() as u32).to_le_bytes());
+        wire_packet[4..6].copy_from_slice(&0u16.to_le_bytes());
+        wire_packet[8..16].copy_from_slice(&0x0102_0304_0506_0708u64.to_le_bytes());
+        wire_packet[SCREEN_MIRROR_HEADER_SIZE..].copy_from_slice(&encrypted_payload);
+
+        let parsed = parse_screen_mirror_packet(&wire_packet)
+            .expect("valid AirPlay screen-mirroring envelope");
+        assert_eq!(parsed.packet_type, ScreenMirrorPacketType::Video);
+        assert_eq!(parsed.timestamp, 0x0102_0304_0506_0708);
+
+        let mut processor = MirrorStreamProcessor::new();
+        assert_eq!(
+            processor.process_packet(parsed.packet_type, parsed.payload),
+            MirrorPacketOutcome::VideoWaitingForDecryption {
+                payload_bytes: encrypted_payload.len(),
+                has_configuration: false,
+            }
+        );
+        assert_eq!(
+            parsed.payload, encrypted_payload,
+            "the envelope/processor boundary must preserve encrypted bytes verbatim"
+        );
+    }
+
+    #[test]
     fn mirror_stream_processors_keep_codec_state_isolated_between_sessions() {
         use super::super::media::ScreenMirrorPacketType;
 
