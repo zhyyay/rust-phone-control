@@ -1162,7 +1162,7 @@ impl Render for PhoneControlApp {
             .size_full()
             .p_2()
             .gap_2()
-            .bg(gpui_kit::rgb(0xF4F5F8))
+            .bg(gpui_kit::rgb(0xF3F6FB))
             .text_color(gpui_kit::rgb(0x253047))
             .child(header)
             .child(workspace)
@@ -1173,30 +1173,54 @@ impl Render for PhoneControlApp {
 }
 
 fn render_header(app: &PhoneControlApp) -> impl IntoElement {
+    let running = app.airplay_status.contains("Running");
     div()
         .flex()
         .items_center()
         .justify_between()
-        .h(px(42.))
-        .p_2()
-        .rounded_lg()
+        .h(px(54.))
+        .px_3()
+        .rounded_xl()
         .bg(gpui_kit::rgb(0xFFFFFF))
         .border_1()
-        .border_color(gpui_kit::rgb(0xE1E5ED))
+        .border_color(gpui_kit::rgb(0xE5EAF2))
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(Label::new("🔵"))
-                .child(Label::new("MirrorDeck")),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(34.))
+                        .rounded_lg()
+                        .bg(gpui_kit::rgb(0xEAF1FF))
+                        .child(Label::new("◈")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_0()
+                        .child(Label::new("MirrorDeck"))
+                        .child(Label::new("WIRELESS IPHONE DISPLAY")),
+                ),
         )
-        .child(Label::new(if app.airplay_status.contains("Running") {
-            "● 发现服务运行中 · 安全镜像未就绪"
-        } else {
-            "● 接收服务未启动"
-        }))
-        .child(Label::new("⚙"))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1()
+                .rounded_full()
+                .bg(if running { gpui_kit::rgb(0xEAF8F0) } else { gpui_kit::rgb(0xF2F4F7) })
+                .child(Label::new(if running { "●" } else { "○" }))
+                .child(Label::new(if running { "投屏服务运行中" } else { "接收服务未启动" })),
+        )
+        .child(Label::new("设置"))
 }
 
 fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
@@ -1204,15 +1228,13 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
         .flex()
         .flex_col()
         .flex_1()
-        .gap_2()
-        // Keep device approval above the tall phone preview so the user can
-        // see and act on a first-time pairing request without scrolling.
+        .gap_3()
         .child(pending_airplay_approval_panel(app, cx))
         .child(
             div()
                 .flex()
                 .flex_1()
-                .gap_2()
+                .gap_3()
                 .child(render_left_sidebar(app, cx))
                 .child(render_preview_column(app, cx))
                 .child(render_right_controls(app, cx)),
@@ -1223,35 +1245,43 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
     div()
         .flex()
         .flex_col()
-        .w(px(205.))
-        .p_2()
-        .gap_2()
-        .rounded_lg()
+        .w(px(218.))
+        .p_3()
+        .gap_3()
+        .rounded_xl()
         .bg(gpui_kit::rgb(0xFFFFFF))
         .border_1()
-        .border_color(gpui_kit::rgb(0xE1E5ED))
+        .border_color(gpui_kit::rgb(0xE5EAF2))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(Label::new("设备"))
+                .child(Label::new("管理已连接的 iPhone")),
+        )
         .child(
             Button::new("connect-new-device")
                 .primary()
                 .label("+ 连接新设备")
                 .on_click(|_, _, _| tracing::info!("Connect-new-device entry selected")),
         )
-        .child(Label::new("我的设备"))
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap_1()
-                .p_2()
+                .gap_2()
+                .p_3()
                 .rounded_lg()
-                .bg(gpui_kit::rgb(0xEEF0FF))
+                .bg(gpui_kit::rgb(0xEEF4FF))
                 .border_1()
-                .border_color(gpui_kit::rgb(0xC9CCFF))
-                .child(Label::new("📱  iPhone"))
+                .border_color(gpui_kit::rgb(0xD7E5FF))
+                .child(Label::new("我的设备"))
+                .child(Label::new("▣  iPhone"))
                 .child(Label::new(if app.airplay_status.contains("Running") {
-                    "发现服务运行中 · 等待镜像握手"
+                    "●  接收服务已就绪"
                 } else {
-                    "等待手机连接"
+                    "○  等待手机连接"
                 })),
         )
         .child(
@@ -1259,19 +1289,19 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 .flex()
                 .flex_col()
                 .gap_1()
-                .p_2()
+                .p_3()
                 .rounded_lg()
-                .bg(gpui_kit::rgb(0xF7F8FA))
+                .bg(gpui_kit::rgb(0xF7F9FC))
                 .border_1()
-                .border_color(gpui_kit::rgb(0xE8EBF1))
-                .child(Label::new("  iPhone · BLE"))
-                .child(Label::new("蓝牙 HID 控制"))
+                .border_color(gpui_kit::rgb(0xE9EEF5))
+                .child(Label::new("蓝牙 HID"))
+                .child(Label::new("通过蓝牙使用鼠标和键盘控制手机"))
                 .child(Label::new(app.ble_connection_status.as_str())),
         )
         .child(
             div()
                 .flex()
-                .gap_1()
+                .gap_2()
                 .child(
                     Button::new("ble-start")
                         .primary()
@@ -1280,7 +1310,7 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 )
                 .child(
                     Button::new("ble-stop")
-                        .label("停止蓝牙")
+                        .label("停止")
                         .on_click(|_, _, _| stop_ble()),
                 ),
         )
@@ -1301,9 +1331,7 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 .child(
                     Button::new("connection-usb")
                         .label("USB")
-                        .on_click(|_, _, _| {
-                            tracing::info!("USB transport adapter is not wired yet")
-                        }),
+                        .on_click(|_, _, _| tracing::info!("USB transport adapter is not wired yet")),
                 )
                 .child(
                     Button::new("connection-qr")
@@ -1317,12 +1345,12 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 .flex()
                 .flex_col()
                 .gap_1()
-                .p_2()
+                .p_3()
                 .rounded_lg()
-                .bg(gpui_kit::rgb(0xF7F8FA))
-                .child(Label::new("设备状态"))
-                .child(Label::new("电量  —"))
-                .child(Label::new("存储  —")),
+                .bg(gpui_kit::rgb(0xF7F9FC))
+                .child(Label::new("设备信息"))
+                .child(Label::new("电量       —"))
+                .child(Label::new("存储       —")),
         )
 }
 
@@ -1338,7 +1366,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
         .rounded_lg()
         .bg(gpui_kit::rgb(0xFFFFFF))
         .border_1()
-        .border_color(gpui_kit::rgb(0xE1E5ED))
+        .border_color(gpui_kit::rgb(0xE5EAF2))
         .child(Label::new(app.pipeline_status.as_str()))
         .child(Label::new(app.d3d11_metrics_label.as_str()))
         .child(
@@ -1483,7 +1511,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 })),
         )
         .child(Label::new(if app.preview_status.is_empty() {
-            "等待手机画面 · FairPlay 尚未配置，当前无法完成安全镜像"
+            "投屏画面将在此处实时显示"
         } else {
             app.preview_status.as_str()
         }))
@@ -1493,14 +1521,15 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
     div()
         .flex()
         .flex_col()
-        .w(px(250.))
-        .p_2()
-        .gap_2()
-        .rounded_lg()
+        .w(px(260.))
+        .p_3()
+        .gap_3()
+        .rounded_xl()
         .bg(gpui_kit::rgb(0xFFFFFF))
         .border_1()
-        .border_color(gpui_kit::rgb(0xE1E5ED))
-        .child(Label::new("鼠标控制"))
+        .border_color(gpui_kit::rgb(0xE5EAF2))
+        .child(Label::new("快捷控制"))
+        .child(Label::new("鼠标控制 · 通过蓝牙发送指令"))
         .child(
             div()
                 .flex()
@@ -1683,20 +1712,18 @@ fn render_footer() -> impl IntoElement {
     div()
         .flex()
         .items_center()
-        .justify_center()
-        .gap_3()
-        .h(px(28.))
+        .justify_between()
+        .h(px(34.))
+        .px_3()
         .rounded_lg()
         .bg(gpui_kit::rgb(0xFFFFFF))
         .border_1()
-        .border_color(gpui_kit::rgb(0xE1E5ED))
-        .child(Label::new("◉ 延迟 —"))
-        .child(Label::new("▦ FPS —"))
-        .child(Label::new("▥ 码率 —"))
-        .child(Label::new("🔒 本地加密"))
+        .border_color(gpui_kit::rgb(0xE5EAF2))
+        .child(Label::new("●  无线连接"))
+        .child(Label::new("实时画面 · H.264"))
+        .child(Label::new("本地网络传输"))
 }
 
-#[cfg(windows)]
 fn pending_airplay_approval_panel(
     app: &PhoneControlApp,
     cx: &Context<PhoneControlApp>,
@@ -1705,11 +1732,12 @@ fn pending_airplay_approval_panel(
         .flex()
         .flex_col()
         .gap_2()
-        .p_2()
-        .rounded_lg()
+        .p_3()
+        .rounded_xl()
+        .bg(gpui_kit::rgb(0xFFFBEB))
         .border_1()
-        .border_color(gpui_kit::rgb(0xB7791F))
-        .child(Label::new("AirPlay 设备授权"));
+        .border_color(gpui_kit::rgb(0xF3D9A4))
+        .child(Label::new("设备安全授权"));
 
     if let Some(fingerprint) = app.pending_airplay_controller.as_ref() {
         panel = panel
@@ -1847,11 +1875,11 @@ fn preview_panel(image: Option<Arc<Image>>, status: String) -> impl IntoElement 
         .flex_col()
         .items_center()
         .justify_center()
-        .w(px(248.))
-        .h(px(500.))
+        .w(px(260.))
+        .h(px(530.))
         .p_2()
-        .rounded_lg()
-        .bg(gpui_kit::rgb(0x11131A))
+        .rounded_xl()
+        .bg(gpui_kit::rgb(0x0B1020))
         .border_1()
         .border_color(gpui_kit::rgb(0x090A0E));
     let screen = if let Some(image) = image {
@@ -1873,11 +1901,11 @@ fn preview_panel(image: Option<Arc<Image>>, status: String) -> impl IntoElement 
             .h_full()
             .gap_2()
             .rounded_lg()
-            .bg(gpui_kit::rgb(0x24283A))
+            .bg(gpui_kit::rgb(0x172033))
             .child(Label::new("MirrorDeck"))
-            .child(Label::new("等待手机投屏"))
+            .child(Label::new("等待 iPhone 画面"))
             .child(Label::new(if status.is_empty() {
-                "启动 AirPlay 后连接 iPhone"
+                "在 iPhone 控制中心选择屏幕镜像"
             } else {
                 status.as_str()
             }))
