@@ -1393,327 +1393,140 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
 }
 
 fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
-    #[cfg(windows)]
-    let preview_surface_bounds = Arc::clone(&app.preview_surface_bounds);
-
     div()
         .flex()
-        .flex_col()
         .flex_1()
         .min_w(px(0.))
         .min_h(px(0.))
-        .gap_2()
-        .rounded_xl()
-        .bg(cx.theme().surface)
-        .border_1()
-        .border_color(cx.theme().border)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .px_3()
-                .py_3()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_0()
-                        .child(Label::new("实时投屏"))
-                        .child(Label::new("LIVE PREVIEW  ·  AIRPLAY")),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_3()
-                        .py_1()
-                        .rounded_full()
-                         .bg(gpui_kit::rgb(0x173B30))
-                        .child(
-                            div().w(px(8.)).h(px(8.)).rounded_full()
-                                .bg(gpui_kit::rgb(airplay_connection_indicator(app).1)),
-                        )
-                        .child(Label::new(airplay_connection_indicator(app).0)),
-                ),
-        )
+        .items_center()
+        .justify_center()
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_center()
-                .gap_2()
-                .p_2()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .p_1()
-                        .rounded_lg()
-                        .bg(cx.theme().surface)
-                        .child(
-                            Button::new("mirror-refresh")
-                                .label("↻ 刷新")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.airplay_status = start_airplay_status();
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("mirror-screenshot")
-                                .label("▧ 截图")
-                                .on_click(|_, _, _| tracing::info!("Screenshot action requested")),
-                        )
-                        .child(
-                            Button::new("mirror-notch-style")
-                                .label("刘海屏")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.preview_uses_dynamic_island = false;
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("mirror-island-style")
-                                .label("灵动岛")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.preview_uses_dynamic_island = true;
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .child(
-                    Button::new("mirror-start")
-                        .primary()
-                        .label("▶ 开始接收")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.airplay_status = start_airplay_status();
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("mirror-stop")
-                        .label("Ⅱ 停止")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.airplay_status = stop_airplay_status();
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("mirror-copy-code")
-                        .label("配对码")
-                        .on_click(|_, _, cx| copy_airplay_pairing_code(cx)),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_1()
                 .w_full()
+                .h_full()
+                .min_w(px(0.))
                 .min_h(px(0.))
-                .items_center()
-                .justify_center()
-                .gap_4()
-                .p_4()
-                .rounded_xl()
-                .bg(cx.theme().background)
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .justify_center()
-                                .gap_3()
-                                .child(div().w(px(3.)).h(px(34.)).rounded_full().bg(gpui_kit::rgb(0x8793A3)))
-                                .child(div().w(px(3.)).h(px(54.)).rounded_full().bg(gpui_kit::rgb(0x8793A3))),
-                        )
-                        .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .w(px(232.))
-                        .h(px(464.))
-                        .p_1()
-                        .rounded_xl()
-                        .bg(gpui_kit::rgb(0xAEB8C6))
-                        .border_1()
-                        .border_color(gpui_kit::rgb(0xE2E8F0))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .w_full()
-                                .h(px(28.))
-                                .px_3()
-                                .bg(gpui_kit::rgb(0x05070D))
-                                .text_color(gpui_kit::rgb(0xFFFFFF))
-                                .child(Label::new("9:41"))
-                                .child(if app.preview_uses_dynamic_island {
-                                    div()
-                                        .w(px(88.))
-                                        .h(px(20.))
-                                        .rounded_full()
-                                        .bg(gpui_kit::rgb(0x000000))
-                                        .border_1()
-                                        .border_color(gpui_kit::rgb(0x202938))
-                                        .into_any_element()
-                                } else {
-                                    div()
-                                        .w(px(132.))
-                                        .h(px(30.))
-                                        .rounded_bl(px(18.))
-                                        .rounded_br(px(18.))
-                                        .bg(gpui_kit::rgb(0x000000))
-                                        .into_any_element()
-                                })
-                                .child(Label::new("●  Wi-Fi  ▰")),
-                        )
-                        .child(preview_panel_for_app(app))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .w_full()
-                                .h(px(22.))
-                                .bg(gpui_kit::rgb(0x05070D))
-                                .child(
-                                    div()
-                                        .w(px(82.))
-                                        .h(px(4.))
-                                        .rounded_full()
-                                        .bg(gpui_kit::rgb(0xF8FAFC)),
-                                ),
-                        )
-                        .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| {
-                            this.preview_pointer_position = Some((
-                                event.position.x.as_f32(),
-                                event.position.y.as_f32(),
-                            ));
-                            queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                                InputEvent::PointerButtons(MouseButtons::LEFT),
-                            ));
-                        }))
-                        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
-                            if !event.dragging() {
-                                return;
-                            }
-                            let current = (event.position.x.as_f32(), event.position.y.as_f32());
-                            if let Some(previous) = this.preview_pointer_position {
-                                let dx = (current.0 - previous.0)
-                                    .round()
-                                    .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
-                                let dy = (current.1 - previous.1)
-                                    .round()
-                                    .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
-                                if dx != 0 || dy != 0 {
-                                    queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                                        InputEvent::PointerMove { dx, dy },
-                                    ));
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w(px(232.))
+                            .h(px(464.))
+                            .p_1()
+                            .rounded_xl()
+                            .bg(gpui_kit::rgb(0xAEB8C6))
+                            .border_1()
+                            .border_color(gpui_kit::rgb(0xE2E8F0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .w_full()
+                                    .h(px(28.))
+                                    .px_3()
+                                    .bg(gpui_kit::rgb(0x05070D))
+                                    .text_color(gpui_kit::rgb(0xFFFFFF))
+                                    .child(Label::new("9:41"))
+                                    .child(if app.preview_uses_dynamic_island {
+                                        div()
+                                            .w(px(88.))
+                                            .h(px(20.))
+                                            .rounded_full()
+                                            .bg(gpui_kit::rgb(0x000000))
+                                            .border_1()
+                                            .border_color(gpui_kit::rgb(0x202938))
+                                            .into_any_element()
+                                    } else {
+                                        div()
+                                            .w(px(132.))
+                                            .h(px(30.))
+                                            .rounded_bl(px(18.))
+                                            .rounded_br(px(18.))
+                                            .bg(gpui_kit::rgb(0x000000))
+                                            .into_any_element()
+                                    })
+                                    .child(Label::new("●  Wi-Fi  ▰")),
+                            )
+                            .child(preview_panel_for_app(app))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .w_full()
+                                    .h(px(22.))
+                                    .bg(gpui_kit::rgb(0x05070D))
+                                    .child(
+                                        div()
+                                            .w(px(82.))
+                                            .h(px(4.))
+                                            .rounded_full()
+                                            .bg(gpui_kit::rgb(0xF8FAFC)),
+                                    ),
+                            )
+                            .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| {
+                                this.preview_pointer_position = Some((
+                                    event.position.x.as_f32(),
+                                    event.position.y.as_f32(),
+                                ));
+                                queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                                    InputEvent::PointerButtons(MouseButtons::LEFT),
+                                ));
+                            }))
+                            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
+                                if !event.dragging() {
+                                    return;
                                 }
-                            }
-                            this.preview_pointer_position = Some(current);
-                        }))
-                        .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| {
-                            this.preview_pointer_position = None;
-                            queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                                InputEvent::PointerButtons(MouseButtons::NONE),
-                            ));
-                        }))
-                        .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &gpui::MouseUpEvent, _, _| {
-                            this.preview_pointer_position = None;
-                            queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                                InputEvent::PointerButtons(MouseButtons::NONE),
-                            ));
-                        }))
-                        .on_mouse_exit(cx.listener(|this, _: &MouseExitEvent, _, _| {
-                            if this.preview_pointer_position.take().is_some() {
+                                let current = (event.position.x.as_f32(), event.position.y.as_f32());
+                                if let Some(previous) = this.preview_pointer_position {
+                                    let dx = (current.0 - previous.0)
+                                        .round()
+                                        .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+                                    let dy = (current.1 - previous.1)
+                                        .round()
+                                        .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+                                    if dx != 0 || dy != 0 {
+                                        queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                                            InputEvent::PointerMove { dx, dy },
+                                        ));
+                                    }
+                                }
+                                this.preview_pointer_position = Some(current);
+                            }))
+                            .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| {
+                                this.preview_pointer_position = None;
                                 queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
                                     InputEvent::PointerButtons(MouseButtons::NONE),
                                 ));
-                            }
-                        })),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .justify_center()
-                                .gap_2()
-                                .child(div().w(px(3.)).h(px(42.)).rounded_full().bg(gpui_kit::rgb(0x8793A3))),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .w(px(136.))
-                        .gap_3()
-                        .p_3()
-                        .rounded_xl()
-                        .bg(cx.theme().surface)
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .w(px(9.))
-                                        .h(px(9.))
-                                        .rounded_full()
-                                        .bg(gpui_kit::rgb(airplay_connection_indicator(app).1)),
-                                )
-                                .child(Label::new(airplay_connection_indicator(app).0)),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .p_2()
-                                .rounded_lg()
-                                .bg(cx.theme().surface)
-                                .child(Label::new("连接设备"))
-                                .child(Label::new("iPhone · AirPlay")),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .p_2()
-                                .rounded_lg()
-                                .bg(cx.theme().surface)
-                                .child(Label::new("画面显示"))
-                                .child(Label::new("自动适配屏幕比例")),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .p_2()
-                                .rounded_lg()
-                                .bg(cx.theme().surface)
-                                .child(Label::new("操作提示"))
-                                .child(Label::new("可直接点击或拖动手机画面")),
-                        ),
+                            }))
+                            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &gpui::MouseUpEvent, _, _| {
+                                this.preview_pointer_position = None;
+                                queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                                    InputEvent::PointerButtons(MouseButtons::NONE),
+                                ));
+                            }))
+                            .on_mouse_exit(cx.listener(|this, _: &MouseExitEvent, _, _| {
+                                if this.preview_pointer_position.take().is_some() {
+                                    queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                                        InputEvent::PointerButtons(MouseButtons::NONE),
+                                    ));
+                                }
+                            })),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .justify_center()
+                                    .gap_2()
+                                    .child(div().w(px(3.)).h(px(42.)).rounded_full().bg(gpui_kit::rgb(0x8793A3))),
+                            )
                 ),
         )
-        .child(Label::new(if app.preview_status.is_empty() {
-            "等待 iPhone 投屏 · 请从控制中心选择此电脑"
-        } else {
-            "iPhone 画面正在实时同步"
-        }))
 }
 
 fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
