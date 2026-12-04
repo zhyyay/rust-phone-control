@@ -3770,6 +3770,43 @@ mod tests {
     }
 
     #[test]
+    fn keep_alive_requests_receive_independent_assembly_deadlines() {
+        use std::io::Write;
+        use std::net::{TcpListener, TcpStream};
+        use std::thread;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test listener");
+        let mut client = TcpStream::connect(listener.local_addr().expect("listener address"))
+            .expect("connect test client");
+        client.set_nodelay(true).expect("disable Nagle for fixture");
+        let (mut server, _) = listener.accept().expect("accept test client");
+        let mut pending = Vec::new();
+        let request_timeout = Duration::from_millis(300);
+
+        client
+            .write_all(b"OPTIONS * RTSP/1.0\\r\\nCSeq: 1\\r\\n\\r\\n")
+            .expect("write first keep-alive request");
+        let first = super::read_request_with_timeout(&mut server, &mut pending, request_timeout)
+            .expect("read first keep-alive request")
+            .expect("first request must be present");
+        assert_eq!(first.method, "OPTIONS");
+        assert_eq!(first.cseq, "1");
+
+        // Time spent idle between requests must not consume the next request's
+        // assembly budget.
+        thread::sleep(Duration::from_millis(350));
+        client
+            .write_all(b"GET_PARAMETER /info RTSP/1.0\\r\\nCSeq: 2\\r\\n\\r\\n")
+            .expect("write second keep-alive request");
+        let second = super::read_request_with_timeout(&mut server, &mut pending, request_timeout)
+            .expect("second request must receive a fresh deadline")
+            .expect("second request must be present");
+        assert_eq!(second.method, "GET_PARAMETER");
+        assert_eq!(second.path, "/info");
+        assert_eq!(second.cseq, "2");
+    }
+
+    #[test]
     fn read_request_enforces_total_deadline_during_slow_header_trickle() {
         use std::io::Write;
         use std::net::{TcpListener, TcpStream};
