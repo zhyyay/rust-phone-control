@@ -241,7 +241,12 @@ mod tests {
         let first = packet(30, 11, false, &[0x61, 0xAA]);
         let skipped = packet(32, 11, true, &[0x61, 0xBB]);
         let mut depacketizer = H264RtpDepacketizer::new();
-        assert!(depacketizer.push(&parse_rtp_packet(&first).unwrap()).unwrap().is_none());
+        assert!(
+            depacketizer
+                .push(&parse_rtp_packet(&first).unwrap())
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
             depacketizer.push(&parse_rtp_packet(&skipped).unwrap()),
             Err(H264RtpError::SequenceDiscontinuity {
