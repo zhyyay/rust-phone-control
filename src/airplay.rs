@@ -1,12 +1,9 @@
-//! Built-in AirPlay receiver protocol implementation (in progress).
+//! Windows AirPlay receiver orchestration.
 //!
-//! The endpoint publishes mDNS, handles RTSP control and pairing exchanges,
-//! negotiates session/event/timing channels, and accepts the screen-mirroring
-//! TCP data stream. End-to-end mirroring requires an authorized FairPlay SAP
-//! provider and verified sender-media decryption; only decoded frames are
-//! published to the GPUI preview mailbox.
-//! Only the screen-mirroring discovery bit is advertised; audio, FairPlay
-//! key recovery, PTP synchronization, and other unsupported features remain disabled.
+//! The normal desktop Start action uses the pinned ZenLink legacy receiver,
+//! bridges its decrypted H.264 access units into Media Foundation, and publishes
+//! decoded frames to the existing GPUI preview mailbox. The in-tree RTSP/SAP
+//! implementation remains available only through its explicit provider APIs.
 
 mod audio;
 mod config;
@@ -408,9 +405,8 @@ pub fn start() -> anyhow::Result<()> {
     zenlink_backend::start()
 }
 
-/// Start the built-in receiver with a configured FairPlay SAP provider.
-/// The ordinary start() entry point remains fail-closed when no provider is
-/// configured.
+/// Start the experimental in-tree receiver with a configured FairPlay SAP provider.
+/// The normal desktop entry point uses the pinned ZenLink legacy receiver instead.
 #[cfg(windows)]
 pub fn start_with_fairplay_provider(provider: Arc<dyn FairPlaySapProvider>) -> anyhow::Result<()> {
     start_inner(Some(provider), true, None)
