@@ -1733,7 +1733,7 @@ impl<'runtime> H264FramePipeline<'runtime> {
             .latency
             .record("video_decrypt", decrypt_started.elapsed());
         let annex_b = match decrypt_result {
-            Ok(annex_b) => annex_b,
+            Ok(annex_b) => zeroize::Zeroizing::new(annex_b),
             Err(error) => {
                 self.decoder
                     .latency
@@ -1741,6 +1741,9 @@ impl<'runtime> H264FramePipeline<'runtime> {
                 return Err(MediaFoundationError::VideoDecryption(error));
             }
         };
+        // The decoder-facing Annex-B plaintext is no longer needed once the
+        // synchronous MFT submission returns. Clear it on both success and
+        // error paths rather than leaving the access unit in a freed Vec.
         let result = self.submit_access_unit_at_time(&annex_b, presentation_time_100ns);
         self.decoder
             .latency
