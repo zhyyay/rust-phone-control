@@ -3807,6 +3807,37 @@ mod tests {
     }
 
     #[test]
+    fn parsed_repeated_connection_headers_drive_keep_alive_policy() {
+        use std::net::{TcpListener, TcpStream};
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test listener");
+        let _client = TcpStream::connect(listener.local_addr().expect("listener address"))
+            .expect("connect test client");
+        let (mut server, _) = listener.accept().expect("accept test client");
+
+        let mut pending = b"OPTIONS * HTTP/1.0\\r\\nCSeq: 7\\r\\nConnection: keep-alive\\r\\nconnection: upgrade\\r\\nConnection: close\\r\\n\\r\\n".to_vec();
+        let request = super::read_request_with_timeout(
+            &mut server,
+            &mut pending,
+            Duration::from_secs(1),
+        )
+        .expect("request parses")
+        .expect("request is present");
+
+        let connection_headers = request
+            .headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("connection"))
+            .map(|(_, value)| value.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(connection_headers, ["keep-alive", "upgrade", "close"]);
+        assert!(super::request_should_close_after_response(
+            &request.protocol,
+            connection_headers,
+        ));
+    }
+
+    #[test]
     fn read_request_preserves_a_pipelined_follow_up_request() {
         use std::net::{TcpListener, TcpStream};
 
