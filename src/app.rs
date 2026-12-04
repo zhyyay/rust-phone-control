@@ -1235,16 +1235,17 @@ fn render_header(app: &PhoneControlApp) -> impl IntoElement {
                 .py_1()
                 .rounded_full()
                 .bg(if running {
-                    gpui_kit::rgb(0xEAF8F0)
+                    gpui_kit::rgb(0x173B30)
                 } else {
-                    gpui_kit::rgb(0xF2F4F7)
+                    gpui_kit::rgb(0x263244)
                 })
                 .child(
                     div().w(px(8.)).h(px(8.)).rounded_full()
                         .bg(gpui_kit::rgb(connection_color)),
                 )
+                .text_color(gpui_kit::rgb(0xDCE7F5))
                 .child(Label::new(connection_label))
-                .child(Label::new(if running { "· 接收服务运行中" } else { "· 接收服务未启动" })),
+                .child(Label::new(if running { "· 接收服务运行中" } else { "· 接收服务未启动" })), 
         )
         .child(Label::new("设置"))
 }
@@ -1252,7 +1253,7 @@ fn render_header(app: &PhoneControlApp) -> impl IntoElement {
 fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     // Keep the live preview in the first viewport. Security details are shown
     // only when there is an actionable approval or a recent approval result.
-    let mut workspace = div().flex().flex_col().flex_1().gap_3();
+    let mut workspace = div().flex().flex_col().flex_1().min_h(px(0.)).gap_3();
     if app.pending_airplay_controller.is_some() || !app.airplay_approval_status.is_empty() {
         workspace = workspace.child(pending_airplay_approval_panel(app, cx));
     }
@@ -1260,6 +1261,7 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
         div()
             .flex()
             .flex_1()
+            .min_h(px(0.))
             .gap_3()
             .child(render_left_sidebar(app, cx))
             .child(render_preview_column(app, cx))
@@ -1391,6 +1393,8 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
         .flex()
         .flex_col()
         .flex_1()
+        .min_w(px(0.))
+        .min_h(px(0.))
         .gap_2()
         .rounded_xl()
         .bg(gpui_kit::rgb(0x151D2A))
@@ -1525,8 +1529,8 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                     div()
                         .flex()
                         .flex_col()
-                        .w(px(258.))
-                        .h(px(516.))
+                        .w(px(232.))
+                        .h(px(464.))
                         .p_1()
                         .rounded_xl()
                         .bg(gpui_kit::rgb(0xAEB8C6))
@@ -1642,7 +1646,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                     div()
                         .flex()
                         .flex_col()
-                        .w(px(184.))
+                        .w(px(160.))
                         .gap_3()
                         .p_3()
                         .rounded_xl()
@@ -1770,9 +1774,10 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .gap_1()
                 .p_2()
                 .rounded_lg()
-                .bg(gpui_kit::rgb(0xF6F7FB))
+                .bg(gpui_kit::rgb(0x1B2635))
+                .text_color(gpui_kit::rgb(0xDCE7F5))
                 .border_1()
-                .border_color(gpui_kit::rgb(0xE5E8F0))
+                .border_color(gpui_kit::rgb(0x304158))
                 .child(
                     if let Some(input) = app.external_receiver_executable.as_ref() {
                         div().child(Input::new(input).w_full())
@@ -1875,9 +1880,10 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .h(px(64.))
                 .p_2()
                 .rounded_lg()
-                .bg(gpui_kit::rgb(0xF5F5FF))
+                .bg(gpui_kit::rgb(0x1B2635))
+                .text_color(gpui_kit::rgb(0xDCE7F5))
                 .border_1()
-                .border_color(gpui_kit::rgb(0xDCDFFF))
+                .border_color(gpui_kit::rgb(0x304158))
                 .child(Label::new("⇧"))
                 .child(Label::new("拖拽文件到此处发送到手机")),
         )
@@ -1904,9 +1910,10 @@ fn render_footer() -> impl IntoElement {
         .h(px(34.))
         .px_3()
         .rounded_lg()
-        .bg(gpui_kit::rgb(0xFFFFFF))
+        .bg(gpui_kit::rgb(0x151D2A))
+        .text_color(gpui_kit::rgb(0xAAB8CB))
         .border_1()
-        .border_color(gpui_kit::rgb(0xE5EAF2))
+        .border_color(gpui_kit::rgb(0x273449))
         .child(Label::new("●  无线连接"))
         .child(Label::new("实时画面 · H.264"))
         .child(Label::new("本地网络传输"))
