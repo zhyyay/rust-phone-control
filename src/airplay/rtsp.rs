@@ -1371,6 +1371,10 @@ fn process_media_packets(
                                 .decrypt_video_packet(cipher, &packet.payload)
                                 .map_err(super::decoder::MediaFoundationError::VideoDecryption)
                                 .and_then(|access_unit| {
+                                    // This recovery-only decrypt path bypasses the
+                                    // decoder pipeline helper, so own and clear its
+                                    // temporary Annex-B plaintext explicitly.
+                                    let access_unit = zeroize::Zeroizing::new(access_unit);
                                     if idr_recovery_gate.should_submit(super::video::access_unit_contains_h264_idr(&access_unit)) {
                                         // Keep the recovery gate closed until the replacement
                                         // decoder actually accepts the IDR. Clearing it before
