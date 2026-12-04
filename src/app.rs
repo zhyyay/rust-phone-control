@@ -1403,7 +1403,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         .rounded_full()
                         .bg(gpui_kit::rgb(0xEAF8F0))
                         .child(Label::new("●"))
-                        .child(Label::new(app.pipeline_status.as_str())),
+                         .child(Label::new(if app.preview_status.is_empty() { "等待画面" } else { "实时画面已连接" })),
                 ),
         )
         .child(
@@ -1466,15 +1466,15 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .h_full()
                 .items_center()
                 .justify_center()
-                .gap_5()
-                .p_4()
+                .gap_4()
+                .p_3()
                 .rounded_xl()
                 .bg(gpui_kit::rgb(0xEAF3FF))
                 .child(
                     div()
                         .flex()
-                        .w(px(260.))
-                        .h(px(468.))
+                        .w(px(220.))
+                        .h(px(396.))
                         .rounded_xl()
                         .bg(gpui_kit::rgb(0x05070D))
                         .border_1()
@@ -1576,16 +1576,16 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                     div()
                         .flex()
                         .flex_col()
-                        .w(px(188.))
-                        .gap_3()
-                        .p_4()
+                        .w(px(176.))
+                        .gap_2()
+                        .p_3()
                         .rounded_xl()
                         .bg(gpui_kit::rgb(0xFFFFFF))
                         .border_1()
                         .border_color(gpui_kit::rgb(0xDCE8F8))
                         .child(Label::new("◉  实时状态"))
                         .child(Label::new("◉  AirPlay 无线连接"))
-                        .child(Label::new(app.pipeline_status.as_str()))
+                        .child(Label::new(if app.preview_status.is_empty() { "等待 iPhone 连接" } else { "画面正在同步" }))
                         .child(Label::new("▣  画面比例"))
                         .child(Label::new("自动适配"))
                         .child(Label::new("连接方式"))
@@ -1595,9 +1595,9 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 ),
         )
         .child(Label::new(if app.preview_status.is_empty() {
-            "投屏画面将在此处实时显示"
+            "等待 iPhone 投屏 · 请从控制中心选择此电脑"
         } else {
-            app.preview_status.as_str()
+            "iPhone 画面正在实时同步"
         }))
 }
 
@@ -1605,15 +1605,15 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
     div()
         .flex()
         .flex_col()
-        .w(px(260.))
-        .p_3()
-        .gap_3()
+        .w(px(248.))
+        .p_2()
+        .gap_2()
         .rounded_xl()
         .bg(gpui_kit::rgb(0xFFFFFF))
         .border_1()
         .border_color(gpui_kit::rgb(0xE5EAF2))
         .child(Label::new("⌘  快捷控制"))
-        .child(Label::new("鼠标控制  ·  蓝牙 HID"))
+        .child(Label::new("鼠标控制 · 蓝牙 HID"))
         .child(
             div()
                 .flex()
@@ -1768,7 +1768,7 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .h(px(88.))
+                .h(px(64.))
                 .p_2()
                 .rounded_lg()
                 .bg(gpui_kit::rgb(0xF5F5FF))
