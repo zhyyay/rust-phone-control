@@ -1217,9 +1217,17 @@ fn render_header(app: &PhoneControlApp) -> impl IntoElement {
                 .px_3()
                 .py_1()
                 .rounded_full()
-                .bg(if running { gpui_kit::rgb(0xEAF8F0) } else { gpui_kit::rgb(0xF2F4F7) })
+                .bg(if running {
+                    gpui_kit::rgb(0xEAF8F0)
+                } else {
+                    gpui_kit::rgb(0xF2F4F7)
+                })
                 .child(Label::new(if running { "●" } else { "○" }))
-                .child(Label::new(if running { "投屏服务运行中" } else { "接收服务未启动" })),
+                .child(Label::new(if running {
+                    "投屏服务运行中"
+                } else {
+                    "接收服务未启动"
+                })),
         )
         .child(Label::new("设置"))
 }
@@ -1332,7 +1340,9 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 .child(
                     Button::new("connection-usb")
                         .label("USB")
-                        .on_click(|_, _, _| tracing::info!("USB transport adapter is not wired yet")),
+                        .on_click(|_, _, _| {
+                            tracing::info!("USB transport adapter is not wired yet")
+                        }),
                 )
                 .child(
                     Button::new("connection-qr")
