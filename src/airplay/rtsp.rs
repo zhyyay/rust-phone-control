@@ -3784,7 +3784,7 @@ mod tests {
         let request_timeout = Duration::from_millis(300);
 
         client
-            .write_all(b"OPTIONS * RTSP/1.0\\r\\nCSeq: 1\\r\\n\\r\\n")
+            .write_all(b"OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n")
             .expect("write first keep-alive request");
         let first = super::read_request_with_timeout(&mut server, &mut pending, request_timeout)
             .expect("read first keep-alive request")
@@ -3796,7 +3796,7 @@ mod tests {
         // assembly budget.
         thread::sleep(Duration::from_millis(350));
         client
-            .write_all(b"GET_PARAMETER /info RTSP/1.0\\r\\nCSeq: 2\\r\\n\\r\\n")
+            .write_all(b"GET_PARAMETER /info RTSP/1.0\r\nCSeq: 2\r\n\r\n")
             .expect("write second keep-alive request");
         let second = super::read_request_with_timeout(&mut server, &mut pending, request_timeout)
             .expect("second request must receive a fresh deadline")
