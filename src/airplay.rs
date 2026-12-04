@@ -20,11 +20,11 @@ mod event;
 pub mod external_receiver;
 #[allow(dead_code)]
 mod fairplay;
-pub mod h264_rtp;
 #[cfg(windows)]
 pub mod fairplay_sdk;
 #[cfg(windows)]
 pub mod h264_ipc;
+pub mod h264_rtp;
 #[cfg(windows)]
 mod rtp_decode;
 #[cfg(windows)]
