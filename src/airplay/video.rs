@@ -749,7 +749,10 @@ pub fn decrypt_access_unit_to_annex_b(
     cipher: &mut super::mirror_crypto::MirrorStreamCipher,
     encrypted_payload: &[u8],
 ) -> Result<Vec<u8>, EncryptedAccessUnitError> {
-    let mut plaintext = encrypted_payload.to_vec();
+    // The decrypted AVCC buffer is transient key-adjacent media data.
+    // Zeroize it on every return path after producing the decoder-owned
+    // Annex-B access unit.
+    let mut plaintext = zeroize::Zeroizing::new(encrypted_payload.to_vec());
     cipher
         .decrypt_packet(&mut plaintext)
         .map_err(EncryptedAccessUnitError::Crypto)?;
