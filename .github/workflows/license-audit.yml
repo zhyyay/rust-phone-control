@@ -14,6 +14,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Generate lockfile with pinned ZenLink submodule
+        run: cargo generate-lockfile
       - name: Check dependency advisories, bans, licenses, and sources
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
