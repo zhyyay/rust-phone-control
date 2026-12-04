@@ -280,4 +280,58 @@ mod tests {
             Err(H264RtpError::FragmentSequence)
         );
     }
+
+    #[test]
+    fn accepts_sequence_number_wraparound() {
+        let first = packet(u16::MAX, 5, false, &[0x61, 0xAA]);
+        let last = packet(0, 5, true, &[0x61, 0xBB]);
+        let mut depacketizer = H264RtpDepacketizer::new();
+        assert!(depacketizer
+            .push(&parse_rtp_packet(&first).unwrap())
+            .unwrap()
+            .is_none());
+        let output = depacketizer
+            .push(&parse_rtp_packet(&last).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            output,
+            [0, 0, 0, 1, 0x61, 0xAA, 0, 0, 0, 1, 0x61, 0xBB]
+        );
+    }
+
+    #[test]
+    fn timestamp_change_discards_previous_incomplete_access_unit() {
+        let stale = packet(10, 100, false, &[0x61, 0xAA]);
+        let current = packet(11, 101, true, &[0x65, 0xBB]);
+        let mut depacketizer = H264RtpDepacketizer::new();
+        assert!(depacketizer
+            .push(&parse_rtp_packet(&stale).unwrap())
+            .unwrap()
+            .is_none());
+        let output = depacketizer
+            .push(&parse_rtp_packet(&current).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(output, [0, 0, 0, 1, 0x65, 0xBB]);
+    }
+
+    #[test]
+    fn reassembles_three_fu_a_fragments() {
+        let start = packet(20, 9, false, &[0x7c, 0x85, 0xAA]);
+        let middle = packet(21, 9, false, &[0x7c, 0x05, 0xBB]);
+        let end = packet(22, 9, true, &[0x7c, 0x45, 0xCC]);
+        let mut depacketizer = H264RtpDepacketizer::new();
+        for bytes in [&start, &middle] {
+            assert!(depacketizer
+                .push(&parse_rtp_packet(bytes).unwrap())
+                .unwrap()
+                .is_none());
+        }
+        let output = depacketizer
+            .push(&parse_rtp_packet(&end).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(output, [0, 0, 0, 1, 0x65, 0xAA, 0xBB, 0xCC]);
+    }
 }
