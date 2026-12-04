@@ -1491,6 +1491,20 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .child(
                     div()
                         .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .justify_center()
+                                .gap_3()
+                                .child(div().w(px(3.)).h(px(34.)).rounded_full().bg(gpui_kit::rgb(0x8793A3)))
+                                .child(div().w(px(3.)).h(px(54.)).rounded_full().bg(gpui_kit::rgb(0x8793A3))),
+                        )
+                        .child(
+                    div()
+                        .flex()
                         .flex_col()
                         .w(px(258.))
                         .h(px(516.))
@@ -1586,6 +1600,15 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                 ));
                             }
                         })),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .justify_center()
+                                .gap_2()
+                                .child(div().w(px(3.)).h(px(42.)).rounded_full().bg(gpui_kit::rgb(0x8793A3))),
+                        ),
                 )
                 .child(
                     div()
