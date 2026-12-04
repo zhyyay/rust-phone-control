@@ -221,7 +221,7 @@ mod tests {
         // The extension consumes all bytes before the final padding count.
         // A padding length of two therefore reaches before the payload start.
         let bytes = [
-            0x90, 0x60, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, // fixed header
+            0xB0, 0x60, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, // fixed header
             0xBE, 0xDE, 0, 1, 0xAA, 0xBB, 0xCC, 0xDD, // extension
             2,    // invalid padding count: only one byte remains after extension
         ];
