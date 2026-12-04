@@ -1,0 +1,3 @@
+[submodule "vendor/zenlink"]
+	path = vendor/zenlink
+	url = https://github.com/zenvyzenshiro/zenlink.git

@@ -60,16 +60,24 @@ A byte-level comparison against that upstream tag found 7 of 10 vendored files u
 
 This notice covers the vendored crate only; it is not a complete inventory of the root project's dependency graph or a relicensing statement.
 
-## Current FairPlay status
+## ZenLink AirPlay receiver integration
 
-The built-in receiver has no production FairPlay SAP provider configured and
-fails closed when the FairPlay exchange is attempted. Do not add copied
-FairPlay code, fixed M2 records, replayed M4 responses, or unlicensed
-dependencies. A successful Pair-Verify exchange, RTSP response, or media
-listener is not proof of secure mirroring.
+The project pins [zenvyzenshiro/zenlink](https://github.com/zenvyzenshiro/zenlink)
+as a Git submodule at commit `b41ecb04bce27e784c180ca2ad725c948b9b8926`.
+The reused `ZenshiroDev/crates/zenlink-airplay` receiver and its bundled
+`resources/windows/native/playfair` implementation are GPL-3.0; their original
+license and copyright notices remain in the submodule. The root project is
+already GPL-3.0-only, and this integration does not relicense upstream files.
+
+The ZenLink receiver implements legacy AirPlay 1-style pair-verify/FairPlay
+and screen-mirroring streams. It is not an Apple-authorized AirPlay 2 SAP SDK
+and must not be described as universal AirPlay 2 support. The existing native
+receiver remains fail-closed until the ZenLink backend is explicitly wired to
+the desktop runtime and validated with physical iPhone devices. A successful
+pairing or RTSP exchange is not proof of decoded video output.
 
 See `docs/FAIRPLAY_PROVIDER_INTEGRATION.md` and
-`docs/LICENSING_AUDIT.md` for the provider boundary and remaining work.
+`docs/LICENSING_AUDIT.md` for the existing provider boundary and remaining work.
 
 
 ## GPUI Kit bundled Lucide icons

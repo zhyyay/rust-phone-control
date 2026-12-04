@@ -15,6 +15,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Generate lockfile with pinned ZenLink submodule
+        run: cargo generate-lockfile
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
