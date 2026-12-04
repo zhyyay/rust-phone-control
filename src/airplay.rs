@@ -31,9 +31,9 @@ pub use rtp_decode::ExternalDecodeStats;
 #[cfg(windows)]
 pub mod rtp_ipc;
 pub use fairplay::{
-    FairPlayChallenge, FairPlayKeys, FairPlayMessage, FairPlayParseError,
-    FairPlayProviderBackend, FairPlayProviderError, FairPlayProviderFailureClass,
-    FairPlayProviderReadiness, FairPlayProviderRuntime, FairPlaySapProvider, MessagePhase,
+    FairPlayChallenge, FairPlayKeys, FairPlayMessage, FairPlayParseError, FairPlayProviderBackend,
+    FairPlayProviderError, FairPlayProviderFailureClass, FairPlayProviderReadiness,
+    FairPlayProviderRuntime, FairPlaySapProvider, MessagePhase,
     parse_message as parse_fairplay_message,
 };
 mod latest_slot;
