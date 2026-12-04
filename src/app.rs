@@ -2229,8 +2229,7 @@ fn start_airplay_status() -> String {
     match crate::airplay::start() {
         Ok(()) => {
             tracing::info!("AirPlay start button completed successfully");
-            "Running · ZenLink legacy AirPlay · TCP 7100 · H.264 mirror"
-                .to_owned()
+            "Running · ZenLink legacy AirPlay · TCP 7100 · H.264 mirror".to_owned()
         }
         Err(error) => {
             let message = format!("{error:#}");

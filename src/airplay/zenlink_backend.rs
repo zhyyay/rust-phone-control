@@ -8,7 +8,12 @@ use std::thread::{self, JoinHandle};
 type StartResult = Result<u16, String>;
 
 enum DecodeEvent {
-    Configuration { description: Vec<u8>, hevc: bool, width: u32, height: u32 },
+    Configuration {
+        description: Vec<u8>,
+        hevc: bool,
+        width: u32,
+        height: u32,
+    },
     Frame(Vec<u8>),
     Stop,
 }
@@ -24,21 +29,28 @@ impl zenlink_airplay::Sink for ZenLinkSink {
     }
 
     fn config(&self, description: Vec<u8>, hevc: bool, width: u32, height: u32) {
-        if let Err(error) = self.tx.send(DecodeEvent::Configuration { description, hevc, width, height }) {
+        if let Err(error) = self.tx.send(DecodeEvent::Configuration {
+            description,
+            hevc,
+            width,
+            height,
+        }) {
             tracing::error!(%error, "ZenLink video configuration could not reach the decoder worker");
         }
     }
 
     fn frame(&self, access_unit: Vec<u8>) {
         match self.tx.try_send(DecodeEvent::Frame(access_unit)) {
-            Ok(()) => {},
+            Ok(()) => {}
             Err(TrySendError::Full(_)) => {
                 let dropped = self.dropped_frames.fetch_add(1, Ordering::Relaxed) + 1;
                 if dropped == 1 || dropped % 120 == 0 {
                     tracing::warn!(dropped, "ZenLink frame queue is full; dropping newest access unit");
                 }
             }
-            Err(TrySendError::Disconnected(_)) => tracing::warn!("ZenLink decoder worker has stopped"),
+            Err(TrySendError::Disconnected(_)) => {
+                tracing::warn!("ZenLink decoder worker has stopped");
+            }
         }
     }
 }
@@ -71,7 +83,9 @@ fn playfair_dll_path() -> anyhow::Result<PathBuf> {
 
 pub(super) fn start() -> anyhow::Result<()> {
     {
-        let slot = runtime_slot().lock().map_err(|_| anyhow!("ZenLink runtime lock is poisoned"))?;
+        let slot = runtime_slot()
+            .lock()
+            .map_err(|_| anyhow!("ZenLink runtime lock is poisoned"))?;
         if slot.is_some() {
             return Ok(());
         }
@@ -83,12 +97,19 @@ pub(super) fn start() -> anyhow::Result<()> {
     let (media_foundation, frames) = super::media_pipeline_context()?;
     let Some(media_foundation) = media_foundation else {
         let _ = super::stop();
-        return Err(anyhow!("Media Foundation is unavailable; ZenLink H.264 mirroring cannot be displayed"));
+        return Err(anyhow!(
+            "Media Foundation is unavailable; ZenLink H.264 mirroring cannot be displayed"
+        ));
     };
 
     let dll = playfair_dll_path()?;
     zenlink_airplay::fairplay::load(&dll)
-        .map_err(|error| anyhow!("could not load ZenLink PlayFair DLL at {}: {error}", dll.display()))?;
+        .map_err(|error| {
+            anyhow!(
+                "could not load ZenLink PlayFair DLL at {}: {error}",
+                dll.display()
+            )
+        })?;
 
     let decoder_running = Arc::new(AtomicBool::new(true));
     let (decoder_tx, decoder_rx) = mpsc::sync_channel(3);
@@ -123,14 +144,23 @@ pub(super) fn start() -> anyhow::Result<()> {
     let server_thread = match thread::Builder::new()
         .name("zenlink-airplay-server".into())
         .spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+            let runtime = match tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+            {
                 Ok(runtime) => runtime,
-                Err(error) => { let _ = started_tx.send(Err(error.to_string())); return; }
+                Err(error) => {
+                    let _ = started_tx.send(Err(error.to_string()));
+                    return;
+                }
             };
             runtime.block_on(async move {
                 let server = match zenlink_airplay::server::Server::start(config, sink).await {
                     Ok(server) => server,
-                    Err(error) => { let _ = started_tx.send(Err(error)); return; }
+                    Err(error) => {
+                        let _ = started_tx.send(Err(error));
+                        return;
+                    }
                 };
                 let _ = started_tx.send(Ok(server.port));
                 let _ = stop_rx.await;
@@ -176,9 +206,14 @@ pub(super) fn start() -> anyhow::Result<()> {
         decoder_thread: Some(decoder_thread),
         decoder_running,
     };
-    let mut slot = runtime_slot().lock().map_err(|_| anyhow!("ZenLink runtime lock is poisoned"))?;
+    let mut slot = runtime_slot()
+        .lock()
+        .map_err(|_| anyhow!("ZenLink runtime lock is poisoned"))?;
     *slot = Some(runtime);
-    tracing::info!(port, "ZenLink legacy AirPlay receiver started; H.264 frames feed Media Foundation and GPUI");
+    tracing::info!(
+        port,
+        "ZenLink legacy AirPlay receiver started; H.264 frames feed Media Foundation and GPUI"
+    );
     Ok(())
 }
 
@@ -187,15 +222,23 @@ pub(super) fn stop() -> anyhow::Result<()> {
         .lock()
         .map_err(|_| anyhow!("ZenLink runtime lock is poisoned"))?
         .take();
-    let Some(mut runtime) = runtime else { return Ok(()); };
-    if let Some(stop) = runtime.stop_server.take() { let _ = stop.send(()); }
+    let Some(mut runtime) = runtime else {
+        return Ok(());
+    };
+    if let Some(stop) = runtime.stop_server.take() {
+        let _ = stop.send(());
+    }
     if let Some(thread) = runtime.server_thread.take() {
-        if thread.join().is_err() { tracing::warn!("ZenLink AirPlay server thread panicked during shutdown"); }
+        if thread.join().is_err() {
+            tracing::warn!("ZenLink AirPlay server thread panicked during shutdown");
+        }
     }
     runtime.decoder_running.store(false, Ordering::Release);
     let _ = runtime.decoder_tx.send(DecodeEvent::Stop);
     if let Some(thread) = runtime.decoder_thread.take() {
-        if thread.join().is_err() { tracing::warn!("ZenLink decoder thread panicked during shutdown"); }
+        if thread.join().is_err() {
+            tracing::warn!("ZenLink decoder thread panicked during shutdown");
+        }
     }
     Ok(())
 }
@@ -214,9 +257,18 @@ fn decode_worker(
     while let Ok(event) = rx.recv() {
         match event {
             DecodeEvent::Stop => break,
-            DecodeEvent::Configuration { description, hevc, width, height } => {
+            DecodeEvent::Configuration {
+                description,
+                hevc,
+                width,
+                height,
+            } => {
                 if hevc {
-                    tracing::warn!(width, height, "ZenLink negotiated HEVC, but this PC has no HEVC decoder; refusing to feed HEVC into H.264");
+                    tracing::warn!(
+                        width,
+                        height,
+                        "ZenLink negotiated HEVC, but this PC has no HEVC decoder; refusing to feed HEVC into H.264"
+                    );
                     configuration = None;
                     pipeline = None;
                     continue;
@@ -230,7 +282,12 @@ fn decode_worker(
                         continue;
                     }
                 };
-                match H264FramePipeline::from_avc_configuration(&media_foundation, &parsed, Arc::clone(&frames), Arc::clone(&running)) {
+                match H264FramePipeline::from_avc_configuration(
+                    &media_foundation,
+                    &parsed,
+                    Arc::clone(&frames),
+                    Arc::clone(&running),
+                ) {
                     Ok(next) => {
                         tracing::info!(width, height, "ZenLink H.264 decoder pipeline initialized");
                         configuration = Some(parsed);
@@ -244,10 +301,16 @@ fn decode_worker(
                 }
             }
             DecodeEvent::Frame(access_unit) => {
-                let (Some(config), Some(decoder)) = (configuration.as_ref(), pipeline.as_mut()) else { continue; };
+                let (Some(config), Some(decoder)) = (configuration.as_ref(), pipeline.as_mut())
+                else {
+                    continue;
+                };
                 let annex_b = match config.access_unit_to_annex_b(&access_unit) {
                     Ok(data) => data,
-                    Err(error) => { tracing::warn!(%error, "dropping malformed ZenLink H.264 access unit"); continue; }
+                    Err(error) => {
+                        tracing::warn!(%error, "dropping malformed ZenLink H.264 access unit");
+                        continue;
+                    }
                 };
                 if let Err(error) = decoder.submit_access_unit(&annex_b) {
                     tracing::warn!(%error, "Media Foundation rejected a ZenLink H.264 access unit");

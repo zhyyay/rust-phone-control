@@ -54,9 +54,9 @@ mod srp;
 mod srp_ct;
 #[allow(dead_code)]
 mod timing;
+mod tlv8;
 #[cfg(windows)]
 mod zenlink_backend;
-mod tlv8;
 #[allow(dead_code)]
 mod video;
 pub use video::AvcColorMatrix;

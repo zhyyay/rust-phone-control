@@ -45,5 +45,13 @@ name = "rust-phone-control"
 allow = ["GPL-3.0-only"]
 
 [[licenses.exceptions]]
+name = "zenlink-airplay"
+allow = ["GPL-3.0-only"]
+
+[[licenses.exceptions]]
+name = "zenlink-core"
+allow = ["GPL-3.0-only"]
+
+[[licenses.exceptions]]
 name = "webpki-roots"
 allow = ["CDLA-Permissive-2.0"]
