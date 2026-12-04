@@ -348,7 +348,7 @@ mod tests {
 
         write!(
             client,
-            "OPTIONS * RTSP/1.0\\r\\nCSeq: 31\\r\\nContent-Length: 0\\r\\n\\r\\n"
+            "OPTIONS * RTSP/1.0\r\nCSeq: 31\r\nContent-Length: 0\r\n\r\n"
         )
         .expect("write initial OPTIONS request");
         client.flush().expect("flush initial OPTIONS request");
@@ -363,14 +363,14 @@ mod tests {
             reader
                 .read_line(&mut line)
                 .expect("read initial OPTIONS headers");
-            if line == "\\r\\n" || line.is_empty() {
+            if line == "\r\n" || line.is_empty() {
                 break;
             }
         }
 
         // Leave the handler blocked inside request parsing. Stopping the
         // listener must shut down the cloned socket and join this client.
-        write!(client, "OPTIONS * RTSP/1.0\\r\\nCSeq: 32\\r\\n")
+        write!(client, "OPTIONS * RTSP/1.0\r\nCSeq: 32\r\n")
             .expect("write incomplete OPTIONS request");
         client.flush().expect("flush incomplete OPTIONS request");
         stop.store(true, Ordering::Release);
