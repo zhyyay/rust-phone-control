@@ -1485,18 +1485,18 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .items_center()
                 .justify_center()
                 .gap_4()
-                .p_3()
+                .p_4()
                 .rounded_xl()
-                .bg(gpui_kit::rgb(0xEAF3FF))
+                .bg(gpui_kit::rgb(0x111827))
                 .child(
                     div()
                         .flex()
-                        .w(px(220.))
-                        .h(px(396.))
+                        .w(px(248.))
+                        .h(px(446.))
                         .rounded_xl()
                         .bg(gpui_kit::rgb(0x05070D))
                         .border_1()
-                        .border_color(gpui_kit::rgb(0x34415A))
+                        .border_color(gpui_kit::rgb(0x64748B))
                         .child(preview_panel_for_app(app))
                         .on_children_prepainted(move |children, window, _cx| {
                             let next = children.first().map(|bounds| {
@@ -1594,22 +1594,60 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                     div()
                         .flex()
                         .flex_col()
-                        .w(px(176.))
-                        .gap_2()
+                        .w(px(184.))
+                        .gap_3()
                         .p_3()
                         .rounded_xl()
                         .bg(gpui_kit::rgb(0xFFFFFF))
                         .border_1()
-                        .border_color(gpui_kit::rgb(0xDCE8F8))
-                        .child(Label::new("◉  实时状态"))
-                        .child(Label::new("◉  AirPlay 无线连接"))
-                        .child(Label::new(if app.preview_status.is_empty() { "等待 iPhone 连接" } else { "画面正在同步" }))
-                        .child(Label::new("▣  画面比例"))
-                        .child(Label::new("自动适配"))
-                        .child(Label::new("连接方式"))
-                        .child(Label::new("无线投屏"))
-                        .child(Label::new("✧  操作提示"))
-                        .child(Label::new("在手机上操作，画面会同步显示")),
+                        .border_color(gpui_kit::rgb(0xDCE5F2))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .w(px(9.))
+                                        .h(px(9.))
+                                        .rounded_full()
+                                        .bg(gpui_kit::rgb(airplay_connection_indicator(app).1)),
+                                )
+                                .child(Label::new(airplay_connection_indicator(app).0)),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .p_2()
+                                .rounded_lg()
+                                .bg(gpui_kit::rgb(0xF4F7FC))
+                                .child(Label::new("连接设备"))
+                                .child(Label::new("iPhone · AirPlay")),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .p_2()
+                                .rounded_lg()
+                                .bg(gpui_kit::rgb(0xF4F7FC))
+                                .child(Label::new("画面显示"))
+                                .child(Label::new("自动适配屏幕比例")),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .p_2()
+                                .rounded_lg()
+                                .bg(gpui_kit::rgb(0xF4F7FC))
+                                .child(Label::new("操作提示"))
+                                .child(Label::new("可直接点击或拖动手机画面")),
+                        ),
                 ),
         )
         .child(Label::new(if app.preview_status.is_empty() {
