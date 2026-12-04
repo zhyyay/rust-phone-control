@@ -193,6 +193,45 @@ mod tests {
     }
 
     #[test]
+    fn parses_rtp_extension_and_padding_together() {
+        // V=2, P=1, X=1, CC=1. The extension occupies one 32-bit word,
+        // followed by a two-byte payload and two bytes of RTP padding.
+        let bytes = [
+            0xB1, 0x60, 0, 9, 0, 0, 0, 10, 0, 0, 0, 11, // fixed header
+            0x11, 0x22, 0x33, 0x44, // one CSRC
+            0xBE, 0xDE, 0, 1, 0xAA, 0xBB, 0xCC, 0xDD, // extension
+            0x65, 0x88, 0, 2, // payload and padding
+        ];
+
+        let parsed = parse_rtp_packet(&bytes).expect("valid RTP packet");
+        assert_eq!(parsed.csrcs, vec![0x1122_3344]);
+        assert_eq!(
+            parsed.extension,
+            Some(RtpExtension {
+                profile: 0xBEDE,
+                data: &[0xAA, 0xBB, 0xCC, 0xDD],
+            })
+        );
+        assert_eq!(parsed.payload, &[0x65, 0x88]);
+        assert_eq!(parsed.padding_len, 2);
+    }
+
+    #[test]
+    fn rejects_padding_that_overlaps_the_rtp_extension_header() {
+        // The extension consumes all bytes before the final padding count.
+        // A padding length of two therefore reaches before the payload start.
+        let bytes = [
+            0x90, 0x60, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, // fixed header
+            0xBE, 0xDE, 0, 1, 0xAA, 0xBB, 0xCC, 0xDD, // extension
+            2, // invalid padding count: only one byte remains after extension
+        ];
+        assert_eq!(
+            parse_rtp_packet(&bytes),
+            Err(RtpParseError::InvalidPadding)
+        );
+    }
+
+    #[test]
     fn rejects_truncated_and_invalid_packets() {
         assert_eq!(
             parse_rtp_packet(&[0; 11]),
