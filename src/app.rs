@@ -1646,7 +1646,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         .gap_3()
                         .p_3()
                         .rounded_xl()
-                        .bg(gpui_kit::rgb(0xFFFFFF))
+                        .bg(gpui_kit::rgb(0x1B2635))
                         .border_1()
                         .border_color(gpui_kit::rgb(0x304158))
                         .child(
