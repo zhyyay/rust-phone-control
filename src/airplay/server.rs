@@ -328,4 +328,54 @@ mod tests {
         stop.store(true, Ordering::Release);
         worker.join().expect("AirPlay listener worker exits");
     }
+
+    #[test]
+    fn listener_shutdown_interrupts_a_client_waiting_for_an_incomplete_rtsp_request() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test AirPlay listener");
+        listener
+            .set_nonblocking(true)
+            .expect("set test listener nonblocking");
+        let address = listener.local_addr().expect("read test listener address");
+        let stop = Arc::new(AtomicBool::new(false));
+        let worker_stop = Arc::clone(&stop);
+        let worker = thread::spawn(move || run_listener(listener, worker_stop, None));
+
+        let mut client = TcpStream::connect(address).expect("connect RTSP client");
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("set client read timeout");
+        let mut reader = BufReader::new(client.try_clone().expect("clone RTSP client"));
+
+        write!(
+            client,
+            "OPTIONS * RTSP/1.0\\r\\nCSeq: 31\\r\\nContent-Length: 0\\r\\n\\r\\n"
+        )
+        .expect("write initial OPTIONS request");
+        client.flush().expect("flush initial OPTIONS request");
+
+        let mut status = String::new();
+        reader
+            .read_line(&mut status)
+            .expect("read initial OPTIONS status");
+        assert!(status.starts_with("RTSP/1.0 200"), "{status}");
+        loop {
+            let mut line = String::new();
+            reader
+                .read_line(&mut line)
+                .expect("read initial OPTIONS headers");
+            if line == "\\r\\n" || line.is_empty() {
+                break;
+            }
+        }
+
+        // Leave the handler blocked inside request parsing. Stopping the
+        // listener must shut down the cloned socket and join this client.
+        write!(client, "OPTIONS * RTSP/1.0\\r\\nCSeq: 32\\r\\n")
+            .expect("write incomplete OPTIONS request");
+        client.flush().expect("flush incomplete OPTIONS request");
+        stop.store(true, Ordering::Release);
+        worker
+            .join()
+            .expect("listener shutdown interrupts and joins idle client");
+    }
 }
