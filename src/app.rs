@@ -1172,7 +1172,21 @@ impl Render for PhoneControlApp {
     }
 }
 
+fn airplay_connection_indicator(app: &PhoneControlApp) -> (&'static str, u32) {
+    if !app.preview_status.is_empty()
+        && !app.preview_status.contains("镜像已断开")
+        && !app.preview_status.contains("失败")
+    {
+        ("连接成功", 0x22C55E)
+    } else if app.preview_status.contains("镜像已断开") {
+        ("已断开", 0xEAB308)
+    } else {
+        ("未连接", 0x9CA3AF)
+    }
+}
+
 fn render_header(app: &PhoneControlApp) -> impl IntoElement {
+    let (connection_label, connection_color) = airplay_connection_indicator(app);
     let running = app.airplay_status.contains("Running");
     div()
         .flex()
@@ -1222,12 +1236,12 @@ fn render_header(app: &PhoneControlApp) -> impl IntoElement {
                 } else {
                     gpui_kit::rgb(0xF2F4F7)
                 })
-                .child(Label::new(if running { "●" } else { "○" }))
-                .child(Label::new(if running {
-                    "投屏服务运行中"
-                } else {
-                    "接收服务未启动"
-                })),
+                .child(
+                    div().w(px(8.)).h(px(8.)).rounded_full()
+                        .bg(gpui_kit::rgb(connection_color)),
+                )
+                .child(Label::new(connection_label))
+                .child(Label::new(if running { "· 接收服务运行中" } else { "· 接收服务未启动" })),
         )
         .child(Label::new("设置"))
 }
@@ -1287,11 +1301,12 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 .border_color(gpui_kit::rgb(0xD7E5FF))
                 .child(Label::new("我的设备"))
                 .child(Label::new("▣  iPhone"))
-                .child(Label::new(if app.airplay_status.contains("Running") {
-                    "●  接收服务已就绪"
-                } else {
-                    "○  等待手机连接"
-                })),
+                .child(
+                    div().flex().items_center().gap_2()
+                        .child(div().w(px(8.)).h(px(8.)).rounded_full()
+                            .bg(gpui_kit::rgb(airplay_connection_indicator(app).1)))
+                        .child(Label::new(airplay_connection_indicator(app).0)),
+                ),
         )
         .child(
             div()
@@ -1402,8 +1417,11 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         .py_1()
                         .rounded_full()
                         .bg(gpui_kit::rgb(0xEAF8F0))
-                        .child(Label::new("●"))
-                         .child(Label::new(if app.preview_status.is_empty() { "等待画面" } else { "实时画面已连接" })),
+                        .child(
+                            div().w(px(8.)).h(px(8.)).rounded_full()
+                                .bg(gpui_kit::rgb(airplay_connection_indicator(app).1)),
+                        )
+                        .child(Label::new(airplay_connection_indicator(app).0)),
                 ),
         )
         .child(
