@@ -245,6 +245,9 @@ pub struct PhoneControlApp {
     preview_image: Option<Arc<Image>>,
     #[cfg(windows)]
     preview_status: String,
+    /// Selects the physical top cutout shown in the preview frame.
+    #[cfg(windows)]
+    preview_uses_dynamic_island: bool,
     pipeline_status: String,
     d3d11_metrics_label: String,
     /// Persistent GPUI text field used to send ASCII keyboard input over BLE HID.
@@ -1451,6 +1454,22 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                             Button::new("mirror-screenshot")
                                 .label("▧ 截图")
                                 .on_click(|_, _, _| tracing::info!("Screenshot action requested")),
+                        )
+                        .child(
+                            Button::new("mirror-notch-style")
+                                .label("刘海屏")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.preview_uses_dynamic_island = false;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("mirror-island-style")
+                                .label("灵动岛")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.preview_uses_dynamic_island = true;
+                                    cx.notify();
+                                })),
                         ),
                 )
                 .child(
@@ -1524,15 +1543,24 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                 .bg(gpui_kit::rgb(0x05070D))
                                 .text_color(gpui_kit::rgb(0xFFFFFF))
                                 .child(Label::new("9:41"))
-                                .child(
+                                .child(if app.preview_uses_dynamic_island {
                                     div()
                                         .w(px(88.))
                                         .h(px(20.))
                                         .rounded_full()
                                         .bg(gpui_kit::rgb(0x000000))
                                         .border_1()
-                                        .border_color(gpui_kit::rgb(0x202938)),
-                                )
+                                        .border_color(gpui_kit::rgb(0x202938))
+                                        .into_any_element()
+                                } else {
+                                    div()
+                                        .w(px(132.))
+                                        .h(px(30.))
+                                        .rounded_bl(px(18.))
+                                        .rounded_br(px(18.))
+                                        .bg(gpui_kit::rgb(0x000000))
+                                        .into_any_element()
+                                })
                                 .child(Label::new("●  Wi-Fi  ▰")),
                         )
                         .child(preview_panel_for_app(app))
