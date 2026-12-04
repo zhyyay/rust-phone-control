@@ -3767,6 +3767,39 @@ mod tests {
     }
 
     #[test]
+    fn read_request_preserves_a_pipelined_follow_up_request() {
+        use std::net::{TcpListener, TcpStream};
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind test listener");
+        let _client =
+            TcpStream::connect(listener.local_addr().expect("listener address"))
+                .expect("connect test client");
+        let (mut server, _) = listener.accept().expect("accept test client");
+
+        let mut pending = b"OPTIONS * RTSP/1.0\\r\\nCSeq: 1\\r\\n\\r\\nOPTIONS * RTSP/1.0\\r\\nCSeq: 2\\r\\n\\r\\n".to_vec();
+        let first = super::read_request_with_timeout(
+            &mut server,
+            &mut pending,
+            Duration::from_secs(1),
+        )
+        .expect("first request parses")
+        .expect("first request is present");
+        assert_eq!(first.method, "OPTIONS");
+        assert_eq!(first.cseq, "1");
+
+        let second = super::read_request_with_timeout(
+            &mut server,
+            &mut pending,
+            Duration::from_secs(1),
+        )
+        .expect("second request parses from retained bytes")
+        .expect("second request is present");
+        assert_eq!(second.method, "OPTIONS");
+        assert_eq!(second.cseq, "2");
+        assert!(pending.is_empty());
+    }
+
+    #[test]
     fn request_assembly_deadline_decreases_and_expires() {
         let started = Instant::now();
         assert_eq!(
