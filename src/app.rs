@@ -1846,9 +1846,10 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .gap_1()
                 .p_2()
                 .rounded_lg()
-                .bg(gpui_kit::rgb(0xF6F7FB))
+                .bg(gpui_kit::rgb(0x1B2635))
+                .text_color(gpui_kit::rgb(0xDCE7F5))
                 .border_1()
-                .border_color(gpui_kit::rgb(0xE5E8F0))
+                .border_color(gpui_kit::rgb(0x304158))
                 .child(if let Some(input) = app.keyboard_input.as_ref() {
                     div().child(Input::new(input).w_full())
                 } else {
