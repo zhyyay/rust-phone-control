@@ -3769,27 +3769,27 @@ mod tests {
     #[test]
     fn response_connection_policy_honors_protocol_defaults_and_tokens() {
         assert!(!super::request_should_close_after_response(
-            "RTSP/1.0", None
+            "RTSP/1.0", std::iter::empty::<&str>()
         ));
         assert!(!super::request_should_close_after_response(
-            "HTTP/1.1", None
+            "HTTP/1.1", std::iter::empty::<&str>()
         ));
         assert!(super::request_should_close_after_response(
             "HTTP/1.1",
-            Some("keep-alive, CLOSE")
+            ["keep-alive, CLOSE"]
         ));
         assert!(super::request_should_close_after_response(
             "HTTP/1.1",
-            Some("close")
+            ["close"]
         ));
-        assert!(super::request_should_close_after_response("HTTP/1.0", None));
+        assert!(super::request_should_close_after_response("HTTP/1.0", std::iter::empty::<&str>()));
         assert!(!super::request_should_close_after_response(
             "HTTP/1.0",
-            Some("Keep-Alive")
+            ["Keep-Alive"]
         ));
         assert!(!super::request_should_close_after_response(
             "HTTP/1.0",
-            Some("upgrade, keep-alive")
+            ["upgrade, keep-alive"]
         ));
         assert!(
             super::request_should_close_after_response("HTTP/1.0", ["keep-alive", "close"]),
