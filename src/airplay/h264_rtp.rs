@@ -56,7 +56,10 @@ impl H264RtpDepacketizer {
         }
         self.expected_sequence = Some(packet.sequence_number.wrapping_add(1));
 
-        if self.timestamp.is_some_and(|timestamp| timestamp != packet.timestamp) {
+        if self
+            .timestamp
+            .is_some_and(|timestamp| timestamp != packet.timestamp)
+        {
             self.reset_access_unit();
         }
         self.timestamp = Some(packet.timestamp);
@@ -95,7 +98,14 @@ impl H264RtpDepacketizer {
     }
 
     fn append_nal(&mut self, nal: &[u8]) -> Result<(), H264RtpError> {
-        if nal.is_empty() || self.access_unit.len().saturating_add(START_CODE.len()).saturating_add(nal.len()) > MAX_ACCESS_UNIT_SIZE {
+        if nal.is_empty()
+            || self
+                .access_unit
+                .len()
+                .saturating_add(START_CODE.len())
+                .saturating_add(nal.len())
+                > MAX_ACCESS_UNIT_SIZE
+        {
             return Err(H264RtpError::AccessUnitTooLarge);
         }
         self.access_unit.extend_from_slice(START_CODE);
@@ -128,7 +138,9 @@ impl H264RtpDepacketizer {
             count += 1;
             offset = end;
         }
-        if count == 0 { return Err(H264RtpError::InvalidStapA); }
+        if count == 0 {
+            return Err(H264RtpError::InvalidStapA);
+        }
         Ok(())
     }
 
@@ -211,8 +223,16 @@ mod tests {
         let first = packet(20, 9, false, &[0x7c, 0x85, 0xAA]);
         let last = packet(21, 9, true, &[0x7c, 0x45, 0xBB]);
         let mut depacketizer = H264RtpDepacketizer::new();
-        assert!(depacketizer.push(&parse_rtp_packet(&first).unwrap()).unwrap().is_none());
-        let output = depacketizer.push(&parse_rtp_packet(&last).unwrap()).unwrap().unwrap();
+        assert!(
+            depacketizer
+                .push(&parse_rtp_packet(&first).unwrap())
+                .unwrap()
+                .is_none()
+        );
+        let output = depacketizer
+            .push(&parse_rtp_packet(&last).unwrap())
+            .unwrap()
+            .unwrap();
         assert_eq!(output, [0, 0, 0, 1, 0x65, 0xAA, 0xBB]);
     }
 
@@ -224,15 +244,21 @@ mod tests {
         assert!(depacketizer.push(&parse_rtp_packet(&first).unwrap()).unwrap().is_none());
         assert_eq!(
             depacketizer.push(&parse_rtp_packet(&skipped).unwrap()),
-            Err(H264RtpError::SequenceDiscontinuity { expected: 31, received: 32 })
+            Err(H264RtpError::SequenceDiscontinuity {
+                expected: 31,
+                received: 32
+            })
         );
     }
 
     #[test]
     fn parses_stap_a_and_rejects_truncated_nal_length() {
         let valid = packet(1, 1, true, &[0x78, 0, 2, 0x67, 0x11, 0, 2, 0x68, 0x22]);
-        let output = H264RtpDepacketizer::new().push(&parse_rtp_packet(&valid).unwrap()).unwrap().unwrap();
-        assert_eq!(output, [0,0,0,1,0x67,0x11,0,0,0,1,0x68,0x22]);
+        let output = H264RtpDepacketizer::new()
+            .push(&parse_rtp_packet(&valid).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(output, [0, 0, 0, 1, 0x67, 0x11, 0, 0, 0, 1, 0x68, 0x22]);
 
         let invalid = packet(2, 2, true, &[0x78, 0, 5, 0x67]);
         assert_eq!(
