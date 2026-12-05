@@ -12,7 +12,7 @@ use std::mem::ManuallyDrop;
 #[cfg(windows)]
 use windows_062::Win32::{
     Media::MediaFoundation::{
-        IMFMediaBuffer, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
+        IMFMediaBuffer, MF_LOW_LATENCY, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
         MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
         MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video,
         MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_LOCALMFT, MFT_ENUM_FLAG_SORTANDFILTER,
@@ -677,6 +677,30 @@ impl<'runtime> H264Decoder<'runtime> {
         .map_err(|error| MediaFoundationError::ActivationFailed(error.code().0))?;
         drop(activations);
 
+        // Ask Media Foundation to minimize decoder buffering where the selected
+        // transform supports the standard low-latency attribute. This is a hint,
+        // not proof of DXVA or zero-copy output; the D3D11 device-manager path is
+        // integrated separately so the existing CPU NV12 fallback stays intact.
+        let low_latency_enabled = match unsafe { transform.GetAttributes() } {
+            Ok(attributes) => match unsafe { attributes.SetUINT32(&MF_LOW_LATENCY, 1) } {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::debug!(
+                        hresult = format_args!("0x{:08X}", error.code().0 as u32),
+                        "Media Foundation transform rejected MF_LOW_LATENCY"
+                    );
+                    false
+                }
+            },
+            Err(error) => {
+                tracing::debug!(
+                    hresult = format_args!("0x{:08X}", error.code().0 as u32),
+                    "Media Foundation transform does not expose attributes for low-latency configuration"
+                );
+                false
+            }
+        };
+
         let input_type = unsafe { MFCreateMediaType() }
             .map_err(|error| MediaFoundationError::MediaTypeFailed(error.code().0))?;
         let frame_size = (u64::from(width) << 32) | u64::from(height);
@@ -734,6 +758,7 @@ impl<'runtime> H264Decoder<'runtime> {
             height,
             input_stream,
             output_stream,
+            low_latency_enabled,
             "Windows H.264 decoder MFT activated with NV12 output"
         );
 
