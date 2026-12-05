@@ -265,6 +265,9 @@ pub struct PhoneControlApp {
     preview_pointer_position: Option<(f32, f32)>,
     /// User-adjustable width of the phone preview; height follows a 1:2 ratio.
     preview_width: Option<f32>,
+    /// Receiver capability profile: 0=720p, 1=1080p, 2=1440p.
+    #[cfg(windows)]
+    mirroring_quality: u8,
     #[cfg(windows)]
     renderer_init_attempted: bool,
     #[cfg(windows)]
@@ -279,6 +282,8 @@ impl PhoneControlApp {
     /// Creates the application view with its persistent keyboard input state.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut app = Self::default();
+        #[cfg(windows)]
+        crate::airplay::set_mirroring_quality(app.mirroring_quality);
         app.keyboard_input = Some(cx.new(|cx| {
             InputState::new(window, cx).placeholder("输入 ASCII 文本，按发送传到 iPhone")
         }));
@@ -1391,7 +1396,7 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
 }
 
 fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
-    let preview_width = app.preview_width.unwrap_or(232.0).clamp(160.0, 360.0);
+    let preview_width = app.preview_width.unwrap_or(280.0).clamp(160.0, 400.0);
     div()
         .flex()
         .flex_1()
@@ -1481,7 +1486,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                             Button::new("preview-smaller")
                                 .label("−")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    let width = this.preview_width.unwrap_or(232.0);
+                                    let width = this.preview_width.unwrap_or(280.0);
                                     this.preview_width = Some((width - 24.0).max(160.0));
                                     cx.notify();
                                 })),
@@ -1492,7 +1497,43 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                 .label("+")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     let width = this.preview_width.unwrap_or(232.0);
-                                    this.preview_width = Some((width + 24.0).min(360.0));
+                                    this.preview_width = Some((width + 24.0).min(400.0));
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap_2()
+                        .pt_2()
+                        .child(Label::new("画质"))
+                        .child(
+                            Button::new("quality-smooth")
+                                .label("流畅 720p")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.mirroring_quality = 0;
+                                    crate::airplay::set_mirroring_quality(0);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("quality-standard")
+                                .label("标准 1080p")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.mirroring_quality = 1;
+                                    crate::airplay::set_mirroring_quality(1);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("quality-high")
+                                .label("高清 1440p")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.mirroring_quality = 2;
+                                    crate::airplay::set_mirroring_quality(2);
                                     cx.notify();
                                 })),
                         ),
