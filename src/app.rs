@@ -264,7 +264,6 @@ pub struct PhoneControlApp {
     #[cfg(windows)]
     preview_pointer_position: Option<(f32, f32)>,
     /// User-adjustable width of the phone preview; height follows a 1:2 ratio.
-    #[cfg(windows)]
     preview_width: Option<f32>,
     #[cfg(windows)]
     renderer_init_attempted: bool,
@@ -1392,7 +1391,6 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
 }
 
 fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
-    #[cfg(windows)]
     let preview_width = app.preview_width.unwrap_or(232.0).clamp(160.0, 360.0);
     div()
         .flex()
