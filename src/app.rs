@@ -268,6 +268,9 @@ pub struct PhoneControlApp {
     /// Receiver capability profile: 0=720p, 1=1080p, 2=1440p.
     #[cfg(windows)]
     mirroring_quality: u8,
+    /// Expanded transport diagnostics are hidden by default.
+    #[cfg(windows)]
+    show_debug_details: bool,
     #[cfg(windows)]
     renderer_init_attempted: bool,
     #[cfg(windows)]
@@ -1510,6 +1513,53 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         .flex()
                         .items_center()
                         .justify_center()
+                        .pt_2()
+                        .child(Label::new(if app.preview_status.is_empty() {
+                            "接收服务就绪 · 等待设备"
+                        } else {
+                            app.preview_status.as_str()
+                        })),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .pt_1()
+                        .child(
+                            Button::new("toggle-transport-details")
+                                .label(if app.show_debug_details { "隐藏传输详情" } else { "显示传输详情" })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.show_debug_details = !this.show_debug_details;
+                                    cx.notify();
+                                })),
+                        )
+                        .when(app.show_debug_details, |panel| {
+                            panel
+                                .p_3()
+                                .rounded_lg()
+                                .bg(cx.theme().sidebar)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .child(Label::new("传输状态"))
+                                .child(Label::new(if app.pipeline_status.is_empty() {
+                                    "暂无传输诊断信息"
+                                } else {
+                                    app.pipeline_status.as_str()
+                                }))
+                                .child(Label::new("渲染性能"))
+                                .child(Label::new(if app.d3d11_metrics_label.is_empty() {
+                                    "暂无渲染性能数据"
+                                } else {
+                                    app.d3d11_metrics_label.as_str()
+                                }))
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .gap_2()
                         .pt_2()
                         .child(Label::new("画质"))
@@ -1951,22 +2001,8 @@ fn preview_panel(
                     )
                     .child(Label::new("等待 iPhone 连接"))
                     .child(Label::new("在 iPhone 控制中心打开「屏幕镜像」"))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .px_3()
-                            .py_2()
-                            .rounded_lg()
-                            .bg(gpui_kit::rgb(0xD5DAE1))
-                            .text_color(gpui_kit::rgb(0x475569))
-                            .child(Label::new(if status.is_empty() {
-                                "接收服务就绪 · 等待设备"
-                            } else {
-                                status.as_str()
-                            })),
-                    ),
+                    .child(Label::new("等待 iPhone 连接"))
+                    .child(Label::new("在 iPhone 控制中心打开「屏幕镜像」")),
             )
     };
     let preview_surface_bounds_for_layout = Arc::clone(&preview_surface_bounds);
