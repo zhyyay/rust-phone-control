@@ -1420,54 +1420,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                                 .bg(gpui_kit::rgb(0xAEB8C6))
                                                 .border_1()
                                                 .border_color(gpui_kit::rgb(0xE2E8F0))
-                                                .child(
-                                                    div()
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_between()
-                                                        .w_full()
-                                                        .h(px(28.))
-                                                        .px_3()
-                                                        .bg(gpui_kit::rgb(0x05070D))
-                                                        .text_color(gpui_kit::rgb(0xFFFFFF))
-                                                        .child(Label::new("9:41"))
-                                                        .child(if app.preview_uses_dynamic_island {
-                                                            div()
-                                                                .w(px(88.))
-                                                                .h(px(20.))
-                                                                .rounded_full()
-                                                                .bg(gpui_kit::rgb(0x000000))
-                                                                .border_1()
-                                                                .border_color(gpui_kit::rgb(0x202938))
-                                                                .into_any_element()
-                                                        } else {
-                                                            div()
-                                                                .w(px(132.))
-                                                                .h(px(30.))
-                                                                .rounded_bl(px(18.))
-                                                                .rounded_br(px(18.))
-                                                                .bg(gpui_kit::rgb(0x000000))
-                                                                .into_any_element()
-                                                        })
-                                                        .child(Label::new("●  Wi-Fi  ▰")),
-                                                )
                                                 .child(preview_panel_for_app(app))
-                                                .child(
-                                                    div()
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .w_full()
-                                                        .h(px(22.))
-                                                        .bg(gpui_kit::rgb(0x05070D))
-                                                        .child(
-                                                            div()
-                                                                .w(px(82.))
-                                                                .h(px(4.))
-                                                                .rounded_full()
-                                                                .bg(gpui_kit::rgb(0xF8FAFC)),
-                                                        ),
-                                                )
                                                 .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| {
                                                     this.preview_pointer_position = Some((
                                                         event.position.x.as_f32(),
@@ -1909,7 +1862,7 @@ fn preview_panel(
         .min_h(px(0.))
         .p_1()
         .rounded_xl()
-        .bg(gpui_kit::rgb(0x05070D));
+        .bg(gpui_kit::rgb(0xB8BEC8));
     let screen = if let Some(image) = image {
         div()
             .flex()
@@ -1929,8 +1882,8 @@ fn preview_panel(
             .h_full()
             .gap_3()
             .rounded_lg()
-            .bg(gpui_kit::rgb(0x0B1424))
-            .text_color(gpui_kit::rgb(0xE5EDF8))
+            .bg(gpui_kit::rgb(0xB8BEC8))
+            .text_color(gpui_kit::rgb(0x334155))
             .child(
                 div()
                     .flex()
@@ -1949,7 +1902,7 @@ fn preview_panel(
                             .px_3()
                             .py_1()
                             .rounded_full()
-                            .bg(gpui_kit::rgb(0x172A43))
+                            .bg(gpui_kit::rgb(0xD5DAE1))
                             .child(Label::new("MIRRORDECK  ·  AIRPLAY")),
                     )
                     .child(Label::new("等待 iPhone 连接"))
@@ -1962,8 +1915,8 @@ fn preview_panel(
                             .px_3()
                             .py_2()
                             .rounded_lg()
-                            .bg(gpui_kit::rgb(0x14233B))
-                            .text_color(gpui_kit::rgb(0xAFC4DF))
+                            .bg(gpui_kit::rgb(0xD5DAE1))
+                            .text_color(gpui_kit::rgb(0x475569))
                             .child(Label::new(if status.is_empty() {
                                 "接收服务就绪 · 等待设备"
                             } else {
