@@ -1518,33 +1518,33 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                                         ));
                                                     }
                                                 }))
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .gap_3()
-                                                    .pt_2()
-                                                    .child(
-                                                        Button::new("preview-smaller")
-                                                            .label("−")
-                                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                                let width = this.preview_width.unwrap_or(232.0);
-                                                                this.preview_width = Some((width - 24.0).max(160.0));
-                                                                cx.notify();
-                                                            })),
-                                                    )
-                                                    .child(Label::new("调整投屏大小"))
-                                                    .child(
-                                                        Button::new("preview-larger")
-                                                            .label("+")
-                                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                                let width = this.preview_width.unwrap_or(232.0);
-                                                                this.preview_width = Some((width + 24.0).min(360.0));
-                                                                cx.notify();
-                                                            })),
-                                                    ),
-                                            )
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap_3()
+                        .pt_2()
+                        .child(
+                            Button::new("preview-smaller")
+                                .label("−")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let width = this.preview_width.unwrap_or(232.0);
+                                    this.preview_width = Some((width - 24.0).max(160.0));
+                                    cx.notify();
+                                })),
+                        )
+                        .child(Label::new("调整投屏大小"))
+                        .child(
+                            Button::new("preview-larger")
+                                .label("+")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let width = this.preview_width.unwrap_or(232.0);
+                                    this.preview_width = Some((width + 24.0).min(360.0));
+                                    cx.notify();
+                                })),
+                        ),
                 ),
         )
 }
