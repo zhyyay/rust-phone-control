@@ -18,7 +18,9 @@ use anyhow::{Context, Result, bail};
 use super::media::{RtpPacket, parse_rtp_packet};
 
 pub const MAX_H264_ACCESS_UNIT_SIZE: usize = 8 * 1024 * 1024;
-pub const DEFAULT_RTP_QUEUE_CAPACITY: usize = 4;
+/// Keep at most two complete access units waiting for decode (about 33 ms at 60 fps).
+/// If the decoder falls behind, the existing IDR recovery path prevents stale-frame playback.
+pub const DEFAULT_RTP_QUEUE_CAPACITY: usize = 2;
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 const ANNEX_B_START_CODE: &[u8] = &[0, 0, 0, 1];
 
