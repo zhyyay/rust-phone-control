@@ -1,6 +1,7 @@
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 #[cfg(windows)]
 use gpui::MouseButton;
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::component::{
     ActiveTheme as _,
     button::{Button, ButtonVariants},
