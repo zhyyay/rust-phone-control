@@ -1930,7 +1930,6 @@ fn pending_airplay_approval_panel(
 fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
     preview_panel(
         app.preview_image.clone(),
-        app.preview_status.clone(),
         Arc::clone(&app.preview_surface_bounds),
     )
 }
@@ -1943,7 +1942,6 @@ fn preview_panel_for_app(_: &PhoneControlApp) -> impl IntoElement {
 #[cfg(windows)]
 fn preview_panel(
     image: Option<Arc<Image>>,
-    status: String,
     preview_surface_bounds: Arc<Mutex<Option<PreviewSurfaceBounds>>>,
 ) -> impl IntoElement {
     // Keep the receiver surface portrait-oriented like a phone display.
@@ -1988,19 +1986,6 @@ fn preview_panel(
                     .h_full()
                     .gap_3()
                     .text_color(gpui_kit::rgb(0xE5EDF8))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .px_3()
-                            .py_1()
-                            .rounded_full()
-                            .bg(gpui_kit::rgb(0xD5DAE1))
-                            .child(Label::new("MIRRORDECK  ·  AIRPLAY")),
-                    )
-                    .child(Label::new("等待 iPhone 连接"))
-                    .child(Label::new("在 iPhone 控制中心打开「屏幕镜像」"))
                     .child(Label::new("等待 iPhone 连接"))
                     .child(Label::new("在 iPhone 控制中心打开「屏幕镜像」")),
             )
