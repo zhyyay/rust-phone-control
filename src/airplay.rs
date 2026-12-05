@@ -46,6 +46,12 @@ pub(crate) use latest_slot::LatestPendingSlot;
 mod pairing_store;
 mod plist;
 mod rtsp;
+
+/// Select the receiver display profile advertised to iOS on the next
+/// screen-mirroring negotiation: 0=720p, 1=1080p, 2=1440p.
+pub fn set_mirroring_quality(profile: u8) {
+    rtsp::set_mirroring_quality(profile);
+}
 mod server;
 #[allow(dead_code)]
 mod setup;
