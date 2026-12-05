@@ -283,7 +283,10 @@ impl PhoneControlApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut app = Self::default();
         #[cfg(windows)]
-        crate::airplay::set_mirroring_quality(app.mirroring_quality);
+        {
+            app.mirroring_quality = 1;
+            crate::airplay::set_mirroring_quality(app.mirroring_quality);
+        }
         app.keyboard_input = Some(cx.new(|cx| {
             InputState::new(window, cx).placeholder("输入 ASCII 文本，按发送传到 iPhone")
         }));
@@ -1496,7 +1499,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                             Button::new("preview-larger")
                                 .label("+")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    let width = this.preview_width.unwrap_or(232.0);
+                                    let width = this.preview_width.unwrap_or(280.0);
                                     this.preview_width = Some((width + 24.0).min(400.0));
                                     cx.notify();
                                 })),
