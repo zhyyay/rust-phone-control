@@ -10,6 +10,7 @@ use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream, UdpSocket};
 use std::sync::{
     Arc,
+    atomic::{AtomicU8, Ordering},
     mpsc::{self, Receiver},
 };
 use std::thread::{self, JoinHandle};
@@ -31,6 +32,22 @@ use super::{
     tlv8::{self, Tlv},
 };
 use ::plist::{Dictionary, Value};
+
+/// Receiver display profile advertised to iOS during /info capability negotiation.
+/// Changes take effect when the iPhone starts a new mirroring negotiation.
+static MIRRORING_QUALITY: AtomicU8 = AtomicU8::new(1);
+
+pub fn set_mirroring_quality(profile: u8) {
+    MIRRORING_QUALITY.store(profile.min(2), Ordering::Release);
+}
+
+fn mirroring_display_profile() -> (i64, i64, f64) {
+    match MIRRORING_QUALITY.load(Ordering::Acquire) {
+        0 => (1280, 720, 60.0),
+        2 => (2560, 1440, 60.0),
+        _ => (1920, 1080, 60.0),
+    }
+}
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 64 * 1024;
@@ -3723,18 +3740,19 @@ fn screen_mirroring_info_dictionary() -> Result<Dictionary, String> {
     dictionary.insert("vv".into(), Value::Integer(2.into()));
     dictionary.insert("initialVolume".into(), Value::Integer((-120).into()));
 
-    // The desktop preview is currently a 16:9 receiver surface. Report a
-    // conservative 1080p/60Hz display mode; media resolution is negotiated
-    // independently by the mirroring stream.
+    // Advertise the selected receiver display profile. iOS may use this
+    // capability when choosing the mirroring encoder format; the actual media
+    // stream remains negotiated independently during SETUP.
+    let (display_width, display_height, refresh_rate) = mirroring_display_profile();
     let mut display = Dictionary::new();
     display.insert("features".into(), Value::Integer(14.into()));
-    display.insert("height".into(), Value::Integer(1080.into()));
-    display.insert("heightPixels".into(), Value::Integer(1080.into()));
+    display.insert("height".into(), Value::Integer(display_height.into()));
+    display.insert("heightPixels".into(), Value::Integer(display_height.into()));
     display.insert("heightPhysical".into(), Value::Integer(0.into()));
-    display.insert("width".into(), Value::Integer(1920.into()));
-    display.insert("widthPixels".into(), Value::Integer(1920.into()));
+    display.insert("width".into(), Value::Integer(display_width.into()));
+    display.insert("widthPixels".into(), Value::Integer(display_width.into()));
     display.insert("widthPhysical".into(), Value::Integer(0.into()));
-    display.insert("refreshRate".into(), Value::Real(60.0));
+    display.insert("refreshRate".into(), Value::Real(refresh_rate));
     display.insert("overscanned".into(), Value::Boolean(true));
     display.insert("rotation".into(), Value::Boolean(true));
     display.insert("uuid".into(), Value::String(pairing_id));
