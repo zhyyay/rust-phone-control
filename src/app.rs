@@ -263,6 +263,9 @@ pub struct PhoneControlApp {
     /// Last pointer location while a left-button drag is active in the preview.
     #[cfg(windows)]
     preview_pointer_position: Option<(f32, f32)>,
+    /// User-adjustable width of the phone preview; height follows a 1:2 ratio.
+    #[cfg(windows)]
+    preview_width: Option<f32>,
     #[cfg(windows)]
     renderer_init_attempted: bool,
     #[cfg(windows)]
@@ -1389,6 +1392,8 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
 }
 
 fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
+    #[cfg(windows)]
+    let preview_width = app.preview_width.unwrap_or(232.0).clamp(160.0, 360.0);
     div()
         .flex()
         .flex_1()
@@ -1399,6 +1404,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
         .child(
             div()
                 .flex()
+                .flex_col()
                 .items_center()
                 .justify_center()
                 .w_full()
@@ -1409,8 +1415,8 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                             div()
                                                 .flex()
                                                 .flex_col()
-                                                .w(px(232.))
-                                                .h(px(464.))
+                                                .w(px(preview_width))
+                                                .h(px(preview_width * 2.))
                                                 .p_1()
                                                 .rounded_xl()
                                                 .bg(gpui_kit::rgb(0xAEB8C6))
@@ -1512,6 +1518,33 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                                         ));
                                                     }
                                                 }))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .gap_3()
+                                                    .pt_2()
+                                                    .child(
+                                                        Button::new("preview-smaller")
+                                                            .label("−")
+                                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                                let width = this.preview_width.unwrap_or(232.0);
+                                                                this.preview_width = Some((width - 24.0).max(160.0));
+                                                                cx.notify();
+                                                            })),
+                                                    )
+                                                    .child(Label::new("调整投屏大小"))
+                                                    .child(
+                                                        Button::new("preview-larger")
+                                                            .label("+")
+                                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                                let width = this.preview_width.unwrap_or(232.0);
+                                                                this.preview_width = Some((width + 24.0).min(360.0));
+                                                                cx.notify();
+                                                            })),
+                                                    ),
+                                            )
                 ),
         )
 }
