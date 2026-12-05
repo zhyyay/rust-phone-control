@@ -12,7 +12,8 @@ use std::mem::ManuallyDrop;
 #[cfg(windows)]
 use windows_062::Win32::{
     Media::MediaFoundation::{
-        IMFMediaBuffer, MF_LOW_LATENCY, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
+        IMFMediaBuffer, MF_LOW_LATENCY, MF_SA_D3D11_AWARE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE,
+        MF_MT_FRAME_SIZE,
         MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
         MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video,
         MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_LOCALMFT, MFT_ENUM_FLAG_SORTANDFILTER,
@@ -677,6 +678,16 @@ impl<'runtime> H264Decoder<'runtime> {
         .map_err(|error| MediaFoundationError::ActivationFailed(error.code().0))?;
         drop(activations);
 
+        // Record whether this MFT can accept a D3D11 device manager. This is
+        // deliberately diagnostic-only until the decoder and renderer share
+        // the same D3D11 device; enabling the attribute without that shared
+        // device would make hardware activation unreliable on some drivers.
+        let d3d11_aware = unsafe { transform.GetAttributes() }
+            .ok()
+            .and_then(|attributes| unsafe { attributes.GetUINT32(&MF_SA_D3D11_AWARE).ok() })
+            .unwrap_or(0)
+            != 0;
+
         // Ask Media Foundation to minimize decoder buffering where the selected
         // transform supports the standard low-latency attribute. This is a hint,
         // not proof of DXVA or zero-copy output; the D3D11 device-manager path is
@@ -759,6 +770,7 @@ impl<'runtime> H264Decoder<'runtime> {
             input_stream,
             output_stream,
             low_latency_enabled,
+            d3d11_aware,
             "Windows H.264 decoder MFT activated with NV12 output"
         );
 
