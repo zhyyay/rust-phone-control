@@ -1158,9 +1158,6 @@ impl Render for PhoneControlApp {
         crate::logging::startup_checkpoint("render: header built");
         let workspace = render_workspace(self, cx);
         crate::logging::startup_checkpoint("render: workspace built");
-        let footer = render_footer(cx);
-        crate::logging::startup_checkpoint("render: footer built");
-
         let root = div()
             .flex()
             .flex_col()
@@ -1170,8 +1167,7 @@ impl Render for PhoneControlApp {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(header)
-            .child(workspace)
-            .child(footer);
+            .child(workspace);
         crate::logging::startup_checkpoint("render: element tree built");
         root
     }
@@ -1197,7 +1193,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
         .flex()
         .items_center()
         .justify_between()
-        .h(px(48.))
+        .h(px(42.))
         .px_4()
         .rounded_xl()
         .bg(cx.theme().sidebar)
@@ -1277,7 +1273,7 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
         .flex()
         .flex_col()
         .id("device-sidebar")
-        .w(px(190.))
+        .w(px(176.))
         .h_full()
         .min_h(px(0.))
         .overflow_y_scroll()
@@ -1525,7 +1521,7 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
         .flex()
         .flex_col()
         .id("control-sidebar")
-        .w(px(208.))
+        .w(px(196.))
         .h_full()
         .min_h(px(0.))
         .overflow_y_scroll()
@@ -1716,23 +1712,6 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                     cx.notify();
                 })),
         )
-}
-
-fn render_footer(cx: &Context<PhoneControlApp>) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .h(px(34.))
-        .px_3()
-        .rounded_lg()
-        .bg(cx.theme().sidebar)
-        .text_color(cx.theme().muted)
-        .border_1()
-        .border_color(cx.theme().border)
-        .child(Label::new("●  无线连接"))
-        .child(Label::new("实时画面 · H.264"))
-        .child(Label::new("本地网络传输"))
 }
 
 fn pending_airplay_approval_panel(
