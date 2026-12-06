@@ -2152,7 +2152,11 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         .child(
                             Button::new("settings-quality-smooth")
                                 .primary()
-                                .label(if app.mirroring_quality == 0 { "✓ 流畅 720p" } else { "流畅 720p" })
+                                .label(if app.mirroring_quality == 0 {
+                                    "✓ 流畅 720p"
+                                } else {
+                                    "流畅 720p"
+                                })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.mirroring_quality = 0;
                                     crate::airplay::set_mirroring_quality(0);
@@ -2162,7 +2166,11 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         .child(
                             Button::new("settings-quality-standard")
                                 .primary()
-                                .label(if app.mirroring_quality == 1 { "✓ 标准 1080p" } else { "标准 1080p" })
+                                .label(if app.mirroring_quality == 1 {
+                                    "✓ 标准 1080p"
+                                } else {
+                                    "标准 1080p"
+                                })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.mirroring_quality = 1;
                                     crate::airplay::set_mirroring_quality(1);
@@ -2172,7 +2180,11 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         .child(
                             Button::new("settings-quality-high")
                                 .primary()
-                                .label(if app.mirroring_quality == 2 { "✓ 高清 1440p" } else { "高清 1440p" })
+                                .label(if app.mirroring_quality == 2 {
+                                    "✓ 高清 1440p"
+                                } else {
+                                    "高清 1440p"
+                                })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.mirroring_quality = 2;
                                     crate::airplay::set_mirroring_quality(2);
@@ -2240,11 +2252,13 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .border_color(cx.theme().border)
                 .child(Label::new("外部接收器"))
                 .child(Label::new("用于兼容性排查；日常无线投屏仍使用内置接收器"))
-                .child(if let Some(input) = app.external_receiver_executable.as_ref() {
-                    div().child(Input::new(input).w_full())
-                } else {
-                    div().child(Label::new("外部接收器路径输入未初始化"))
-                })
+                .child(
+                    if let Some(input) = app.external_receiver_executable.as_ref() {
+                        div().child(Input::new(input).w_full())
+                    } else {
+                        div().child(Label::new("外部接收器路径输入未初始化"))
+                    },
+                )
                 .child(if let Some(input) = app.external_receiver_args.as_ref() {
                     div().child(Input::new(input).w_full())
                 } else {
@@ -2287,10 +2301,16 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .border_1()
                 .border_color(cx.theme().border)
                 .child(Label::new("诊断"))
-                .child(Label::new("可展开主界面右侧的传输诊断，查看视频接收、解码和渲染状态"))
+                .child(Label::new(
+                    "可展开主界面右侧的传输诊断，查看视频接收、解码和渲染状态",
+                ))
                 .child(
                     Button::new("settings-toggle-diagnostics")
-                        .label(if app.show_debug_details { "收起传输诊断" } else { "显示传输诊断" })
+                        .label(if app.show_debug_details {
+                            "收起传输诊断"
+                        } else {
+                            "显示传输诊断"
+                        })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.show_debug_details = !this.show_debug_details;
                             this.show_settings = false;
