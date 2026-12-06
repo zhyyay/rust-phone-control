@@ -418,6 +418,16 @@ pub fn zenlink_video_source() -> Box<dyn zenlink_core::source::VideoSource> {
 }
 
 #[cfg(windows)]
+pub fn zenlink_receiver_state() -> u8 {
+    zenlink_video_source::receiver_state()
+}
+
+#[cfg(windows)]
+pub fn end_zenlink_video_session() {
+    zenlink_video_source::end_session()
+}
+
+#[cfg(windows)]
 pub fn start() -> anyhow::Result<()> {
     zenlink_backend::start()
 }
