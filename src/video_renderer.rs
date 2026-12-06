@@ -1040,34 +1040,15 @@ unsafe extern "system" fn native_preview_wndproc(
                 tracing::warn!(error = %error, "Could not dispatch native preview mouse-down");
             }
         }
-        WM_MOUSEMOVE
-            if mouse_buttons_match_wparam(
-                NATIVE_PREVIEW_HELD_BUTTONS.with(Cell::get),
-                wparam.0 as u32,
-            ) =>
-        {
-            let previous = NATIVE_PREVIEW_LAST_POINTER.with(|last| last.replace(Some((x, y))));
-            if let Some((previous_x, previous_y)) = previous {
-                let dx = x.saturating_sub(previous_x);
-                let dy = y.saturating_sub(previous_y);
-                if dx != 0 || dy != 0 {
-                    if let Err(error) =
-                        crate::input::ble::desktop::dispatch_event(InputEvent::PointerMove {
-                            dx,
-                            dy,
-                        })
-                    {
-                        tracing::warn!(error = %error, "Could not dispatch native preview pointer movement");
-                    }
-                }
-            }
-        }
         WM_MOUSEMOVE => {
-            // A captured move that no longer reports every locally held button
-            // means a button-up transition was missed. Clear the remote mouse
-            // state instead of leaving a drag/button stuck indefinitely.
+            // Forward ordinary hover movement as well as dragging. Without this,
+            // the phone receives clicks but the pointer cannot reach an app icon
+            // unless the user holds the mouse button while moving.
             let held = NATIVE_PREVIEW_HELD_BUTTONS.with(Cell::get);
             if mouse_capture_state_lost(held, wparam.0 as u32) {
+                // A captured move that no longer reports every locally held button
+                // means a button-up transition was missed. Clear the remote mouse
+                // state instead of leaving a drag/button stuck indefinitely.
                 NATIVE_PREVIEW_HELD_BUTTONS.with(|buttons| buttons.set(MouseButtons::NONE));
                 NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
                 if let Err(error) = crate::input::ble::desktop::dispatch_event(
@@ -1077,6 +1058,22 @@ unsafe extern "system" fn native_preview_wndproc(
                 }
                 if unsafe { GetCapture() } == hwnd {
                     let _ = unsafe { ReleaseCapture() };
+                }
+            } else {
+                let previous = NATIVE_PREVIEW_LAST_POINTER.with(|last| last.replace(Some((x, y))));
+                if let Some((previous_x, previous_y)) = previous {
+                    let dx = x.saturating_sub(previous_x);
+                    let dy = y.saturating_sub(previous_y);
+                    if dx != 0 || dy != 0 {
+                        if let Err(error) =
+                            crate::input::ble::desktop::dispatch_event(InputEvent::PointerMove {
+                                dx,
+                                dy,
+                            })
+                        {
+                            tracing::warn!(error = %error, "Could not dispatch native preview pointer movement");
+                        }
+                    }
                 }
             }
         }
