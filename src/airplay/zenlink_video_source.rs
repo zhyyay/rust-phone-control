@@ -455,6 +455,7 @@ impl RecordStream for AirPlayRecordStream {
 #[cfg(test)]
 mod tests {
     use super::contains_keyframe;
+    use std::time::Instant;
 
     #[test]
     fn describes_h264_access_unit_nal_types_and_lengths() {
