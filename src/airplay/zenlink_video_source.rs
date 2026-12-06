@@ -207,7 +207,7 @@ impl VideoSource for AirPlayVideoSource {
     }
 
     fn finished(&self) -> bool {
-        false
+        RECEIVER_STATE.load(Ordering::Acquire) == 0
     }
 }
 
