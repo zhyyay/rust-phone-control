@@ -1543,31 +1543,12 @@ impl<'runtime> H264Decoder<'runtime> {
                 buffer_lock.unlock()?;
                 (data, current_length, stride)
             };
-            let current_length = unsafe { buffer.GetCurrentLength() }
-                .map_err(|error| MediaFoundationError::BufferFailed(error.code().0))?
-                as usize;
             if current_length > MAX_DECODED_NV12_BYTES {
                 return Err(MediaFoundationError::OutputBufferTooLarge);
             }
             if current_length > max_frame_bytes {
                 return Err(MediaFoundationError::OutputMemoryBudgetExceeded);
             }
-            if current_length < required_length {
-                return Err(MediaFoundationError::OutputBufferTooSmall {
-                    actual: current_length,
-                    required: required_length,
-                });
-            }
-            let mut source = std::ptr::null_mut();
-            unsafe { buffer.Lock(&mut source, None, None) }
-                .map_err(|error| MediaFoundationError::BufferFailed(error.code().0))?;
-            let buffer_lock = MediaBufferLock::new(&buffer);
-            if source.is_null() {
-                return Err(MediaFoundationError::NullBuffer);
-            }
-            // SAFETY: current_length is the valid data length reported by MF.
-            let mut data = unsafe { std::slice::from_raw_parts(source, current_length) }.to_vec();
-            buffer_lock.unlock()?;
             if current_length > MAX_DECODED_NV12_BYTES {
                 return Err(MediaFoundationError::OutputBufferTooLarge);
             }
