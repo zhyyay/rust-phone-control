@@ -365,10 +365,11 @@ impl Render for PhoneControlApp {
                             }
                             if let Ok(mut slot) = self.zenlink_video_view.lock() {
                                 *slot = Some(view);
-                                tracing::info!(
-                                    "ZenLink Media Foundation decoder and D3D11 VideoView started"
-                                );
+                                tracing::info!("ZenLink VideoView created for the GPUI preview");
                             }
+                            crate::airplay::register_zenlink_video_view(Arc::clone(
+                                &self.zenlink_video_view,
+                            ));
                         }
                         Err(error) => {
                             tracing::error!(error = %error, "Could not create ZenLink VideoView; native video preview is unavailable")
@@ -437,7 +438,6 @@ impl Render for PhoneControlApp {
             let zenlink_video_view = Arc::clone(&self.zenlink_video_view);
             self.frame_poll_task = Some(cx.spawn(async move |this, cx| {
                 let mut pairing_refresh_ticks = 0u8;
-                let mut last_zenlink_receiver_state = 0u8;
                 // Once native presentation fails, prepare subsequent bitmap
                 // fallback frames on the background executor rather than
                 // converting NV12/BGRA while the GPUI thread is blocked.
@@ -756,19 +756,6 @@ impl Render for PhoneControlApp {
                     };
 
                     let zenlink_receiver_state = crate::airplay::zenlink_receiver_state();
-                    if zenlink_receiver_state != last_zenlink_receiver_state {
-                        if let Ok(mut slot) = zenlink_video_view.lock() {
-                            if let Some(view) = slot.as_mut() {
-                                if zenlink_receiver_state == 0 {
-                                    view.stop();
-                                    crate::airplay::end_zenlink_video_session();
-                                } else if last_zenlink_receiver_state == 0 {
-                                    view.start_source(crate::airplay::zenlink_video_source());
-                                }
-                            }
-                        }
-                        last_zenlink_receiver_state = zenlink_receiver_state;
-                    }
 
                     let updated = this.update(cx, |this, cx| {
                         let mut changed = false;
