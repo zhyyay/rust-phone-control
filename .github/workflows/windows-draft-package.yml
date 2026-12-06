@@ -100,7 +100,7 @@ jobs:
             "Draft Windows x64 build artifact for review only."
             "This ZIP is not an installer and is not a claim of portable runtime completeness."
             "The project currently declares GPL-3.0-only; no Apache-2.0 relicensing is implied."
-            "ZenLink legacy AirPlay receiver is integrated and playfair.dll is bundled. This is not an Apple-authorized AirPlay 2 SAP SDK; HEVC and AirPlay audio output are not enabled in this draft."
+            "ZenLink AirPlay, PlayFair, Media Foundation video decoding, and D3D11 VideoView are integrated; playfair.dll is bundled. HEVC is advertised only when a compatible Media Foundation decoder is detected. AirPlay AAC-ELD audio playback is not integrated in this draft."
             "The file manifest covers payload files and intentionally excludes the manifest and checksum file themselves."
             "Review the exact binary, dependency SBOM, runtime requirements, and all bundled notices before redistribution."
           ) | Set-Content -Path (Join-Path $stage "PACKAGE-METADATA.txt") -Encoding utf8
