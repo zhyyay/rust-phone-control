@@ -3,7 +3,7 @@
 //! Application-maintained ZenLink copy: scope both records to the advertised LAN
 //! addresses and report asynchronous mDNS socket/daemon errors.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, UdpSocket};
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -27,6 +27,26 @@ pub fn lan_ipv4() -> Vec<IpAddr> {
         .collect();
     ips.sort_by_key(|ip| ip.to_string());
     ips.dedup();
+
+    // Ask Windows' routing table which local IPv4 it would use for an ordinary
+    // outbound connection. UDP connect only selects a route; it sends no packet.
+    // Prefer that active adapter when it is one of our non-virtual LAN candidates.
+    let route_ip = UdpSocket::bind(("0.0.0.0", 0))
+        .ok()
+        .and_then(|socket| {
+            socket.connect(("1.1.1.1", 53)).ok()?;
+            socket.local_addr().ok()
+        })
+        .map(|address| IpAddr::V4(address.ip()));
+    if let Some(ip) = route_ip {
+        if ips.contains(&ip) {
+            log::info!("airplay: selected default-route LAN address {ip} for mDNS");
+            return vec![ip];
+        }
+        log::warn!(
+            "airplay: default route uses {ip}, which is not a filtered LAN adapter; using available LAN candidates {ips:?}"
+        );
+    }
     ips
 }
 
