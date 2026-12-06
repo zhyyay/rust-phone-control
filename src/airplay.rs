@@ -180,20 +180,14 @@ pub fn airplay_diagnostics() -> anyhow::Result<AirPlayDiagnostics> {
 #[cfg(windows)]
 pub fn pipeline_status_label() -> &'static str {
     match PIPELINE_STAGE.load(Ordering::Acquire) {
-        0 => "AirPlay：未启动",
-        1 => "AirPlay：等待 iPhone 连接",
-        2 => "RTSP：iPhone 已连接，等待配对验证",
-        3 => "配对验证通过：等待 FairPlay SAP",
-        4 => "FairPlay 阻塞：未配置授权 SAP Provider",
-        5 => "FairPlay：已发送 M2，等待 iPhone M3",
-        6 => "FairPlay：M3 已由 Provider 处理，等待媒体 SETUP",
-        7 => "RTSP SETUP：媒体流监听已建立",
-        8 => "RTSP RECORD：媒体接收会话已就绪",
-        9 => "媒体 TCP：iPhone 已连接",
-        10 => "媒体数据：首个媒体包已接收",
-        11 => "视频已解码：等待桌面预览呈现",
-        12 => "预览帧已提交到桌面渲染层",
-        _ => "AirPlay：状态未知",
+        0 => "ZenLink AirPlay：未启动",
+        1 => "ZenLink AirPlay：等待 iPhone 连接",
+        2 => "ZenLink AirPlay：iPhone 已连接，等待视频配置",
+        3..=9 => "ZenLink AirPlay：正在协商镜像会话",
+        10 => "ZenLink AirPlay：正在接收视频数据",
+        11 => "ZenLink 视频：首帧已解码",
+        12 => "ZenLink 视频：首帧已呈现",
+        _ => "ZenLink AirPlay：状态未知",
     }
 }
 
