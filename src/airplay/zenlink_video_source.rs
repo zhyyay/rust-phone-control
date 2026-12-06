@@ -398,7 +398,7 @@ impl RecordStream for AirPlayRecordStream {
                         let window_max_us = FRAME_QUEUE_WAIT_MAX_US.swap(0, Ordering::AcqRel);
                         tracing::info!(
                             record_count = count,
-                            keyframe,
+                            keyframe = key,
                             queue_wait_ms = queue_wait.as_secs_f64() * 1000.0,
                             window_samples,
                             window_avg_ms = if window_samples > 0 { window_total_us as f64 / window_samples as f64 / 1000.0 } else { 0.0 },
@@ -473,12 +473,12 @@ mod tests {
             rx: Arc::new(Mutex::new(rx)),
             last_config: Arc::new(Mutex::new(None)),
         };
-        assert!(channel.tx.send(Event::Frame { data: vec![1], key: false }).is_ok());
-        assert!(channel.tx.send(Event::Frame { data: vec![2], key: true }).is_ok());
-        assert!(channel.tx.send(Event::Frame { data: vec![3], key: false }).is_ok());
-        assert!(channel.tx.send(Event::Frame { data: vec![4], key: false }).is_ok());
-        assert!(channel.tx.send(Event::Frame { data: vec![5], key: false }).is_ok());
-        assert!(channel.tx.send(Event::Frame { data: vec![6], key: false }).is_ok());
+        assert!(channel.tx.send(Event::Frame { data: vec![1], key: false, enqueued_at: Instant::now() }).is_ok());
+        assert!(channel.tx.send(Event::Frame { data: vec![2], key: true, enqueued_at: Instant::now() }).is_ok());
+        assert!(channel.tx.send(Event::Frame { data: vec![3], key: false, enqueued_at: Instant::now() }).is_ok());
+        assert!(channel.tx.send(Event::Frame { data: vec![4], key: false, enqueued_at: Instant::now() }).is_ok());
+        assert!(channel.tx.send(Event::Frame { data: vec![5], key: false, enqueued_at: Instant::now() }).is_ok());
+        assert!(channel.tx.send(Event::Frame { data: vec![6], key: false, enqueued_at: Instant::now() }).is_ok());
 
         discard_queued_frames(&channel);
 
@@ -487,7 +487,7 @@ mod tests {
         assert_eq!(remaining.len(), 1);
         assert!(matches!(
             &remaining[0],
-            Event::Frame { data, key: true } if data == &vec![2]
+            Event::Frame { data, key: true, .. } if data == &vec![2]
         ));
     }
 
