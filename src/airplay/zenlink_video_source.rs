@@ -1,8 +1,8 @@
 //! Adapter from ZenLink AirPlay access units to ZenLink's shared VideoSource API.
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
-use std::time::Duration;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use zenlink_core::api::{Codec, CodecInfo};
 use zenlink_core::source::{RecordStream, VideoSource};
@@ -208,7 +208,10 @@ fn describe_access_unit(data: &[u8], hevc: bool) -> String {
         let len = u32::from_be_bytes(data[offset..offset + 4].try_into().unwrap()) as usize;
         offset += 4;
         if len == 0 || offset.saturating_add(len) > data.len() {
-            return format!("malformed_nal_length={len} remaining={}", data.len().saturating_sub(offset));
+            return format!(
+                "malformed_nal_length={len} remaining={}",
+                data.len().saturating_sub(offset)
+            );
         }
         let nal = &data[offset..offset + len];
         let kind = if hevc {
@@ -219,12 +222,21 @@ fn describe_access_unit(data: &[u8], hevc: bool) -> String {
         } else {
             nal[0] & 0x1f
         };
-        let prefix = nal.iter().take(4).map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join("");
+        let prefix = nal
+            .iter()
+            .take(4)
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<Vec<_>>()
+            .join("");
         units.push(format!("type={kind},bytes={len},prefix={prefix}"));
         offset += len;
     }
     if offset != data.len() {
-        return format!("units=[{}] trailing_bytes={}", units.join(";"), data.len().saturating_sub(offset));
+        return format!(
+            "units=[{}] trailing_bytes={}",
+            units.join(";"),
+            data.len().saturating_sub(offset)
+        );
     }
     format!("units=[{}]", units.join(";"))
 }
@@ -320,7 +332,11 @@ impl RecordStream for AirPlayRecordStream {
             match event {
                 Event::Config(info) => return Some(Record::Config(info)),
                 Event::Frame { data, key } => {
-                    return Some(Record::Frame { key, rebuild: false, data });
+                    return Some(Record::Frame {
+                        key,
+                        rebuild: false,
+                        data,
+                    });
                 }
                 Event::End => return None,
             }
