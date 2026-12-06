@@ -56,7 +56,7 @@ struct ZenLinkRuntime {
 
 static RUNTIME: OnceLock<Mutex<Option<ZenLinkRuntime>>> = OnceLock::new();
 static FAIRPLAY_LOADED: AtomicBool = AtomicBool::new(false);
-type SharedVideoView = Arc<Mutex<Option<zenlink_video::VideoView>>>;
+pub(super) type SharedVideoView = Arc<Mutex<Option<zenlink_video::VideoView>>>;
 static VIDEO_VIEW: OnceLock<Mutex<Option<SharedVideoView>>> = OnceLock::new();
 
 fn video_view_slot() -> &'static Mutex<Option<SharedVideoView>> {
