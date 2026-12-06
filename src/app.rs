@@ -1400,7 +1400,12 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
         .child(render_left_sidebar(app, cx))
         .child(render_preview_column(app, cx))
         .when(app.show_settings, |layout| {
-            layout.child(render_settings_panel(app, cx).w(px(368.)).h_full())
+            layout.child(
+                div()
+                    .w(px(368.))
+                    .h_full()
+                    .child(render_settings_panel(app, cx)),
+            )
         });
     let dock = div()
         .flex()
