@@ -33,6 +33,9 @@ pub fn lan_ipv4() -> Vec<IpAddr> {
         "docker",
         "vbox",
         "bluetooth",
+        // Meta's 198.18.0.0/15 adapter is a virtual/tunnel interface, not the
+        // physical WLAN used by the iPhone.
+        "meta",
     ];
     let mut ips: Vec<IpAddr> = if_addrs::get_if_addrs()
         .unwrap_or_default()
@@ -43,7 +46,12 @@ pub fn lan_ipv4() -> Vec<IpAddr> {
         })
         .map(|interface| interface.ip())
         .filter(|ip| {
-            matches!(ip, IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_link_local())
+            matches!(ip, IpAddr::V4(v4)
+                if !v4.is_loopback()
+                    && !v4.is_link_local()
+                    // RFC 2544 benchmarking range used by some virtual adapters.
+                    && !(v4.octets()[0] == 198 && v4.octets()[1] == 18
+                        || v4.octets()[0] == 198 && v4.octets()[1] == 19))
         })
         .collect();
     ips.sort_by_key(|ip| ip.to_string());
