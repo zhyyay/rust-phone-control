@@ -1514,7 +1514,7 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
 }
 
 fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
-    let preview_width = app.preview_width.unwrap_or(280.0).clamp(160.0, 400.0);
+    let preview_width = app.preview_width.unwrap_or(280.0).clamp(160.0, 560.0);
     div()
         .flex()
         .flex_1()
@@ -1616,17 +1616,25 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                 .label("−")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     let width = this.preview_width.unwrap_or(280.0);
-                                    this.preview_width = Some((width - 24.0).max(160.0));
+                                    this.preview_width = Some((width - 32.0).max(160.0));
                                     cx.notify();
                                 })),
                         )
-                        .child(Label::new("调整投屏大小"))
+                        .child(Label::new(format!("投屏大小  {} px", preview_width as u32)))
                         .child(
                             Button::new("preview-larger")
                                 .label("+")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     let width = this.preview_width.unwrap_or(280.0);
-                                    this.preview_width = Some((width + 24.0).min(400.0));
+                                    this.preview_width = Some((width + 32.0).min(560.0));
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("preview-reset-size")
+                                .label("重置")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.preview_width = Some(280.0);
                                     cx.notify();
                                 })),
                         ),
