@@ -32,8 +32,8 @@ fn bridge() -> &'static Bridge {
 }
 
 /// Sender shared by the AirPlay sink. The bounded queue favours low latency over backlog.
-pub(super) fn set_receiver_state(state: u8) {
-    RECEIVER_STATE.store(state, Ordering::Release);
+pub(super) fn set_receiver_state(state: u8) -> u8 {
+    RECEIVER_STATE.swap(state, Ordering::AcqRel)
 }
 
 pub(super) fn receiver_state() -> u8 {
