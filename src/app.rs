@@ -1456,7 +1456,9 @@ fn preview_width_for_viewport(
     let available_width =
         (viewport_width - side_panel_width - settings_panel_width - horizontal_chrome).max(160.0);
     let available_height = (viewport_height - vertical_chrome).max(320.0);
-    (available_height / 2.0).min(available_width).clamp(160.0, 560.0)
+    (available_height / 2.0)
+        .min(available_width)
+        .clamp(160.0, 560.0)
 }
 
 fn render_workspace(
@@ -1478,12 +1480,11 @@ fn render_workspace(
         .child(render_left_sidebar(app, cx))
         .child(render_preview_column(app, cx, auto_preview_width))
         .when(app.show_settings, |layout| {
-            layout.child(
-                div()
-                    .w(px(368.))
-                    .h_full()
-                    .child(render_settings_panel(app, cx, auto_preview_width)),
-            )
+            layout.child(div().w(px(368.)).h_full().child(render_settings_panel(
+                app,
+                cx,
+                auto_preview_width,
+            )))
         });
     let dock = div()
         .flex()
@@ -1767,7 +1768,10 @@ fn render_preview_column(
     cx: &Context<PhoneControlApp>,
     auto_preview_width: f32,
 ) -> impl IntoElement {
-    let preview_width = app.preview_width.unwrap_or(auto_preview_width).clamp(160.0, 560.0);
+    let preview_width = app
+        .preview_width
+        .unwrap_or(auto_preview_width)
+        .clamp(160.0, 560.0);
     div()
         .flex()
         .flex_1()
