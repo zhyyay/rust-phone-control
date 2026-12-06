@@ -274,11 +274,6 @@ pub struct PhoneControlApp {
     /// Last pointer location while a left-button drag is active in the preview.
     #[cfg(windows)]
     preview_pointer_position: Option<(f32, f32)>,
-    /// Pointer origin and preview width while dragging the bottom-right resize grip.
-    #[cfg(windows)]
-    preview_resize_start: Option<(f32, f32, f32)>,
-    /// User-adjustable width of the phone preview; height follows a 1:2 ratio.
-    preview_width: Option<f32>,
     /// Receiver capability profile: 0=720p, 1=1080p, 2=1440p.
     #[cfg(windows)]
     mirroring_quality: u8,
@@ -1310,9 +1305,7 @@ impl Render for PhoneControlApp {
         let header = render_header(self, cx);
         crate::logging::startup_checkpoint("render: header built");
         // Keep the handset preview at one consistent default size for every iPhone model.
-        // Users can still resize it explicitly; changing stream resolution never changes the frame.
-        let auto_width = DEFAULT_PREVIEW_WIDTH;
-        let workspace = render_workspace(self, cx, auto_width);
+        let workspace = render_workspace(self, cx);
         crate::logging::startup_checkpoint("render: workspace built");
         let root = div()
             .flex()
@@ -1437,12 +1430,9 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
         )
 }
 
-const DEFAULT_PREVIEW_WIDTH: f32 = 320.0;
-
 fn render_workspace(
     app: &PhoneControlApp,
     cx: &Context<PhoneControlApp>,
-    auto_preview_width: f32,
 ) -> impl IntoElement {
     let stage = div()
         .flex()
@@ -1456,12 +1446,11 @@ fn render_workspace(
         .border_1()
         .border_color(gpui_kit::rgb(0xE8EDF4))
         .child(render_left_sidebar(app, cx))
-        .child(render_preview_column(app, cx, auto_preview_width))
+        .child(render_preview_column(app, cx))
         .when(app.show_settings, |layout| {
             layout.child(div().w(px(368.)).h_full().child(render_settings_panel(
                 app,
                 cx,
-                auto_preview_width,
             )))
         });
     let dock = div()
@@ -1744,7 +1733,6 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
 fn render_preview_column(
     app: &PhoneControlApp,
     cx: &Context<PhoneControlApp>,
-    _auto_preview_width: f32,
 ) -> impl IntoElement {
     // Match ZenLink's central stage: it occupies the available workspace,
     // while the video child is independently aspect-fitted inside it.
@@ -1828,7 +1816,6 @@ fn render_preview_column(
 fn render_settings_panel(
     app: &PhoneControlApp,
     cx: &Context<PhoneControlApp>,
-    auto_preview_width: f32,
 ) -> impl IntoElement {
     div()
         .flex()
