@@ -52,6 +52,12 @@ pub(super) fn receiver_state() -> u8 {
 /// Create a fresh channel for each mirror session. A stopped decoder can never
 /// steal the next session's codec configuration from its replacement.
 pub(super) fn source() -> Box<dyn VideoSource> {
+    // Counters are scoped to one AirPlay connection so the first packets from
+    // a second device are always visible in diagnostics.
+    CONFIG_COUNT.store(0, Ordering::Release);
+    FRAME_COUNT.store(0, Ordering::Release);
+    KEYFRAME_COUNT.store(0, Ordering::Release);
+    DROPPED_FRAME_COUNT.store(0, Ordering::Release);
     let (tx, rx) = mpsc::sync_channel(6);
     let channel = Channel {
         tx,
@@ -106,6 +112,11 @@ pub(super) fn send_config(description: Vec<u8>, hevc: bool, width: u32, height: 
         return;
     };
     let codec = if hevc { Codec::Hevc } else { Codec::H264 };
+    let parsed = zenlink_core::nal::parse_config(&codec, &description);
+    let (config_valid, parameter_set_bytes, nal_length_size) = match parsed {
+        Some(ref sets) => (true, sets.annexb.len(), sets.length_size),
+        None => (false, 0, 0),
+    };
     let info = CodecInfo {
         codec,
         description,
@@ -120,6 +131,9 @@ pub(super) fn send_config(description: Vec<u8>, hevc: bool, width: u32, height: 
         width,
         height,
         description_bytes = info.description.len(),
+        config_valid,
+        parameter_set_bytes,
+        nal_length_size,
         "AirPlay video codec configuration received"
     );
     if channel.tx.send(Event::Config(info)).is_err() {
