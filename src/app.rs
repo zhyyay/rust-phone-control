@@ -750,6 +750,15 @@ impl Render for PhoneControlApp {
 
                     let updated = this.update(cx, |this, cx| {
                         let mut changed = false;
+                        let preview_status = match zenlink_receiver_state {
+                            0 => "等待 iPhone 连接".to_owned(),
+                            1 => "iPhone 已连接，等待视频配置".to_owned(),
+                            _ => "ZenLink 正在接收投屏画面".to_owned(),
+                        };
+                        if this.preview_status != preview_status {
+                            this.preview_status = preview_status;
+                            changed = true;
+                        }
                         let connection_status = match rust_phone_control::input::ble::desktop::connection_state() {
                             rust_phone_control::input::ble::BleConnectionState::Disconnected => "未订阅 HID 报告",
                             rust_phone_control::input::ble::BleConnectionState::PartiallySubscribed => "部分 HID 报告已订阅",
