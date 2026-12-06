@@ -62,7 +62,8 @@ impl Advert {
                         Ok(DaemonEvent::IpAdd(ip)) => log::info!("airplay: mDNS interface address added: {ip}"),
                         Ok(DaemonEvent::IpDel(ip)) => log::warn!("airplay: mDNS interface address removed: {ip}"),
                         Ok(DaemonEvent::NameChange(change)) => log::warn!("airplay: mDNS name conflict: {} -> {}", change.original, change.new_name),
-                        Err(_) => thread::sleep(Duration::from_millis(200)),
+                        Err(mdns_sd::TryRecvError::Empty) => thread::sleep(Duration::from_millis(200)),
+                        Err(mdns_sd::TryRecvError::Disconnected) => break,
                     }
                 }
             })

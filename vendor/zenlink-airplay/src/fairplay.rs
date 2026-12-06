@@ -86,7 +86,7 @@ mod tests {
     #[test]
     fn setup_replies_and_key_match_python() {
         let dll = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../resources/windows/native/playfair/playfair.dll");
+            .join("../zenlink/ZenshiroDev/resources/windows/native/playfair/playfair.dll");
         load(&dll).unwrap();
         let mut fp = FairPlay::default();
         let setup = [
