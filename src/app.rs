@@ -348,7 +348,7 @@ impl Render for PhoneControlApp {
         #[cfg(windows)]
         if !self.renderer_init_attempted {
             self.renderer_init_attempted = true;
-            match crate::video_renderer::initialize_for_window(window) {
+            match crate::video_renderer::resolve_gpui_window_hwnd(window) {
                 Ok(hwnd) => {
                     tracing::info!(hwnd = format!("{hwnd:#x}"), "GPUI native HWND resolved for ZenLink VideoView");
                     match zenlink_video::VideoView::new(hwnd) {
