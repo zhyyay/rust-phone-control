@@ -236,6 +236,7 @@ mod fallback_result_tests {
 pub struct PhoneControlApp {
     airplay_status: String,
     ble_connection_status: String,
+    show_settings: bool,
     #[cfg(windows)]
     pending_airplay_controller: Option<String>,
     #[cfg(windows)]
@@ -1278,7 +1279,10 @@ impl Render for PhoneControlApp {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(header)
-            .child(workspace);
+            .when(self.show_settings, |root| {
+                root.child(render_settings_panel(self, cx))
+            })
+            .when(!self.show_settings, |root| root.child(workspace));
         crate::logging::startup_checkpoint("render: element tree built");
         root
     }
@@ -1382,6 +1386,14 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                         .label("停止接收")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.airplay_status = stop_airplay_status();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("open-settings")
+                        .label("设置")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_settings = !this.show_settings;
                             cx.notify();
                         })),
                 ),
@@ -2087,6 +2099,208 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                     app.d3d11_metrics_label.as_str()
                 }))
         })
+}
+
+fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.))
+        .overflow_y_scroll()
+        .gap_3()
+        .p_4()
+        .rounded_xl()
+        .bg(cx.theme().sidebar)
+        .border_1()
+        .border_color(cx.theme().border)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(Label::new("设置"))
+                        .child(Label::new("调整投屏画质、预览尺寸和接收器")),
+                )
+                .child(
+                    Button::new("close-settings")
+                        .label("返回投屏")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_settings = false;
+                            cx.notify();
+                        })),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_4()
+                .rounded_lg()
+                .bg(cx.theme().background)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(Label::new("投屏画质"))
+                .child(Label::new("选择接收端能力档位；更改后对下一次连接生效"))
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            Button::new("settings-quality-smooth")
+                                .primary()
+                                .label(if app.mirroring_quality == 0 { "✓ 流畅 720p" } else { "流畅 720p" })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.mirroring_quality = 0;
+                                    crate::airplay::set_mirroring_quality(0);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("settings-quality-standard")
+                                .primary()
+                                .label(if app.mirroring_quality == 1 { "✓ 标准 1080p" } else { "标准 1080p" })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.mirroring_quality = 1;
+                                    crate::airplay::set_mirroring_quality(1);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("settings-quality-high")
+                                .primary()
+                                .label(if app.mirroring_quality == 2 { "✓ 高清 1440p" } else { "高清 1440p" })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.mirroring_quality = 2;
+                                    crate::airplay::set_mirroring_quality(2);
+                                    cx.notify();
+                                })),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_4()
+                .rounded_lg()
+                .bg(cx.theme().background)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(Label::new("投屏窗口"))
+                .child(Label::new(format!(
+                    "当前预览宽度：{} 像素",
+                    app.preview_width.unwrap_or(280.0) as u32
+                )))
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            Button::new("settings-preview-smaller")
+                                .label("缩小")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let width = this.preview_width.unwrap_or(280.0);
+                                    this.preview_width = Some((width - 32.0).max(160.0));
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("settings-preview-larger")
+                                .label("放大")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let width = this.preview_width.unwrap_or(280.0);
+                                    this.preview_width = Some((width + 32.0).min(560.0));
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("settings-preview-reset")
+                                .label("恢复默认")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.preview_width = Some(280.0);
+                                    cx.notify();
+                                })),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_4()
+                .rounded_lg()
+                .bg(cx.theme().background)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(Label::new("外部接收器"))
+                .child(Label::new("用于兼容性排查；日常无线投屏仍使用内置接收器"))
+                .child(if let Some(input) = app.external_receiver_executable.as_ref() {
+                    div().child(Input::new(input).w_full())
+                } else {
+                    div().child(Label::new("外部接收器路径输入未初始化"))
+                })
+                .child(if let Some(input) = app.external_receiver_args.as_ref() {
+                    div().child(Input::new(input).w_full())
+                } else {
+                    div().child(Label::new("外部接收器参数输入未初始化"))
+                })
+                .child(
+                    Button::new("settings-start-external-receiver")
+                        .primary()
+                        .label("启动外部接收器")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let executable = this
+                                .external_receiver_executable
+                                .as_ref()
+                                .map(|input| input.read(cx).value().to_string())
+                                .unwrap_or_default();
+                            let args = this
+                                .external_receiver_args
+                                .as_ref()
+                                .map(|input| input.read(cx).value().to_string())
+                                .unwrap_or_default();
+                            this.external_receiver_status =
+                                start_external_receiver_status(executable, args);
+                            cx.notify();
+                        })),
+                )
+                .child(Label::new(if app.external_receiver_status.is_empty() {
+                    "外部接收器尚未启动"
+                } else {
+                    app.external_receiver_status.as_str()
+                })),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_4()
+                .rounded_lg()
+                .bg(cx.theme().background)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(Label::new("诊断"))
+                .child(Label::new("可展开主界面右侧的传输诊断，查看视频接收、解码和渲染状态"))
+                .child(
+                    Button::new("settings-toggle-diagnostics")
+                        .label(if app.show_debug_details { "收起传输诊断" } else { "显示传输诊断" })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_debug_details = !this.show_debug_details;
+                            this.show_settings = false;
+                            cx.notify();
+                        })),
+                ),
+        )
 }
 
 fn pending_airplay_approval_panel(
