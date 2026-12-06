@@ -395,6 +395,15 @@ impl Render for PhoneControlApp {
             self.quit_subscription = Some(cx.on_app_quit(|this, _cx| {
                 tracing::info!("GPUI application-quit cleanup: begin");
                 this.fallback_worker_cancel.store(true, Ordering::Release);
+                // Stop all GPUI-side users of the native VideoView before
+                // dropping it. The poll task can still call set_bounds while
+                // it owns the shared view slot, so cancel it before teardown.
+                if let Some(task) = this.frame_poll_task.take() {
+                    tracing::debug!("GPUI application-quit cleanup: cancelling frame poll task");
+                    drop(task);
+                    tracing::debug!("GPUI application-quit cleanup: frame poll task cancelled");
+                }
+
                 if let Ok(mut view) = this.zenlink_video_view.lock() {
                     if let Some(view) = view.as_mut() {
                         view.stop();
@@ -414,11 +423,6 @@ impl Render for PhoneControlApp {
                 // but awaits their returned futures only after the windows have
                 // been cleared. Release window-backed preview resources now,
                 // synchronously in the observer, rather than in the future.
-                if let Some(task) = this.frame_poll_task.take() {
-                    tracing::debug!("GPUI application-quit cleanup: cancelling frame poll task");
-                    drop(task);
-                    tracing::debug!("GPUI application-quit cleanup: frame poll task cancelled");
-                }
                 if let Some(image) = this.preview_image.take() {
                     tracing::debug!("GPUI application-quit cleanup: releasing preview image");
                     drop(image);
