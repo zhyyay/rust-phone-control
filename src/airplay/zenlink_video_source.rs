@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use zenlink_core::api::{Codec, CodecInfo};
 use zenlink_core::source::{RecordStream, VideoSource};
@@ -11,7 +11,7 @@ use zenlink_core::stream::Record;
 
 pub(super) enum Event {
     Config(CodecInfo),
-    Frame { data: Vec<u8>, key: bool },
+    Frame { data: Vec<u8>, key: bool, enqueued_at: Instant },
     End,
 }
 
@@ -37,6 +37,9 @@ static KEYFRAME_COUNT: AtomicU64 = AtomicU64::new(0);
 static DROPPED_FRAME_COUNT: AtomicU64 = AtomicU64::new(0);
 static VIDEO_RECORD_COUNT: AtomicU64 = AtomicU64::new(0);
 static VIDEO_RECORD_KEYFRAME_COUNT: AtomicU64 = AtomicU64::new(0);
+static FRAME_QUEUE_WAIT_TOTAL_US: AtomicU64 = AtomicU64::new(0);
+static FRAME_QUEUE_WAIT_SAMPLES: AtomicU64 = AtomicU64::new(0);
+static FRAME_QUEUE_WAIT_MAX_US: AtomicU64 = AtomicU64::new(0);
 
 fn bridge() -> &'static Bridge {
     BRIDGE.get_or_init(|| Bridge {
@@ -67,6 +70,9 @@ pub(super) fn source() -> Box<dyn VideoSource> {
     DROPPED_FRAME_COUNT.store(0, Ordering::Release);
     VIDEO_RECORD_COUNT.store(0, Ordering::Release);
     VIDEO_RECORD_KEYFRAME_COUNT.store(0, Ordering::Release);
+    FRAME_QUEUE_WAIT_TOTAL_US.store(0, Ordering::Release);
+    FRAME_QUEUE_WAIT_SAMPLES.store(0, Ordering::Release);
+    FRAME_QUEUE_WAIT_MAX_US.store(0, Ordering::Release);
     let (tx, rx) = mpsc::sync_channel(6);
     let channel = Channel {
         tx,
@@ -202,7 +208,7 @@ pub(super) fn send_frame(data: Vec<u8>, hevc: bool) {
             "AirPlay video access unit received"
         );
     }
-    match channel.tx.try_send(Event::Frame { data, key }) {
+    match channel.tx.try_send(Event::Frame { data, key, enqueued_at: Instant::now() }) {
         Ok(()) => {}
         Err(TrySendError::Full(event)) => {
             discard_queued_frames(&channel);
@@ -379,8 +385,27 @@ impl RecordStream for AirPlayRecordStream {
                     );
                     return Some(Record::Config(info));
                 }
-                Event::Frame { data, key } => {
+                Event::Frame { data, key, enqueued_at } => {
                     let count = VIDEO_RECORD_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+                    let queue_wait = enqueued_at.elapsed();
+                    let queue_wait_us = queue_wait.as_micros().min(u64::MAX as u128) as u64;
+                    FRAME_QUEUE_WAIT_TOTAL_US.fetch_add(queue_wait_us, Ordering::Relaxed);
+                    FRAME_QUEUE_WAIT_SAMPLES.fetch_add(1, Ordering::Relaxed);
+                    FRAME_QUEUE_WAIT_MAX_US.fetch_max(queue_wait_us, Ordering::Relaxed);
+                    if count <= 5 || count % 60 == 0 {
+                        let window_samples = FRAME_QUEUE_WAIT_SAMPLES.swap(0, Ordering::AcqRel);
+                        let window_total_us = FRAME_QUEUE_WAIT_TOTAL_US.swap(0, Ordering::AcqRel);
+                        let window_max_us = FRAME_QUEUE_WAIT_MAX_US.swap(0, Ordering::AcqRel);
+                        tracing::info!(
+                            record_count = count,
+                            keyframe,
+                            queue_wait_ms = queue_wait.as_secs_f64() * 1000.0,
+                            window_samples,
+                            window_avg_ms = if window_samples > 0 { window_total_us as f64 / window_samples as f64 / 1000.0 } else { 0.0 },
+                            window_max_ms = window_max_us as f64 / 1000.0,
+                            "AirPlay frame wait in VideoSource queue"
+                        );
+                    }
                     if key {
                         VIDEO_RECORD_KEYFRAME_COUNT.fetch_add(1, Ordering::Relaxed);
                     }
