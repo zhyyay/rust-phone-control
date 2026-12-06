@@ -1283,7 +1283,13 @@ impl Render for PhoneControlApp {
                                 );
                             }
 
-                            this.preview_has_presented_frame = true;
+                            // A decoded frame is not necessarily a visible frame:
+                            // native Present may have failed while the asynchronous GPUI
+                            // bitmap fallback is still being prepared. Do not reveal the
+                            // native child HWND until D3D11 actually presented a frame.
+                            // A completed fallback bitmap is independently safe to show.
+                            this.preview_has_presented_frame =
+                                display_path == "D3D11 原生预览" || this.preview_image.is_some();
                             this.preview_status = format!(
                                 "{display_path} · {width} × {height} · sequence {sequence}"
                             );
