@@ -58,7 +58,7 @@ pub fn lan_ipv4() -> Vec<IpAddr> {
             socket.connect(("1.1.1.1", 53)).ok()?;
             socket.local_addr().ok()
         })
-        .map(|address| IpAddr::V4(address.ip()));
+        .map(|address| address.ip());
     if let Some(ip) = route_ip {
         if ips.contains(&ip) {
             log::info!("airplay: selected default-route LAN address {ip} for mDNS");
