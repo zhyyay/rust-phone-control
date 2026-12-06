@@ -1934,7 +1934,7 @@ fn render_settings_panel(
                 .bg(cx.theme().background)
                 .border_1()
                 .border_color(cx.theme().border)
-                .child(Label::new("投屏窗口"))
+                
                 .child(Label::new(format!(
                     "当前预览宽度：{} 像素",
                     app.preview_width.unwrap_or(auto_preview_width) as u32
@@ -2219,16 +2219,22 @@ fn preview_panel(
     } else {
         div()
             .flex()
-            .flex_col()
             .items_center()
             .justify_center()
             .w_full()
             .h_full()
-            .gap_3()
             .bg(gpui_kit::rgb(0xF7F8FC))
-            .text_color(gpui_kit::rgb(0x475569))
-            .child(Label::new("等待 iPhone 连接"))
-            .child(Label::new("在 iPhone 控制中心打开「屏幕镜像」"))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .text_color(gpui_kit::rgb(0x475569))
+                    .child(Label::new("等待 iPhone 连接"))
+                    .child(Label::new("在 iPhone 控制中心打开「屏幕镜像」")),
+            )
     };
 
     let preview_surface_bounds_for_layout = Arc::clone(&preview_surface_bounds);
