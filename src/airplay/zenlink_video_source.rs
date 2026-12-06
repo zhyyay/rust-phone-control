@@ -25,6 +25,10 @@ struct Bridge {
 
 static BRIDGE: OnceLock<Bridge> = OnceLock::new();
 static RECEIVER_STATE: AtomicU8 = AtomicU8::new(0);
+static CONFIG_COUNT: AtomicU64 = AtomicU64::new(0);
+static FRAME_COUNT: AtomicU64 = AtomicU64::new(0);
+static KEYFRAME_COUNT: AtomicU64 = AtomicU64::new(0);
+static DROPPED_FRAME_COUNT: AtomicU64 = AtomicU64::new(0);
 
 fn bridge() -> &'static Bridge {
     BRIDGE.get_or_init(|| Bridge {
@@ -107,8 +111,17 @@ pub(super) fn send_config(description: Vec<u8>, hevc: bool, width: u32, height: 
         keyframes_on_request: false,
         display: Some((width, height)),
     };
+    let count = CONFIG_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+    tracing::info!(
+        config_count = count,
+        codec = if hevc { "HEVC" } else { "H.264" },
+        width,
+        height,
+        description_bytes = info.description.len(),
+        "AirPlay video codec configuration received"
+    );
     if channel.tx.send(Event::Config(info)).is_err() {
-        tracing::warn!("ZenLink VideoSource is no longer receiving codec configuration");
+        tracing::error!("ZenLink VideoSource is no longer receiving codec configuration");
     }
 }
 
@@ -117,16 +130,33 @@ pub(super) fn send_frame(data: Vec<u8>, hevc: bool) {
         return;
     };
     let key = contains_keyframe(&data, hevc);
+    let count = FRAME_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+    if key {
+        KEYFRAME_COUNT.fetch_add(1, Ordering::Relaxed);
+    }
+    if count == 1 || count % 120 == 0 {
+        tracing::info!(
+            frame_count = count,
+            keyframe_count = KEYFRAME_COUNT.load(Ordering::Relaxed),
+            frame_bytes = data.len(),
+            keyframe = key,
+            codec = if hevc { "HEVC" } else { "H.264" },
+            "AirPlay video access unit received"
+        );
+    }
     match channel.tx.try_send(Event::Frame { data, key }) {
         Ok(()) => {}
         Err(TrySendError::Full(event)) => {
             discard_queued_frames(&channel);
             if let Err(TrySendError::Full(_)) = channel.tx.try_send(event) {
-                tracing::trace!("ZenLink video source queue full; dropping newest frame");
+                let dropped = DROPPED_FRAME_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+                if dropped == 1 || dropped % 120 == 0 {
+                    tracing::warn!(dropped, "ZenLink video source queue is full; dropping frames");
+                }
             }
         }
         Err(TrySendError::Disconnected(_)) => {
-            tracing::debug!("ZenLink VideoSource decoder has stopped");
+            tracing::warn!("ZenLink VideoSource decoder has stopped; dropping incoming frame");
         }
     }
 }
