@@ -64,11 +64,19 @@ This notice covers the vendored crate only; it is not a complete inventory of th
 
 The project pins [zenvyzenshiro/zenlink](https://github.com/zenvyzenshiro/zenlink)
 as a Git submodule at commit `b41ecb04bce27e784c180ca2ad725c948b9b8926`.
-The reused `zenlink-airplay`, `zenlink-core`, and `zenlink-video` crates,
-together with the bundled `resources/windows/native/playfair` implementation,
-are GPL-3.0-only at the pinned revision. Their original license and copyright
-notices remain in the submodule. The root project is GPL-3.0-only; this
-integration does not relicense upstream files.
+The reused `zenlink-airplay`, `zenlink-core`, `zenlink-video`, and
+`zenlink-audio` crates, together with the bundled
+`resources/windows/native/playfair` implementation, are GPL-3.0-only at the
+pinned revision. Their original license and copyright notices remain in the
+submodule. The root project is GPL-3.0-only; this integration does not
+relicense upstream files.
+
+The bundled `resources/windows/native/zlaac/zlaac.dll` provides AAC-ELD
+decoding. It contains statically linked FFmpeg 9.0.2 AAC decoding,
+`libswresample`, and `libavutil`, under LGPL-2.1-or-later according to
+`ZenshiroDev/docs/THIRD_PARTY.md`. The Windows draft package includes the
+DLL and `LICENSES/LGPL-2.1-or-later.txt`; preserve the upstream FFmpeg source
+reference and build details from the ZenLink notice when redistributing.
 
 The ZenLink receiver implements legacy AirPlay 1-style pair-verify/FairPlay
 and screen-mirroring streams. It is not an Apple-authorized AirPlay 2 SAP SDK
@@ -76,7 +84,7 @@ and must not be described as universal AirPlay 2 support. The desktop's normal
 AirPlay Start action runs the pinned ZenLink receiver; compressed H.264/HEVC
 access units feed ZenLink's Media Foundation decoder and D3D11 `VideoView`.
 HEVC is advertised only when a compatible Media Foundation decoder is detected.
-AAC-ELD audio playback is not integrated. Physical iPhone validation is still
+AAC-ELD access units now feed ZenLink's zlaac FFmpeg decoder and WASAPI jitter-buffered output. Physical iPhone audio validation is still
 pending; a successful pairing or RTSP exchange is not proof of decoded video
 output.
 
