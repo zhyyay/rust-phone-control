@@ -272,6 +272,7 @@ impl BleHidService {
                         let device_id = clients.GetAt(0).ok()
                             .and_then(|client| client.Session().ok())
                             .and_then(|session| session.DeviceId().ok())
+                            .and_then(|id| id.Id().ok())
                             .map(|id| id.to_string());
                         if let Some(device_id) = device_id {
                             *keyboard_connected_device_id.lock().unwrap_or_else(|p| p.into_inner()) = Some(device_id);
