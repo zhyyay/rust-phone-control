@@ -166,7 +166,8 @@ pub fn airplay_diagnostics() -> anyhow::Result<AirPlayDiagnostics> {
         || (zenlink_running && zenlink_video::media_foundation_present());
     Ok(AirPlayDiagnostics {
         running: runtime.is_some() || zenlink_running,
-        built_in_receiver: runtime.is_some_and(|runtime| runtime.server.is_some()) || zenlink_running,
+        built_in_receiver: runtime.is_some_and(|runtime| runtime.server.is_some())
+            || zenlink_running,
         fairplay_provider_configured: FAIRPLAY_PROVIDER_CONFIGURED.load(Ordering::Acquire)
             || zenlink_fairplay_loaded,
         media_foundation_available,
