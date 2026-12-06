@@ -1299,12 +1299,12 @@ fn airplay_connection_indicator(app: &PhoneControlApp) -> (&'static str, u32) {
 
 fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     let (connection_label, connection_color) = airplay_connection_indicator(app);
-    let running = app.airplay_status.contains("Running");
+    let running = app.airplay_status.contains("运行中") || app.airplay_status.contains("Running");
     div()
         .flex()
         .items_center()
         .justify_between()
-        .h(px(42.))
+        .h(px(54.))
         .px_4()
         .rounded_xl()
         .bg(cx.theme().sidebar)
@@ -1314,14 +1314,14 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
             div()
                 .flex()
                 .items_center()
-                .gap_2()
+                .gap_3()
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .w(px(34.))
-                        .h(px(28.))
+                        .w(px(36.))
+                        .h(px(36.))
                         .rounded_lg()
                         .bg(cx.theme().primary)
                         .child(Label::new("▣")),
@@ -1331,8 +1331,8 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                         .flex()
                         .flex_col()
                         .gap_0()
-                        .child(Label::new("MirrorDeck  ·  无线投屏工作台"))
-                        .child(Label::new("AIRPLAY RECEIVER  /  DESKTOP")),
+                        .child(Label::new("无线投屏"))
+                        .child(Label::new("苹果设备 · 实时镜像与控制")),
                 ),
         )
         .child(
@@ -1341,68 +1341,96 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                 .items_center()
                 .gap_2()
                 .px_3()
-                .py_1()
+                .py_2()
                 .rounded_full()
-                .bg(if running {
-                    gpui_kit::rgb(0x173B30)
-                } else {
-                    gpui_kit::rgb(0x263244)
-                })
-                .child(
-                    div()
-                        .w(px(8.))
-                        .h(px(8.))
-                        .rounded_full()
-                        .bg(gpui_kit::rgb(connection_color)),
-                )
+                .bg(if running { gpui_kit::rgb(0x173B30) } else { gpui_kit::rgb(0x263244) })
+                .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(gpui_kit::rgb(connection_color)))
                 .text_color(cx.theme().foreground)
                 .child(Label::new(connection_label))
-                .child(Label::new(if running {
-                    "· 接收服务运行中"
-                } else {
-                    "· 接收服务未启动"
-                })),
+                .child(Label::new(if running { "接收服务运行中" } else { "接收服务未启动" })),
         )
-        .child(Label::new("设置"))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    Button::new("airplay-start-header")
+                        .primary()
+                        .label("启动接收")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.airplay_status = start_airplay_status();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("airplay-stop-header")
+                        .label("停止接收")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.airplay_status = stop_airplay_status();
+                            cx.notify();
+                        })),
+                ),
+        )
 }
 
+
 fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
-    // Keep the live preview in the first viewport. Security details are shown
-    // only when there is an actionable approval or a recent approval result.
+    let stage = div()
+        .flex()
+        .flex_1()
+        .min_w(px(0.))
+        .min_h(px(0.))
+        .gap_3()
+        .child(render_left_sidebar(app, cx))
+        .child(render_preview_column(app, cx))
+        .child(render_right_controls(app, cx));
+    let dock = div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .h(px(52.))
+        .px_3()
+        .rounded_xl()
+        .bg(cx.theme().sidebar)
+        .border_1()
+        .border_color(cx.theme().border)
+        .child(Button::new("dock-pointer-left").label("←").on_click(|_, _, _| move_ble(-24, 0)))
+        .child(Button::new("dock-pointer-up").label("↑").on_click(|_, _, _| move_ble(0, -24)))
+        .child(Button::new("dock-pointer-down").label("↓").on_click(|_, _, _| move_ble(0, 24)))
+        .child(Button::new("dock-pointer-right").label("→").on_click(|_, _, _| move_ble(24, 0)))
+        .child(Button::new("dock-tap").primary().label("点击").on_click(|_, _, _| left_click_ble()))
+        .child(Button::new("dock-scroll-up").label("向上滚动").on_click(|_, _, _| scroll_ble(-3)))
+        .child(Button::new("dock-scroll-down").label("向下滚动").on_click(|_, _, _| scroll_ble(3)));
     let mut workspace = div()
         .flex()
         .flex_col()
         .flex_1()
         .min_w(px(0.))
         .min_h(px(0.))
-        .gap_2();
+        .gap_3()
+        .child(stage)
+        .child(dock);
     if app.pending_airplay_controller.is_some() || !app.airplay_approval_status.is_empty() {
         workspace = workspace.child(pending_airplay_approval_panel(app, cx));
     }
-    workspace.child(
-        div()
-            .flex()
-            .flex_1()
-            .min_w(px(0.))
-            .min_h(px(0.))
-            .gap_2()
-            .child(render_left_sidebar(app, cx))
-            .child(render_preview_column(app, cx))
-            .child(render_right_controls(app, cx)),
-    )
+    workspace
 }
 
+
 fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
+    let (connection_label, connection_color) = airplay_connection_indicator(app);
     div()
         .flex()
         .flex_col()
         .id("device-sidebar")
-        .w(px(176.))
+        .w(px(190.))
         .h_full()
         .min_h(px(0.))
         .overflow_y_scroll()
         .p_3()
-        .gap_2()
+        .gap_3()
         .rounded_xl()
         .bg(cx.theme().sidebar)
         .border_1()
@@ -1413,13 +1441,7 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 .flex_col()
                 .gap_1()
                 .child(Label::new("设备"))
-                .child(Label::new("管理已连接的 iPhone")),
-        )
-        .child(
-            Button::new("connect-new-device")
-                .primary()
-                .label("+ 连接新设备")
-                .on_click(|_, _, _| tracing::info!("Connect-new-device entry selected")),
+                .child(Label::new("管理已发现和已连接的设备")),
         )
         .child(
             div()
@@ -1438,71 +1460,60 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(
-                            div()
-                                .w(px(8.))
-                                .h(px(8.))
-                                .rounded_full()
-                                .bg(gpui_kit::rgb(airplay_connection_indicator(app).1)),
-                        )
-                        .child(Label::new(airplay_connection_indicator(app).0)),
-                ),
+                        .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(gpui_kit::rgb(connection_color)))
+                        .child(Label::new(connection_label)),
+                )
+                .child(Label::new(if app.preview_status.is_empty() { "等待设备连接" } else { app.preview_status.as_str() })),
         )
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap_1()
+                .gap_2()
                 .p_3()
                 .rounded_lg()
-                .bg(cx.theme().sidebar)
+                .bg(cx.theme().background)
                 .border_1()
                 .border_color(cx.theme().border)
-                .child(Label::new("蓝牙 HID"))
-                .child(Label::new("通过蓝牙使用鼠标和键盘控制手机"))
-                .child(Label::new(app.ble_connection_status.as_str())),
-        )
-        .child(
-            div()
-                .flex()
-                .gap_2()
-                .child(
-                    Button::new("ble-start")
-                        .primary()
-                        .label("启动蓝牙")
-                        .on_click(|_, _, _| start_ble()),
-                )
-                .child(
-                    Button::new("ble-stop")
-                        .label("停止")
-                        .on_click(|_, _, _| stop_ble()),
-                ),
-        )
-        .child(Label::new("⌁  连接方式"))
-        .child(
-            div()
-                .flex()
-                .gap_1()
+                .child(Label::new("无线投屏"))
+                .child(Label::new("确保电脑和 iPhone 连接到同一个无线网络"))
                 .child(
                     Button::new("connection-wireless")
                         .primary()
-                        .label("启动 AirPlay")
+                        .label("启动接收服务")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.airplay_status = start_airplay_status();
                             cx.notify();
                         })),
                 )
                 .child(
-                    Button::new("connection-usb")
-                        .label("USB")
-                        .on_click(|_, _, _| {
-                            tracing::info!("USB transport adapter is not wired yet")
-                        }),
-                )
+                    Button::new("connection-wireless-stop")
+                        .label("停止接收服务")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.airplay_status = stop_airplay_status();
+                            cx.notify();
+                        })),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .rounded_lg()
+                .bg(cx.theme().background)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(Label::new("蓝牙控制"))
+                .child(Label::new("无线鼠标和键盘控制"))
+                .child(Label::new(if app.ble_connection_status.is_empty() { "尚未启动" } else { app.ble_connection_status.as_str() }))
                 .child(
-                    Button::new("connection-qr")
-                        .label("扫码")
-                        .on_click(|_, _, _| tracing::info!("QR pairing entry selected")),
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(Button::new("ble-start").primary().label("启动").on_click(|_, _, _| start_ble()))
+                        .child(Button::new("ble-stop").label("停止").on_click(|_, _, _| stop_ble())),
                 ),
         )
         .child(div().flex_1())
@@ -1513,12 +1524,15 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 .gap_1()
                 .p_3()
                 .rounded_lg()
-                .bg(cx.theme().sidebar)
+                .bg(cx.theme().background)
+                .border_1()
+                .border_color(cx.theme().border)
                 .child(Label::new("设备信息"))
                 .child(Label::new("电量       —"))
                 .child(Label::new("存储       —")),
         )
 }
+
 
 fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     let preview_width = app.preview_width.unwrap_or(280.0).clamp(160.0, 560.0);
@@ -1800,146 +1814,59 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
         .flex()
         .flex_col()
         .id("control-sidebar")
-        .w(px(196.))
+        .w(px(218.))
         .h_full()
         .min_h(px(0.))
         .overflow_y_scroll()
         .p_3()
-        .gap_2()
+        .gap_3()
         .rounded_xl()
         .bg(cx.theme().sidebar)
         .border_1()
         .border_color(cx.theme().border)
-        .child(Label::new("⌘  快捷控制"))
-        .child(Label::new("鼠标控制 · 蓝牙 HID"))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(move_button("mouse-up", "↑", 0, -24)),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .child(move_button("mouse-left", "←", -24, 0))
-                .child(
-                    Button::new("mouse-click")
-                        .primary()
-                        .label("点击")
-                        .on_click(|_, _, _| left_click_ble()),
-                )
-                .child(move_button("mouse-right", "→", 24, 0)),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(move_button("mouse-down", "↓", 0, 24)),
-        )
-        .child(
-            div()
-                .flex()
-                .gap_2()
-                .child(
-                    Button::new("mouse-scroll-up")
-                        .label("滚轮上")
-                        .on_click(|_, _, _| scroll_ble(-3)),
-                )
-                .child(
-                    Button::new("mouse-scroll-down")
-                        .label("滚轮下")
-                        .on_click(|_, _, _| scroll_ble(3)),
-                ),
-        )
-        .child(Label::new("外部 AirPlay 接收器（可选）"))
+        .child(Label::new("快捷控制"))
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap_1()
-                .p_2()
+                .gap_2()
+                .p_3()
                 .rounded_lg()
-                .bg(cx.theme().sidebar)
-                .text_color(cx.theme().foreground)
+                .bg(cx.theme().background)
                 .border_1()
                 .border_color(cx.theme().border)
-                .child(
-                    if let Some(input) = app.external_receiver_executable.as_ref() {
-                        div().child(Input::new(input).w_full())
-                    } else {
-                        div().child(Label::new("可执行文件路径未初始化"))
-                    },
-                )
-                .child(if let Some(input) = app.external_receiver_args.as_ref() {
-                    div().child(Input::new(input).w_full())
-                } else {
-                    div().child(Label::new("启动参数未初始化"))
-                })
-                .child(Label::new(if app.external_receiver_status.is_empty() {
-                    "未启动"
-                } else {
-                    app.external_receiver_status.as_str()
-                }))
+                .child(Label::new("鼠标"))
+                .child(div().flex().items_center().justify_center().child(move_button("mouse-up", "↑", 0, -24)))
                 .child(
                     div()
                         .flex()
-                        .gap_1()
-                        .child(
-                            Button::new("external-airplay-start")
-                                .primary()
-                                .label("启动外部接收器")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    let executable = this
-                                        .external_receiver_executable
-                                        .as_ref()
-                                        .map(|input| input.read(cx).value().to_string())
-                                        .unwrap_or_default();
-                                    let args = this
-                                        .external_receiver_args
-                                        .as_ref()
-                                        .map(|input| input.read(cx).value().to_string())
-                                        .unwrap_or_default();
-                                    this.external_receiver_status =
-                                        start_external_receiver_status(executable, args);
-                                    this.airplay_status = this.external_receiver_status.clone();
-                                    cx.notify();
-                                })),
-                        )
-                        .child(Button::new("external-airplay-stop").label("停止").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.external_receiver_status = stop_airplay_status();
-                                this.airplay_status = this.external_receiver_status.clone();
-                                cx.notify();
-                            }),
-                        ))
-                        .child(
-                            Button::new("external-airplay-refresh")
-                                .label("刷新状态")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.external_receiver_status =
-                                        refresh_external_receiver_status();
-                                    cx.notify();
-                                })),
-                        ),
+                        .items_center()
+                        .justify_center()
+                        .gap_2()
+                        .child(move_button("mouse-left", "←", -24, 0))
+                        .child(Button::new("mouse-click").primary().label("点击").on_click(|_, _, _| left_click_ble()))
+                        .child(move_button("mouse-right", "→", 24, 0)),
+                )
+                .child(div().flex().items_center().justify_center().child(move_button("mouse-down", "↓", 0, 24)))
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(Button::new("mouse-scroll-up").label("向上滚动").on_click(|_, _, _| scroll_ble(-3)))
+                        .child(Button::new("mouse-scroll-down").label("向下滚动").on_click(|_, _, _| scroll_ble(3))),
                 ),
         )
-        .child(Label::new("电脑键盘输入到手机"))
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap_1()
-                .p_2()
+                .gap_2()
+                .p_3()
                 .rounded_lg()
-                .bg(cx.theme().sidebar)
-                .text_color(cx.theme().foreground)
+                .bg(cx.theme().background)
                 .border_1()
                 .border_color(cx.theme().border)
+                .child(Label::new("键盘输入"))
                 .child(if let Some(input) = app.keyboard_input.as_ref() {
                     div().child(Input::new(input).w_full())
                 } else {
@@ -1950,47 +1877,81 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         .primary()
                         .label("发送到手机")
                         .on_click(cx.listener(|this, _, window, cx| {
-                            let Some(input) = this.keyboard_input.as_ref() else {
-                                return;
-                            };
+                            let Some(input) = this.keyboard_input.as_ref() else { return; };
                             let text = input.read(cx).value().to_string();
-                            if text.is_empty() || !send_text_ble(text) {
-                                return;
-                            }
+                            if text.is_empty() || !send_text_ble(text) { return; }
                             input.update(cx, |state, cx| state.set_value("", window, cx));
                         })),
                 ),
         )
-        .child(Label::new("文件传输"))
         .child(
             div()
                 .flex()
                 .flex_col()
-                .items_center()
-                .justify_center()
-                .h(px(64.))
-                .p_2()
+                .gap_2()
+                .p_3()
                 .rounded_lg()
-                .bg(cx.theme().sidebar)
-                .text_color(cx.theme().foreground)
+                .bg(cx.theme().background)
                 .border_1()
                 .border_color(cx.theme().border)
-                .child(Label::new("⇧"))
-                .child(Label::new("拖拽文件到此处发送到手机")),
+                .child(Label::new("投屏画质"))
+                .child(Button::new("quality-smooth").label(if app.mirroring_quality == 0 { "✓ 流畅 · 720p" } else { "流畅 · 720p" }).on_click(cx.listener(|this, _, _, cx| {
+                    this.mirroring_quality = 0;
+                    crate::airplay::set_mirroring_quality(0);
+                    cx.notify();
+                })))
+                .child(Button::new("quality-standard").label(if app.mirroring_quality == 1 { "✓ 标准 · 1080p" } else { "标准 · 1080p" }).on_click(cx.listener(|this, _, _, cx| {
+                    this.mirroring_quality = 1;
+                    crate::airplay::set_mirroring_quality(1);
+                    cx.notify();
+                })))
+                .child(Button::new("quality-high").label(if app.mirroring_quality == 2 { "✓ 高清 · 1440p" } else { "高清 · 1440p" }).on_click(cx.listener(|this, _, _, cx| {
+                    this.mirroring_quality = 2;
+                    crate::airplay::set_mirroring_quality(2);
+                    cx.notify();
+                }))),
         )
-        .child(Label::new("控制选项"))
-        .child(Label::new("鼠标控制手机"))
-        .child(Label::new("同步剪贴板"))
-        .child(Label::new("投屏时熄灭手机屏幕"))
-        .child(Label::new("显示触控点"))
         .child(
-            Button::new("airplay-disconnect")
-                .label("断开连接")
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .rounded_lg()
+                .bg(cx.theme().background)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(Label::new("连接状态"))
+                .child(Label::new(if app.airplay_status.is_empty() { "接收服务尚未启动" } else { app.airplay_status.as_str() }))
+                .child(
+                    Button::new("airplay-disconnect")
+                        .label("断开投屏")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.airplay_status = stop_airplay_status();
+                            cx.notify();
+                        })),
+                ),
+        )
+        .child(
+            Button::new("toggle-transport-details")
+                .label(if app.show_debug_details { "收起传输诊断" } else { "查看传输诊断" })
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.airplay_status = stop_airplay_status();
+                    this.show_debug_details = !this.show_debug_details;
                     cx.notify();
                 })),
         )
+        .when(app.show_debug_details, |panel| {
+            panel
+                .p_3()
+                .rounded_lg()
+                .bg(cx.theme().background)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(Label::new("传输诊断"))
+                .child(Label::new(if app.pipeline_status.is_empty() { "暂无诊断信息" } else { app.pipeline_status.as_str() }))
+                .child(Label::new("画面渲染"))
+                .child(Label::new(if app.d3d11_metrics_label.is_empty() { "暂无性能数据" } else { app.d3d11_metrics_label.as_str() }))
+        })
 }
 
 fn pending_airplay_approval_panel(
@@ -2138,7 +2099,7 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
 
 #[cfg(not(windows))]
 fn preview_panel_for_app(_: &PhoneControlApp) -> impl IntoElement {
-    Label::new("AirPlay live preview is available on Windows")
+    Label::new("实时投屏预览仅支持 Windows")
 }
 
 #[cfg(windows)]
@@ -2425,12 +2386,12 @@ fn copy_airplay_pairing_code(_: &mut App) {}
 
 #[cfg(windows)]
 fn airplay_pairing_code_label() -> String {
-    format!("iPhone pairing code: {}", crate::airplay::setup_code())
+    format!("iPhone 配对码：{}", crate::airplay::setup_code())
 }
 
 #[cfg(not(windows))]
 fn airplay_pairing_code_label() -> String {
-    "iPhone pairing code: Windows only".to_owned()
+    "配对码功能仅支持 Windows".to_owned()
 }
 
 #[cfg(windows)]
@@ -2462,7 +2423,7 @@ fn start_external_receiver_status(executable: String, args_json: String) -> Stri
 
 #[cfg(not(windows))]
 fn start_external_receiver_status(_: String, _: String) -> String {
-    "Unavailable · Windows only".to_owned()
+    "当前功能仅支持 Windows".to_owned()
 }
 
 #[cfg(windows)]
@@ -2590,12 +2551,12 @@ fn start_airplay_status() -> String {
     match crate::airplay::start() {
         Ok(()) => {
             tracing::info!("AirPlay start button completed successfully");
-            "Running · ZenLink legacy AirPlay · TCP 7100 · H.264 mirror".to_owned()
+            "接收服务运行中".to_owned()
         }
         Err(error) => {
             let message = format!("{error:#}");
             tracing::error!(error = %message, "Could not start AirPlay receiver");
-            format!("Start failed: {message}")
+            format!("启动失败：{message}")
         }
     }
 }
@@ -2610,12 +2571,12 @@ fn stop_airplay_status() -> String {
     match crate::airplay::stop() {
         Ok(()) => {
             tracing::info!("AirPlay stop button completed successfully");
-            "Stopped".to_owned()
+            "已停止".to_owned()
         }
         Err(error) => {
             let message = format!("{error:#}");
             tracing::error!(error = %message, "Could not stop AirPlay receiver");
-            format!("Stop failed: {message}")
+            format!("停止失败：{message}")
         }
     }
 }
