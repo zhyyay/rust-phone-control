@@ -1280,10 +1280,7 @@ impl Render for PhoneControlApp {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(header)
-            .when(self.show_settings, |root| {
-                root.child(render_settings_panel(self, cx))
-            })
-            .when(!self.show_settings, |root| root.child(workspace));
+            .child(workspace);
         crate::logging::startup_checkpoint("render: element tree built");
         root
     }
@@ -1309,36 +1306,27 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
         .flex()
         .items_center()
         .justify_between()
-        .h(px(54.))
-        .px_4()
-        .rounded_xl()
-        .bg(cx.theme().sidebar)
-        .border_1()
-        .border_color(cx.theme().border)
+        .h(px(46.))
+        .px_3()
+        .gap_2()
+        .bg(cx.theme().background)
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap_3()
+                .gap_2()
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .w(px(36.))
-                        .h(px(36.))
-                        .rounded_lg()
+                        .w(px(24.))
+                        .h(px(24.))
+                        .rounded_md()
                         .bg(cx.theme().primary)
-                        .child(Label::new("▣")),
+                        .child(Label::new("Z")),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_0()
-                        .child(Label::new("无线投屏"))
-                        .child(Label::new("苹果设备 · 实时镜像与控制")),
-                ),
+                .child(Label::new("ZenLink")),
         )
         .child(
             div()
@@ -1346,13 +1334,11 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                 .items_center()
                 .gap_2()
                 .px_3()
-                .py_2()
+                .py_1()
                 .rounded_full()
-                .bg(if running {
-                    gpui_kit::rgb(0x173B30)
-                } else {
-                    gpui_kit::rgb(0x263244)
-                })
+                .bg(cx.theme().sidebar)
+                .border_1()
+                .border_color(cx.theme().border)
                 .child(
                     div()
                         .w(px(8.))
@@ -1360,23 +1346,18 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                         .rounded_full()
                         .bg(gpui_kit::rgb(connection_color)),
                 )
-                .text_color(cx.theme().foreground)
-                .child(Label::new(connection_label))
-                .child(Label::new(if running {
-                    "接收服务运行中"
-                } else {
-                    "接收服务未启动"
-                })),
+                .child(Label::new(if running { "投屏中" } else { connection_label })),
         )
+        .child(div().flex_1())
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap_2()
+                .gap_1()
                 .child(
                     Button::new("airplay-start-header")
                         .primary()
-                        .label("启动接收")
+                        .label("开始")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.airplay_status = start_airplay_status();
                             cx.notify();
@@ -1384,7 +1365,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                 )
                 .child(
                     Button::new("airplay-stop-header")
-                        .label("停止接收")
+                        .label("停止")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.airplay_status = stop_airplay_status();
                             cx.notify();
@@ -1392,7 +1373,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                 )
                 .child(
                     Button::new("open-settings")
-                        .label("设置")
+                        .label(if app.show_settings { "关闭设置" } else { "设置" })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.show_settings = !this.show_settings;
                             cx.notify();
@@ -1407,56 +1388,65 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
         .flex_1()
         .min_w(px(0.))
         .min_h(px(0.))
-        .gap_3()
+        .gap_2()
         .child(render_left_sidebar(app, cx))
         .child(render_preview_column(app, cx))
-        .child(render_right_controls(app, cx));
+        .when(app.show_settings, |layout| {
+            layout.child(render_settings_panel(app, cx).w(px(368.)).h_full())
+        });
     let dock = div()
         .flex()
         .items_center()
         .justify_center()
-        .gap_2()
-        .h(px(52.))
-        .px_3()
-        .rounded_xl()
-        .bg(cx.theme().sidebar)
-        .border_1()
-        .border_color(cx.theme().border)
+        .h(px(46.))
         .child(
-            Button::new("dock-pointer-left")
-                .label("←")
-                .on_click(|_, _, _| move_ble(-24, 0)),
-        )
-        .child(
-            Button::new("dock-pointer-up")
-                .label("↑")
-                .on_click(|_, _, _| move_ble(0, -24)),
-        )
-        .child(
-            Button::new("dock-pointer-down")
-                .label("↓")
-                .on_click(|_, _, _| move_ble(0, 24)),
-        )
-        .child(
-            Button::new("dock-pointer-right")
-                .label("→")
-                .on_click(|_, _, _| move_ble(24, 0)),
-        )
-        .child(
-            Button::new("dock-tap")
-                .primary()
-                .label("点击")
-                .on_click(|_, _, _| left_click_ble()),
-        )
-        .child(
-            Button::new("dock-scroll-up")
-                .label("向上滚动")
-                .on_click(|_, _, _| scroll_ble(-3)),
-        )
-        .child(
-            Button::new("dock-scroll-down")
-                .label("向下滚动")
-                .on_click(|_, _, _| scroll_ble(3)),
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .px_3()
+                .h(px(40.))
+                .rounded_full()
+                .bg(cx.theme().sidebar)
+                .border_1()
+                .border_color(cx.theme().border)
+                .child(
+                    Button::new("dock-pointer-left")
+                        .label("←")
+                        .on_click(|_, _, _| move_ble(-24, 0)),
+                )
+                .child(
+                    Button::new("dock-pointer-up")
+                        .label("↑")
+                        .on_click(|_, _, _| move_ble(0, -24)),
+                )
+                .child(
+                    Button::new("dock-tap")
+                        .primary()
+                        .label("点击")
+                        .on_click(|_, _, _| left_click_ble()),
+                )
+                .child(
+                    Button::new("dock-pointer-down")
+                        .label("↓")
+                        .on_click(|_, _, _| move_ble(0, 24)),
+                )
+                .child(
+                    Button::new("dock-pointer-right")
+                        .label("→")
+                        .on_click(|_, _, _| move_ble(24, 0)),
+                )
+                .child(
+                    Button::new("dock-scroll-up")
+                        .label("滚轮 ↑")
+                        .on_click(|_, _, _| scroll_ble(-3)),
+                )
+                .child(
+                    Button::new("dock-scroll-down")
+                        .label("滚轮 ↓")
+                        .on_click(|_, _, _| scroll_ble(3)),
+                ),
         );
     let mut workspace = div()
         .flex()
@@ -1464,7 +1454,7 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
         .flex_1()
         .min_w(px(0.))
         .min_h(px(0.))
-        .gap_3()
+        .gap_2()
         .child(stage)
         .child(dock);
     if app.pending_airplay_controller.is_some() || !app.airplay_approval_status.is_empty() {
@@ -1479,72 +1469,76 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
         .flex()
         .flex_col()
         .id("device-sidebar")
-        .w(px(190.))
+        .w(px(208.))
         .h_full()
         .min_h(px(0.))
         .overflow_y_scrollbar()
-        .p_3()
-        .gap_3()
-        .rounded_xl()
+        .p_2()
+        .gap_2()
+        .rounded_2xl()
         .bg(cx.theme().sidebar)
         .border_1()
         .border_color(cx.theme().border)
         .child(
             div()
                 .flex()
-                .flex_col()
-                .gap_1()
-                .child(Label::new("设备"))
-                .child(Label::new("管理已发现和已连接的设备")),
+                .items_center()
+                .h(px(32.))
+                .px_2()
+                .child(Label::new("主页")),
         )
         .child(
             div()
                 .flex()
-                .flex_col()
+                .items_center()
+                .h(px(26.))
+                .px_2()
+                .child(Label::new("设备")),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
                 .gap_2()
-                .p_3()
+                .h(px(46.))
+                .px_2()
                 .rounded_lg()
                 .bg(cx.theme().primary)
-                .border_1()
-                .border_color(cx.theme().border)
-                .child(Label::new("我的设备"))
-                .child(Label::new("▣  iPhone"))
+                .child(Label::new("▣"))
                 .child(
                     div()
                         .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .w(px(8.))
-                                .h(px(8.))
-                                .rounded_full()
-                                .bg(gpui_kit::rgb(connection_color)),
-                        )
-                        .child(Label::new(connection_label)),
+                        .flex_col()
+                        .flex_1()
+                        .gap_0()
+                        .child(Label::new("iPhone"))
+                        .child(Label::new(if app.preview_status.is_empty() {
+                            "等待连接"
+                        } else {
+                            app.preview_status.as_str()
+                        })),
                 )
-                .child(Label::new(if app.preview_status.is_empty() {
-                    "等待设备连接"
-                } else {
-                    app.preview_status.as_str()
-                })),
+                .child(
+                    div()
+                        .w(px(8.))
+                        .h(px(8.))
+                        .rounded_full()
+                        .bg(gpui_kit::rgb(connection_color)),
+                ),
         )
         .child(
             div()
                 .flex()
                 .flex_col()
                 .gap_2()
-                .p_3()
-                .rounded_lg()
-                .bg(cx.theme().background)
-                .border_1()
-                .border_color(cx.theme().border)
-                .child(Label::new("无线投屏"))
-                .child(Label::new("确保电脑和 iPhone 连接到同一个无线网络"))
+                .px_2()
+                .pt_2()
+                .child(Label::new("连接设备"))
+                .child(Label::new("让 iPhone 与电脑连接同一 Wi-Fi，然后在控制中心选择屏幕镜像。"))
                 .child(
                     Button::new("connection-wireless")
                         .primary()
-                        .label("启动接收服务")
+                        .label("启动接收")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.airplay_status = start_airplay_status();
                             cx.notify();
@@ -1552,7 +1546,7 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 )
                 .child(
                     Button::new("connection-wireless-stop")
-                        .label("停止接收服务")
+                        .label("停止接收")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.airplay_status = stop_airplay_status();
                             cx.notify();
@@ -1564,13 +1558,9 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 .flex()
                 .flex_col()
                 .gap_2()
-                .p_3()
-                .rounded_lg()
-                .bg(cx.theme().background)
-                .border_1()
-                .border_color(cx.theme().border)
+                .px_2()
+                .pt_2()
                 .child(Label::new("蓝牙控制"))
-                .child(Label::new("无线鼠标和键盘控制"))
                 .child(Label::new(if app.ble_connection_status.is_empty() {
                     "尚未启动"
                 } else {
@@ -1592,21 +1582,6 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                                 .on_click(|_, _, _| stop_ble()),
                         ),
                 ),
-        )
-        .child(div().flex_1())
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .p_3()
-                .rounded_lg()
-                .bg(cx.theme().background)
-                .border_1()
-                .border_color(cx.theme().border)
-                .child(Label::new("设备信息"))
-                .child(Label::new("电量       —"))
-                .child(Label::new("存储       —")),
         )
 }
 
