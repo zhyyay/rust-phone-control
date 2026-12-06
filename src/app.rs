@@ -2031,9 +2031,9 @@ fn pending_airplay_approval_panel(
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.airplay_approval_status =
                                         match crate::airplay::revoke_trusted_controller(&target) {
-                                            Ok(true) => format!("Authorization revoked for {target}. Reconnection requires approval."),
-                                            Ok(false) => format!("Authorization for {target} was already absent."),
-                                            Err(error) => format!("Could not revoke {target}: {error}"),
+                                            Ok(true) => format!("已撤销设备 {target} 的授权；重新连接时需要再次批准。"),
+                                            Ok(false) => format!("设备 {target} 当前没有授权记录。"),
+                                            Err(error) => format!("撤销设备 {target} 的授权失败：{error}"),
                                         };
                                     tracing::info!(status = %this.airplay_approval_status, "AirPlay revoke action");
                                     cx.notify();
@@ -2062,9 +2062,9 @@ fn pending_airplay_approval_panel(
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.airplay_approval_status =
                                     match crate::airplay::clear_denied_controller(&target) {
-                                        Ok(true) => format!("Denial cleared for {target}. The device must still be approved."),
-                                        Ok(false) => format!("Denial for {target} was already absent."),
-                                        Err(error) => format!("Could not clear denial for {target}: {error}"),
+                                        Ok(true) => format!("已解除设备 {target} 的拒绝状态；仍需批准该设备。"),
+                                        Ok(false) => format!("设备 {target} 当前没有拒绝记录。"),
+                                        Err(error) => format!("解除设备 {target} 的拒绝状态失败：{error}"),
                                     };
                                 tracing::info!(status = %this.airplay_approval_status, "AirPlay clear-denial action");
                                 cx.notify();
