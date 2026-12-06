@@ -261,6 +261,9 @@ pub struct PhoneControlApp {
     /// Latest measured preview rectangle, shared with the future native-surface host.
     #[cfg(windows)]
     preview_surface_bounds: Arc<Mutex<Option<PreviewSurfaceBounds>>>,
+    /// ZenLink owns AirPlay decoding and D3D11 presentation; GPUI only positions its child HWND.
+    #[cfg(windows)]
+    zenlink_video_view: Arc<Mutex<Option<zenlink_video::VideoView>>>,
     /// Last pointer location while a left-button drag is active in the preview.
     #[cfg(windows)]
     preview_pointer_position: Option<(f32, f32)>,
@@ -346,13 +349,27 @@ impl Render for PhoneControlApp {
         if !self.renderer_init_attempted {
             self.renderer_init_attempted = true;
             match crate::video_renderer::initialize_for_window(window) {
-                Ok(hwnd) => tracing::info!(
-                    hwnd = format!("{hwnd:#x}"),
-                    "GPUI native HWND resolved; D3D11 render-thread device is ready"
-                ),
+                Ok(hwnd) => {
+                    tracing::info!(hwnd = format!("{hwnd:#x}"), "GPUI native HWND resolved for ZenLink VideoView");
+                    match zenlink_video::VideoView::new(hwnd) {
+                        Ok(mut view) => {
+                            view.set_fit(zenlink_video::Fit::Contain);
+                            view.set_background(0x000000);
+                            if let Err(error) = crate::video_renderer::install_zenlink_preview_input(view.hwnd()) {
+                                tracing::warn!(error = %format!("{error:#}"), "Could not attach BLE mouse/keyboard forwarding to ZenLink VideoView");
+                            }
+                            view.start_source(crate::airplay::zenlink_video_source());
+                            if let Ok(mut slot) = self.zenlink_video_view.lock() {
+                                *slot = Some(view);
+                                tracing::info!("ZenLink Media Foundation decoder and D3D11 VideoView started");
+                            }
+                        }
+                        Err(error) => tracing::error!(error = %error, "Could not create ZenLink VideoView; native video preview is unavailable"),
+                    }
+                }
                 Err(error) => tracing::warn!(
                     error = %format!("{error:#}"),
-                    "Could not initialize the native D3D11 renderer; GPUI image fallback remains active"
+                    "Could not resolve the GPUI HWND for ZenLink VideoView"
                 ),
             }
         }
@@ -366,6 +383,10 @@ impl Render for PhoneControlApp {
             self.quit_subscription = Some(cx.on_app_quit(|this, _cx| {
                 tracing::info!("GPUI application-quit cleanup: begin");
                 this.fallback_worker_cancel.store(true, Ordering::Release);
+                let _ = crate::airplay::stop();
+                if let Ok(mut view) = this.zenlink_video_view.lock() {
+                    view.take();
+                }
 
                 // GPUI invokes quit observers before clearing its window map,
                 if !crate::video_renderer::destroy_native_video_surface() {
@@ -1964,6 +1985,7 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
     preview_panel(
         app.preview_image.clone(),
         Arc::clone(&app.preview_surface_bounds),
+        Arc::clone(&app.zenlink_video_view),
     )
 }
 
@@ -1976,6 +1998,7 @@ fn preview_panel_for_app(_: &PhoneControlApp) -> impl IntoElement {
 fn preview_panel(
     image: Option<Arc<Image>>,
     preview_surface_bounds: Arc<Mutex<Option<PreviewSurfaceBounds>>>,
+    zenlink_video_view: Arc<Mutex<Option<zenlink_video::VideoView>>>,
 ) -> impl IntoElement {
     // Keep the receiver surface portrait-oriented like a phone display.
     // Its bounds are measured by the parent and used by the native video child.
@@ -2024,6 +2047,7 @@ fn preview_panel(
             )
     };
     let preview_surface_bounds_for_layout = Arc::clone(&preview_surface_bounds);
+    let zenlink_video_view_for_layout = Arc::clone(&zenlink_video_view);
     let screen = screen.on_children_prepainted(move |children, window, _cx| {
         let next = children.first().map(|bounds| {
             let scale = window.scale_factor();
@@ -2050,17 +2074,13 @@ fn preview_panel(
                 }
             }
         }
-        match next {
-            Some(bounds) => {
-                if let Err(error) = crate::video_renderer::sync_native_video_surface(
-                    bounds.x, bounds.y, bounds.width, bounds.height,
-                ) {
-                    tracing::warn!(error = %format!("{error:#}"), "Native video child surface synchronization failed");
-                }
-            }
-            None => {
-                if !crate::video_renderer::destroy_native_video_surface() {
-                    tracing::warn!("Native preview child cleanup failed after preview bounds disappeared");
+        if let Ok(view) = zenlink_video_view_for_layout.lock() {
+            if let Some(view) = view.as_ref() {
+                match next {
+                    Some(bounds) => view.set_bounds(
+                        bounds.x, bounds.y, bounds.width, bounds.height, true, 0,
+                    ),
+                    None => view.set_bounds(0, 0, 1, 1, false, 0),
                 }
             }
         }
