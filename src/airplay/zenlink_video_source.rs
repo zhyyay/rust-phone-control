@@ -86,18 +86,35 @@ fn discard_queued_frames(channel: &Channel) {
     let Ok(rx) = channel.rx.try_lock() else {
         return;
     };
-    let mut control_events = Vec::new();
+    let mut retained_events = Vec::new();
+    let mut dropped_frames = 0usize;
+    let mut retained_keyframes = 0usize;
     while let Ok(event) = rx.try_recv() {
         match event {
-            Event::Frame { .. } => {}
-            control => control_events.push(control),
+            frame @ Event::Frame { key: true, .. } => {
+                retained_keyframes += 1;
+                retained_events.push(frame);
+            }
+            Event::Frame { key: false, .. } => dropped_frames += 1,
+            control => retained_events.push(control),
         }
     }
     drop(rx);
-    for event in control_events {
+
+    // A keyframe is decoder reference state, not a disposable stale picture.
+    // Keep IDRs and codec/session control events while evicting queued
+    // non-keyframes to make room for the newest access unit.
+    for event in retained_events {
         if channel.tx.try_send(event).is_err() {
             break;
         }
+    }
+    if dropped_frames > 0 || retained_keyframes > 0 {
+        tracing::debug!(
+            dropped_frames,
+            retained_keyframes,
+            "Compacted ZenLink video queue while preserving decoder keyframes"
+        );
     }
 }
 
@@ -417,6 +434,36 @@ mod tests {
         assert!(!contains_keyframe(&[0, 0, 0, 2, 0x41, 1], false));
         assert!(!contains_keyframe(&[0, 0, 0, 9, 0x65, 1], false));
         assert!(!contains_keyframe(&[0, 0, 0, 0], false));
+    }
+
+ 
+    #[test]
+    fn queue_compaction_preserves_keyframes_and_control_events() {
+        use super::{Channel, Event, discard_queued_frames};
+        use std::sync::{Arc, Mutex, mpsc};
+
+        let (tx, rx) = mpsc::sync_channel(6);
+        let channel = Channel {
+            tx,
+            rx: Arc::new(Mutex::new(rx)),
+            last_config: Arc::new(Mutex::new(None)),
+        };
+        channel.tx.send(Event::Frame { data: vec![1], key: false }).unwrap();
+        channel.tx.send(Event::Frame { data: vec![2], key: true }).unwrap();
+        channel.tx.send(Event::Frame { data: vec![3], key: false }).unwrap();
+        channel.tx.send(Event::Frame { data: vec![4], key: false }).unwrap();
+        channel.tx.send(Event::Frame { data: vec![5], key: false }).unwrap();
+        channel.tx.send(Event::Frame { data: vec![6], key: false }).unwrap();
+
+        discard_queued_frames(&channel);
+
+        let rx = channel.rx.lock().unwrap();
+        let remaining = std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();
+        assert_eq!(remaining.len(), 1);
+        assert!(matches!(
+            &remaining[0],
+            Event::Frame { data, key: true } if data == &vec![2]
+        ));
     }
 
     #[test]
