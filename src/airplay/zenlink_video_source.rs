@@ -18,6 +18,10 @@ pub(super) enum Event {
 struct Channel {
     tx: SyncSender<Event>,
     rx: Arc<Mutex<Receiver<Event>>>,
+    // AirPlay may repeat the same codec description during one session.
+    // Reopening Media Foundation for an identical config discards decoder
+    // reference frames; if the phone does not send another IDR, video stays black.
+    last_config: Arc<Mutex<Option<(Codec, Vec<u8>, u32, u32)>>>,
 }
 
 struct Bridge {
@@ -62,6 +66,7 @@ pub(super) fn source() -> Box<dyn VideoSource> {
     let channel = Channel {
         tx,
         rx: Arc::new(Mutex::new(rx)),
+        last_config: Arc::new(Mutex::new(None)),
     };
     if let Ok(mut slot) = bridge().channel.lock() {
         *slot = Some(channel.clone());
@@ -117,6 +122,17 @@ pub(super) fn send_config(description: Vec<u8>, hevc: bool, width: u32, height: 
         Some(ref sets) => (true, sets.annexb.len(), sets.length_size),
         None => (false, 0, 0),
     };
+    let signature = (codec.clone(), description.clone(), width, height);
+    if let Ok(last) = channel.last_config.lock() {
+        if last.as_ref() == Some(&signature) {
+            tracing::debug!(
+                width,
+                height,
+                "Ignoring duplicate AirPlay codec configuration; keeping decoder reference state"
+            );
+            return;
+        }
+    }
     let info = CodecInfo {
         codec,
         description,
@@ -138,6 +154,8 @@ pub(super) fn send_config(description: Vec<u8>, hevc: bool, width: u32, height: 
     );
     if channel.tx.send(Event::Config(info)).is_err() {
         tracing::error!("ZenLink VideoSource is no longer receiving codec configuration");
+    } else if let Ok(mut last) = channel.last_config.lock() {
+        *last = Some(signature);
     }
 }
 
