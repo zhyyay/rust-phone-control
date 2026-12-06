@@ -1238,6 +1238,13 @@ unsafe extern "system" fn native_preview_wndproc(
 }
 
 /// Attach mouse and physical-key forwarding to the owned native child while preserving its STATIC procedure.
+pub(crate) fn install_zenlink_preview_input(hwnd_raw: isize) -> anyhow::Result<()> {
+    if hwnd_raw == 0 {
+        bail!("ZenLink video HWND is null");
+    }
+    install_native_preview_input(HWND(hwnd_raw as *mut c_void))
+}
+
 fn install_native_preview_input(hwnd: HWND) -> anyhow::Result<()> {
     let hwnd_raw = hwnd.0 as isize;
     let existing_owner = NATIVE_PREVIEW_SUBCLASS_HWND.with(Cell::get);
