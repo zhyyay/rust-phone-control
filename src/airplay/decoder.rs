@@ -8,6 +8,8 @@ use std::{fmt, time::Instant};
 
 #[cfg(windows)]
 use std::mem::ManuallyDrop;
+#[cfg(windows)]
+use windows_062::core::Interface;
 
 #[cfg(windows)]
 use windows_062::Win32::{
@@ -22,6 +24,7 @@ use windows_062::Win32::{
             ID3D11DeviceContext, ID3D11Texture2D,
         },
     },
+    Graphics::Dxgi::Common::DXGI_FORMAT_NV12,
     Media::MediaFoundation::{
         IMFDXGIBuffer, IMFDXGIDeviceManager, IMFMediaBuffer, MFCreateDXGIDeviceManager,
         MF_LOW_LATENCY, MF_SA_D3D11_AWARE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE,
@@ -621,7 +624,6 @@ impl DecoderTimestampTelemetry {
 
 #[cfg(windows)]
 struct D3d11DecoderDevice {
-    device: ID3D11Device,
     context: ID3D11DeviceContext,
     manager: IMFDXGIDeviceManager,
     staging: Option<(ID3D11Texture2D, u32, u32, u32, u32)>,
@@ -662,7 +664,6 @@ impl D3d11DecoderDevice {
             .map_err(|error| error.code().0)?;
 
         Ok(Self {
-            device,
             context,
             manager,
             staging: None,
@@ -690,7 +691,11 @@ impl D3d11DecoderDevice {
             .map_err(|error| error.code().0)?;
         let mut desc = unsafe { std::mem::zeroed::<D3D11_TEXTURE2D_DESC>() };
         unsafe { source.GetDesc(&mut desc) };
-        if desc.Width != width || desc.Height != height || desc.SampleDesc.Count != 1 {
+        if desc.Width != width
+            || desc.Height != height
+            || desc.Format != DXGI_FORMAT_NV12
+            || desc.SampleDesc.Count != 1
+        {
             return Err(windows_062::Win32::Foundation::E_INVALIDARG.0);
         }
 
@@ -1504,6 +1509,7 @@ impl<'runtime> H264Decoder<'runtime> {
             } else {
                 None
             };
+            let gpu_output_used = gpu_frame.is_some();
             let (mut data, current_length, stride) = if let Some((data, gpu_stride)) = gpu_frame {
                 let length = data.len();
                 (data, length, gpu_stride)
@@ -1562,6 +1568,12 @@ impl<'runtime> H264Decoder<'runtime> {
             // SAFETY: current_length is the valid data length reported by MF.
             let mut data = unsafe { std::slice::from_raw_parts(source, current_length) }.to_vec();
             buffer_lock.unlock()?;
+            if current_length > MAX_DECODED_NV12_BYTES {
+                return Err(MediaFoundationError::OutputBufferTooLarge);
+            }
+            if current_length > max_frame_bytes {
+                return Err(MediaFoundationError::OutputMemoryBudgetExceeded);
+            }
             if !self.first_output_sample_logged {
                 tracing::info!(
                     width,
@@ -1570,12 +1582,12 @@ impl<'runtime> H264Decoder<'runtime> {
                     current_length,
                     required_length,
                     signed_stride,
-                    d3d11_output = self.d3d11.is_some(),
+                    d3d11_gpu_surface = gpu_output_used,
                     "Media Foundation produced its first validated NV12 frame"
                 );
                 self.first_output_sample_logged = true;
             }
-            if signed_stride < 0 {
+            if signed_stride < 0 && !gpu_output_used {
                 crate::airplay::video::normalize_nv12_bottom_up(&mut data, width, height, stride)
                     .map_err(MediaFoundationError::FrameConversion)?;
             }
