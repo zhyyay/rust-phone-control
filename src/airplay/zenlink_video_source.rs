@@ -448,12 +448,12 @@ mod tests {
             rx: Arc::new(Mutex::new(rx)),
             last_config: Arc::new(Mutex::new(None)),
         };
-        channel.tx.send(Event::Frame { data: vec![1], key: false }).unwrap();
-        channel.tx.send(Event::Frame { data: vec![2], key: true }).unwrap();
-        channel.tx.send(Event::Frame { data: vec![3], key: false }).unwrap();
-        channel.tx.send(Event::Frame { data: vec![4], key: false }).unwrap();
-        channel.tx.send(Event::Frame { data: vec![5], key: false }).unwrap();
-        channel.tx.send(Event::Frame { data: vec![6], key: false }).unwrap();
+        assert!(channel.tx.send(Event::Frame { data: vec![1], key: false }).is_ok());
+        assert!(channel.tx.send(Event::Frame { data: vec![2], key: true }).is_ok());
+        assert!(channel.tx.send(Event::Frame { data: vec![3], key: false }).is_ok());
+        assert!(channel.tx.send(Event::Frame { data: vec![4], key: false }).is_ok());
+        assert!(channel.tx.send(Event::Frame { data: vec![5], key: false }).is_ok());
+        assert!(channel.tx.send(Event::Frame { data: vec![6], key: false }).is_ok());
 
         discard_queued_frames(&channel);
 
