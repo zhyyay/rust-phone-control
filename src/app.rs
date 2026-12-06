@@ -1546,33 +1546,14 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                     let title = device.title.clone();
                     let subtitle = device.subtitle.clone();
                     let state = device.state.clone();
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .h(px(52.))
-                        .px_2()
-                        .rounded_lg()
-                        .bg(if selected { gpui_kit::rgb(0xEFF6FF) } else { gpui_kit::rgb(0xF8FAFC) })
-                        .border_1()
-                        .border_color(if selected { gpui_kit::rgb(0xBFDBFE) } else { gpui_kit::rgb(0xE2E8F0) })
-                        .child(Label::new("▣"))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .gap_0()
-                                .child(Label::new(title))
-                                .child(Label::new(format!("{subtitle} · {state}"))),
-                        )
-                        .child(
-                            div()
-                                .w(px(7.))
-                                .h(px(7.))
-                                .rounded_full()
-                                .bg(gpui_kit::rgb(if state.contains("已配对") { 0x22C55E } else if state.contains("待信任") { 0xF59E0B } else { 0x9CA3AF })),
-                        )
+                    Button::new(format!("apple-device-{id}"))
+                        .label(format!(
+                            "{}  {}\\n{} · {}",
+                            if selected { "●" } else { "▣" },
+                            title,
+                            subtitle,
+                            state
+                        ))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.selected_apple_device = Some(id.clone());
                             this.apple_driver_status = format!("已选择设备：{title}。连接会话功能正在接入。");
