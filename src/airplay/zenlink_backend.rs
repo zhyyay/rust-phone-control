@@ -140,6 +140,27 @@ pub(super) fn start() -> anyhow::Result<()> {
         .join("zenlink-airplay");
     std::fs::create_dir_all(&data_dir).context("could not create ZenLink identity directory")?;
 
+    // Surface the exact addresses ZenLink will publish in its native mDNS
+    // records. This makes an empty or ambiguous Windows adapter selection
+    // visible in the startup log instead of looking like an RTSP failure.
+    let lan_ipv4 = zenlink_airplay::mdns::lan_ipv4();
+    if lan_ipv4.is_empty() {
+        anyhow::bail!(
+            "ZenLink mDNS found no usable LAN IPv4 address; check that the Wi-Fi adapter is connected"
+        );
+    }
+    tracing::info!(
+        ?lan_ipv4,
+        port = zenlink_airplay::server::DEFAULT_PORT,
+        "ZenLink native mDNS will advertise AirPlay on these LAN addresses"
+    );
+    if lan_ipv4.len() > 1 {
+        tracing::warn!(
+            ?lan_ipv4,
+            "Multiple LAN IPv4 addresses were found; verify that the iPhone and PC use the same network"
+        );
+    }
+
     let sink: Arc<dyn zenlink_airplay::Sink> = Arc::new(ZenLinkSink {
         hevc: AtomicBool::new(false),
     });
