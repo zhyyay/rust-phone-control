@@ -64,14 +64,21 @@ This notice covers the vendored crate only; it is not a complete inventory of th
 
 The project pins [zenvyzenshiro/zenlink](https://github.com/zenvyzenshiro/zenlink)
 as a Git submodule at commit `b41ecb04bce27e784c180ca2ad725c948b9b8926`.
-The reused `ZenshiroDev/crates/zenlink-airplay` receiver and its bundled
-`resources/windows/native/playfair` implementation are GPL-3.0; their original
-license and copyright notices remain in the submodule. The root project is
-already GPL-3.0-only, and this integration does not relicense upstream files.
+The reused `zenlink-airplay`, `zenlink-core`, and `zenlink-video` crates,
+together with the bundled `resources/windows/native/playfair` implementation,
+are GPL-3.0-only at the pinned revision. Their original license and copyright
+notices remain in the submodule. The root project is GPL-3.0-only; this
+integration does not relicense upstream files.
 
 The ZenLink receiver implements legacy AirPlay 1-style pair-verify/FairPlay
 and screen-mirroring streams. It is not an Apple-authorized AirPlay 2 SAP SDK
-and must not be described as universal AirPlay 2 support. The desktop's normal AirPlay Start action now runs the pinned ZenLink legacy receiver and bridges H.264 access units to Media Foundation/GPUI. HEVC and AAC-ELD playback remain disabled. Physical iPhone validation is still pending; a successful pairing or RTSP exchange is not proof of decoded video output.
+and must not be described as universal AirPlay 2 support. The desktop's normal
+AirPlay Start action runs the pinned ZenLink receiver; compressed H.264/HEVC
+access units feed ZenLink's Media Foundation decoder and D3D11 `VideoView`.
+HEVC is advertised only when a compatible Media Foundation decoder is detected.
+AAC-ELD audio playback is not integrated. Physical iPhone validation is still
+pending; a successful pairing or RTSP exchange is not proof of decoded video
+output.
 
 See `docs/FAIRPLAY_PROVIDER_INTEGRATION.md` and
 `docs/LICENSING_AUDIT.md` for the existing provider boundary and remaining work.
