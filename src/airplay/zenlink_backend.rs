@@ -16,11 +16,18 @@ impl zenlink_airplay::Sink for ZenLinkSink {
         tracing::info!(?state, "ZenLink AirPlay receiver state changed");
         match state {
             zenlink_airplay::State::Waiting => {
+                super::zenlink_video_source::set_receiver_state(0);
                 super::set_pipeline_stage(1);
                 super::zenlink_video_source::end_session();
             }
-            zenlink_airplay::State::Connected(_) => super::set_pipeline_stage(2),
-            zenlink_airplay::State::Streaming => super::set_pipeline_stage(10),
+            zenlink_airplay::State::Connected(_) => {
+                super::zenlink_video_source::set_receiver_state(1);
+                super::set_pipeline_stage(2);
+            }
+            zenlink_airplay::State::Streaming => {
+                super::zenlink_video_source::set_receiver_state(2);
+                super::set_pipeline_stage(10);
+            }
         }
     }
 
