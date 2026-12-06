@@ -11,15 +11,26 @@ use std::mem::ManuallyDrop;
 
 #[cfg(windows)]
 use windows_062::Win32::{
+    Foundation::HMODULE,
+    Graphics::{
+        Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1},
+        Direct3D10::ID3D10Multithread,
+        Direct3D11::{
+            D3D11CreateDevice, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
+            D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, ID3D11Device,
+            ID3D11DeviceContext, ID3D11Texture2D,
+        },
+    },
     Media::MediaFoundation::{
-        IMFMediaBuffer, MF_LOW_LATENCY, MF_SA_D3D11_AWARE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE,
-        MF_MT_FRAME_SIZE,
-        MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
-        MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video,
+        IMFDXGIBuffer, IMFDXGIDeviceManager, IMFMediaBuffer, MFCreateDXGIDeviceManager,
+        MF_LOW_LATENCY, MF_SA_D3D11_AWARE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE,
+        MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO,
+        MF_MT_SUBTYPE, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video,
         MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_LOCALMFT, MFT_ENUM_FLAG_SORTANDFILTER,
-        MFT_ENUM_FLAG_SYNCMFT, MFT_OUTPUT_DATA_BUFFER, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES,
-        MFT_REGISTER_TYPE_INFO, MFTEnumEx, MFVideoFormat_H264, MFVideoFormat_HEVC,
-        MFVideoFormat_NV12, MFVideoInterlace_Progressive,
+        MFT_ENUM_FLAG_SYNCMFT, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
+        MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO, MFTEnumEx, MFVideoFormat_H264,
+        MFVideoFormat_HEVC, MFVideoFormat_NV12, MFVideoInterlace_Progressive,
     },
     System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize},
 };
@@ -609,6 +620,157 @@ impl DecoderTimestampTelemetry {
 }
 
 #[cfg(windows)]
+struct D3d11DecoderDevice {
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    manager: IMFDXGIDeviceManager,
+    staging: Option<(ID3D11Texture2D, u32, u32, u32, u32)>,
+}
+
+#[cfg(windows)]
+impl D3d11DecoderDevice {
+    fn new() -> Result<Self, i32> {
+        let mut device = None;
+        let mut context = None;
+        unsafe {
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_HARDWARE,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                Some(&[D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0]),
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut context),
+            )
+        }
+        .map_err(|error| error.code().0)?;
+        let device = device.ok_or(windows_062::Win32::Foundation::E_FAIL.0)?;
+        let context = context.ok_or(windows_062::Win32::Foundation::E_FAIL.0)?;
+        let multithread: ID3D10Multithread = unsafe { context.cast() }
+            .map_err(|error| error.code().0)?;
+        unsafe { multithread.SetMultithreadProtected(true) }
+            .map_err(|error| error.code().0)?;
+
+        let mut reset_token = 0u32;
+        let mut manager = None;
+        unsafe { MFCreateDXGIDeviceManager(&mut reset_token, &mut manager) }
+            .map_err(|error| error.code().0)?;
+        let manager = manager.ok_or(windows_062::Win32::Foundation::E_FAIL.0)?;
+        unsafe { manager.ResetDevice(&device, reset_token) }
+            .map_err(|error| error.code().0)?;
+
+        Ok(Self {
+            device,
+            context,
+            manager,
+            staging: None,
+        })
+    }
+
+    fn copy_nv12_surface(
+        &mut self,
+        buffer: &IMFMediaBuffer,
+        width: u32,
+        height: u32,
+    ) -> Result<Option<(Vec<u8>, usize)>, i32> {
+        let dxgi = match buffer.cast::<IMFDXGIBuffer>() {
+            Ok(value) => value,
+            Err(_) => return Ok(None),
+        };
+        let mut raw = std::ptr::null_mut();
+        unsafe { dxgi.GetResource(&ID3D11Texture2D::IID, &mut raw) }
+            .map_err(|error| error.code().0)?;
+        if raw.is_null() {
+            return Err(windows_062::Win32::Foundation::E_POINTER.0);
+        }
+        let source = unsafe { ID3D11Texture2D::from_raw(raw) };
+        let subresource = unsafe { dxgi.GetSubresourceIndex() }
+            .map_err(|error| error.code().0)?;
+        let mut desc = unsafe { std::mem::zeroed::<D3D11_TEXTURE2D_DESC>() };
+        unsafe { source.GetDesc(&mut desc) };
+        if desc.Width != width || desc.Height != height || desc.SampleDesc.Count != 1 {
+            return Err(windows_062::Win32::Foundation::E_INVALIDARG.0);
+        }
+
+        let needs_staging = !matches!(
+            &self.staging,
+            Some((_, w, h, format, array_size))
+                if *w == desc.Width
+                    && *h == desc.Height
+                    && *format == desc.Format.0 as u32
+                    && *array_size == desc.ArraySize
+        );
+        if needs_staging {
+            let staging_desc = D3D11_TEXTURE2D_DESC {
+                Usage: D3D11_USAGE_STAGING,
+                BindFlags: 0,
+                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                MiscFlags: 0,
+                ..desc
+            };
+            let mut staging = None;
+            unsafe { self.device.CreateTexture2D(&staging_desc, None, Some(&mut staging)) }
+                .map_err(|error| error.code().0)?;
+            let staging = staging.ok_or(windows_062::Win32::Foundation::E_FAIL.0)?;
+            self.staging = Some((
+                staging,
+                desc.Width,
+                desc.Height,
+                desc.Format.0 as u32,
+                desc.ArraySize,
+            ));
+        }
+        let staging = &self.staging.as_ref().expect("staging texture initialized").0;
+        unsafe {
+            self.context.CopySubresourceRegion(
+                staging,
+                subresource,
+                0,
+                0,
+                0,
+                &source,
+                subresource,
+                None,
+            );
+        }
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        unsafe {
+            self.context
+                .Map(staging, subresource, D3D11_MAP_READ, 0, Some(&mut mapped))
+        }
+        .map_err(|error| error.code().0)?;
+        let result = (|| {
+            let pitch = mapped.RowPitch as usize;
+            if mapped.pData.is_null() || pitch < width as usize {
+                return Err(windows_062::Win32::Foundation::E_INVALIDARG.0);
+            }
+            let rows = height as usize + height as usize / 2;
+            let length = pitch
+                .checked_mul(rows)
+                .ok_or(windows_062::Win32::Foundation::E_INVALIDARG.0)?;
+            if length > MAX_DECODED_NV12_BYTES {
+                return Err(windows_062::Win32::Foundation::E_INVALIDARG.0);
+            }
+            let mut data = vec![0u8; length];
+            for row in 0..rows {
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        (mapped.pData as *const u8).add(row * pitch),
+                        data.as_mut_ptr().add(row * pitch),
+                        width as usize,
+                    );
+                }
+            }
+            Ok((data, pitch))
+        })();
+        unsafe { self.context.Unmap(staging, subresource) };
+        result.map(Some)
+    }
+}
+
+#[cfg(windows)]
 pub struct H264Decoder<'runtime> {
     _runtime: &'runtime MediaFoundationRuntime,
     transform: windows_062::Win32::Media::MediaFoundation::IMFTransform,
@@ -621,6 +783,7 @@ pub struct H264Decoder<'runtime> {
     first_output_sample_logged: bool,
     latency: DecoderLatencyTelemetry,
     timestamps: DecoderTimestampTelemetry,
+    d3d11: Option<D3d11DecoderDevice>,
     _com_apartment: ComApartment,
 }
 
@@ -687,6 +850,45 @@ impl<'runtime> H264Decoder<'runtime> {
             .and_then(|attributes| unsafe { attributes.GetUINT32(&MF_SA_D3D11_AWARE).ok() })
             .unwrap_or(0)
             != 0;
+
+        // Bind a D3D11 video device only when this MFT explicitly advertises
+        // D3D11 awareness. The device manager and transform remain on this
+        // decoder worker's MTA thread; the renderer's immediate context is
+        // never shared across threads.
+        let mut d3d11 = if d3d11_aware {
+            match D3d11DecoderDevice::new() {
+                Ok(device) => Some(device),
+                Err(hresult) => {
+                    tracing::warn!(
+                        hresult = format_args!("0x{:08X}", hresult as u32),
+                        "D3D11 decoder device initialization failed; retaining system-memory decode"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let d3d11_manager_enabled = if let Some(device) = d3d11.as_ref() {
+            match unsafe {
+                transform.ProcessMessage(
+                    MFT_MESSAGE_SET_D3D_MANAGER,
+                    device.manager.as_raw() as usize,
+                )
+            } {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::debug!(
+                        hresult = format_args!("0x{:08X}", error.code().0 as u32),
+                        "H.264 MFT rejected the D3D11 device manager; using system-memory output"
+                    );
+                    d3d11 = None;
+                    false
+                }
+            }
+        } else {
+            false
+        };
 
         // Ask Media Foundation to minimize decoder buffering where the selected
         // transform supports the standard low-latency attribute. This is a hint,
@@ -771,6 +973,7 @@ impl<'runtime> H264Decoder<'runtime> {
             output_stream,
             low_latency_enabled,
             d3d11_aware,
+            d3d11_manager_enabled,
             "Windows H.264 decoder MFT activated with NV12 output"
         );
 
@@ -786,6 +989,7 @@ impl<'runtime> H264Decoder<'runtime> {
             first_output_sample_logged: false,
             latency: DecoderLatencyTelemetry::default(),
             timestamps: DecoderTimestampTelemetry::default(),
+            d3d11,
             _com_apartment: com_apartment,
         })
     }
@@ -1291,8 +1495,48 @@ impl<'runtime> H264Decoder<'runtime> {
             }
 
             let output_copy_started = Instant::now();
-            let buffer = unsafe { sample.ConvertToContiguousBuffer() }
+            let first_buffer = unsafe { sample.GetBufferByIndex(0) }
                 .map_err(|error| MediaFoundationError::BufferFailed(error.code().0))?;
+            let gpu_frame = if let Some(device) = self.d3d11.as_mut() {
+                device
+                    .copy_nv12_surface(&first_buffer, width, height)
+                    .map_err(MediaFoundationError::BufferFailed)?
+            } else {
+                None
+            };
+            let (mut data, current_length, stride) = if let Some((data, gpu_stride)) = gpu_frame {
+                let length = data.len();
+                (data, length, gpu_stride)
+            } else {
+                let buffer = unsafe { sample.ConvertToContiguousBuffer() }
+                    .map_err(|error| MediaFoundationError::BufferFailed(error.code().0))?;
+                let current_length = unsafe { buffer.GetCurrentLength() }
+                    .map_err(|error| MediaFoundationError::BufferFailed(error.code().0))?
+                    as usize;
+                if current_length > MAX_DECODED_NV12_BYTES {
+                    return Err(MediaFoundationError::OutputBufferTooLarge);
+                }
+                if current_length > max_frame_bytes {
+                    return Err(MediaFoundationError::OutputMemoryBudgetExceeded);
+                }
+                if current_length < required_length {
+                    return Err(MediaFoundationError::OutputBufferTooSmall {
+                        actual: current_length,
+                        required: required_length,
+                    });
+                }
+                let mut source = std::ptr::null_mut();
+                unsafe { buffer.Lock(&mut source, None, None) }
+                    .map_err(|error| MediaFoundationError::BufferFailed(error.code().0))?;
+                let buffer_lock = MediaBufferLock::new(&buffer);
+                if source.is_null() {
+                    return Err(MediaFoundationError::NullBuffer);
+                }
+                // SAFETY: current_length is the valid data length reported by MF.
+                let data = unsafe { std::slice::from_raw_parts(source, current_length) }.to_vec();
+                buffer_lock.unlock()?;
+                (data, current_length, stride)
+            };
             let current_length = unsafe { buffer.GetCurrentLength() }
                 .map_err(|error| MediaFoundationError::BufferFailed(error.code().0))?
                 as usize;
@@ -1326,6 +1570,7 @@ impl<'runtime> H264Decoder<'runtime> {
                     current_length,
                     required_length,
                     signed_stride,
+                    d3d11_output = self.d3d11.is_some(),
                     "Media Foundation produced its first validated NV12 frame"
                 );
                 self.first_output_sample_logged = true;
