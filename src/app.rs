@@ -1929,7 +1929,7 @@ fn render_preview_column(
                         .child(
                             Button::new("preview-smaller")
                                 .label("−")
-                                .on_click(cx.listener(|this, _, _, cx| {
+                                .on_click(cx.listener(move |this, _, _, cx| {
                                     let width = this.preview_width.unwrap_or(auto_preview_width);
                                     this.preview_width = Some((width - 32.0).max(160.0));
                                     cx.notify();
@@ -1939,7 +1939,7 @@ fn render_preview_column(
                         .child(
                             Button::new("preview-larger")
                                 .label("+")
-                                .on_click(cx.listener(|this, _, _, cx| {
+                                .on_click(cx.listener(move |this, _, _, cx| {
                                     let width = this.preview_width.unwrap_or(auto_preview_width);
                                     this.preview_width = Some((width + 32.0).min(560.0));
                                     cx.notify();
