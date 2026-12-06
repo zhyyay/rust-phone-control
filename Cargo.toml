@@ -36,8 +36,8 @@ crypto-bigint = { version = "0.7.11", default-features = false, features = ["zer
 plist = "1.7"
 zenlink-airplay = { path = "vendor/zenlink/ZenshiroDev/crates/zenlink-airplay" }
 # Reuse ZenLink's native Media Foundation + D3D11 video pipeline (GPL-3.0-only).
-zenlink-core = { git = "https://github.com/zenvyzenshiro/zenlink", rev = "b41ecb04bce27e784c180ca2ad725c948b9b8926" }
-zenlink-video = { git = "https://github.com/zenvyzenshiro/zenlink", rev = "b41ecb04bce27e784c180ca2ad725c948b9b8926" }
+zenlink-core = { path = "vendor/zenlink/ZenshiroDev/crates/zenlink-core" }
+zenlink-video = { path = "vendor/zenlink/ZenshiroDev/crates/zenlink-video" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
