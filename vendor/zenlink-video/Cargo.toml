@@ -1,9 +1,10 @@
 [package]
 name = "zenlink-video"
-version = "0.1.0"
-edition = "2024"
+version = "2.5.17"
+edition = "2021"
 license = "GPL-3.0-only"
-description = "Vendored ZenLink native Media Foundation and D3D11 video pipeline with decoder timing diagnostics."
+authors = ["Zenvy Zenshiro"]
+description = "Native video path: Media Foundation decode, D3D11 video processor, flip-model swapchain."
 
 [dependencies]
 zenlink-core = { path = "../zenlink/ZenshiroDev/crates/zenlink-core" }
