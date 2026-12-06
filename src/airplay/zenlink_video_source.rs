@@ -112,6 +112,7 @@ pub(super) fn send_config(description: Vec<u8>, hevc: bool, width: u32, height: 
         display: Some((width, height)),
     };
     let count = CONFIG_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+    super::set_pipeline_stage(3);
     tracing::info!(
         config_count = count,
         codec = if hevc { "HEVC" } else { "H.264" },
