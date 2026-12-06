@@ -86,9 +86,8 @@ pub(super) fn start() -> anyhow::Result<()> {
         }
     }
 
-    // Keep the existing control/pairing state machine; video is decoded and presented
-    // exclusively by ZenLink VideoView from this point onward.
-    super::start_inner(None, false, None)?;
+    // This path no longer initializes the in-tree Media Foundation decoder,
+    // RTP mailboxes, or the legacy RTSP/mDNS receiver.
     let mut startup_guard = StartupGuard { armed: true };
 
     let dll = playfair_dll_path()?;
@@ -178,6 +177,9 @@ pub(super) fn start() -> anyhow::Result<()> {
         .lock()
         .map_err(|_| anyhow!("ZenLink runtime lock is poisoned"))?;
     *slot = Some(runtime);
+    super::PIPELINE_STAGE.store(1, Ordering::Release);
+    super::FAIRPLAY_PROVIDER_CONFIGURED.store(false, Ordering::Release);
+    super::PIPELINE_FRAME_SEQUENCE.store(0, Ordering::Release);
     startup_guard.armed = false;
     tracing::info!(
         port,
@@ -209,5 +211,8 @@ pub(super) fn stop() -> anyhow::Result<()> {
         }
     }
     super::zenlink_video_source::end_session();
+    super::PIPELINE_STAGE.store(0, Ordering::Release);
+    super::FAIRPLAY_PROVIDER_CONFIGURED.store(false, Ordering::Release);
+    super::PIPELINE_FRAME_SEQUENCE.store(0, Ordering::Release);
     Ok(())
 }
