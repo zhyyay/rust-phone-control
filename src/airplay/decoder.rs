@@ -1500,14 +1500,19 @@ impl<'runtime> H264Decoder<'runtime> {
             }
 
             let output_copy_started = Instant::now();
-            let first_buffer = unsafe { sample.GetBufferByIndex(0) }
-                .map_err(|error| MediaFoundationError::BufferFailed(error.code().0))?;
-            let gpu_frame = if let Some(device) = self.d3d11.as_mut() {
-                device
-                    .copy_nv12_surface(&first_buffer, width, height)
-                    .map_err(MediaFoundationError::BufferFailed)?
-            } else {
-                None
+            let first_buffer = unsafe { sample.GetBufferByIndex(0).ok() };
+            let gpu_frame = match (self.d3d11.as_mut(), first_buffer.as_ref()) {
+                (Some(device), Some(buffer)) => match device.copy_nv12_surface(buffer, width, height) {
+                    Ok(frame) => frame,
+                    Err(hresult) => {
+                        tracing::debug!(
+                            hresult = format_args!("0x{:08X}", hresult as u32),
+                            "D3D11 NV12 surface readback failed; trying the system-memory output path"
+                        );
+                        None
+                    }
+                },
+                _ => None,
             };
             let gpu_output_used = gpu_frame.is_some();
             let (mut data, current_length, stride) = if let Some((data, gpu_stride)) = gpu_frame {
@@ -1543,12 +1548,6 @@ impl<'runtime> H264Decoder<'runtime> {
                 buffer_lock.unlock()?;
                 (data, current_length, stride)
             };
-            if current_length > MAX_DECODED_NV12_BYTES {
-                return Err(MediaFoundationError::OutputBufferTooLarge);
-            }
-            if current_length > max_frame_bytes {
-                return Err(MediaFoundationError::OutputMemoryBudgetExceeded);
-            }
             if current_length > MAX_DECODED_NV12_BYTES {
                 return Err(MediaFoundationError::OutputBufferTooLarge);
             }
