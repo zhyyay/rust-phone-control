@@ -2336,15 +2336,20 @@ fn preview_panel(
 ) -> impl IntoElement {
     // Keep the receiver surface portrait-oriented like a phone display.
     // Its bounds are measured by the parent and used by the native video child.
+    // ZenLink-style handset: a cool metallic bezel around a true black,
+    // deeply rounded display. Keep the native video child inside the display
+    // bounds so the frame itself never covers or crops decoded pixels.
     let mut shell = div()
         .flex()
         .flex_col()
         .flex_1()
         .w_full()
         .min_h(px(0.))
-        .p_1()
+        .p_2()
         .rounded_xl()
-        .bg(gpui_kit::rgb(0xB8BEC8));
+        .bg(gpui_kit::rgb(0xC9CED7))
+        .border_1()
+        .border_color(gpui_kit::rgb(0xAAB2BF));
     let screen = if let Some(image) = image {
         div()
             .flex()
@@ -2352,7 +2357,8 @@ fn preview_panel(
             .justify_center()
             .w_full()
             .h_full()
-            .rounded_xl()
+            .rounded_lg()
+            .bg(gpui_kit::rgb(0x000000))
             .child(img(image).w_full().h_full().object_fit(ObjectFit::Contain))
     } else {
         div()
@@ -2364,8 +2370,8 @@ fn preview_panel(
             .h_full()
             .gap_3()
             .rounded_lg()
-            .bg(gpui_kit::rgb(0xB8BEC8))
-            .text_color(gpui_kit::rgb(0x334155))
+            .bg(gpui_kit::rgb(0x050505))
+            .text_color(gpui_kit::rgb(0xE5E7EB))
             .child(
                 div()
                     .flex()
@@ -2375,7 +2381,7 @@ fn preview_panel(
                     .w_full()
                     .h_full()
                     .gap_3()
-                    .text_color(gpui_kit::rgb(0xE5EDF8))
+                    .text_color(gpui_kit::rgb(0xE5E7EB))
                     .child(Label::new("等待 iPhone 连接"))
                     .child(Label::new("在 iPhone 控制中心打开「屏幕镜像」")),
             )
