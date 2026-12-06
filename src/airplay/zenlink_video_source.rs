@@ -1,5 +1,4 @@
 //! Adapter from ZenLink AirPlay access units to ZenLink's shared VideoSource API.
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -16,7 +15,6 @@ pub(super) enum Event {
 struct Bridge {
     tx: SyncSender<Event>,
     rx: Arc<Mutex<Receiver<Event>>>,
-    finished: Arc<AtomicBool>,
 }
 
 static BRIDGE: OnceLock<Bridge> = OnceLock::new();
@@ -27,7 +25,6 @@ fn bridge() -> &'static Bridge {
         Bridge {
             tx,
             rx: Arc::new(Mutex::new(rx)),
-            finished: Arc::new(AtomicBool::new(false)),
         }
     })
 }
@@ -41,7 +38,6 @@ pub(super) fn sender() -> SyncSender<Event> {
 pub(super) fn source() -> Box<dyn VideoSource> {
     Box::new(AirPlayVideoSource {
         rx: Arc::clone(&bridge().rx),
-        finished: Arc::clone(&bridge().finished),
     })
 }
 
@@ -116,12 +112,11 @@ fn contains_keyframe(data: &[u8], hevc: bool) -> bool {
 
 struct AirPlayVideoSource {
     rx: Arc<Mutex<Receiver<Event>>>,
-    finished: Arc<AtomicBool>,
 }
 
 impl VideoSource for AirPlayVideoSource {
     fn open(&mut self) -> Option<(CodecInfo, Box<dyn RecordStream>)> {
-        while !self.finished.load(Ordering::Acquire) {
+        loop {
             let event = self.rx.lock().ok()?.recv().ok()?;
             match event {
                 Event::Config(info) => {
@@ -139,7 +134,7 @@ impl VideoSource for AirPlayVideoSource {
     }
 
     fn finished(&self) -> bool {
-        self.finished.load(Ordering::Acquire)
+        false
     }
 }
 
