@@ -186,7 +186,8 @@ pub(super) fn start() -> anyhow::Result<()> {
         .map_err(|_| anyhow!("ZenLink runtime lock is poisoned"))?;
     *slot = Some(runtime);
     super::PIPELINE_STAGE.store(1, Ordering::Release);
-    super::FAIRPLAY_PROVIDER_CONFIGURED.store(FAIRPLAY_LOADED.load(Ordering::Acquire), Ordering::Release);
+    super::FAIRPLAY_PROVIDER_CONFIGURED
+        .store(FAIRPLAY_LOADED.load(Ordering::Acquire), Ordering::Release);
     super::PIPELINE_FRAME_SEQUENCE.store(0, Ordering::Release);
     startup_guard.armed = false;
     tracing::info!(
@@ -202,7 +203,10 @@ fn config_hevc_enabled() -> bool {
 }
 
 pub(super) fn is_running() -> bool {
-    runtime_slot().lock().map(|slot| slot.is_some()).unwrap_or(false)
+    runtime_slot()
+        .lock()
+        .map(|slot| slot.is_some())
+        .unwrap_or(false)
 }
 
 pub(super) fn fairplay_loaded() -> bool {
