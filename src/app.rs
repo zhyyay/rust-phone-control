@@ -2159,8 +2159,13 @@ fn preview_panel(
             .bg(gpui_kit::rgb(0xF7F8FC))
             .child(
                 div()
+                    // The native VideoView uses this child's measured bounds.
+                    // Keep the placeholder full-stage just like the bitmap child,
+                    // otherwise its text-sized bounds shrink the live phone screen.
                     .flex()
                     .flex_col()
+                    .w_full()
+                    .h_full()
                     .items_center()
                     .justify_center()
                     .gap_3()
