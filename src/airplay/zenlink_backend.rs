@@ -42,10 +42,7 @@ impl zenlink_airplay::Sink for ZenLinkSink {
     }
 
     fn frame(&self, access_unit: Vec<u8>) {
-        super::zenlink_video_source::send_frame(
-            access_unit,
-            self.hevc.load(Ordering::Acquire),
-        );
+        super::zenlink_video_source::send_frame(access_unit, self.hevc.load(Ordering::Acquire));
     }
 }
 
@@ -70,10 +67,7 @@ pub(super) fn register_video_view(view: SharedVideoView) {
 }
 
 fn with_video_view(f: impl FnOnce(&mut zenlink_video::VideoView)) {
-    let shared = video_view_slot()
-        .lock()
-        .ok()
-        .and_then(|slot| slot.clone());
+    let shared = video_view_slot().lock().ok().and_then(|slot| slot.clone());
     if let Some(shared) = shared {
         if let Ok(mut slot) = shared.lock() {
             if let Some(view) = slot.as_mut() {
