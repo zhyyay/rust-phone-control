@@ -1551,9 +1551,16 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                                     let previous = this.selected_apple_device.clone();
                                     this.apple_devices = devices;
                                     this.selected_apple_device = previous
-                                        .filter(|id| this.apple_devices.iter().any(|device| &device.id == id))
-                                        .or_else(|| this.apple_devices.first().map(|device| device.id.clone()));
-                                    this.apple_driver_status = format!("已识别 {} 台设备", this.apple_devices.len());
+                                        .filter(|id| {
+                                            this.apple_devices.iter().any(|device| &device.id == id)
+                                        })
+                                        .or_else(|| {
+                                            this.apple_devices
+                                                .first()
+                                                .map(|device| device.id.clone())
+                                        });
+                                    this.apple_driver_status =
+                                        format!("已识别 {} 台设备", this.apple_devices.len());
                                 }
                                 Err(error) => this.apple_driver_status = error,
                             }
@@ -1624,7 +1631,9 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
             .gap_2()
             .pt_2()
             .child(Label::new("蓝牙鼠标控制"))
-            .child(Label::new("蓝牙 HID 同时只接受一台手机连接；投屏设备切换不会主动停止蓝牙"))
+            .child(Label::new(
+                "蓝牙 HID 同时只接受一台手机连接；投屏设备切换不会主动停止蓝牙",
+            ))
             .child(Label::new(if app.ble_connection_status.is_empty() {
                 "蓝牙控制尚未启动"
             } else {
@@ -1634,14 +1643,27 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 div()
                     .flex()
                     .gap_2()
-                    .child(Button::new("ble-start").primary().label("启动蓝牙").on_click(|_, _, _| start_ble()))
-                    .child(Button::new("ble-stop").label("停止蓝牙").on_click(|_, _, _| stop_ble())),
+                    .child(
+                        Button::new("ble-start")
+                            .primary()
+                            .label("启动蓝牙")
+                            .on_click(|_, _, _| start_ble()),
+                    )
+                    .child(
+                        Button::new("ble-stop")
+                            .label("停止蓝牙")
+                            .on_click(|_, _, _| stop_ble()),
+                    ),
             ),
     );
 
     rail = rail.child(
         Button::new("connect-device")
-            .label(if app.show_connect_panel { "收起 USB 连接" } else { "＋ USB 数据线（后续完善）" })
+            .label(if app.show_connect_panel {
+                "收起 USB 连接"
+            } else {
+                "＋ USB 数据线（后续完善）"
+            })
             .on_click(cx.listener(|this, _, _, cx| {
                 this.show_connect_panel = !this.show_connect_panel;
                 cx.notify();
@@ -1660,21 +1682,34 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 .border_1()
                 .border_color(gpui_kit::rgb(0xE2E8F0))
                 .child(Label::new("USB 有线连接"))
-                .child(Label::new("用于设备识别和首次信任配对；有线投屏能力后续接入"))
-                .child(Button::new("apple-driver-scan").label("扫描 USB / 已配对设备").on_click(cx.listener(|this, _, _, cx| {
-                    match crate::apple_driver::scan_devices() {
-                        Ok(devices) => {
-                            let previous = this.selected_apple_device.clone();
-                            this.apple_devices = devices;
-                            this.selected_apple_device = previous
-                                .filter(|id| this.apple_devices.iter().any(|device| &device.id == id))
-                                .or_else(|| this.apple_devices.first().map(|device| device.id.clone()));
-                            this.apple_driver_status = format!("已识别 {} 台设备", this.apple_devices.len());
-                        }
-                        Err(error) => this.apple_driver_status = error,
-                    }
-                    cx.notify();
-                })))
+                .child(Label::new(
+                    "用于设备识别和首次信任配对；有线投屏能力后续接入",
+                ))
+                .child(
+                    Button::new("apple-driver-scan")
+                        .label("扫描 USB / 已配对设备")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            match crate::apple_driver::scan_devices() {
+                                Ok(devices) => {
+                                    let previous = this.selected_apple_device.clone();
+                                    this.apple_devices = devices;
+                                    this.selected_apple_device = previous
+                                        .filter(|id| {
+                                            this.apple_devices.iter().any(|device| &device.id == id)
+                                        })
+                                        .or_else(|| {
+                                            this.apple_devices
+                                                .first()
+                                                .map(|device| device.id.clone())
+                                        });
+                                    this.apple_driver_status =
+                                        format!("已识别 {} 台设备", this.apple_devices.len());
+                                }
+                                Err(error) => this.apple_driver_status = error,
+                            }
+                            cx.notify();
+                        })),
+                )
                 .child(Label::new(if app.apple_driver_status.is_empty() {
                     "连接数据线、解锁 iPhone，并在手机上确认“信任此电脑”。"
                 } else {
