@@ -168,13 +168,15 @@ pub(super) fn send_frame(data: Vec<u8>, hevc: bool) {
     if key {
         KEYFRAME_COUNT.fetch_add(1, Ordering::Relaxed);
     }
-    if count == 1 || count % 120 == 0 {
+    if count <= 8 || count % 120 == 0 {
+        let nal_summary = describe_access_unit(&data, hevc);
         tracing::info!(
             frame_count = count,
             keyframe_count = KEYFRAME_COUNT.load(Ordering::Relaxed),
             frame_bytes = data.len(),
             keyframe = key,
             codec = if hevc { "HEVC" } else { "H.264" },
+            nal_summary,
             "AirPlay video access unit received"
         );
     }
@@ -196,6 +198,35 @@ pub(super) fn send_frame(data: Vec<u8>, hevc: bool) {
             tracing::warn!("ZenLink VideoSource decoder has stopped; dropping incoming frame");
         }
     }
+}
+
+/// Summarize the first NAL units without changing the access unit.
+fn describe_access_unit(data: &[u8], hevc: bool) -> String {
+    let mut offset = 0usize;
+    let mut units = Vec::new();
+    while offset + 4 <= data.len() && units.len() < 8 {
+        let len = u32::from_be_bytes(data[offset..offset + 4].try_into().unwrap()) as usize;
+        offset += 4;
+        if len == 0 || offset.saturating_add(len) > data.len() {
+            return format!("malformed_nal_length={len} remaining={}", data.len().saturating_sub(offset));
+        }
+        let nal = &data[offset..offset + len];
+        let kind = if hevc {
+            if nal.len() < 2 {
+                return format!("short_hevc_nal bytes={}", nal.len());
+            }
+            (nal[0] >> 1) & 0x3f
+        } else {
+            nal[0] & 0x1f
+        };
+        let prefix = nal.iter().take(4).map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join("");
+        units.push(format!("type={kind},bytes={len},prefix={prefix}"));
+        offset += len;
+    }
+    if offset != data.len() {
+        return format!("units=[{}] trailing_bytes={}", units.join(";"), data.len().saturating_sub(offset));
+    }
+    format!("units=[{}]", units.join(";"))
 }
 
 /// AirPlay delivers AVCC: repeated [u32 BE NAL length][NAL bytes].
@@ -300,6 +331,22 @@ impl RecordStream for AirPlayRecordStream {
 #[cfg(test)]
 mod tests {
     use super::contains_keyframe;
+
+    #[test]
+    fn describes_h264_access_unit_nal_types_and_lengths() {
+        assert_eq!(
+            super::describe_access_unit(&[0, 0, 0, 2, 0x65, 1, 0, 0, 0, 2, 0x41, 2], false),
+            "units=[type=5,bytes=2,prefix=6501;type=1,bytes=2,prefix=4102]"
+        );
+    }
+
+    #[test]
+    fn reports_truncated_access_unit_lengths() {
+        assert_eq!(
+            super::describe_access_unit(&[0, 0, 0, 5, 0x65, 1], false),
+            "malformed_nal_length=5 remaining=2"
+        );
+    }
 
     #[test]
     fn detects_idr_in_length_prefixed_access_units() {
