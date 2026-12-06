@@ -35,6 +35,8 @@ num-bigint = "0.4"
 crypto-bigint = { version = "0.7.11", default-features = false, features = ["zeroize"] }
 plist = "1.7"
 zenlink-airplay = { path = "vendor/zenlink-airplay" }
+# ZenLink Apple Driver: iOS device discovery, USB trust pairing and RemotePairing Wi-Fi.
+zenlink-apple = { path = "vendor/zenlink/ZenshiroDev/crates/zenlink-apple" }
 # Reuse ZenLink's native Media Foundation + D3D11 video pipeline (GPL-3.0-only).
 zenlink-core = { path = "vendor/zenlink/ZenshiroDev/crates/zenlink-core" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
