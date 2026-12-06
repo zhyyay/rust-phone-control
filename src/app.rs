@@ -1744,282 +1744,84 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
 fn render_preview_column(
     app: &PhoneControlApp,
     cx: &Context<PhoneControlApp>,
-    auto_preview_width: f32,
+    _auto_preview_width: f32,
 ) -> impl IntoElement {
-    let preview_width = app
-        .preview_width
-        .unwrap_or(auto_preview_width)
-        .clamp(160.0, 560.0);
+    // Match ZenLink's central stage: it occupies the available workspace,
+    // while the video child is independently aspect-fitted inside it.
     div()
         .flex()
         .flex_1()
         .min_w(px(0.))
         .min_h(px(0.))
-        .items_center()
-        .justify_center()
         .child(
             div()
                 .flex()
                 .flex_col()
-                .items_center()
-                .justify_center()
-                .w_full()
-                .h_full()
+                .flex_1()
                 .min_w(px(0.))
                 .min_h(px(0.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .w(px(preview_width))
-                        .h(px(preview_width * 2.))
-                        .p_1()
-                        .rounded_xl()
-                        .bg(gpui_kit::rgb(0xCBD5E1))
-                        .border_1()
-                        .border_color(gpui_kit::rgb(0x94A3B8))
-                        .child(preview_panel_for_app(app))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, event: &MouseDownEvent, _, _| {
-                                this.preview_pointer_position =
-                                    Some((event.position.x.as_f32(), event.position.y.as_f32()));
-                                queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                                    InputEvent::PointerButtons(MouseButtons::LEFT),
-                                ));
-                            }),
-                        )
-                        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
-                            if !event.dragging() {
-                                return;
-                            }
-                            let current = (event.position.x.as_f32(), event.position.y.as_f32());
-                            if let Some(previous) = this.preview_pointer_position {
-                                let dx = (current.0 - previous.0)
-                                    .round()
-                                    .clamp(i16::MIN as f32, i16::MAX as f32)
-                                    as i16;
-                                let dy = (current.1 - previous.1)
-                                    .round()
-                                    .clamp(i16::MIN as f32, i16::MAX as f32)
-                                    as i16;
-                                if dx != 0 || dy != 0 {
-                                    queue_ble(
-                                        rust_phone_control::input::ble::desktop::dispatch_event(
-                                            InputEvent::PointerMove { dx, dy },
-                                        ),
-                                    );
-                                }
-                            }
-                            this.preview_pointer_position = Some(current);
-                        }))
-                        .on_mouse_up(
-                            MouseButton::Left,
-                            cx.listener(|this, _: &MouseUpEvent, _, _| {
-                                this.preview_pointer_position = None;
-                                queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                                    InputEvent::PointerButtons(MouseButtons::NONE),
-                                ));
-                            }),
-                        )
-                        .on_mouse_up_out(
-                            MouseButton::Left,
-                            cx.listener(|this, _: &gpui::MouseUpEvent, _, _| {
-                                this.preview_pointer_position = None;
-                                queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                                    InputEvent::PointerButtons(MouseButtons::NONE),
-                                ));
-                            }),
-                        )
-                        .on_mouse_exit(cx.listener(|this, _: &MouseExitEvent, _, _| {
-                            if this.preview_pointer_position.take().is_some() {
-                                queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                                    InputEvent::PointerButtons(MouseButtons::NONE),
-                                ));
-                            }
-                        })),
+                .rounded_xl()
+                .bg(gpui_kit::rgb(0xF7F8FC))
+                .border_1()
+                .border_color(gpui_kit::rgb(0xE5E9F0))
+                .child(preview_panel_for_app(app))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, _, _| {
+                        this.preview_pointer_position =
+                            Some((event.position.x.as_f32(), event.position.y.as_f32()));
+                        queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                            InputEvent::PointerButtons(MouseButtons::LEFT),
+                        ));
+                    }),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_end()
-                        .w(px(preview_width))
-                        .h(px(32.))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .w(px(42.))
-                                .h(px(28.))
-                                .rounded_md()
-                                .bg(gpui_kit::rgb(0x334155))
-                                .child(Label::new("⤢"))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, event: &MouseDownEvent, _, _| {
-                                        this.preview_resize_start = Some((
-                                            event.position.x.as_f32(),
-                                            event.position.y.as_f32(),
-                                            this.preview_width.unwrap_or(auto_preview_width),
-                                        ));
-                                    }),
-                                )
-                                .on_mouse_move(cx.listener(
-                                    |this, event: &MouseMoveEvent, _, cx| {
-                                        if !event.dragging() {
-                                            return;
-                                        }
-                                        if let Some((start_x, start_y, start_width)) =
-                                            this.preview_resize_start
-                                        {
-                                            // Treat the grip as a bottom-right corner: horizontal
-                                            // movement changes width directly, vertical movement
-                                            // changes it at the same 1:2 phone aspect ratio.
-                                            let dx = event.position.x.as_f32() - start_x;
-                                            let dy = event.position.y.as_f32() - start_y;
-                                            let delta = if dx.abs() >= (dy / 2.0).abs() {
-                                                dx
-                                            } else {
-                                                dy / 2.0
-                                            };
-                                            let width = (start_width + delta).clamp(160.0, 560.0);
-                                            this.preview_width = Some(width);
-                                            cx.notify();
-                                        }
-                                    },
-                                ))
-                                .on_mouse_up(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _: &MouseUpEvent, _, _| {
-                                        this.preview_resize_start = None;
-                                    }),
-                                )
-                                .on_mouse_up_out(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _: &MouseUpEvent, _, _| {
-                                        this.preview_resize_start = None;
-                                    }),
-                                ),
-                        ),
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
+                    if !event.dragging() {
+                        return;
+                    }
+                    let current = (event.position.x.as_f32(), event.position.y.as_f32());
+                    if let Some(previous) = this.preview_pointer_position {
+                        let dx = (current.0 - previous.0)
+                            .round()
+                            .clamp(i16::MIN as f32, i16::MAX as f32)
+                            as i16;
+                        let dy = (current.1 - previous.1)
+                            .round()
+                            .clamp(i16::MIN as f32, i16::MAX as f32)
+                            as i16;
+                        if dx != 0 || dy != 0 {
+                            queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                                InputEvent::PointerMove { dx, dy },
+                            ));
+                        }
+                    }
+                    this.preview_pointer_position = Some(current);
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseUpEvent, _, _| {
+                        this.preview_pointer_position = None;
+                        queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                            InputEvent::PointerButtons(MouseButtons::NONE),
+                        ));
+                    }),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .gap_3()
-                        .pt_2()
-                        .child(
-                            Button::new("preview-smaller")
-                                .label("−")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let width = this.preview_width.unwrap_or(auto_preview_width);
-                                    this.preview_width = Some((width - 32.0).max(160.0));
-                                    cx.notify();
-                                })),
-                        )
-                        .child(Label::new(format!("投屏大小  {} px", preview_width as u32)))
-                        .child(
-                            Button::new("preview-larger")
-                                .label("+")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let width = this.preview_width.unwrap_or(auto_preview_width);
-                                    this.preview_width = Some((width + 32.0).min(560.0));
-                                    cx.notify();
-                                })),
-                        )
-                        .child(Button::new("preview-reset-size").label("重置").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.preview_width = None;
-                                cx.notify();
-                            }),
-                        )),
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &gpui::MouseUpEvent, _, _| {
+                        this.preview_pointer_position = None;
+                        queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                            InputEvent::PointerButtons(MouseButtons::NONE),
+                        ));
+                    }),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .pt_2()
-                        .child(Label::new(if app.preview_status.is_empty() {
-                            "接收服务就绪 · 等待设备"
-                        } else {
-                            app.preview_status.as_str()
-                        })),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .pt_1()
-                        .child(
-                            Button::new("toggle-transport-details")
-                                .label(if app.show_debug_details {
-                                    "隐藏传输详情"
-                                } else {
-                                    "显示传输详情"
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.show_debug_details = !this.show_debug_details;
-                                    cx.notify();
-                                })),
-                        )
-                        .when(app.show_debug_details, |panel| {
-                            panel
-                                .p_3()
-                                .rounded_lg()
-                                .bg(cx.theme().sidebar)
-                                .border_1()
-                                .border_color(cx.theme().border)
-                                .child(Label::new("传输状态"))
-                                .child(Label::new(if app.pipeline_status.is_empty() {
-                                    "暂无传输诊断信息"
-                                } else {
-                                    app.pipeline_status.as_str()
-                                }))
-                                .child(Label::new("渲染性能"))
-                                .child(Label::new(if app.d3d11_metrics_label.is_empty() {
-                                    "暂无渲染性能数据"
-                                } else {
-                                    app.d3d11_metrics_label.as_str()
-                                }))
-                        }),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .gap_2()
-                        .pt_2()
-                        .child(Label::new("画质"))
-                        .child(Button::new("quality-smooth").label("流畅 720p").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.mirroring_quality = 0;
-                                crate::airplay::set_mirroring_quality(0);
-                                cx.notify();
-                            }),
-                        ))
-                        .child(
-                            Button::new("quality-standard")
-                                .label("标准 1080p")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.mirroring_quality = 1;
-                                    crate::airplay::set_mirroring_quality(1);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(Button::new("quality-high").label("高清 1440p").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.mirroring_quality = 2;
-                                crate::airplay::set_mirroring_quality(2);
-                                cx.notify();
-                            }),
-                        )),
-                ),
+                .on_mouse_exit(cx.listener(|this, _: &MouseExitEvent, _, _| {
+                    if this.preview_pointer_position.take().is_some() {
+                        queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                            InputEvent::PointerButtons(MouseButtons::NONE),
+                        ));
+                    }
+                })),
         )
 }
 
@@ -2403,22 +2205,8 @@ fn preview_panel(
     preview_surface_bounds: Arc<Mutex<Option<PreviewSurfaceBounds>>>,
     zenlink_video_view: Arc<Mutex<Option<zenlink_video::VideoView>>>,
 ) -> impl IntoElement {
-    // Keep the receiver surface portrait-oriented like a phone display.
-    // Its bounds are measured by the parent and used by the native video child.
-    // ZenLink-style handset: a cool metallic bezel around a true black,
-    // deeply rounded display. Keep the native video child inside the display
-    // bounds so the frame itself never covers or crops decoded pixels.
-    let mut shell = div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .w_full()
-        .min_h(px(0.))
-        .p_2()
-        .rounded_xl()
-        .bg(gpui_kit::rgb(0xC9CED7))
-        .border_1()
-        .border_color(gpui_kit::rgb(0xAAB2BF));
+    // ZenLink-style stage: the workspace owns the surface; the phone picture
+    // is fitted to its source aspect ratio and leaves the stage visible around it.
     let screen = if let Some(image) = image {
         div()
             .flex()
@@ -2426,8 +2214,7 @@ fn preview_panel(
             .justify_center()
             .w_full()
             .h_full()
-            .rounded_lg()
-            .bg(gpui_kit::rgb(0x000000))
+            .bg(gpui_kit::rgb(0xF7F8FC))
             .child(img(image).w_full().h_full().object_fit(ObjectFit::Contain))
     } else {
         div()
@@ -2438,68 +2225,70 @@ fn preview_panel(
             .w_full()
             .h_full()
             .gap_3()
-            .rounded_lg()
-            .bg(gpui_kit::rgb(0x050505))
-            .text_color(gpui_kit::rgb(0xE5E7EB))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .w_full()
-                    .h_full()
-                    .gap_3()
-                    .text_color(gpui_kit::rgb(0xE5E7EB))
-                    .child(Label::new("等待 iPhone 连接"))
-                    .child(Label::new("在 iPhone 控制中心打开「屏幕镜像」")),
-            )
+            .bg(gpui_kit::rgb(0xF7F8FC))
+            .text_color(gpui_kit::rgb(0x475569))
+            .child(Label::new("等待 iPhone 连接"))
+            .child(Label::new("在 iPhone 控制中心打开「屏幕镜像」"))
     };
+
     let preview_surface_bounds_for_layout = Arc::clone(&preview_surface_bounds);
     let zenlink_video_view_for_layout = Arc::clone(&zenlink_video_view);
-    let screen = screen.on_children_prepainted(move |children, window, _cx| {
-        let next = children.first().map(|bounds| {
-            let scale = window.scale_factor();
-            PreviewSurfaceBounds {
-                x: (bounds.origin.x.as_f32() * scale).round() as i32,
-                y: (bounds.origin.y.as_f32() * scale).round() as i32,
-                width: (bounds.size.width.as_f32() * scale).round() as i32,
-                height: (bounds.size.height.as_f32() * scale).round() as i32,
-            }
+    screen.on_children_prepainted(move |children, window, _cx| {
+        let scale = window.scale_factor();
+        let stage = children.first().map(|bounds| PreviewSurfaceBounds {
+            x: (bounds.origin.x.as_f32() * scale).round() as i32,
+            y: (bounds.origin.y.as_f32() * scale).round() as i32,
+            width: (bounds.size.width.as_f32() * scale).round() as i32,
+            height: (bounds.size.height.as_f32() * scale).round() as i32,
         });
+
         if let Ok(mut current) = preview_surface_bounds_for_layout.lock() {
-            if *current != next {
-                *current = next;
-                if let Some(bounds) = next {
+            if *current != stage {
+                *current = stage;
+                if let Some(bounds) = stage {
                     tracing::debug!(
                         x = bounds.x,
                         y = bounds.y,
                         width = bounds.width,
                         height = bounds.height,
-                        "Measured GPUI video screen bounds inside the iPhone frame"
+                        "Measured ZenLink-style central video stage"
                     );
-                } else {
-                    tracing::debug!("GPUI video screen bounds are not currently available");
                 }
             }
         }
+
         if let Ok(view) = zenlink_video_view_for_layout.lock() {
             if let Some(view) = view.as_ref() {
-                match next {
-                    Some(bounds) => {
-                        // Keep the native child surface visible as soon as its
-                        // layout bounds exist. Waiting for frame_size() here can
-                        // leave the HWND hidden if no UI repaint follows the first
-                        // decoded frame.
-                        view.set_bounds(bounds.x, bounds.y, bounds.width, bounds.height, true, 10);
+                if let Some(stage) = stage {
+                    // ZenLink's PIC_INSET is 6 logical px. Fit the native
+                    // child to the actual decoded orientation, not a fixed phone ratio.
+                    let inset = (6.0 * scale).round() as i32;
+                    let mut x = stage.x + inset;
+                    let mut y = stage.y + inset;
+                    let mut width = (stage.width - inset * 2).max(1);
+                    let mut height = (stage.height - inset * 2).max(1);
+                    let (source_width, source_height) = view.source_size();
+                    if source_width > 0 && source_height > 0 {
+                        let aspect = source_width as f32 / source_height as f32;
+                        let (fit_width, fit_height) = if width as f32 / height as f32 > aspect {
+                            (height as f32 * aspect, height as f32)
+                        } else {
+                            (width as f32, width as f32 / aspect)
+                        };
+                        let fit_width = fit_width.round() as i32;
+                        let fit_height = fit_height.round() as i32;
+                        x += (width - fit_width) / 2;
+                        y += (height - fit_height) / 2;
+                        width = fit_width.max(1);
+                        height = fit_height.max(1);
                     }
-                    None => view.set_bounds(0, 0, 1, 1, false, 0),
+                    view.set_bounds(x, y, width, height, true, (16.0 * scale).round() as i32);
+                } else {
+                    view.set_bounds(0, 0, 1, 1, false, 0);
                 }
             }
         }
-    });
-    shell = shell.child(screen);
-    shell
+    })
 }
 
 #[cfg(windows)]
