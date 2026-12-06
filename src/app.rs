@@ -1306,7 +1306,14 @@ impl Render for PhoneControlApp {
         // element types shallow avoids a single enormous nested builder tree.
         let header = render_header(self, cx);
         crate::logging::startup_checkpoint("render: header built");
-        let workspace = render_workspace(self, cx);
+        let viewport = window.viewport_size();
+        let auto_width = preview_width_for_viewport(
+            viewport.width.as_f32(),
+            viewport.height.as_f32(),
+            self.show_settings,
+            self.show_debug_details,
+        );
+        let workspace = render_workspace(self, cx, auto_width);
         crate::logging::startup_checkpoint("render: workspace built");
         let root = div()
             .flex()
@@ -1431,7 +1438,29 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
         )
 }
 
-fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
+fn preview_width_for_viewport(
+    viewport_width: f32,
+    viewport_height: f32,
+    show_settings: bool,
+    show_debug_details: bool,
+) -> f32 {
+    // Match ZenLink's contain-fit behavior: use the available stage height
+    // first, then cap the portrait handset to the remaining center-column width.
+    let side_panel_width = 236.0;
+    let settings_panel_width = if show_settings { 368.0 } else { 0.0 };
+    let horizontal_chrome = 120.0;
+    let vertical_chrome = 280.0 + if show_debug_details { 150.0 } else { 0.0 };
+    let available_width =
+        (viewport_width - side_panel_width - settings_panel_width - horizontal_chrome).max(160.0);
+    let available_height = (viewport_height - vertical_chrome).max(320.0);
+    (available_height / 2.0).min(available_width).clamp(160.0, 560.0)
+}
+
+fn render_workspace(
+    app: &PhoneControlApp,
+    cx: &Context<PhoneControlApp>,
+    auto_preview_width: f32,
+) -> impl IntoElement {
     let stage = div()
         .flex()
         .flex_1()
@@ -1444,13 +1473,13 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
         .border_1()
         .border_color(gpui_kit::rgb(0xE8EDF4))
         .child(render_left_sidebar(app, cx))
-        .child(render_preview_column(app, cx))
+        .child(render_preview_column(app, cx, auto_preview_width))
         .when(app.show_settings, |layout| {
             layout.child(
                 div()
                     .w(px(368.))
                     .h_full()
-                    .child(render_settings_panel(app, cx)),
+                    .child(render_settings_panel(app, cx, auto_preview_width)),
             )
         });
     let dock = div()
@@ -1730,8 +1759,12 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
     rail
 }
 
-fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
-    let preview_width = app.preview_width.unwrap_or(280.0).clamp(160.0, 560.0);
+fn render_preview_column(
+    app: &PhoneControlApp,
+    cx: &Context<PhoneControlApp>,
+    auto_preview_width: f32,
+) -> impl IntoElement {
+    let preview_width = app.preview_width.unwrap_or(auto_preview_width).clamp(160.0, 560.0);
     div()
         .flex()
         .flex_1()
@@ -1844,7 +1877,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                         this.preview_resize_start = Some((
                                             event.position.x.as_f32(),
                                             event.position.y.as_f32(),
-                                            this.preview_width.unwrap_or(280.0),
+                                            this.preview_width.unwrap_or(auto_preview_width),
                                         ));
                                     }),
                                 )
@@ -1897,7 +1930,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                             Button::new("preview-smaller")
                                 .label("−")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    let width = this.preview_width.unwrap_or(280.0);
+                                    let width = this.preview_width.unwrap_or(auto_preview_width);
                                     this.preview_width = Some((width - 32.0).max(160.0));
                                     cx.notify();
                                 })),
@@ -1907,14 +1940,14 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                             Button::new("preview-larger")
                                 .label("+")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    let width = this.preview_width.unwrap_or(280.0);
+                                    let width = this.preview_width.unwrap_or(auto_preview_width);
                                     this.preview_width = Some((width + 32.0).min(560.0));
                                     cx.notify();
                                 })),
                         )
                         .child(Button::new("preview-reset-size").label("重置").on_click(
                             cx.listener(|this, _, _, cx| {
-                                this.preview_width = Some(280.0);
+                                this.preview_width = None;
                                 cx.notify();
                             }),
                         )),
@@ -2005,7 +2038,11 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
         )
 }
 
-fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
+fn render_settings_panel(
+    app: &PhoneControlApp,
+    cx: &Context<PhoneControlApp>,
+    auto_preview_width: f32,
+) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
@@ -2113,7 +2150,7 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .child(Label::new("投屏窗口"))
                 .child(Label::new(format!(
                     "当前预览宽度：{} 像素",
-                    app.preview_width.unwrap_or(280.0) as u32
+                    app.preview_width.unwrap_or(auto_preview_width) as u32
                 )))
                 .child(
                     div()
@@ -2123,7 +2160,7 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                             Button::new("settings-preview-smaller")
                                 .label("缩小")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    let width = this.preview_width.unwrap_or(280.0);
+                                    let width = this.preview_width.unwrap_or(auto_preview_width);
                                     this.preview_width = Some((width - 32.0).max(160.0));
                                     cx.notify();
                                 })),
@@ -2132,7 +2169,7 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                             Button::new("settings-preview-larger")
                                 .label("放大")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    let width = this.preview_width.unwrap_or(280.0);
+                                    let width = this.preview_width.unwrap_or(auto_preview_width);
                                     this.preview_width = Some((width + 32.0).min(560.0));
                                     cx.notify();
                                 })),
@@ -2141,7 +2178,7 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                             Button::new("settings-preview-reset")
                                 .label("恢复默认")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.preview_width = Some(280.0);
+                                    this.preview_width = None;
                                     cx.notify();
                                 })),
                         ),
