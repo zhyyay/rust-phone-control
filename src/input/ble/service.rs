@@ -11,9 +11,8 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 use windows_062::{
-    Devices::{
-        Bluetooth::{
-        BluetoothError,
+    Devices::Bluetooth::{
+        BluetoothError, BluetoothLEDevice,
         GenericAttributeProfile::{
             GattCharacteristicProperties, GattCommunicationStatus, GattLocalCharacteristic,
             GattLocalCharacteristicParameters, GattLocalDescriptorParameters, GattLocalService,
@@ -21,11 +20,10 @@ use windows_062::{
             GattServiceProviderAdvertisementStatusChangedEventArgs,
             GattServiceProviderAdvertisingParameters, GattWriteOption, GattWriteRequestedEventArgs,
         },
-        },
     },
     Foundation::TypedEventHandler,
     Storage::Streams::{DataReader, DataWriter},
-    core::{GUID, IInspectable, HSTRING},
+    core::{GUID, HSTRING, IInspectable},
 };
 
 use super::descriptor::{
@@ -223,7 +221,9 @@ impl BleHidService {
                         .unwrap_or_else(|p| p.into_inner());
                     let count = clients.Size().unwrap_or(0);
                     if count > 0 {
-                        let device_id = clients.GetAt(0).ok()
+                        let device_id = clients
+                            .GetAt(0)
+                            .ok()
                             .and_then(|client| client.Session().ok())
                             .and_then(|session| session.DeviceId().ok())
                             .and_then(|device_id| device_id.Id().ok())
@@ -497,7 +497,9 @@ impl BleHidService {
 
     /// Resolves the active BLE host's friendly Windows device name.
     pub async fn connected_device_name(&self) -> Result<Option<String>> {
-        let Some(device_id) = self.connected_device_id() else { return Ok(None); };
+        let Some(device_id) = self.connected_device_id() else {
+            return Ok(None);
+        };
         let device = BluetoothLEDevice::FromIdAsync(&HSTRING::from(device_id))?
             .await.context("resolving connected BLE host device information")?;
         let name = device.Name()?.to_string();
