@@ -58,8 +58,9 @@ fn discard_queued_frames() {
     };
     let mut control_events = Vec::new();
     while let Ok(event) = rx.try_recv() {
-        if !matches!(event, Event::Frame { .. }) {
-            control_events.push(event);
+        match event {
+            Event::Frame { .. } => {}
+            control => control_events.push(control),
         }
     }
     drop(rx);
