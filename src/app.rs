@@ -859,11 +859,17 @@ impl Render for PhoneControlApp {
                             rust_phone_control::input::ble::BleConnectionState::Suspended => "HID 输入已暂停",
                             rust_phone_control::input::ble::BleConnectionState::Ready => "HID 鼠标和键盘输入就绪",
                         };
-                        let ble_status = format!(
-                            "{} · {}",
-                            rust_phone_control::input::ble::desktop::lifecycle_status(),
-                            connection_status
-                        );
+                        let connected_name = rust_phone_control::input::ble::desktop::connected_device_name();
+                        let ble_status = if rust_phone_control::input::ble::desktop::connection_state()
+                            == rust_phone_control::input::ble::BleConnectionState::Ready
+                        {
+                            match connected_name {
+                                Some(name) => format!("蓝牙连接成功：{name} · HID 鼠标和键盘输入就绪"),
+                                None => format!("蓝牙已连接 · {connection_status} · 正在读取设备名称"),
+                            }
+                        } else {
+                            format!("{} · {}", rust_phone_control::input::ble::desktop::lifecycle_status(), connection_status)
+                        };
                         if this.ble_connection_status != ble_status {
                             this.ble_connection_status = ble_status.clone();
                             changed = true;
