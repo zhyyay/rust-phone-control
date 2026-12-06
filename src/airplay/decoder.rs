@@ -464,7 +464,8 @@ impl DecoderLatencyTelemetry {
             self.input_submit.report_and_reset("process_input");
             self.output_call.report_and_reset("process_output");
             self.output_copy.report_and_reset("nv12_copy");
-            self.d3d11_copy_enqueue.report_and_reset("d3d11_copy_enqueue");
+            self.d3d11_copy_enqueue
+                .report_and_reset("d3d11_copy_enqueue");
             self.d3d11_map_wait.report_and_reset("d3d11_map_wait");
             self.d3d11_cpu_copy.report_and_reset("d3d11_cpu_copy");
             self.frame_publish.report_and_reset("frame_publish");
@@ -797,11 +798,15 @@ impl D3d11DecoderDevice {
                 }
             }
             let cpu_copy = cpu_copy_started.elapsed();
-            Ok((data, pitch, D3d11ReadbackTimings {
-                copy_enqueue,
-                map_wait,
-                cpu_copy,
-            }))
+            Ok((
+                data,
+                pitch,
+                D3d11ReadbackTimings {
+                    copy_enqueue,
+                    map_wait,
+                    cpu_copy,
+                },
+            ))
         })();
         unsafe { self.context.Unmap(staging, subresource) };
         result.map(Some)
@@ -1538,7 +1543,8 @@ impl<'runtime> H264Decoder<'runtime> {
                 (Some(device), Some(buffer)) => {
                     match device.copy_nv12_surface(buffer, width, height) {
                         Ok(Some((data, stride, timings))) => {
-                            self.latency.record("d3d11_copy_enqueue", timings.copy_enqueue);
+                            self.latency
+                                .record("d3d11_copy_enqueue", timings.copy_enqueue);
                             self.latency.record("d3d11_map_wait", timings.map_wait);
                             self.latency.record("d3d11_cpu_copy", timings.cpu_copy);
                             Some((data, stride))
