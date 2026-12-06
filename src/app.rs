@@ -792,6 +792,44 @@ impl Render for PhoneControlApp {
 
                     let zenlink_receiver_state = crate::airplay::zenlink_receiver_state();
 
+                    // Keep native D3D11 presentation and child-window operations outside
+                    // Entity::update. Those calls can synchronously dispatch Win32 messages;
+                    // doing so while GPUI holds its mutable App borrow can re-enter the
+                    // window frame loop and trigger "RefCell already borrowed".
+                    let mut native_present_for_frame = prepared_frame.as_ref().map(
+                        |(_, generation, frame, _)| {
+                            let started = Instant::now();
+                            let result = if crate::airplay::is_video_frame_generation_current(*generation)
+                                .unwrap_or(false)
+                            {
+                                match frame.as_ref() {
+                                    crate::airplay::DecodedVideoFrame::Bgra(frame) => {
+                                        crate::video_renderer::upload_bgra_frame(
+                                            frame.width,
+                                            frame.height,
+                                            frame.stride,
+                                            &frame.data,
+                                        )
+                                    }
+                                    crate::airplay::DecodedVideoFrame::Nv12(frame) => {
+                                        crate::video_renderer::upload_nv12_frame(
+                                            frame.width,
+                                            frame.height,
+                                            frame.y_stride,
+                                            frame.uv_stride,
+                                            &frame.data,
+                                            frame.color_matrix,
+                                        )
+                                    }
+                                }
+                            } else {
+                                Err(anyhow::anyhow!("frame belongs to an inactive stream generation"))
+                            };
+                            (result, started.elapsed())
+                        },
+                    );
+                    let mut hide_native_surface_after_update = false;
+
                     let updated = this.update(cx, |this, cx| {
                         let mut changed = false;
                         let preview_status = match zenlink_receiver_state {
@@ -819,7 +857,7 @@ impl Render for PhoneControlApp {
                             changed = true;
                         }
                         if mailbox_cleared {
-                            crate::video_renderer::hide_native_video_surface();
+                            hide_native_surface_after_update = true;
                             if let Some(cancel) = fallback_conversion_cancel.take() {
                                 cancel.store(true, Ordering::Release);
                             }
@@ -974,39 +1012,18 @@ impl Render for PhoneControlApp {
                             if let Some(pts) = presentation_time_100ns {
                                 last_observed_presentation_time_100ns = Some(pts);
                             }
-                            let upload_started = Instant::now();
-
-                            // Entity::update runs on GPUI's foreground executor.
-                            // D3D11 immediate-context calls stay on the GPUI
-                            // thread that initialized the native renderer.
+                            // The native upload was performed on the foreground executor
+                            // before entering Entity::update, so synchronous Win32 callbacks
+                            // cannot re-enter GPUI while its mutable App borrow is held.
                             let mut render_timings = None;
-                            let native_present = if crate::airplay::is_video_frame_generation_current(generation)
-                                .unwrap_or(false)
-                            {
-                                match frame.as_ref() {
-                                crate::airplay::DecodedVideoFrame::Bgra(frame) => {
-                                    crate::video_renderer::upload_bgra_frame(
-                                        width,
-                                        height,
-                                        frame.stride,
-                                        &frame.data,
+                            let (native_present, upload_elapsed) = native_present_for_frame
+                                .take()
+                                .unwrap_or_else(|| {
+                                    (
+                                        Err(anyhow::anyhow!("native presentation result is unavailable")),
+                                        Duration::ZERO,
                                     )
-                                }
-                                crate::airplay::DecodedVideoFrame::Nv12(frame) => {
-                                    crate::video_renderer::upload_nv12_frame(
-                                        width,
-                                        height,
-                                        frame.y_stride,
-                                        frame.uv_stride,
-                                        &frame.data,
-                                        frame.color_matrix,
-                                    )
-                                }
-                                }
-                            } else {
-                                Err(anyhow::anyhow!("frame belongs to an inactive stream generation"))
-                            };
-                            let upload_elapsed = upload_started.elapsed();
+                                });
                             let (display_path, used_fallback, conversion_elapsed) =
                                 match native_present {
                                     Ok(timings) if crate::airplay::is_video_frame_generation_current(generation)
@@ -1029,17 +1046,17 @@ impl Render for PhoneControlApp {
                                     }
                                     Ok(_) | Err(_) if !crate::airplay::is_video_frame_generation_current(generation)
                                         .unwrap_or(false) => {
-                                        crate::video_renderer::hide_native_video_surface();
+                                        hide_native_surface_after_update = true;
                                         this.preview_image = None;
                                         ("等待当前投屏会话的视频帧", false, Duration::ZERO)
                                     }
                                     Ok(_) => {
-                                        crate::video_renderer::hide_native_video_surface();
+                                        hide_native_surface_after_update = true;
                                         this.preview_image = None;
                                         ("等待当前投屏会话的视频帧", false, Duration::ZERO)
                                     }
                                     Err(error) => {
-                                        crate::video_renderer::hide_native_video_surface();
+                                        hide_native_surface_after_update = true;
                                         // Do not keep a bitmap from the previous resolution
                                         // visible while the new frame is converted in the
                                         // background. Same-resolution fallback may retain its
@@ -1262,6 +1279,11 @@ impl Render for PhoneControlApp {
                             tracing::debug!("Stopping GPUI AirPlay poll task because its app entity is no longer available");
                             break;
                         }
+                    }
+                    // Hide the native child window only after Entity::update has released
+                    // GPUI's mutable App borrow.
+                    if hide_native_surface_after_update {
+                        crate::video_renderer::hide_native_video_surface();
                     }
                 }
             }));
