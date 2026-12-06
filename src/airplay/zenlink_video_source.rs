@@ -1,4 +1,5 @@
 //! Adapter from ZenLink AirPlay access units to ZenLink's shared VideoSource API.
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -77,7 +78,7 @@ pub(super) fn source() -> Box<dyn VideoSource> {
     } else {
         tracing::error!("ZenLink video source channel lock is poisoned");
     }
-    Box::new(AirPlayVideoSource { rx: channel.rx })
+    Box::new(AirPlayVideoSource { rx: channel.rx, pending: VecDeque::new() })
 }
 
 /// Remove stale pictures while preserving codec changes and session boundaries.
@@ -269,6 +270,10 @@ fn contains_keyframe(data: &[u8], hevc: bool) -> bool {
 
 struct AirPlayVideoSource {
     rx: Arc<Mutex<Receiver<Event>>>,
+    // Keep early access units until Config arrives. AirPlay is allowed to
+    // deliver the first IDR before its codec description; dropping it here
+    // leaves the decoder waiting forever for a keyframe that may never repeat.
+    pending: VecDeque<Event>,
 }
 
 impl VideoSource for AirPlayVideoSource {
@@ -302,11 +307,14 @@ impl VideoSource for AirPlayVideoSource {
                         info,
                         Box::new(AirPlayRecordStream {
                             rx: Arc::clone(&self.rx),
+                            pending: std::mem::take(&mut self.pending),
                         }),
                     ));
                 }
                 Event::End => return None,
-                Event::Frame { .. } => {}
+                frame @ Event::Frame { .. } => {
+                    self.pending.push_back(frame);
+                }
             }
         }
     }
@@ -318,6 +326,7 @@ impl VideoSource for AirPlayVideoSource {
 
 struct AirPlayRecordStream {
     rx: Arc<Mutex<Receiver<Event>>>,
+    pending: VecDeque<Event>,
 }
 
 impl RecordStream for AirPlayRecordStream {
