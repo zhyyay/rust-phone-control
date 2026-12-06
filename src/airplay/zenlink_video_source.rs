@@ -1,5 +1,5 @@
 //! Adapter from ZenLink AirPlay access units to ZenLink's shared VideoSource API.
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -17,7 +17,6 @@ struct Bridge {
     tx: SyncSender<Event>,
     rx: Arc<Mutex<Receiver<Event>>>,
     finished: Arc<AtomicBool>,
-    dropped_frames: AtomicU64,
 }
 
 static BRIDGE: OnceLock<Bridge> = OnceLock::new();
@@ -29,7 +28,6 @@ fn bridge() -> &'static Bridge {
             tx,
             rx: Arc::new(Mutex::new(rx)),
             finished: Arc::new(AtomicBool::new(false)),
-            dropped_frames: AtomicU64::new(0),
         }
     })
 }
@@ -48,16 +46,18 @@ pub(super) fn source() -> Box<dyn VideoSource> {
 }
 
 pub(super) fn end_session() {
-    let _ = bridge().tx.try_send(Event::End);
-}
-
-pub(super) fn finish() {
-    bridge().finished.store(true, Ordering::Release);
-    let _ = bridge().tx.try_send(Event::End);
-}
-
-pub(super) fn dropped_frames() -> u64 {
-    bridge().dropped_frames.load(Ordering::Relaxed)
+    let tx = &bridge().tx;
+    match tx.try_send(Event::End) {
+        Ok(()) | Err(TrySendError::Disconnected(_)) => {}
+        Err(TrySendError::Full(event)) => {
+            if let Ok(rx) = bridge().rx.try_lock() {
+                while rx.try_recv().is_ok() {}
+                let _ = tx.try_send(event);
+            } else {
+                let _ = tx.send(event);
+            }
+        }
+    }
 }
 
 pub(super) fn send_config(
@@ -79,15 +79,12 @@ pub(super) fn send_config(
     }
 }
 
-pub(super) fn send_frame(tx: &SyncSender<Event>, data: Vec<u8>) {
-    let key = contains_h264_idr(&data);
+pub(super) fn send_frame(tx: &SyncSender<Event>, data: Vec<u8>, hevc: bool) {
+    let key = contains_keyframe(&data, hevc);
     match tx.try_send(Event::Frame { data, key }) {
         Ok(()) => {}
         Err(TrySendError::Full(_)) => {
-            let dropped = bridge().dropped_frames.fetch_add(1, Ordering::Relaxed) + 1;
-            if dropped == 1 || dropped % 120 == 0 {
-                tracing::warn!(dropped, "ZenLink video source queue full; dropping newest frame");
-            }
+            tracing::trace!("ZenLink video source queue full; dropping newest frame");
         }
         Err(TrySendError::Disconnected(_)) => {
             tracing::debug!("ZenLink VideoSource decoder has stopped");
@@ -96,7 +93,7 @@ pub(super) fn send_frame(tx: &SyncSender<Event>, data: Vec<u8>) {
 }
 
 /// AirPlay delivers AVCC: repeated [u32 BE NAL length][NAL bytes].
-fn contains_h264_idr(data: &[u8]) -> bool {
+fn contains_keyframe(data: &[u8], hevc: bool) -> bool {
     let mut offset = 0usize;
     while offset + 4 <= data.len() {
         let len = u32::from_be_bytes(data[offset..offset + 4].try_into().unwrap()) as usize;
@@ -104,7 +101,12 @@ fn contains_h264_idr(data: &[u8]) -> bool {
         if len == 0 || offset.saturating_add(len) > data.len() {
             return false;
         }
-        if data[offset] & 0x1f == 5 {
+        let is_key = if hevc {
+            len >= 2 && matches!((data[offset] >> 1) & 0x3f, 16..=21)
+        } else {
+            data[offset] & 0x1f == 5
+        };
+        if is_key {
             return true;
         }
         offset += len;
@@ -162,13 +164,13 @@ impl RecordStream for AirPlayRecordStream {
 
 #[cfg(test)]
 mod tests {
-    use super::contains_h264_idr;
+    use super::contains_keyframe;
 
     #[test]
     fn detects_idr_in_length_prefixed_access_units() {
-        assert!(contains_h264_idr(&[0, 0, 0, 2, 0x65, 1]));
-        assert!(!contains_h264_idr(&[0, 0, 0, 2, 0x41, 1]));
-        assert!(!contains_h264_idr(&[0, 0, 0, 9, 0x65, 1]));
-        assert!(!contains_h264_idr(&[0, 0, 0, 0]));
+        assert!(contains_keyframe(&[0, 0, 0, 2, 0x65, 1], false));
+        assert!(!contains_keyframe(&[0, 0, 0, 2, 0x41, 1], false));
+        assert!(!contains_keyframe(&[0, 0, 0, 9, 0x65, 1], false));
+        assert!(!contains_keyframe(&[0, 0, 0, 0], false));
     }
 }
