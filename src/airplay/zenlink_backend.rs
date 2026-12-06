@@ -7,7 +7,6 @@ use std::thread::{self, JoinHandle};
 type StartResult = Result<u16, String>;
 
 struct ZenLinkSink {
-    tx: std::sync::mpsc::SyncSender<super::zenlink_video_source::Event>,
     hevc: AtomicBool,
 }
 
@@ -35,12 +34,11 @@ impl zenlink_airplay::Sink for ZenLinkSink {
 
     fn config(&self, description: Vec<u8>, hevc: bool, width: u32, height: u32) {
         self.hevc.store(hevc, Ordering::Release);
-        super::zenlink_video_source::send_config(&self.tx, description, hevc, width, height);
+        super::zenlink_video_source::send_config(description, hevc, width, height);
     }
 
     fn frame(&self, access_unit: Vec<u8>) {
         super::zenlink_video_source::send_frame(
-            &self.tx,
             access_unit,
             self.hevc.load(Ordering::Acquire),
         );
@@ -116,7 +114,6 @@ pub(super) fn start() -> anyhow::Result<()> {
     std::fs::create_dir_all(&data_dir).context("could not create ZenLink identity directory")?;
 
     let sink: Arc<dyn zenlink_airplay::Sink> = Arc::new(ZenLinkSink {
-        tx: super::zenlink_video_source::sender(),
         hevc: AtomicBool::new(false),
     });
     let config = zenlink_airplay::server::Config {
