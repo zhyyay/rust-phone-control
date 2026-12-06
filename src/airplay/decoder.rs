@@ -624,6 +624,7 @@ impl DecoderTimestampTelemetry {
 
 #[cfg(windows)]
 struct D3d11DecoderDevice {
+    device: ID3D11Device,
     context: ID3D11DeviceContext,
     manager: IMFDXGIDeviceManager,
     staging: Option<(ID3D11Texture2D, u32, u32, u32, u32)>,
@@ -652,7 +653,7 @@ impl D3d11DecoderDevice {
         let context = context.ok_or(windows_062::Win32::Foundation::E_FAIL.0)?;
         let multithread: ID3D10Multithread =
             unsafe { context.cast() }.map_err(|error| error.code().0)?;
-        unsafe { multithread.SetMultithreadProtected(true) }.map_err(|error| error.code().0)?;
+        let _previous_protection_state = unsafe { multithread.SetMultithreadProtected(true) };
 
         let mut reset_token = 0u32;
         let mut manager = None;
@@ -662,6 +663,7 @@ impl D3d11DecoderDevice {
         unsafe { manager.ResetDevice(&device, reset_token) }.map_err(|error| error.code().0)?;
 
         Ok(Self {
+            device,
             context,
             manager,
             staging: None,
