@@ -15,6 +15,7 @@ impl zenlink_airplay::Sink for ZenLinkSink {
         tracing::info!(?state, "ZenLink AirPlay receiver state changed");
         match state {
             zenlink_airplay::State::Waiting => {
+                tracing::info!("ZenLink AirPlay state: waiting for iPhone");
                 let previous = super::zenlink_video_source::set_receiver_state(0);
                 super::set_pipeline_stage(1);
                 if previous != 0 {
@@ -22,7 +23,8 @@ impl zenlink_airplay::Sink for ZenLinkSink {
                     super::zenlink_video_source::end_session();
                 }
             }
-            zenlink_airplay::State::Connected(_) => {
+            zenlink_airplay::State::Connected(name) => {
+                tracing::info!(device = %name, "ZenLink AirPlay device connected; starting VideoSource");
                 super::zenlink_video_source::set_receiver_state(1);
                 super::set_pipeline_stage(2);
                 with_video_view(|view| {
@@ -30,6 +32,7 @@ impl zenlink_airplay::Sink for ZenLinkSink {
                 });
             }
             zenlink_airplay::State::Streaming => {
+                tracing::info!("ZenLink AirPlay received its first decrypted video access unit");
                 super::zenlink_video_source::set_receiver_state(2);
                 super::set_pipeline_stage(10);
             }
