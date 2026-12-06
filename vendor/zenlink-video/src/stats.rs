@@ -40,6 +40,10 @@ pub struct Stats {
     pub errors: AtomicU32,
     pub mf_input: Metric,
     pub mf_output: Metric,
+    /// Full ProcessOutput drain duration, including publishing every returned sample.
+    pub mf_drain: Metric,
+    /// Number of ProcessOutput calls in the most recently completed drain.
+    pub mf_output_calls: AtomicU32,
     pub publish: Metric,
     /// CPU time spent submitting CopySubresourceRegion; GPU execution is asynchronous.
     pub gpu_copy_submit: Metric,
@@ -60,6 +64,9 @@ pub struct StatsSnapshot {
     pub mf_input_max_ms: f32,
     pub mf_output_ms: f32,
     pub mf_output_max_ms: f32,
+    pub mf_drain_ms: f32,
+    pub mf_drain_max_ms: f32,
+    pub mf_output_calls: u32,
     pub publish_ms: f32,
     pub publish_max_ms: f32,
     pub gpu_copy_submit_ms: f32,
@@ -105,6 +112,9 @@ impl RateMeter {
             mf_input_max_ms: s.mf_input.max_ms(),
             mf_output_ms: s.mf_output.last_ms(),
             mf_output_max_ms: s.mf_output.max_ms(),
+            mf_drain_ms: s.mf_drain.last_ms(),
+            mf_drain_max_ms: s.mf_drain.max_ms(),
+            mf_output_calls: s.mf_output_calls.load(Relaxed),
             publish_ms: s.publish.last_ms(),
             publish_max_ms: s.publish.max_ms(),
             gpu_copy_submit_ms: s.gpu_copy_submit.last_ms(),
