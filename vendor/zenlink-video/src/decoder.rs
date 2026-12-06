@@ -284,8 +284,11 @@ impl Mft {
     }
 
     fn drain(&mut self, sink: &mut dyn FnMut(&mut Self, IMFSample), stats: &Stats) -> Result<()> {
+        let drain_started = Instant::now();
+        let mut output_calls = 0u32;
         unsafe {
             loop {
+                output_calls = output_calls.saturating_add(1);
                 let own = if self.provides_samples {
                     None
                 } else {
@@ -333,9 +336,29 @@ impl Mft {
                             sink(self, s);
                         }
                     }
-                    Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(()),
+                    Err(e) if e.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => {
+                        let elapsed = drain_started.elapsed();
+                        stats.mf_drain.record(elapsed);
+                        stats.mf_output_calls.store(output_calls, Relaxed);
+                        if elapsed >= Duration::from_millis(20) {
+                            log::warn!(
+                                "Media Foundation drain slow: elapsed_ms={:.3} output_calls={} width={} height={} hardware={}",
+                                elapsed.as_secs_f64() * 1000.0,
+                                output_calls,
+                                self.width,
+                                self.height,
+                                self.hardware,
+                            );
+                        }
+                        return Ok(());
+                    }
                     Err(e) if e.code() == MF_E_TRANSFORM_STREAM_CHANGE => self.pick_output()?,
-                    Err(e) => return Err(e),
+                    Err(e) => {
+                        let elapsed = drain_started.elapsed();
+                        stats.mf_drain.record(elapsed);
+                        stats.mf_output_calls.store(output_calls, Relaxed);
+                        return Err(e);
+                    }
                 }
             }
         }
