@@ -1470,48 +1470,14 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
                 .items_center()
                 .justify_center()
                 .gap_2()
-                .px_2()
+                .px_4()
                 .h(px(34.))
                 .rounded_2xl()
                 .bg(gpui_kit::rgb(0xFFFFFF))
                 .border_1()
                 .border_color(gpui_kit::rgb(0xE2E8F0))
-                .child(
-                    Button::new("dock-pointer-left")
-                        .label("←")
-                        .on_click(|_, _, _| move_ble(-24, 0)),
-                )
-                .child(
-                    Button::new("dock-pointer-up")
-                        .label("↑")
-                        .on_click(|_, _, _| move_ble(0, -24)),
-                )
-                .child(
-                    Button::new("dock-tap")
-                        .primary()
-                        .label("点击")
-                        .on_click(|_, _, _| left_click_ble()),
-                )
-                .child(
-                    Button::new("dock-pointer-down")
-                        .label("↓")
-                        .on_click(|_, _, _| move_ble(0, 24)),
-                )
-                .child(
-                    Button::new("dock-pointer-right")
-                        .label("→")
-                        .on_click(|_, _, _| move_ble(24, 0)),
-                )
-                .child(
-                    Button::new("dock-scroll-up")
-                        .label("滚轮 ↑")
-                        .on_click(|_, _, _| scroll_ble(-3)),
-                )
-                .child(
-                    Button::new("dock-scroll-down")
-                        .label("滚轮 ↓")
-                        .on_click(|_, _, _| scroll_ble(3)),
-                ),
+                .child(Label::new("电脑鼠标直接操作手机"))
+                .child(Label::new("移动鼠标指向 App，单击打开；拖动和滚轮可继续操作")),
         );
     let mut workspace = div()
         .flex()
@@ -2365,27 +2331,6 @@ fn queue_ble(result: anyhow::Result<()>) {
 
 #[cfg(not(windows))]
 fn queue_ble(_: ()) {}
-
-#[cfg(windows)]
-fn move_ble(dx: i32, dy: i32) {
-    queue_ble(rust_phone_control::input::ble::desktop::move_mouse(dx, dy));
-}
-#[cfg(not(windows))]
-fn move_ble(_: i32, _: i32) {}
-
-#[cfg(windows)]
-fn left_click_ble() {
-    queue_ble(rust_phone_control::input::ble::desktop::left_click());
-}
-#[cfg(not(windows))]
-fn left_click_ble() {}
-
-#[cfg(windows)]
-fn scroll_ble(amount: i32) {
-    queue_ble(rust_phone_control::input::ble::desktop::scroll(amount));
-}
-#[cfg(not(windows))]
-fn scroll_ble(_: i32) {}
 
 #[cfg(windows)]
 fn send_text_ble(text: String) -> bool {
