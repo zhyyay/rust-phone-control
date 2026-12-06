@@ -2159,7 +2159,7 @@ fn render_settings_panel(
                         .child(
                             Button::new("settings-preview-smaller")
                                 .label("缩小")
-                                .on_click(cx.listener(|this, _, _, cx| {
+                                .on_click(cx.listener(move |this, _, _, cx| {
                                     let width = this.preview_width.unwrap_or(auto_preview_width);
                                     this.preview_width = Some((width - 32.0).max(160.0));
                                     cx.notify();
@@ -2168,7 +2168,7 @@ fn render_settings_panel(
                         .child(
                             Button::new("settings-preview-larger")
                                 .label("放大")
-                                .on_click(cx.listener(|this, _, _, cx| {
+                                .on_click(cx.listener(move |this, _, _, cx| {
                                     let width = this.preview_width.unwrap_or(auto_preview_width);
                                     this.preview_width = Some((width + 32.0).min(560.0));
                                     cx.notify();
