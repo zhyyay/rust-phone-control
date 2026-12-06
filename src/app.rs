@@ -239,6 +239,9 @@ pub struct PhoneControlApp {
     ble_connection_status: String,
     apple_driver_mode: bool,
     apple_driver_status: String,
+    apple_devices: Vec<crate::apple_driver::AppleDriverDevice>,
+    selected_apple_device: Option<String>,
+    show_connect_panel: bool,
     show_settings: bool,
     #[cfg(windows)]
     pending_airplay_controller: Option<String>,
@@ -1488,8 +1491,7 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
 }
 
 fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
-    let (connection_label, connection_color) = airplay_connection_indicator(app);
-    div()
+    let mut rail = div()
         .flex()
         .flex_col()
         .id("device-sidebar")
@@ -1498,7 +1500,7 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
         .min_h(px(0.))
         .overflow_y_scrollbar()
         .p_3()
-        .gap_3()
+        .gap_2()
         .rounded_xl()
         .bg(gpui_kit::rgb(0xFFFFFF))
         .border_1()
@@ -1518,142 +1520,167 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 .h(px(26.))
                 .px_2()
                 .child(Label::new("设备")),
-        )
-        .child(
+        );
+
+    if app.apple_devices.is_empty() {
+        rail = rail.child(
             div()
                 .flex()
-                .items_center()
-                .gap_2()
-                .h(px(58.))
-                .px_3()
-                .rounded_xl()
-                .bg(gpui_kit::rgb(0xF1F5F9))
-                .border_1()
-                .border_color(gpui_kit::rgb(0xE2E8F0))
-                .child(Label::new("▣"))
-                .child(
+                .flex_col()
+                .gap_1()
+                .p_3()
+                .rounded_lg()
+                .bg(gpui_kit::rgb(0xF8FAFC))
+                .child(Label::new("尚未发现设备"))
+                .child(Label::new("连接 iPhone，或使用已配对的 Wi-Fi 设备")),
+        );
+    } else {
+        rail = rail.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .children(app.apple_devices.iter().map(|device| {
+                    let id = device.id.clone();
+                    let selected = app.selected_apple_device.as_deref() == Some(device.id.as_str());
+                    let title = device.title.clone();
+                    let subtitle = device.subtitle.clone();
+                    let state = device.state.clone();
                     div()
                         .flex()
-                        .flex_col()
-                        .flex_1()
-                        .gap_0()
-                        .child(Label::new("iPhone"))
-                        .child(Label::new(if app.preview_status.is_empty() {
-                            "等待连接"
-                        } else {
-                            app.preview_status.as_str()
-                        })),
-                )
-                .child(
-                    div()
-                        .w(px(8.))
-                        .h(px(8.))
-                        .rounded_full()
-                        .bg(gpui_kit::rgb(connection_color)),
-                ),
-        )
-        .child(
+                        .items_center()
+                        .gap_2()
+                        .h(px(52.))
+                        .px_2()
+                        .rounded_lg()
+                        .bg(if selected { gpui_kit::rgb(0xEFF6FF) } else { gpui_kit::rgb(0xF8FAFC) })
+                        .border_1()
+                        .border_color(if selected { gpui_kit::rgb(0xBFDBFE) } else { gpui_kit::rgb(0xE2E8F0) })
+                        .child(Label::new("▣"))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .gap_0()
+                                .child(Label::new(title))
+                                .child(Label::new(format!("{subtitle} · {state}"))),
+                        )
+                        .child(
+                            div()
+                                .w(px(7.))
+                                .h(px(7.))
+                                .rounded_full()
+                                .bg(gpui_kit::rgb(if state.contains("已配对") { 0x22C55E } else if state.contains("待信任") { 0xF59E0B } else { 0x9CA3AF })),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.selected_apple_device = Some(id.clone());
+                            this.apple_driver_status = format!("已选择设备：{title}。连接会话功能正在接入。");
+                            cx.notify();
+                        }))
+                })),
+        );
+    }
+
+    rail = rail.child(
+        Button::new("connect-device")
+            .label(if app.show_connect_panel { "收起连接设备" } else { "＋ 连接设备" })
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.show_connect_panel = !this.show_connect_panel;
+                cx.notify();
+            })),
+    );
+
+    if app.show_connect_panel {
+        rail = rail.child(
             div()
                 .flex()
                 .flex_col()
                 .gap_2()
-                .px_2()
-                .pt_2()
-                .child(Label::new("连接模式"))
+                .p_2()
+                .rounded_lg()
+                .bg(gpui_kit::rgb(0xF8FAFC))
+                .border_1()
+                .border_color(gpui_kit::rgb(0xE2E8F0))
+                .child(Label::new("选择连接模式"))
                 .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            Button::new("mode-studio")
-                                .label("ZenLink Studio")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.apple_driver_mode = false;
-                                    this.apple_driver_status = "已切换到 Studio：使用 AirPlay 无线投屏".into();
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("mode-apple-driver")
-                                .primary()
-                                .label("Apple Driver")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.apple_driver_mode = true;
-                                    this.apple_driver_status = "Apple Driver 模式已选择。请连接 iPhone、解锁并在手机上点按“信任此电脑”，然后扫描设备。".into();
-                                    cx.notify();
-                                })),
-                        ),
+                    Button::new("mode-studio")
+                        .primary()
+                        .label(if app.apple_driver_mode { "切换到 ZenLink Studio" } else { "ZenLink Studio · AirPlay" })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.apple_driver_mode = false;
+                            this.apple_driver_status = "已选择 ZenLink Studio：通过 AirPlay 无线接收画面。".into();
+                            cx.notify();
+                        })),
                 )
-                .child(Label::new(if app.apple_driver_mode { "当前模式：Apple Driver" } else { "当前模式：ZenLink Studio" }))
-                .child(Label::new(if app.apple_driver_status.is_empty() { "Apple Driver：首次设置需要数据线信任配对，之后可使用 Wi-Fi。" } else { app.apple_driver_status.as_str() }))
+                .child(
+                    Button::new("mode-apple-driver")
+                        .label(if app.apple_driver_mode { "Apple Driver · 当前模式" } else { "Apple Driver · 苹果设备连接" })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.apple_driver_mode = true;
+                            this.apple_driver_status = "Apple Driver：首次使用请连接数据线、解锁 iPhone 并点按“信任此电脑”；之后可使用 Wi-Fi。".into();
+                            cx.notify();
+                        })),
+                )
                 .child(
                     Button::new("apple-driver-scan")
                         .label("扫描 Apple 设备")
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.apple_driver_status = crate::apple_driver::scan_devices();
-                            cx.notify();
-                        })),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .px_2()
-                .pt_2()
-                .child(Label::new("连接设备"))
-                .child(Label::new(
-                    "让 iPhone 与电脑连接同一 Wi-Fi，然后在控制中心选择屏幕镜像。",
-                ))
-                .child(
-                    Button::new("connection-wireless")
-                        .primary()
-                        .label("启动接收")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.airplay_status = start_airplay_status();
+                            match crate::apple_driver::scan_devices() {
+                                Ok(devices) => {
+                                    this.apple_devices = devices;
+                                    if this.apple_devices.is_empty() {
+                                        this.apple_driver_status = "没有发现 Apple 设备。首次设置请连接数据线并在 iPhone 上信任此电脑。".into();
+                                    } else if this.selected_apple_device.is_none() {
+                                        this.selected_apple_device = this.apple_devices.first().map(|d| d.id.clone());
+                                        this.apple_driver_status = format!("发现 {} 台 Apple 设备。", this.apple_devices.len());
+                                    } else {
+                                        this.apple_driver_status = format!("发现 {} 台 Apple 设备。", this.apple_devices.len());
+                                    }
+                                }
+                                Err(error) => this.apple_driver_status = error,
+                            }
                             cx.notify();
                         })),
                 )
-                .child(
-                    Button::new("connection-wireless-stop")
-                        .label("停止接收")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.airplay_status = stop_airplay_status();
-                            cx.notify();
-                        })),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .px_2()
-                .pt_2()
-                .child(Label::new("蓝牙控制"))
-                .child(Label::new(if app.ble_connection_status.is_empty() {
-                    "尚未启动"
+                .child(Label::new(if app.apple_driver_status.is_empty() {
+                    "首次通过 USB 信任配对，之后可拔线使用 Wi-Fi。"
                 } else {
-                    app.ble_connection_status.as_str()
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            Button::new("ble-start")
-                                .primary()
-                                .label("启动")
-                                .on_click(|_, _, _| start_ble()),
-                        )
-                        .child(
-                            Button::new("ble-stop")
-                                .label("停止")
-                                .on_click(|_, _, _| stop_ble()),
-                        ),
-                ),
-        )
+                    app.apple_driver_status.as_str()
+                })),
+        );
+    }
+
+    rail = rail.child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .pt_2()
+            .child(Label::new("设备控制"))
+            .child(Label::new(if app.ble_connection_status.is_empty() {
+                "蓝牙控制尚未启动"
+            } else {
+                app.ble_connection_status.as_str()
+            }))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        Button::new("ble-start")
+                            .primary()
+                            .label("启动蓝牙")
+                            .on_click(|_, _, _| start_ble()),
+                    )
+                    .child(
+                        Button::new("ble-stop")
+                            .label("停止")
+                            .on_click(|_, _, _| stop_ble()),
+                    ),
+            ),
+    );
+    rail
 }
 
 fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
