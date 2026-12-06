@@ -11,7 +11,11 @@ use zenlink_core::stream::Record;
 
 pub(super) enum Event {
     Config(CodecInfo),
-    Frame { data: Vec<u8>, key: bool, enqueued_at: Instant },
+    Frame {
+        data: Vec<u8>,
+        key: bool,
+        enqueued_at: Instant,
+    },
     End,
 }
 
@@ -84,7 +88,10 @@ pub(super) fn source() -> Box<dyn VideoSource> {
     } else {
         tracing::error!("ZenLink video source channel lock is poisoned");
     }
-    Box::new(AirPlayVideoSource { rx: channel.rx, pending: VecDeque::new() })
+    Box::new(AirPlayVideoSource {
+        rx: channel.rx,
+        pending: VecDeque::new(),
+    })
 }
 
 /// Remove stale pictures while preserving codec changes and session boundaries.
@@ -208,7 +215,11 @@ pub(super) fn send_frame(data: Vec<u8>, hevc: bool) {
             "AirPlay video access unit received"
         );
     }
-    match channel.tx.try_send(Event::Frame { data, key, enqueued_at: Instant::now() }) {
+    match channel.tx.try_send(Event::Frame {
+        data,
+        key,
+        enqueued_at: Instant::now(),
+    }) {
         Ok(()) => {}
         Err(TrySendError::Full(event)) => {
             discard_queued_frames(&channel);
@@ -385,7 +396,11 @@ impl RecordStream for AirPlayRecordStream {
                     );
                     return Some(Record::Config(info));
                 }
-                Event::Frame { data, key, enqueued_at } => {
+                Event::Frame {
+                    data,
+                    key,
+                    enqueued_at,
+                } => {
                     let count = VIDEO_RECORD_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
                     let queue_wait = enqueued_at.elapsed();
                     let queue_wait_us = queue_wait.as_micros().min(u64::MAX as u128) as u64;
@@ -401,7 +416,11 @@ impl RecordStream for AirPlayRecordStream {
                             keyframe = key,
                             queue_wait_ms = queue_wait.as_secs_f64() * 1000.0,
                             window_samples,
-                            window_avg_ms = if window_samples > 0 { window_total_us as f64 / window_samples as f64 / 1000.0 } else { 0.0 },
+                            window_avg_ms = if window_samples > 0 {
+                                window_total_us as f64 / window_samples as f64 / 1000.0
+                            } else {
+                                0.0
+                            },
                             window_max_ms = window_max_us as f64 / 1000.0,
                             "AirPlay frame wait in VideoSource queue"
                         );
@@ -461,7 +480,6 @@ mod tests {
         assert!(!contains_keyframe(&[0, 0, 0, 0], false));
     }
 
- 
     #[test]
     fn queue_compaction_preserves_keyframes_and_control_events() {
         use super::{Channel, Event, discard_queued_frames};
@@ -473,12 +491,66 @@ mod tests {
             rx: Arc::new(Mutex::new(rx)),
             last_config: Arc::new(Mutex::new(None)),
         };
-        assert!(channel.tx.send(Event::Frame { data: vec![1], key: false, enqueued_at: Instant::now() }).is_ok());
-        assert!(channel.tx.send(Event::Frame { data: vec![2], key: true, enqueued_at: Instant::now() }).is_ok());
-        assert!(channel.tx.send(Event::Frame { data: vec![3], key: false, enqueued_at: Instant::now() }).is_ok());
-        assert!(channel.tx.send(Event::Frame { data: vec![4], key: false, enqueued_at: Instant::now() }).is_ok());
-        assert!(channel.tx.send(Event::Frame { data: vec![5], key: false, enqueued_at: Instant::now() }).is_ok());
-        assert!(channel.tx.send(Event::Frame { data: vec![6], key: false, enqueued_at: Instant::now() }).is_ok());
+        assert!(
+            channel
+                .tx
+                .send(Event::Frame {
+                    data: vec![1],
+                    key: false,
+                    enqueued_at: Instant::now(),
+                })
+                .is_ok()
+        );
+        assert!(
+            channel
+                .tx
+                .send(Event::Frame {
+                    data: vec![2],
+                    key: true,
+                    enqueued_at: Instant::now(),
+                })
+                .is_ok()
+        );
+        assert!(
+            channel
+                .tx
+                .send(Event::Frame {
+                    data: vec![3],
+                    key: false,
+                    enqueued_at: Instant::now(),
+                })
+                .is_ok()
+        );
+        assert!(
+            channel
+                .tx
+                .send(Event::Frame {
+                    data: vec![4],
+                    key: false,
+                    enqueued_at: Instant::now(),
+                })
+                .is_ok()
+        );
+        assert!(
+            channel
+                .tx
+                .send(Event::Frame {
+                    data: vec![5],
+                    key: false,
+                    enqueued_at: Instant::now(),
+                })
+                .is_ok()
+        );
+        assert!(
+            channel
+                .tx
+                .send(Event::Frame {
+                    data: vec![6],
+                    key: false,
+                    enqueued_at: Instant::now(),
+                })
+                .is_ok()
+        );
 
         discard_queued_frames(&channel);
 
