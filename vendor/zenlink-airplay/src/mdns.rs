@@ -4,7 +4,10 @@
 //! addresses and report asynchronous mDNS socket/daemon errors.
 
 use std::net::{IpAddr, UdpSocket};
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -14,16 +17,26 @@ use crate::info::Receiver;
 
 /// IPv4 addresses of real LAN adapters (no virtual switches, VPN taps, WSL, loopback).
 pub fn lan_ipv4() -> Vec<IpAddr> {
-    const SKIP: [&str; 7] = ["vethernet", "virtual", "vmware", "hyper-v", "loopback", "wsl", "tap"];
+    const SKIP: [&str; 7] = [
+        "vethernet",
+        "virtual",
+        "vmware",
+        "hyper-v",
+        "loopback",
+        "wsl",
+        "tap",
+    ];
     let mut ips: Vec<IpAddr> = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
-        .filter(|i| {
-            let name = i.name.to_lowercase();
+        .filter(|interface| {
+            let name = interface.name.to_lowercase();
             !SKIP.iter().any(|skip| name.contains(skip))
         })
-        .map(|i| i.ip())
-        .filter(|ip| matches!(ip, IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_link_local()))
+        .map(|interface| interface.ip())
+        .filter(|ip| {
+            matches!(ip, IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_link_local())
+        })
         .collect();
     ips.sort_by_key(|ip| ip.to_string());
     ips.dedup();
@@ -62,13 +75,18 @@ impl Advert {
     pub fn start(r: &Receiver, port: u16) -> Result<Self, String> {
         let ips = lan_ipv4();
         if ips.is_empty() {
-            return Err("mDNS: no usable LAN IPv4 address; connect the PC to the same Wi-Fi/LAN as the iPhone".into());
+            return Err(
+                "mDNS: no usable LAN IPv4 address; connect the PC to the same Wi-Fi/LAN as the iPhone"
+                    .into(),
+            );
         }
 
         let daemon = ServiceDaemon::new().map_err(|e| format!("mDNS daemon: {e}"))?;
         // The worker opens multicast sockets asynchronously after new(); monitor() is
         // the only way to surface delayed bind and multicast failures.
-        let monitor = daemon.monitor().map_err(|e| format!("mDNS monitor: {e}"))?;
+        let monitor = daemon
+            .monitor()
+            .map_err(|e| format!("mDNS monitor: {e}"))?;
         let monitor_stop = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&monitor_stop);
         let monitor_thread = thread::Builder::new()
@@ -76,14 +94,32 @@ impl Advert {
             .spawn(move || {
                 while !stop.load(Ordering::Acquire) {
                     match monitor.try_recv() {
-                        Ok(DaemonEvent::Error(error)) => log::error!("airplay: mDNS daemon error: {error}"),
-                        Ok(DaemonEvent::Announce(service, interface)) => log::info!("airplay: mDNS announced {service} on {interface}"),
-                        Ok(DaemonEvent::Respond(interface)) => log::debug!("airplay: mDNS response sent on {interface}"),
-                        Ok(DaemonEvent::IpAdd(ip)) => log::info!("airplay: mDNS interface address added: {ip}"),
-                        Ok(DaemonEvent::IpDel(ip)) => log::warn!("airplay: mDNS interface address removed: {ip}"),
-                        Ok(DaemonEvent::NameChange(change)) => log::warn!("airplay: mDNS name conflict: {} -> {}", change.original, change.new_name),
+                        Ok(DaemonEvent::Error(error)) => {
+                            log::error!("airplay: mDNS daemon error: {error}");
+                        }
+                        Ok(DaemonEvent::Announce(service, interface)) => {
+                            log::info!("airplay: mDNS announced {service} on {interface}");
+                        }
+                        Ok(DaemonEvent::Respond(interface)) => {
+                            log::debug!("airplay: mDNS response sent on {interface}");
+                        }
+                        Ok(DaemonEvent::IpAdd(ip)) => {
+                            log::info!("airplay: mDNS interface address added: {ip}");
+                        }
+                        Ok(DaemonEvent::IpDel(ip)) => {
+                            log::warn!("airplay: mDNS interface address removed: {ip}");
+                        }
+                        Ok(DaemonEvent::NameChange(change)) => {
+                            log::warn!(
+                                "airplay: mDNS name conflict: {} -> {}",
+                                change.original,
+                                change.new_name
+                            );
+                        }
                         Ok(_) => {}
-                        Err(mdns_sd::TryRecvError::Empty) => thread::sleep(Duration::from_millis(200)),
+                        Err(mdns_sd::TryRecvError::Empty) => {
+                            thread::sleep(Duration::from_millis(200));
+                        }
                         Err(mdns_sd::TryRecvError::Disconnected) => break,
                     }
                 }
@@ -104,10 +140,20 @@ impl Advert {
             // Keep each service's interface scope aligned with its A records.
             info.set_interfaces(ips.iter().copied().map(IfKind::Addr).collect());
             names.push(info.get_fullname().to_string());
-            daemon.register(info).map_err(|e| format!("mDNS {ty}: {e}"))?;
+            daemon
+                .register(info)
+                .map_err(|e| format!("mDNS {ty}: {e}"))?;
         }
-        log::info!("airplay: advertised \"{}\" on {ips:?} port {port}", r.name);
-        Ok(Self { daemon, names, monitor_stop, monitor_thread: Some(monitor_thread) })
+        log::info!(
+            "airplay: advertised \"{}\" on {ips:?} port {port}",
+            r.name
+        );
+        Ok(Self {
+            daemon,
+            names,
+            monitor_stop,
+            monitor_thread: Some(monitor_thread),
+        })
     }
 }
 
