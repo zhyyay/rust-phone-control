@@ -5685,6 +5685,7 @@ dependencies = [
  "windows 0.62.2",
  "x25519-dalek",
  "zenlink-airplay",
+ "zenlink-audio",
  "zenlink-core",
  "zenlink-video",
  "zeroize",
@@ -8772,6 +8773,14 @@ dependencies = [
  "tokio",
  "x25519-dalek",
  "zenlink-core",
+]
+
+[[package]]
+name = "zenlink-audio"
+version = "2.5.17"
+dependencies = [
+ "log",
+ "windows 0.62.2",
 ]
 
 [[package]]
