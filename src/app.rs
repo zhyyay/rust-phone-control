@@ -1343,11 +1343,25 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                 .px_3()
                 .py_2()
                 .rounded_full()
-                .bg(if running { gpui_kit::rgb(0x173B30) } else { gpui_kit::rgb(0x263244) })
-                .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(gpui_kit::rgb(connection_color)))
+                .bg(if running {
+                    gpui_kit::rgb(0x173B30)
+                } else {
+                    gpui_kit::rgb(0x263244)
+                })
+                .child(
+                    div()
+                        .w(px(8.))
+                        .h(px(8.))
+                        .rounded_full()
+                        .bg(gpui_kit::rgb(connection_color)),
+                )
                 .text_color(cx.theme().foreground)
                 .child(Label::new(connection_label))
-                .child(Label::new(if running { "接收服务运行中" } else { "接收服务未启动" })),
+                .child(Label::new(if running {
+                    "接收服务运行中"
+                } else {
+                    "接收服务未启动"
+                })),
         )
         .child(
             div()
@@ -1396,13 +1410,42 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
         .bg(cx.theme().sidebar)
         .border_1()
         .border_color(cx.theme().border)
-        .child(Button::new("dock-pointer-left").label("←").on_click(|_, _, _| move_ble(-24, 0)))
-        .child(Button::new("dock-pointer-up").label("↑").on_click(|_, _, _| move_ble(0, -24)))
-        .child(Button::new("dock-pointer-down").label("↓").on_click(|_, _, _| move_ble(0, 24)))
-        .child(Button::new("dock-pointer-right").label("→").on_click(|_, _, _| move_ble(24, 0)))
-        .child(Button::new("dock-tap").primary().label("点击").on_click(|_, _, _| left_click_ble()))
-        .child(Button::new("dock-scroll-up").label("向上滚动").on_click(|_, _, _| scroll_ble(-3)))
-        .child(Button::new("dock-scroll-down").label("向下滚动").on_click(|_, _, _| scroll_ble(3)));
+        .child(
+            Button::new("dock-pointer-left")
+                .label("←")
+                .on_click(|_, _, _| move_ble(-24, 0)),
+        )
+        .child(
+            Button::new("dock-pointer-up")
+                .label("↑")
+                .on_click(|_, _, _| move_ble(0, -24)),
+        )
+        .child(
+            Button::new("dock-pointer-down")
+                .label("↓")
+                .on_click(|_, _, _| move_ble(0, 24)),
+        )
+        .child(
+            Button::new("dock-pointer-right")
+                .label("→")
+                .on_click(|_, _, _| move_ble(24, 0)),
+        )
+        .child(
+            Button::new("dock-tap")
+                .primary()
+                .label("点击")
+                .on_click(|_, _, _| left_click_ble()),
+        )
+        .child(
+            Button::new("dock-scroll-up")
+                .label("向上滚动")
+                .on_click(|_, _, _| scroll_ble(-3)),
+        )
+        .child(
+            Button::new("dock-scroll-down")
+                .label("向下滚动")
+                .on_click(|_, _, _| scroll_ble(3)),
+        );
     let mut workspace = div()
         .flex()
         .flex_col()
@@ -1460,10 +1503,20 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(div().w(px(8.)).h(px(8.)).rounded_full().bg(gpui_kit::rgb(connection_color)))
+                        .child(
+                            div()
+                                .w(px(8.))
+                                .h(px(8.))
+                                .rounded_full()
+                                .bg(gpui_kit::rgb(connection_color)),
+                        )
                         .child(Label::new(connection_label)),
                 )
-                .child(Label::new(if app.preview_status.is_empty() { "等待设备连接" } else { app.preview_status.as_str() })),
+                .child(Label::new(if app.preview_status.is_empty() {
+                    "等待设备连接"
+                } else {
+                    app.preview_status.as_str()
+                })),
         )
         .child(
             div()
@@ -1507,13 +1560,26 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 .border_color(cx.theme().border)
                 .child(Label::new("蓝牙控制"))
                 .child(Label::new("无线鼠标和键盘控制"))
-                .child(Label::new(if app.ble_connection_status.is_empty() { "尚未启动" } else { app.ble_connection_status.as_str() }))
+                .child(Label::new(if app.ble_connection_status.is_empty() {
+                    "尚未启动"
+                } else {
+                    app.ble_connection_status.as_str()
+                }))
                 .child(
                     div()
                         .flex()
                         .gap_2()
-                        .child(Button::new("ble-start").primary().label("启动").on_click(|_, _, _| start_ble()))
-                        .child(Button::new("ble-stop").label("停止").on_click(|_, _, _| stop_ble())),
+                        .child(
+                            Button::new("ble-start")
+                                .primary()
+                                .label("启动")
+                                .on_click(|_, _, _| start_ble()),
+                        )
+                        .child(
+                            Button::new("ble-stop")
+                                .label("停止")
+                                .on_click(|_, _, _| stop_ble()),
+                        ),
                 ),
         )
         .child(div().flex_1())
@@ -1652,28 +1718,30 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                         ));
                                     }),
                                 )
-                                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                                    if !event.dragging() {
-                                        return;
-                                    }
-                                    if let Some((start_x, start_y, start_width)) =
-                                        this.preview_resize_start
-                                    {
-                                        // Treat the grip as a bottom-right corner: horizontal
-                                        // movement changes width directly, vertical movement
-                                        // changes it at the same 1:2 phone aspect ratio.
-                                        let dx = event.position.x.as_f32() - start_x;
-                                        let dy = event.position.y.as_f32() - start_y;
-                                        let delta = if dx.abs() >= (dy / 2.0).abs() {
-                                            dx
-                                        } else {
-                                            dy / 2.0
-                                        };
-                                        let width = (start_width + delta).clamp(160.0, 560.0);
-                                        this.preview_width = Some(width);
-                                        cx.notify();
-                                    }
-                                }))
+                                .on_mouse_move(cx.listener(
+                                    |this, event: &MouseMoveEvent, _, cx| {
+                                        if !event.dragging() {
+                                            return;
+                                        }
+                                        if let Some((start_x, start_y, start_width)) =
+                                            this.preview_resize_start
+                                        {
+                                            // Treat the grip as a bottom-right corner: horizontal
+                                            // movement changes width directly, vertical movement
+                                            // changes it at the same 1:2 phone aspect ratio.
+                                            let dx = event.position.x.as_f32() - start_x;
+                                            let dy = event.position.y.as_f32() - start_y;
+                                            let delta = if dx.abs() >= (dy / 2.0).abs() {
+                                                dx
+                                            } else {
+                                                dy / 2.0
+                                            };
+                                            let width = (start_width + delta).clamp(160.0, 560.0);
+                                            this.preview_width = Some(width);
+                                            cx.notify();
+                                        }
+                                    },
+                                ))
                                 .on_mouse_up(
                                     MouseButton::Left,
                                     cx.listener(|this, _: &MouseUpEvent, _, _| {
@@ -1714,14 +1782,12 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                     cx.notify();
                                 })),
                         )
-                        .child(
-                            Button::new("preview-reset-size")
-                                .label("重置")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.preview_width = Some(280.0);
-                                    cx.notify();
-                                })),
-                        ),
+                        .child(Button::new("preview-reset-size").label("重置").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.preview_width = Some(280.0);
+                                cx.notify();
+                            }),
+                        )),
                 )
                 .child(
                     div()
@@ -1836,7 +1902,13 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .border_1()
                 .border_color(cx.theme().border)
                 .child(Label::new("鼠标"))
-                .child(div().flex().items_center().justify_center().child(move_button("mouse-up", "↑", 0, -24)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(move_button("mouse-up", "↑", 0, -24)),
+                )
                 .child(
                     div()
                         .flex()
@@ -1844,16 +1916,35 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         .justify_center()
                         .gap_2()
                         .child(move_button("mouse-left", "←", -24, 0))
-                        .child(Button::new("mouse-click").primary().label("点击").on_click(|_, _, _| left_click_ble()))
+                        .child(
+                            Button::new("mouse-click")
+                                .primary()
+                                .label("点击")
+                                .on_click(|_, _, _| left_click_ble()),
+                        )
                         .child(move_button("mouse-right", "→", 24, 0)),
                 )
-                .child(div().flex().items_center().justify_center().child(move_button("mouse-down", "↓", 0, 24)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(move_button("mouse-down", "↓", 0, 24)),
+                )
                 .child(
                     div()
                         .flex()
                         .gap_2()
-                        .child(Button::new("mouse-scroll-up").label("向上滚动").on_click(|_, _, _| scroll_ble(-3)))
-                        .child(Button::new("mouse-scroll-down").label("向下滚动").on_click(|_, _, _| scroll_ble(3))),
+                        .child(
+                            Button::new("mouse-scroll-up")
+                                .label("向上滚动")
+                                .on_click(|_, _, _| scroll_ble(-3)),
+                        )
+                        .child(
+                            Button::new("mouse-scroll-down")
+                                .label("向下滚动")
+                                .on_click(|_, _, _| scroll_ble(3)),
+                        ),
                 ),
         )
         .child(
@@ -1877,9 +1968,13 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         .primary()
                         .label("发送到手机")
                         .on_click(cx.listener(|this, _, window, cx| {
-                            let Some(input) = this.keyboard_input.as_ref() else { return; };
+                            let Some(input) = this.keyboard_input.as_ref() else {
+                                return;
+                            };
                             let text = input.read(cx).value().to_string();
-                            if text.is_empty() || !send_text_ble(text) { return; }
+                            if text.is_empty() || !send_text_ble(text) {
+                                return;
+                            }
                             input.update(cx, |state, cx| state.set_value("", window, cx));
                         })),
                 ),
@@ -1895,21 +1990,45 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .border_1()
                 .border_color(cx.theme().border)
                 .child(Label::new("投屏画质"))
-                .child(Button::new("quality-smooth").label(if app.mirroring_quality == 0 { "✓ 流畅 · 720p" } else { "流畅 · 720p" }).on_click(cx.listener(|this, _, _, cx| {
-                    this.mirroring_quality = 0;
-                    crate::airplay::set_mirroring_quality(0);
-                    cx.notify();
-                })))
-                .child(Button::new("quality-standard").label(if app.mirroring_quality == 1 { "✓ 标准 · 1080p" } else { "标准 · 1080p" }).on_click(cx.listener(|this, _, _, cx| {
-                    this.mirroring_quality = 1;
-                    crate::airplay::set_mirroring_quality(1);
-                    cx.notify();
-                })))
-                .child(Button::new("quality-high").label(if app.mirroring_quality == 2 { "✓ 高清 · 1440p" } else { "高清 · 1440p" }).on_click(cx.listener(|this, _, _, cx| {
-                    this.mirroring_quality = 2;
-                    crate::airplay::set_mirroring_quality(2);
-                    cx.notify();
-                }))),
+                .child(
+                    Button::new("quality-smooth")
+                        .label(if app.mirroring_quality == 0 {
+                            "✓ 流畅 · 720p"
+                        } else {
+                            "流畅 · 720p"
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.mirroring_quality = 0;
+                            crate::airplay::set_mirroring_quality(0);
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("quality-standard")
+                        .label(if app.mirroring_quality == 1 {
+                            "✓ 标准 · 1080p"
+                        } else {
+                            "标准 · 1080p"
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.mirroring_quality = 1;
+                            crate::airplay::set_mirroring_quality(1);
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("quality-high")
+                        .label(if app.mirroring_quality == 2 {
+                            "✓ 高清 · 1440p"
+                        } else {
+                            "高清 · 1440p"
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.mirroring_quality = 2;
+                            crate::airplay::set_mirroring_quality(2);
+                            cx.notify();
+                        })),
+                ),
         )
         .child(
             div()
@@ -1922,7 +2041,11 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .border_1()
                 .border_color(cx.theme().border)
                 .child(Label::new("连接状态"))
-                .child(Label::new(if app.airplay_status.is_empty() { "接收服务尚未启动" } else { app.airplay_status.as_str() }))
+                .child(Label::new(if app.airplay_status.is_empty() {
+                    "接收服务尚未启动"
+                } else {
+                    app.airplay_status.as_str()
+                }))
                 .child(
                     Button::new("airplay-disconnect")
                         .label("断开投屏")
@@ -1934,7 +2057,11 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
         )
         .child(
             Button::new("toggle-transport-details")
-                .label(if app.show_debug_details { "收起传输诊断" } else { "查看传输诊断" })
+                .label(if app.show_debug_details {
+                    "收起传输诊断"
+                } else {
+                    "查看传输诊断"
+                })
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.show_debug_details = !this.show_debug_details;
                     cx.notify();
@@ -1948,9 +2075,17 @@ fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .border_1()
                 .border_color(cx.theme().border)
                 .child(Label::new("传输诊断"))
-                .child(Label::new(if app.pipeline_status.is_empty() { "暂无诊断信息" } else { app.pipeline_status.as_str() }))
+                .child(Label::new(if app.pipeline_status.is_empty() {
+                    "暂无诊断信息"
+                } else {
+                    app.pipeline_status.as_str()
+                }))
                 .child(Label::new("画面渲染"))
-                .child(Label::new(if app.d3d11_metrics_label.is_empty() { "暂无性能数据" } else { app.d3d11_metrics_label.as_str() }))
+                .child(Label::new(if app.d3d11_metrics_label.is_empty() {
+                    "暂无性能数据"
+                } else {
+                    app.d3d11_metrics_label.as_str()
+                }))
         })
 }
 
@@ -2190,14 +2325,7 @@ fn preview_panel(
                         // layout bounds exist. Waiting for frame_size() here can
                         // leave the HWND hidden if no UI repaint follows the first
                         // decoded frame.
-                        view.set_bounds(
-                            bounds.x,
-                            bounds.y,
-                            bounds.width,
-                            bounds.height,
-                            true,
-                            10,
-                        );
+                        view.set_bounds(bounds.x, bounds.y, bounds.width, bounds.height, true, 10);
                     }
                     None => view.set_bounds(0, 0, 1, 1, false, 0),
                 }
