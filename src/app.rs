@@ -623,7 +623,7 @@ impl Render for PhoneControlApp {
                         },
                     );
 
-                    let metrics = if refresh_pairing {
+                    let _legacy_metrics = if refresh_pairing {
                         let crate::video_renderer::PreviewMetrics {
                             presented,
                             uploaded,
@@ -729,6 +729,28 @@ impl Render for PhoneControlApp {
                             "预览 {:.1} FPS · 解码 {:.1}/s · 差值 {:.1} FPS · 消费 {:.1}/s · 覆盖 {:.1}/s · 清空 {:.1}/s · 等帧 {:.1}/{:.1}ms · 过期丢弃 {:.1}/s · D3D11 {} · Present {} · 上传 {} · GPUI 回退呈现累计 {} · GPUI 回退失败 {} · 设备恢复失败 {} · 首帧恢复 {} · 资源重建 {} · 渲染错误 {} · 上传/绘制失败 {}/{} · 设备移除 {} · Present 失败 {} · HRESULT 0x{:08X} · 设备移除 HRESULT 0x{:08X} · 重建尝试 {}",
                             fps, decoded_fps, frame_rate_gap, consumed_fps, replaced_fps, cleared_fps, mailbox_age_avg_ms, mailbox_age_peak_ms, stale_drops_per_sec, recovery_state_label, presented, uploaded, fallback_published, GPUI_FALLBACK_FAILURES.load(Ordering::Relaxed), recovery_failures, recoveries, resource_recoveries, render_errors, upload_failures, draw_failures, device_removals, present_failures, last_present_hresult, device_removal_hresult, recovery_attempts
                         ))
+                    } else {
+                        None
+                    };
+                    let metrics = if refresh_pairing {
+                        let stats = zenlink_video_view
+                            .lock()
+                            .ok()
+                            .and_then(|slot| slot.as_ref().map(|view| view.stats()));
+                        Some(match stats {
+                            Some(stats) => format!(
+                                "ZenLink · {}×{} · 解码 {:.1} FPS · 呈现 {:.1} FPS · {} · {:.1} ms · {:.2} Mbps · 队列替换 {}",
+                                stats.width,
+                                stats.height,
+                                stats.decoded_fps,
+                                stats.presented_fps,
+                                if stats.hardware { "硬件解码" } else { "软件解码" },
+                                stats.decode_ms,
+                                stats.mbps,
+                                stats.replaced
+                            ),
+                            None => "ZenLink VideoView 未初始化".to_owned(),
+                        })
                     } else {
                         None
                     };
