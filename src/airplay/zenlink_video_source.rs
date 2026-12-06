@@ -41,15 +41,32 @@ pub(super) fn source() -> Box<dyn VideoSource> {
     })
 }
 
+/// Remove stale pictures while preserving codec changes and session boundaries.
+fn discard_queued_frames() {
+    let Ok(rx) = bridge().rx.try_lock() else {
+        return;
+    };
+    let mut control_events = Vec::new();
+    while let Ok(event) = rx.try_recv() {
+        if !matches!(event, Event::Frame { .. }) {
+            control_events.push(event);
+        }
+    }
+    drop(rx);
+    for event in control_events {
+        if bridge().tx.try_send(event).is_err() {
+            break;
+        }
+    }
+}
+
 pub(super) fn end_session() {
     let tx = &bridge().tx;
     match tx.try_send(Event::End) {
         Ok(()) | Err(TrySendError::Disconnected(_)) => {}
         Err(TrySendError::Full(event)) => {
-            if let Ok(rx) = bridge().rx.try_lock() {
-                while rx.try_recv().is_ok() {}
-                let _ = tx.try_send(event);
-            } else {
+            discard_queued_frames();
+            if let Err(TrySendError::Full(event)) = tx.try_send(event) {
                 let _ = tx.send(event);
             }
         }
@@ -79,8 +96,11 @@ pub(super) fn send_frame(tx: &SyncSender<Event>, data: Vec<u8>, hevc: bool) {
     let key = contains_keyframe(&data, hevc);
     match tx.try_send(Event::Frame { data, key }) {
         Ok(()) => {}
-        Err(TrySendError::Full(_)) => {
-            tracing::trace!("ZenLink video source queue full; dropping newest frame");
+        Err(TrySendError::Full(event)) => {
+            discard_queued_frames();
+            if let Err(TrySendError::Full(_)) = tx.try_send(event) {
+                tracing::trace!("ZenLink video source queue full; dropping newest frame");
+            }
         }
         Err(TrySendError::Disconnected(_)) => {
             tracing::debug!("ZenLink VideoSource decoder has stopped");
