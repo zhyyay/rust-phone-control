@@ -64,11 +64,11 @@ mod tlv8;
 #[allow(dead_code)]
 mod video;
 #[cfg(windows)]
+mod zenlink_audio;
+#[cfg(windows)]
 mod zenlink_backend;
 #[cfg(windows)]
 mod zenlink_video_source;
-#[cfg(windows)]
-mod zenlink_audio;
 pub use video::AvcColorMatrix;
 
 #[cfg(windows)]
