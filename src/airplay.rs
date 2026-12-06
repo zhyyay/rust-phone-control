@@ -409,11 +409,11 @@ pub fn setup_code() -> String {
 }
 
 #[cfg(windows)]
-#[cfg(windows)]
 pub fn zenlink_video_source() -> Box<dyn zenlink_core::source::VideoSource> {
     zenlink_video_source::source()
 }
 
+#[cfg(windows)]
 pub fn start() -> anyhow::Result<()> {
     zenlink_backend::start()
 }
