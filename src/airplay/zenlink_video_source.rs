@@ -13,25 +13,29 @@ pub(super) enum Event {
     End,
 }
 
-struct Bridge {
+#[derive(Clone)]
+struct Channel {
     tx: SyncSender<Event>,
     rx: Arc<Mutex<Receiver<Event>>>,
+}
+
+struct Bridge {
+    channel: Mutex<Option<Channel>>,
 }
 
 static BRIDGE: OnceLock<Bridge> = OnceLock::new();
 static RECEIVER_STATE: AtomicU8 = AtomicU8::new(0);
 
 fn bridge() -> &'static Bridge {
-    BRIDGE.get_or_init(|| {
-        let (tx, rx) = mpsc::sync_channel(6);
-        Bridge {
-            tx,
-            rx: Arc::new(Mutex::new(rx)),
-        }
+    BRIDGE.get_or_init(|| Bridge {
+        channel: Mutex::new(None),
     })
 }
 
-/// Sender shared by the AirPlay sink. The bounded queue favours low latency over backlog.
+fn current_channel() -> Option<Channel> {
+    bridge().channel.lock().ok()?.clone()
+}
+
 pub(super) fn set_receiver_state(state: u8) -> u8 {
     RECEIVER_STATE.swap(state, Ordering::AcqRel)
 }
@@ -40,20 +44,25 @@ pub(super) fn receiver_state() -> u8 {
     RECEIVER_STATE.load(Ordering::Acquire)
 }
 
-pub(super) fn sender() -> SyncSender<Event> {
-    bridge().tx.clone()
-}
-
-/// A source instance consumed by ZenLink VideoView's decoder thread.
+/// Create a fresh channel for each mirror session. A stopped decoder can never
+/// steal the next session's codec configuration from its replacement.
 pub(super) fn source() -> Box<dyn VideoSource> {
-    Box::new(AirPlayVideoSource {
-        rx: Arc::clone(&bridge().rx),
-    })
+    let (tx, rx) = mpsc::sync_channel(6);
+    let channel = Channel {
+        tx,
+        rx: Arc::new(Mutex::new(rx)),
+    };
+    if let Ok(mut slot) = bridge().channel.lock() {
+        *slot = Some(channel.clone());
+    } else {
+        tracing::error!("ZenLink video source channel lock is poisoned");
+    }
+    Box::new(AirPlayVideoSource { rx: channel.rx })
 }
 
 /// Remove stale pictures while preserving codec changes and session boundaries.
-fn discard_queued_frames() {
-    let Ok(rx) = bridge().rx.try_lock() else {
+fn discard_queued_frames(channel: &Channel) {
+    let Ok(rx) = channel.rx.try_lock() else {
         return;
     };
     let mut control_events = Vec::new();
@@ -65,32 +74,32 @@ fn discard_queued_frames() {
     }
     drop(rx);
     for event in control_events {
-        if bridge().tx.try_send(event).is_err() {
+        if channel.tx.try_send(event).is_err() {
             break;
         }
     }
 }
 
 pub(super) fn end_session() {
-    let tx = &bridge().tx;
-    match tx.try_send(Event::End) {
+    let Some(channel) = current_channel() else {
+        return;
+    };
+    match channel.tx.try_send(Event::End) {
         Ok(()) | Err(TrySendError::Disconnected(_)) => {}
         Err(TrySendError::Full(event)) => {
-            discard_queued_frames();
-            if let Err(TrySendError::Full(event)) = tx.try_send(event) {
-                let _ = tx.send(event);
+            discard_queued_frames(&channel);
+            if let Err(TrySendError::Full(event)) = channel.tx.try_send(event) {
+                let _ = channel.tx.send(event);
             }
         }
     }
 }
 
-pub(super) fn send_config(
-    tx: &SyncSender<Event>,
-    description: Vec<u8>,
-    hevc: bool,
-    width: u32,
-    height: u32,
-) {
+pub(super) fn send_config(description: Vec<u8>, hevc: bool, width: u32, height: u32) {
+    let Some(channel) = current_channel() else {
+        tracing::debug!("Dropping codec configuration because no ZenLink video session is active");
+        return;
+    };
     let codec = if hevc { Codec::Hevc } else { Codec::H264 };
     let info = CodecInfo {
         codec,
@@ -98,18 +107,21 @@ pub(super) fn send_config(
         keyframes_on_request: false,
         display: Some((width, height)),
     };
-    if tx.send(Event::Config(info)).is_err() {
+    if channel.tx.send(Event::Config(info)).is_err() {
         tracing::warn!("ZenLink VideoSource is no longer receiving codec configuration");
     }
 }
 
-pub(super) fn send_frame(tx: &SyncSender<Event>, data: Vec<u8>, hevc: bool) {
+pub(super) fn send_frame(data: Vec<u8>, hevc: bool) {
+    let Some(channel) = current_channel() else {
+        return;
+    };
     let key = contains_keyframe(&data, hevc);
-    match tx.try_send(Event::Frame { data, key }) {
+    match channel.tx.try_send(Event::Frame { data, key }) {
         Ok(()) => {}
         Err(TrySendError::Full(event)) => {
-            discard_queued_frames();
-            if let Err(TrySendError::Full(_)) = tx.try_send(event) {
+            discard_queued_frames(&channel);
+            if let Err(TrySendError::Full(_)) = channel.tx.try_send(event) {
                 tracing::trace!("ZenLink video source queue full; dropping newest frame");
             }
         }
@@ -198,5 +210,11 @@ mod tests {
         assert!(!contains_keyframe(&[0, 0, 0, 2, 0x41, 1], false));
         assert!(!contains_keyframe(&[0, 0, 0, 9, 0x65, 1], false));
         assert!(!contains_keyframe(&[0, 0, 0, 0], false));
+    }
+
+    #[test]
+    fn detects_hevc_irap_nal_units() {
+        assert!(contains_keyframe(&[0, 0, 0, 2, 0x26, 0x01], true));
+        assert!(!contains_keyframe(&[0, 0, 0, 2, 0x02, 0x01], true));
     }
 }
