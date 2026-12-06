@@ -1556,7 +1556,8 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                         ))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.selected_apple_device = Some(id.clone());
-                            this.apple_driver_status = format!("已选择设备：{title}。连接会话功能正在接入。");
+                            this.apple_driver_status =
+                                format!("已选择设备：{title}。连接会话功能正在接入。");
                             cx.notify();
                         }))
                 })),
@@ -1565,7 +1566,11 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
 
     rail = rail.child(
         Button::new("connect-device")
-            .label(if app.show_connect_panel { "收起连接设备" } else { "＋ 连接设备" })
+            .label(if app.show_connect_panel {
+                "收起连接设备"
+            } else {
+                "＋ 连接设备"
+            })
             .on_click(cx.listener(|this, _, _, cx| {
                 this.show_connect_panel = !this.show_connect_panel;
                 cx.notify();
