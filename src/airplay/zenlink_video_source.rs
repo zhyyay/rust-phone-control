@@ -372,7 +372,7 @@ impl RecordStream for AirPlayRecordStream {
                 Event::End => {
                     tracing::info!("ZenLink VideoSource record stream ended");
                     return None;
-                },
+                }
             }
         }
     }
