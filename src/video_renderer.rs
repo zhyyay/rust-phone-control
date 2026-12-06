@@ -1292,6 +1292,16 @@ fn gpui_parent_changed(previous_parent: isize, new_parent: isize) -> bool {
     previous_parent != 0 && previous_parent != new_parent
 }
 
+/// Resolve the borrowed GPUI HWND without creating the legacy in-tree D3D11 presenter.
+pub(crate) fn resolve_gpui_window_hwnd(window: &gpui_kit::Window) -> anyhow::Result<isize> {
+    let native_handle = HasWindowHandle::window_handle(window)
+        .map_err(|error| anyhow!("GPUI did not expose a native window handle: {error:?}"))?;
+    match native_handle.as_raw() {
+        RawWindowHandle::Win32(handle) => Ok(handle.hwnd.get() as isize),
+        other => bail!("expected a Win32 window handle, got {other:?}"),
+    }
+}
+
 /// Resolve GPUI's current Windows window handle and initialize the thread-local D3D11 device.
 ///
 /// The HWND is borrowed from GPUI and is never destroyed or re-parented by this module.
