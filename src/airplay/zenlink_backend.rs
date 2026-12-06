@@ -143,23 +143,17 @@ pub(super) fn start() -> anyhow::Result<()> {
     // Surface the exact addresses ZenLink will publish in its native mDNS
     // records. This makes an empty or ambiguous Windows adapter selection
     // visible in the startup log instead of looking like an RTSP failure.
-    let lan_ipv4 = zenlink_airplay::mdns::lan_ipv4();
-    if lan_ipv4.is_empty() {
+    let lan_ips = zenlink_airplay::mdns::lan_ips();
+    if lan_ips.is_empty() {
         anyhow::bail!(
-            "ZenLink mDNS found no usable LAN IPv4 address; check that the Wi-Fi adapter is connected"
+            "ZenLink mDNS found no usable LAN addresses; check that the Wi-Fi adapter is connected"
         );
     }
     tracing::info!(
-        ?lan_ipv4,
+        ?lan_ips,
         port = zenlink_airplay::server::DEFAULT_PORT,
         "ZenLink native mDNS will advertise AirPlay on these LAN addresses"
     );
-    if lan_ipv4.len() > 1 {
-        tracing::warn!(
-            ?lan_ipv4,
-            "Multiple LAN IPv4 addresses were found; verify that the iPhone and PC use the same network"
-        );
-    }
 
     let sink: Arc<dyn zenlink_airplay::Sink> = Arc::new(ZenLinkSink {
         hevc: AtomicBool::new(false),
