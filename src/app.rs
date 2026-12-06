@@ -2129,7 +2129,7 @@ fn pending_airplay_approval_panel(
 fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
     preview_panel(
         app.preview_image.clone(),
-        app.preview_has_presented_frame,
+        app.preview_has_presented_frame && app.preview_image.is_none(),
         Arc::clone(&app.preview_surface_bounds),
         Arc::clone(&app.zenlink_video_view),
     )
