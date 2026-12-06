@@ -1,5 +1,5 @@
 //! Adapter from ZenLink AirPlay access units to ZenLink's shared VideoSource API.
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
 
