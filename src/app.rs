@@ -2110,7 +2110,12 @@ fn preview_panel(
                     Some(bounds) => {
                         let visible = view.frame_size() != (0, 0);
                         view.set_bounds(
-                            bounds.x, bounds.y, bounds.width, bounds.height, visible, 10,
+                            bounds.x,
+                            bounds.y,
+                            bounds.width,
+                            bounds.height,
+                            visible,
+                            10,
                         );
                     }
                     None => view.set_bounds(0, 0, 1, 1, false, 0),
