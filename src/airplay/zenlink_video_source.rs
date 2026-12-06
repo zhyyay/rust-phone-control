@@ -1,6 +1,7 @@
 //! Adapter from ZenLink AirPlay access units to ZenLink's shared VideoSource API.
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::time::Duration;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use zenlink_core::api::{Codec, CodecInfo};
@@ -194,7 +195,22 @@ struct AirPlayVideoSource {
 impl VideoSource for AirPlayVideoSource {
     fn open(&mut self) -> Option<(CodecInfo, Box<dyn RecordStream>)> {
         loop {
-            let event = self.rx.lock().ok()?.recv().ok()?;
+            // Never hold the receiver mutex across an unbounded blocking recv:
+            // producers need to acquire it briefly to evict stale queued frames.
+            let received = {
+                let rx = self.rx.lock().ok()?;
+                rx.recv_timeout(Duration::from_millis(40))
+            };
+            let event = match received {
+                Ok(event) => event,
+                Err(RecvTimeoutError::Timeout) => {
+                    if RECEIVER_STATE.load(Ordering::Acquire) == 0 {
+                        return None;
+                    }
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => return None,
+            };
             match event {
                 Event::Config(info) => {
                     return Some((
@@ -221,15 +237,30 @@ struct AirPlayRecordStream {
 
 impl RecordStream for AirPlayRecordStream {
     fn next_record(&mut self) -> Option<Record> {
-        let event = self.rx.lock().ok()?.recv().ok()?;
-        match event {
-            Event::Config(info) => Some(Record::Config(info)),
-            Event::Frame { data, key } => Some(Record::Frame {
-                key,
-                rebuild: false,
-                data,
-            }),
-            Event::End => None,
+        loop {
+            // A short timeout releases the mutex periodically so send_frame()
+            // can drain stale pictures when the bounded channel is full.
+            let received = {
+                let rx = self.rx.lock().ok()?;
+                rx.recv_timeout(Duration::from_millis(40))
+            };
+            let event = match received {
+                Ok(event) => event,
+                Err(RecvTimeoutError::Timeout) => {
+                    if RECEIVER_STATE.load(Ordering::Acquire) == 0 {
+                        return None;
+                    }
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => return None,
+            };
+            match event {
+                Event::Config(info) => return Some(Record::Config(info)),
+                Event::Frame { data, key } => {
+                    return Some(Record::Frame { key, rebuild: false, data });
+                }
+                Event::End => return None,
+            }
         }
     }
 }

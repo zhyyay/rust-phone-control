@@ -2221,13 +2221,16 @@ fn preview_panel(
             if let Some(view) = view.as_ref() {
                 match next {
                     Some(bounds) => {
-                        let visible = view.frame_size() != (0, 0);
+                        // Keep the native child surface visible as soon as its
+                        // layout bounds exist. Waiting for frame_size() here can
+                        // leave the HWND hidden if no UI repaint follows the first
+                        // decoded frame.
                         view.set_bounds(
                             bounds.x,
                             bounds.y,
                             bounds.width,
                             bounds.height,
-                            visible,
+                            true,
                             10,
                         );
                     }
