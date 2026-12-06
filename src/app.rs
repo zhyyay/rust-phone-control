@@ -1346,7 +1346,11 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                         .rounded_full()
                         .bg(gpui_kit::rgb(connection_color)),
                 )
-                .child(Label::new(if running { "投屏中" } else { connection_label })),
+                .child(Label::new(if running {
+                    "投屏中"
+                } else {
+                    connection_label
+                })),
         )
         .child(div().flex_1())
         .child(
@@ -1373,7 +1377,11 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                 )
                 .child(
                     Button::new("open-settings")
-                        .label(if app.show_settings { "关闭设置" } else { "设置" })
+                        .label(if app.show_settings {
+                            "关闭设置"
+                        } else {
+                            "设置"
+                        })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.show_settings = !this.show_settings;
                             cx.notify();
@@ -1534,7 +1542,9 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 .px_2()
                 .pt_2()
                 .child(Label::new("连接设备"))
-                .child(Label::new("让 iPhone 与电脑连接同一 Wi-Fi，然后在控制中心选择屏幕镜像。"))
+                .child(Label::new(
+                    "让 iPhone 与电脑连接同一 Wi-Fi，然后在控制中心选择屏幕镜像。",
+                ))
                 .child(
                     Button::new("connection-wireless")
                         .primary()
@@ -1858,220 +1868,6 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         )),
                 ),
         )
-}
-
-fn render_right_controls(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .id("control-sidebar")
-        .w(px(218.))
-        .h_full()
-        .min_h(px(0.))
-        .overflow_y_scrollbar()
-        .p_3()
-        .gap_3()
-        .rounded_xl()
-        .bg(cx.theme().sidebar)
-        .border_1()
-        .border_color(cx.theme().border)
-        .child(Label::new("快捷控制"))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .p_3()
-                .rounded_lg()
-                .bg(cx.theme().background)
-                .border_1()
-                .border_color(cx.theme().border)
-                .child(Label::new("鼠标"))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(move_button("mouse-up", "↑", 0, -24)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .gap_2()
-                        .child(move_button("mouse-left", "←", -24, 0))
-                        .child(
-                            Button::new("mouse-click")
-                                .primary()
-                                .label("点击")
-                                .on_click(|_, _, _| left_click_ble()),
-                        )
-                        .child(move_button("mouse-right", "→", 24, 0)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(move_button("mouse-down", "↓", 0, 24)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            Button::new("mouse-scroll-up")
-                                .label("向上滚动")
-                                .on_click(|_, _, _| scroll_ble(-3)),
-                        )
-                        .child(
-                            Button::new("mouse-scroll-down")
-                                .label("向下滚动")
-                                .on_click(|_, _, _| scroll_ble(3)),
-                        ),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .p_3()
-                .rounded_lg()
-                .bg(cx.theme().background)
-                .border_1()
-                .border_color(cx.theme().border)
-                .child(Label::new("键盘输入"))
-                .child(if let Some(input) = app.keyboard_input.as_ref() {
-                    div().child(Input::new(input).w_full())
-                } else {
-                    div().child(Label::new("键盘输入未初始化"))
-                })
-                .child(
-                    Button::new("keyboard-send-text")
-                        .primary()
-                        .label("发送到手机")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            let Some(input) = this.keyboard_input.as_ref() else {
-                                return;
-                            };
-                            let text = input.read(cx).value().to_string();
-                            if text.is_empty() || !send_text_ble(text) {
-                                return;
-                            }
-                            input.update(cx, |state, cx| state.set_value("", window, cx));
-                        })),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .p_3()
-                .rounded_lg()
-                .bg(cx.theme().background)
-                .border_1()
-                .border_color(cx.theme().border)
-                .child(Label::new("投屏画质"))
-                .child(
-                    Button::new("quality-smooth")
-                        .label(if app.mirroring_quality == 0 {
-                            "✓ 流畅 · 720p"
-                        } else {
-                            "流畅 · 720p"
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.mirroring_quality = 0;
-                            crate::airplay::set_mirroring_quality(0);
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("quality-standard")
-                        .label(if app.mirroring_quality == 1 {
-                            "✓ 标准 · 1080p"
-                        } else {
-                            "标准 · 1080p"
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.mirroring_quality = 1;
-                            crate::airplay::set_mirroring_quality(1);
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("quality-high")
-                        .label(if app.mirroring_quality == 2 {
-                            "✓ 高清 · 1440p"
-                        } else {
-                            "高清 · 1440p"
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.mirroring_quality = 2;
-                            crate::airplay::set_mirroring_quality(2);
-                            cx.notify();
-                        })),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .p_3()
-                .rounded_lg()
-                .bg(cx.theme().background)
-                .border_1()
-                .border_color(cx.theme().border)
-                .child(Label::new("连接状态"))
-                .child(Label::new(if app.airplay_status.is_empty() {
-                    "接收服务尚未启动"
-                } else {
-                    app.airplay_status.as_str()
-                }))
-                .child(
-                    Button::new("airplay-disconnect")
-                        .label("断开投屏")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.airplay_status = stop_airplay_status();
-                            cx.notify();
-                        })),
-                ),
-        )
-        .child(
-            Button::new("toggle-transport-details")
-                .label(if app.show_debug_details {
-                    "收起传输诊断"
-                } else {
-                    "查看传输诊断"
-                })
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.show_debug_details = !this.show_debug_details;
-                    cx.notify();
-                })),
-        )
-        .when(app.show_debug_details, |panel| {
-            panel
-                .p_3()
-                .rounded_lg()
-                .bg(cx.theme().background)
-                .border_1()
-                .border_color(cx.theme().border)
-                .child(Label::new("传输诊断"))
-                .child(Label::new(if app.pipeline_status.is_empty() {
-                    "暂无诊断信息"
-                } else {
-                    app.pipeline_status.as_str()
-                }))
-                .child(Label::new("画面渲染"))
-                .child(Label::new(if app.d3d11_metrics_label.is_empty() {
-                    "暂无性能数据"
-                } else {
-                    app.d3d11_metrics_label.as_str()
-                }))
-        })
 }
 
 fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
