@@ -18,12 +18,16 @@ impl zenlink_airplay::Sink for ZenLinkSink {
                 let previous = super::zenlink_video_source::set_receiver_state(0);
                 super::set_pipeline_stage(1);
                 if previous != 0 {
+                    with_video_view(|view| view.stop());
                     super::zenlink_video_source::end_session();
                 }
             }
             zenlink_airplay::State::Connected(_) => {
                 super::zenlink_video_source::set_receiver_state(1);
                 super::set_pipeline_stage(2);
+                with_video_view(|view| {
+                    view.start_source(super::zenlink_video_source::source());
+                });
             }
             zenlink_airplay::State::Streaming => {
                 super::zenlink_video_source::set_receiver_state(2);
@@ -52,6 +56,32 @@ struct ZenLinkRuntime {
 
 static RUNTIME: OnceLock<Mutex<Option<ZenLinkRuntime>>> = OnceLock::new();
 static FAIRPLAY_LOADED: AtomicBool = AtomicBool::new(false);
+type SharedVideoView = Arc<Mutex<Option<zenlink_video::VideoView>>>;
+static VIDEO_VIEW: OnceLock<Mutex<Option<SharedVideoView>>> = OnceLock::new();
+
+fn video_view_slot() -> &'static Mutex<Option<SharedVideoView>> {
+    VIDEO_VIEW.get_or_init(|| Mutex::new(None))
+}
+
+pub(super) fn register_video_view(view: SharedVideoView) {
+    if let Ok(mut slot) = video_view_slot().lock() {
+        *slot = Some(view);
+    }
+}
+
+fn with_video_view(f: impl FnOnce(&mut zenlink_video::VideoView)) {
+    let shared = video_view_slot()
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone());
+    if let Some(shared) = shared {
+        if let Ok(mut slot) = shared.lock() {
+            if let Some(view) = slot.as_mut() {
+                f(view);
+            }
+        }
+    }
+}
 
 struct StartupGuard {
     armed: bool,
