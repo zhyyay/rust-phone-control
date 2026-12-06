@@ -14,22 +14,22 @@ use windows_062::core::Interface;
 #[cfg(windows)]
 use windows_062::Win32::{
     Foundation::HMODULE,
+    Graphics::Dxgi::Common::DXGI_FORMAT_NV12,
     Graphics::{
         Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1},
         Direct3D10::ID3D10Multithread,
         Direct3D11::{
-            D3D11CreateDevice, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
             D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
-            D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, ID3D11Device,
-            ID3D11DeviceContext, ID3D11Texture2D,
+            D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING, D3D11CreateDevice,
+            ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
         },
     },
-    Graphics::Dxgi::Common::DXGI_FORMAT_NV12,
     Media::MediaFoundation::{
-        IMFDXGIBuffer, IMFDXGIDeviceManager, IMFMediaBuffer, MFCreateDXGIDeviceManager,
-        MF_LOW_LATENCY, MF_SA_D3D11_AWARE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE,
-        MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_PIXEL_ASPECT_RATIO,
-        MF_MT_SUBTYPE, MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video,
+        IMFDXGIBuffer, IMFDXGIDeviceManager, IMFMediaBuffer, MF_LOW_LATENCY, MF_MT_DEFAULT_STRIDE,
+        MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
+        MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE, MF_SA_D3D11_AWARE, MFCreateDXGIDeviceManager,
+        MFCreateMediaType, MFCreateMemoryBuffer, MFCreateSample, MFMediaType_Video,
         MFT_CATEGORY_VIDEO_DECODER, MFT_ENUM_FLAG_LOCALMFT, MFT_ENUM_FLAG_SORTANDFILTER,
         MFT_ENUM_FLAG_SYNCMFT, MFT_MESSAGE_SET_D3D_MANAGER, MFT_OUTPUT_DATA_BUFFER,
         MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MFT_REGISTER_TYPE_INFO, MFTEnumEx, MFVideoFormat_H264,
@@ -650,18 +650,16 @@ impl D3d11DecoderDevice {
         .map_err(|error| error.code().0)?;
         let device = device.ok_or(windows_062::Win32::Foundation::E_FAIL.0)?;
         let context = context.ok_or(windows_062::Win32::Foundation::E_FAIL.0)?;
-        let multithread: ID3D10Multithread = unsafe { context.cast() }
-            .map_err(|error| error.code().0)?;
-        unsafe { multithread.SetMultithreadProtected(true) }
-            .map_err(|error| error.code().0)?;
+        let multithread: ID3D10Multithread =
+            unsafe { context.cast() }.map_err(|error| error.code().0)?;
+        unsafe { multithread.SetMultithreadProtected(true) }.map_err(|error| error.code().0)?;
 
         let mut reset_token = 0u32;
         let mut manager = None;
         unsafe { MFCreateDXGIDeviceManager(&mut reset_token, &mut manager) }
             .map_err(|error| error.code().0)?;
         let manager = manager.ok_or(windows_062::Win32::Foundation::E_FAIL.0)?;
-        unsafe { manager.ResetDevice(&device, reset_token) }
-            .map_err(|error| error.code().0)?;
+        unsafe { manager.ResetDevice(&device, reset_token) }.map_err(|error| error.code().0)?;
 
         Ok(Self {
             context,
@@ -687,8 +685,7 @@ impl D3d11DecoderDevice {
             return Err(windows_062::Win32::Foundation::E_POINTER.0);
         }
         let source = unsafe { ID3D11Texture2D::from_raw(raw) };
-        let subresource = unsafe { dxgi.GetSubresourceIndex() }
-            .map_err(|error| error.code().0)?;
+        let subresource = unsafe { dxgi.GetSubresourceIndex() }.map_err(|error| error.code().0)?;
         let mut desc = unsafe { std::mem::zeroed::<D3D11_TEXTURE2D_DESC>() };
         unsafe { source.GetDesc(&mut desc) };
         if desc.Width != width
@@ -716,8 +713,11 @@ impl D3d11DecoderDevice {
                 ..desc
             };
             let mut staging = None;
-            unsafe { self.device.CreateTexture2D(&staging_desc, None, Some(&mut staging)) }
-                .map_err(|error| error.code().0)?;
+            unsafe {
+                self.device
+                    .CreateTexture2D(&staging_desc, None, Some(&mut staging))
+            }
+            .map_err(|error| error.code().0)?;
             let staging = staging.ok_or(windows_062::Win32::Foundation::E_FAIL.0)?;
             self.staging = Some((
                 staging,
@@ -727,7 +727,11 @@ impl D3d11DecoderDevice {
                 desc.ArraySize,
             ));
         }
-        let staging = &self.staging.as_ref().expect("staging texture initialized").0;
+        let staging = &self
+            .staging
+            .as_ref()
+            .expect("staging texture initialized")
+            .0;
         unsafe {
             self.context.CopySubresourceRegion(
                 staging,
@@ -1502,16 +1506,18 @@ impl<'runtime> H264Decoder<'runtime> {
             let output_copy_started = Instant::now();
             let first_buffer = unsafe { sample.GetBufferByIndex(0).ok() };
             let gpu_frame = match (self.d3d11.as_mut(), first_buffer.as_ref()) {
-                (Some(device), Some(buffer)) => match device.copy_nv12_surface(buffer, width, height) {
-                    Ok(frame) => frame,
-                    Err(hresult) => {
-                        tracing::debug!(
-                            hresult = format_args!("0x{:08X}", hresult as u32),
-                            "D3D11 NV12 surface readback failed; trying the system-memory output path"
-                        );
-                        None
+                (Some(device), Some(buffer)) => {
+                    match device.copy_nv12_surface(buffer, width, height) {
+                        Ok(frame) => frame,
+                        Err(hresult) => {
+                            tracing::debug!(
+                                hresult = format_args!("0x{:08X}", hresult as u32),
+                                "D3D11 NV12 surface readback failed; trying the system-memory output path"
+                            );
+                            None
+                        }
                     }
-                },
+                }
                 _ => None,
             };
             let gpu_output_used = gpu_frame.is_some();
