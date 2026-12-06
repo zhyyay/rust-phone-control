@@ -1430,17 +1430,14 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
         )
 }
 
-fn render_workspace(
-    app: &PhoneControlApp,
-    cx: &Context<PhoneControlApp>,
-) -> impl IntoElement {
+fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     let stage = div()
         .flex()
         .flex_1()
         .min_w(px(0.))
         .min_h(px(0.))
-        .gap_3()
-        .p_3()
+        .gap_2()
+        .p_2()
         .rounded_xl()
         .bg(gpui_kit::rgb(0xF7F9FC))
         .border_1()
@@ -1448,16 +1445,18 @@ fn render_workspace(
         .child(render_left_sidebar(app, cx))
         .child(render_preview_column(app, cx))
         .when(app.show_settings, |layout| {
-            layout.child(div().w(px(368.)).h_full().child(render_settings_panel(
-                app,
-                cx,
-            )))
+            layout.child(
+                div()
+                    .w(px(312.))
+                    .h_full()
+                    .child(render_settings_panel(app, cx)),
+            )
         });
     let dock = div()
         .flex()
         .items_center()
         .justify_center()
-        .h(px(58.))
+        .h(px(50.))
         .child(
             div()
                 .flex()
@@ -1527,7 +1526,7 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
         .flex()
         .flex_col()
         .id("device-sidebar")
-        .w(px(236.))
+        .w(px(196.))
         .h_full()
         .min_h(px(0.))
         .overflow_y_scrollbar()
@@ -1730,10 +1729,7 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
     rail
 }
 
-fn render_preview_column(
-    app: &PhoneControlApp,
-    cx: &Context<PhoneControlApp>,
-) -> impl IntoElement {
+fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     // Match ZenLink's central stage: it occupies the available workspace,
     // while the video child is independently aspect-fitted inside it.
     div()
@@ -1813,10 +1809,7 @@ fn render_preview_column(
         )
 }
 
-fn render_settings_panel(
-    app: &PhoneControlApp,
-    cx: &Context<PhoneControlApp>,
-) -> impl IntoElement {
+fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
@@ -1911,7 +1904,6 @@ fn render_settings_panel(
                         ),
                 ),
         )
-        
         .child(
             div()
                 .flex()
