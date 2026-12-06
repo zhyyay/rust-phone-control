@@ -154,17 +154,21 @@ pub fn video_preview_clear_events() -> u64 {
 /// Return one coherent-enough, lock-protected snapshot for the desktop UI.
 #[cfg(windows)]
 pub fn airplay_diagnostics() -> anyhow::Result<AirPlayDiagnostics> {
+    let zenlink_running = zenlink_backend::is_running();
+    let zenlink_fairplay_loaded = zenlink_backend::fairplay_loaded();
     let slot = receiver_slot()
         .lock()
         .map_err(|_| anyhow::anyhow!("AirPlay runtime lock is poisoned"))?;
     let runtime = slot.as_ref();
     let stage = PIPELINE_STAGE.load(Ordering::Acquire);
-    let media_foundation_available =
-        runtime.is_some_and(|runtime| runtime._media_foundation.is_some());
+    let media_foundation_available = runtime
+        .is_some_and(|runtime| runtime._media_foundation.is_some())
+        || (zenlink_running && zenlink_video::media_foundation_present());
     Ok(AirPlayDiagnostics {
-        running: runtime.is_some(),
-        built_in_receiver: runtime.is_some_and(|runtime| runtime.server.is_some()),
-        fairplay_provider_configured: FAIRPLAY_PROVIDER_CONFIGURED.load(Ordering::Acquire),
+        running: runtime.is_some() || zenlink_running,
+        built_in_receiver: runtime.is_some_and(|runtime| runtime.server.is_some()) || zenlink_running,
+        fairplay_provider_configured: FAIRPLAY_PROVIDER_CONFIGURED.load(Ordering::Acquire)
+            || zenlink_fairplay_loaded,
         media_foundation_available,
         pipeline_stage: stage,
         pipeline_label: pipeline_status_label(),
