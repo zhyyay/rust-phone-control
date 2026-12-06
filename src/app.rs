@@ -267,9 +267,9 @@ pub struct PhoneControlApp {
     /// Last pointer location while a left-button drag is active in the preview.
     #[cfg(windows)]
     preview_pointer_position: Option<(f32, f32)>,
-    /// Starting pointer position and width while dragging the preview resize grip.
+    /// Pointer origin and preview width while dragging the bottom-right resize grip.
     #[cfg(windows)]
-    preview_resize_start: Option<(f32, f32)>,
+    preview_resize_start: Option<(f32, f32, f32)>,
     /// User-adjustable width of the phone preview; height follows a 1:2 ratio.
     preview_width: Option<f32>,
     /// Receiver capability profile: 0=720p, 1=1080p, 2=1440p.
@@ -1611,42 +1611,63 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                     div()
                         .flex()
                         .items_center()
-                        .justify_center()
-                        .h(px(28.))
-                        .child(Label::new("⤢ 拖动调整投屏大小"))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, event: &MouseDownEvent, _, _| {
-                                this.preview_resize_start = Some((
-                                    event.position.x.as_f32(),
-                                    this.preview_width.unwrap_or(280.0),
-                                ));
-                            }),
-                        )
-                        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                            if !event.dragging() {
-                                return;
-                            }
-                            if let Some((start_x, start_width)) = this.preview_resize_start {
-                                let width = (start_width
-                                    + event.position.x.as_f32()
-                                    - start_x)
-                                    .clamp(160.0, 560.0);
-                                this.preview_width = Some(width);
-                                cx.notify();
-                            }
-                        }))
-                        .on_mouse_up(
-                            MouseButton::Left,
-                            cx.listener(|this, _: &MouseUpEvent, _, _| {
-                                this.preview_resize_start = None;
-                            }),
-                        )
-                        .on_mouse_up_out(
-                            MouseButton::Left,
-                            cx.listener(|this, _: &MouseUpEvent, _, _| {
-                                this.preview_resize_start = None;
-                            }),
+                        .justify_end()
+                        .w(px(preview_width))
+                        .h(px(32.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .w(px(42.))
+                                .h(px(28.))
+                                .rounded_md()
+                                .bg(gpui_kit::rgb(0x334155))
+                                .child(Label::new("⤢"))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, event: &MouseDownEvent, _, _| {
+                                        this.preview_resize_start = Some((
+                                            event.position.x.as_f32(),
+                                            event.position.y.as_f32(),
+                                            this.preview_width.unwrap_or(280.0),
+                                        ));
+                                    }),
+                                )
+                                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                                    if !event.dragging() {
+                                        return;
+                                    }
+                                    if let Some((start_x, start_y, start_width)) =
+                                        this.preview_resize_start
+                                    {
+                                        // Treat the grip as a bottom-right corner: horizontal
+                                        // movement changes width directly, vertical movement
+                                        // changes it at the same 1:2 phone aspect ratio.
+                                        let dx = event.position.x.as_f32() - start_x;
+                                        let dy = event.position.y.as_f32() - start_y;
+                                        let delta = if dx.abs() >= (dy / 2.0).abs() {
+                                            dx
+                                        } else {
+                                            dy / 2.0
+                                        };
+                                        let width = (start_width + delta).clamp(160.0, 560.0);
+                                        this.preview_width = Some(width);
+                                        cx.notify();
+                                    }
+                                }))
+                                .on_mouse_up(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _: &MouseUpEvent, _, _| {
+                                        this.preview_resize_start = None;
+                                    }),
+                                )
+                                .on_mouse_up_out(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _: &MouseUpEvent, _, _| {
+                                        this.preview_resize_start = None;
+                                    }),
+                                ),
                         ),
                 )
                 .child(
