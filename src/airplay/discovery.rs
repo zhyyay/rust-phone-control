@@ -288,12 +288,17 @@ impl Advertisement {
             .map_err(anyhow::Error::msg)
             .context("load persistent AirPlay discovery identity")?;
 
-        let interface_index = config::wifi_interface_index().unwrap_or_else(|| {
-            tracing::warn!(
-                "No active Wi-Fi adapter was found; Windows DNS-SD will publish on all interfaces"
-            );
-            0
-        });
+        // Publish on every interface instead of pinning DNS-SD to the first
+        // active Wi-Fi adapter. Windows can enumerate virtual/secondary WLAN
+        // adapters before the adapter actually used by the iPhone; restricting
+        // registration to that index makes the receiver disappear from the
+        // iOS Screen Mirroring picker even though TCP is listening on 0.0.0.0.
+        let wifi_interface_index = config::wifi_interface_index();
+        tracing::info!(
+            selected_wifi_interface_index = ?wifi_interface_index,
+            "Registering AirPlay DNS-SD services on all network interfaces"
+        );
+        let interface_index = 0;
 
         let airplay_properties = [
             ("deviceid", device_id.as_str()),
