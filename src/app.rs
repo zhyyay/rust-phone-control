@@ -590,6 +590,27 @@ impl Render for PhoneControlApp {
                             Ok(None) => {}
                             Err(error) => tracing::debug!(%error, "Could not read video frame mailbox stats"),
                         }
+                        match zenlink_video_view.lock() {
+                            Ok(slot) => match slot.as_ref() {
+                                Some(view) => {
+                                    let size = view.frame_size();
+                                    let stats = view.stats();
+                                    tracing::info!(
+                                        width = size.0,
+                                        height = size.1,
+                                        decoded_fps = stats.decoded_fps,
+                                        presented_fps = stats.presented_fps,
+                                        hardware = stats.hardware,
+                                        decode_ms = stats.decode_ms,
+                                        bitrate_mbps = stats.mbps,
+                                        replaced = stats.replaced,
+                                        "ZenLink VideoView diagnostics"
+                                    );
+                                }
+                                None => tracing::error!("ZenLink VideoView is not registered"),
+                            },
+                            Err(error) => tracing::error!(%error, "ZenLink VideoView lock is poisoned"),
+                        }
                         mailbox_stats_log_at = Instant::now();
                     }
 
