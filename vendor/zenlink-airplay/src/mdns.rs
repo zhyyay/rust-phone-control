@@ -17,7 +17,7 @@ use crate::info::Receiver;
 
 /// IPv4 addresses of real LAN adapters (no virtual switches, VPN taps, WSL, loopback).
 pub fn lan_ipv4() -> Vec<IpAddr> {
-    const SKIP: [&str; 15] = [
+    const SKIP: [&str; 16] = [
         "vethernet",
         "virtual",
         "vmware",
