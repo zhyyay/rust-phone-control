@@ -82,17 +82,17 @@ impl AacDecoder {
         // ZenLink's zlaac.c wrapper and its Rust AAC adapter.
         let open_fn: Open = unsafe {
             *library
-                .get::<Open>(b"zl_aac_open\\0")
+                .get::<Open>(b"zl_aac_open\0")
                 .map_err(|error| format!("缺少 AAC 解码入口：{error}"))?
         };
         let decode_fn: Decode = unsafe {
             *library
-                .get::<Decode>(b"zl_aac_decode\\0")
+                .get::<Decode>(b"zl_aac_decode\0")
                 .map_err(|error| format!("缺少 AAC 解码函数：{error}"))?
         };
         let close_fn: Close = unsafe {
             *library
-                .get::<Close>(b"zl_aac_close\\0")
+                .get::<Close>(b"zl_aac_close\0")
                 .map_err(|error| format!("缺少 AAC 释放函数：{error}"))?
         };
         let asc = &zenlink_airplay::audio::ASC;
