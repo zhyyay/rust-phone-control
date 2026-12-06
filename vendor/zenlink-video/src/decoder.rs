@@ -302,9 +302,31 @@ impl Mft {
                 let mut status = 0u32;
                 let output_started = Instant::now();
                 let r = self.t.ProcessOutput(0, &mut out, &mut status);
-                stats.mf_output.record(output_started.elapsed());
+                let output_elapsed = output_started.elapsed();
+                stats.mf_output.record(output_elapsed);
+                let output_hr = r.as_ref().err().map(|error| error.code().0);
+                let output_ok = r.is_ok();
+                let output_status = out[0].dwStatus;
+                let output_stream_id = out[0].dwStreamID;
                 let sample = ManuallyDrop::take(&mut out[0].pSample);
+                let has_sample = sample.is_some();
                 drop(ManuallyDrop::take(&mut out[0].pEvents));
+                if output_elapsed >= Duration::from_millis(20) {
+                    log::warn!(
+                        "Media Foundation ProcessOutput slow: elapsed_ms={:.3} success={} hr={:?} status=0x{:08x} stream_id={} has_sample={} provides_samples={} out_size={} width={} height={} hardware={}",
+                        output_elapsed.as_secs_f64() * 1000.0,
+                        output_ok,
+                        output_hr,
+                        output_status,
+                        output_stream_id,
+                        has_sample,
+                        self.provides_samples,
+                        self.out_size,
+                        self.width,
+                        self.height,
+                        self.hardware,
+                    );
+                }
                 match r {
                     Ok(()) => {
                         if let Some(s) = sample {
