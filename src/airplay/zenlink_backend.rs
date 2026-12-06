@@ -209,6 +209,10 @@ pub(super) fn stop() -> anyhow::Result<()> {
         .take();
     let Some(mut runtime) = runtime else {
         super::zenlink_video_source::end_session();
+        super::PIPELINE_STAGE.store(0, Ordering::Release);
+        FAIRPLAY_LOADED.store(false, Ordering::Release);
+        super::FAIRPLAY_PROVIDER_CONFIGURED.store(false, Ordering::Release);
+        super::PIPELINE_FRAME_SEQUENCE.store(0, Ordering::Release);
         return Ok(());
     };
     if let Some(stop) = runtime.stop_server.take() {
