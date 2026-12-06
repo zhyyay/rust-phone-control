@@ -1924,53 +1924,7 @@ fn render_settings_panel(
                         ),
                 ),
         )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .p_4()
-                .rounded_lg()
-                .bg(cx.theme().background)
-                .border_1()
-                .border_color(cx.theme().border)
-                
-                .child(Label::new(format!(
-                    "当前预览宽度：{} 像素",
-                    app.preview_width.unwrap_or(auto_preview_width) as u32
-                )))
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            Button::new("settings-preview-smaller")
-                                .label("缩小")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let width = this.preview_width.unwrap_or(auto_preview_width);
-                                    this.preview_width = Some((width - 32.0).max(160.0));
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("settings-preview-larger")
-                                .label("放大")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let width = this.preview_width.unwrap_or(auto_preview_width);
-                                    this.preview_width = Some((width + 32.0).min(560.0));
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("settings-preview-reset")
-                                .label("恢复默认")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.preview_width = None;
-                                    cx.notify();
-                                })),
-                        ),
-                ),
-        )
+        
         .child(
             div()
                 .flex()
