@@ -596,6 +596,11 @@ impl BleInputController {
         self.service.connection_state()
     }
 
+    /// Returns the friendly name of the connected BLE host.
+    pub async fn connected_device_name(&self) -> Result<Option<String>> {
+        self.service.connected_device_name().await
+    }
+
     /// Returns the current Windows GATT advertising status.
     pub fn advertising_status(&self) -> Result<String> {
         self.service.advertising_status()
