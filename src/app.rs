@@ -1519,7 +1519,25 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 .items_center()
                 .h(px(26.))
                 .px_2()
-                .child(Label::new("设备")),
+                .child(Label::new("已识别设备"))
+                .child(
+                    Button::new("refresh-apple-devices")
+                        .label("刷新设备")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            match crate::apple_driver::scan_devices() {
+                                Ok(devices) => {
+                                    let previous = this.selected_apple_device.clone();
+                                    this.apple_devices = devices;
+                                    this.selected_apple_device = previous
+                                        .filter(|id| this.apple_devices.iter().any(|device| &device.id == id))
+                                        .or_else(|| this.apple_devices.first().map(|device| device.id.clone()));
+                                    this.apple_driver_status = format!("已识别 {} 台设备", this.apple_devices.len());
+                                }
+                                Err(error) => this.apple_driver_status = error,
+                            }
+                            cx.notify();
+                        })),
+                ),
         );
 
     if app.apple_devices.is_empty() {
@@ -1557,7 +1575,7 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.selected_apple_device = Some(id.clone());
                             this.apple_driver_status =
-                                format!("已选择设备：{title}。连接会话功能正在接入。");
+                                format!("当前选中：{title}。投屏与蓝牙状态独立管理。");
                             cx.notify();
                         }))
                 })),
@@ -1577,98 +1595,69 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
             })),
     );
 
+    rail = rail.child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .pt_2()
+            .child(Label::new("蓝牙鼠标控制"))
+            .child(Label::new("蓝牙 HID 同时只接受一台手机连接；投屏设备切换不会主动停止蓝牙"))
+            .child(Label::new(if app.ble_connection_status.is_empty() {
+                "蓝牙控制尚未启动"
+            } else {
+                app.ble_connection_status.as_str()
+            }))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(Button::new("ble-start").primary().label("启动蓝牙").on_click(|_, _, _| start_ble()))
+                    .child(Button::new("ble-stop").label("停止蓝牙").on_click(|_, _, _| stop_ble())),
+            ),
+    );
+
+    rail = rail.child(
+        Button::new("connect-device")
+            .label(if app.show_connect_panel { "收起 USB 连接" } else { "＋ USB 数据线（后续完善）" })
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.show_connect_panel = !this.show_connect_panel;
+                cx.notify();
+            })),
+    );
+
     if app.show_connect_panel {
         rail = rail.child(
             div()
                 .flex()
                 .flex_col()
-                .gap_3()
+                .gap_2()
                 .p_3()
                 .rounded_lg()
                 .bg(gpui_kit::rgb(0xF8FAFC))
                 .border_1()
                 .border_color(gpui_kit::rgb(0xE2E8F0))
-                .child(Label::new("手机连接"))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(Label::new("无线投屏"))
-                        .child(Label::new("默认使用 AirPlay，可同时发现多台 iPhone"))
-                        .child(
-                            Button::new("airplay-discovery-start")
-                                .primary()
-                                .label("启动投屏接收")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.airplay_status = start_airplay_status();
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(Label::new("蓝牙鼠标控制"))
-                        .child(Label::new("同时只控制一台手机；与投屏连接相互独立"))
-                        .child(Label::new(if app.ble_connection_status.is_empty() {
-                            "蓝牙控制尚未启动"
-                        } else {
-                            app.ble_connection_status.as_str()
-                        }))
-                        .child(
-                            div()
-                                .flex()
-                                .gap_2()
-                                .child(
-                                    Button::new("ble-start")
-                                        .primary()
-                                        .label("启动蓝牙")
-                                        .on_click(|_, _, _| start_ble()),
-                                )
-                                .child(
-                                    Button::new("ble-stop")
-                                        .label("停止蓝牙")
-                                        .on_click(|_, _, _| stop_ble()),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(Label::new("USB 数据线"))
-                        .child(Label::new("预留有线设备检测与首次信任配对"))
-                        .child(
-                            Button::new("apple-driver-scan")
-                                .label("扫描 USB 连接的 Apple 设备")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    match crate::apple_driver::scan_devices() {
-                                        Ok(devices) => {
-                                            this.apple_devices = devices;
-                                            if this.apple_devices.is_empty() {
-                                                this.apple_driver_status = "未发现 USB 连接的 Apple 设备；请连接数据线、解锁手机并选择“信任此电脑”。".into();
-                                            } else if this.selected_apple_device.is_none() {
-                                                this.selected_apple_device = this.apple_devices.first().map(|device| device.id.clone());
-                                                this.apple_driver_status = format!("发现 {} 台 Apple 设备。", this.apple_devices.len());
-                                            } else {
-                                                this.apple_driver_status = format!("发现 {} 台 Apple 设备。", this.apple_devices.len());
-                                            }
-                                        }
-                                        Err(error) => this.apple_driver_status = error,
-                                    }
-                                    cx.notify();
-                                })),
-                        )
-                        .child(Label::new(if app.apple_driver_status.is_empty() {
-                            "USB 有线连接功能将逐步完善。"
-                        } else {
-                            app.apple_driver_status.as_str()
-                        })),
-                ),
+                .child(Label::new("USB 有线连接"))
+                .child(Label::new("用于设备识别和首次信任配对；有线投屏能力后续接入"))
+                .child(Button::new("apple-driver-scan").label("扫描 USB / 已配对设备").on_click(cx.listener(|this, _, _, cx| {
+                    match crate::apple_driver::scan_devices() {
+                        Ok(devices) => {
+                            let previous = this.selected_apple_device.clone();
+                            this.apple_devices = devices;
+                            this.selected_apple_device = previous
+                                .filter(|id| this.apple_devices.iter().any(|device| &device.id == id))
+                                .or_else(|| this.apple_devices.first().map(|device| device.id.clone()));
+                            this.apple_driver_status = format!("已识别 {} 台设备", this.apple_devices.len());
+                        }
+                        Err(error) => this.apple_driver_status = error,
+                    }
+                    cx.notify();
+                })))
+                .child(Label::new(if app.apple_driver_status.is_empty() {
+                    "连接数据线、解锁 iPhone，并在手机上确认“信任此电脑”。"
+                } else {
+                    app.apple_driver_status.as_str()
+                })),
         );
     }
     rail
