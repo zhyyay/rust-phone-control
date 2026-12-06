@@ -21,13 +21,7 @@ impl zenlink_airplay::Sink for ZenLinkSink {
 
     fn config(&self, description: Vec<u8>, hevc: bool, width: u32, height: u32) {
         self.hevc.store(hevc, Ordering::Release);
-        super::zenlink_video_source::send_config(
-            &self.tx,
-            description,
-            hevc,
-            width,
-            height,
-        );
+        super::zenlink_video_source::send_config(&self.tx, description, hevc, width, height);
     }
 
     fn frame(&self, access_unit: Vec<u8>) {
