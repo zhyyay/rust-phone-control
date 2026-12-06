@@ -419,6 +419,13 @@ pub fn zenlink_video_source() -> Box<dyn zenlink_core::source::VideoSource> {
 }
 
 #[cfg(windows)]
+pub fn register_zenlink_video_view(
+    view: Arc<Mutex<Option<zenlink_video::VideoView>>>,
+) {
+    zenlink_backend::register_video_view(view);
+}
+
+#[cfg(windows)]
 pub fn zenlink_receiver_state() -> u8 {
     zenlink_video_source::receiver_state()
 }
