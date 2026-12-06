@@ -17,7 +17,7 @@ use crate::info::Receiver;
 
 /// IPv4 addresses of real LAN adapters (no virtual switches, VPN taps, WSL, loopback).
 pub fn lan_ipv4() -> Vec<IpAddr> {
-    const SKIP: [&str; 7] = [
+    const SKIP: [&str; 15] = [
         "vethernet",
         "virtual",
         "vmware",
@@ -25,6 +25,14 @@ pub fn lan_ipv4() -> Vec<IpAddr> {
         "loopback",
         "wsl",
         "tap",
+        "wireguard",
+        "wintun",
+        "tailscale",
+        "zerotier",
+        "vpn",
+        "docker",
+        "vbox",
+        "bluetooth",
     ];
     let mut ips: Vec<IpAddr> = if_addrs::get_if_addrs()
         .unwrap_or_default()
