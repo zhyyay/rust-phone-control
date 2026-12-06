@@ -150,7 +150,6 @@ impl VideoSource for AirPlayVideoSource {
                 Event::End | Event::Frame { .. } => {}
             }
         }
-        None
     }
 
     fn finished(&self) -> bool {
