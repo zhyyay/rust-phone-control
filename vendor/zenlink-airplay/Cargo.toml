@@ -1,0 +1,22 @@
+[package]
+name = "zenlink-airplay"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "ZenLink native AirPlay receiver with maintained mDNS fixes."
+
+[dependencies]
+zenlink-core = { path = "../zenlink/ZenshiroDev/crates/zenlink-core" }
+log = "0.4"
+serde_json = "1"
+aes = "0.8"
+ctr = "0.9"
+ed25519-dalek = "2"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+sha2 = "0.10"
+plist = "1.8"
+rand = "0.8"
+libloading = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
+mdns-sd = { path = "../mdns-sd" }
+if-addrs = "0.15"
