@@ -2426,12 +2426,6 @@ fn bgra_frame_to_bmp(
     Ok(bmp)
 }
 
-fn move_button(id: &'static str, label: &'static str, dx: i32, dy: i32) -> impl IntoElement {
-    Button::new(id)
-        .label(label)
-        .on_click(move |_, _, _| move_ble(dx, dy))
-}
-
 #[cfg(windows)]
 fn start_ble() {
     queue_ble(rust_phone_control::input::ble::desktop::start());
