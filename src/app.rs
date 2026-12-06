@@ -6,6 +6,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     input::{Input, InputState},
     label::Label,
+    scroll::ScrollableElement,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -1481,7 +1482,7 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
         .w(px(190.))
         .h_full()
         .min_h(px(0.))
-        .overflow_y_scroll()
+        .overflow_y_scrollbar()
         .p_3()
         .gap_3()
         .rounded_xl()
