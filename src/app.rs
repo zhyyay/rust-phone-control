@@ -255,6 +255,10 @@ pub struct PhoneControlApp {
     preview_image: Option<Arc<Image>>,
     #[cfg(windows)]
     preview_status: String,
+    /// True only after a real video frame has been successfully presented.
+    /// Keeps the native child HWND hidden during idle/connecting states.
+    #[cfg(windows)]
+    preview_has_presented_frame: bool,
     /// Selects the physical top cutout shown in the preview frame.
     #[cfg(windows)]
     preview_uses_dynamic_island: bool,
@@ -874,6 +878,7 @@ impl Render for PhoneControlApp {
                                 *result = None;
                             }
                             this.preview_image = None;
+                            this.preview_has_presented_frame = false;
                             fallback_displayed_dimensions = None;
                             this.preview_status = "镜像已断开，等待 iPhone 重新投屏".to_owned();
                             tracing::debug!("Cleared native and bitmap preview after mirror session teardown");
@@ -954,6 +959,7 @@ impl Render for PhoneControlApp {
                                         ImageFormat::Bmp,
                                         bytes,
                                     )));
+                                    this.preview_has_presented_frame = true;
                                     fallback_displayed_dimensions = Some((width, height));
                                     crate::airplay::mark_video_preview_submitted(sequence);
                                     GPUI_FALLBACK_PUBLISHED.fetch_add(1, Ordering::Relaxed);
@@ -1271,6 +1277,7 @@ impl Render for PhoneControlApp {
                                 );
                             }
 
+                            this.preview_has_presented_frame = true;
                             this.preview_status = format!(
                                 "{display_path} · {width} × {height} · sequence {sequence}"
                             );
@@ -2122,6 +2129,7 @@ fn pending_airplay_approval_panel(
 fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
     preview_panel(
         app.preview_image.clone(),
+        app.preview_has_presented_frame,
         Arc::clone(&app.preview_surface_bounds),
         Arc::clone(&app.zenlink_video_view),
     )
@@ -2135,6 +2143,7 @@ fn preview_panel_for_app(_: &PhoneControlApp) -> impl IntoElement {
 #[cfg(windows)]
 fn preview_panel(
     image: Option<Arc<Image>>,
+    has_presented_frame: bool,
     preview_surface_bounds: Arc<Mutex<Option<PreviewSurfaceBounds>>>,
     zenlink_video_view: Arc<Mutex<Option<zenlink_video::VideoView>>>,
 ) -> impl IntoElement {
@@ -2203,7 +2212,12 @@ fn preview_panel(
 
         if let Ok(view) = zenlink_video_view_for_layout.lock() {
             if let Some(view) = view.as_ref() {
-                if let Some(stage) = stage {
+                if !has_presented_frame {
+                    // Do not expose the native child window before its first
+                    // successful Present: an uninitialized swap chain appears
+                    // as a large black rectangle over the GPUI placeholder.
+                    view.set_bounds(0, 0, 1, 1, false, 0);
+                } else if let Some(stage) = stage {
                     // ZenLink's PIC_INSET is 6 logical px. Fit the native
                     // child to the actual decoded orientation, not a fixed phone ratio.
                     let inset = (6.0 * scale).round() as i32;
