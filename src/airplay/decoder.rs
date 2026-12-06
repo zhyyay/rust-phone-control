@@ -436,6 +436,9 @@ struct DecoderLatencyTelemetry {
     input_submit: DecoderLatencyHistogram,
     output_call: DecoderLatencyHistogram,
     output_copy: DecoderLatencyHistogram,
+    d3d11_copy_enqueue: DecoderLatencyHistogram,
+    d3d11_map_wait: DecoderLatencyHistogram,
+    d3d11_cpu_copy: DecoderLatencyHistogram,
     frame_publish: DecoderLatencyHistogram,
     video_decrypt: DecoderLatencyHistogram,
     access_unit_total: DecoderLatencyHistogram,
@@ -447,6 +450,9 @@ impl DecoderLatencyTelemetry {
             "process_input" => self.input_submit.record(elapsed),
             "process_output" => self.output_call.record(elapsed),
             "nv12_copy" => self.output_copy.record(elapsed),
+            "d3d11_copy_enqueue" => self.d3d11_copy_enqueue.record(elapsed),
+            "d3d11_map_wait" => self.d3d11_map_wait.record(elapsed),
+            "d3d11_cpu_copy" => self.d3d11_cpu_copy.record(elapsed),
             "frame_publish" => self.frame_publish.record(elapsed),
             "video_decrypt" => self.video_decrypt.record(elapsed),
             "access_unit_total" => self.access_unit_total.record(elapsed),
@@ -458,6 +464,9 @@ impl DecoderLatencyTelemetry {
             self.input_submit.report_and_reset("process_input");
             self.output_call.report_and_reset("process_output");
             self.output_copy.report_and_reset("nv12_copy");
+            self.d3d11_copy_enqueue.report_and_reset("d3d11_copy_enqueue");
+            self.d3d11_map_wait.report_and_reset("d3d11_map_wait");
+            self.d3d11_cpu_copy.report_and_reset("d3d11_cpu_copy");
             self.frame_publish.report_and_reset("frame_publish");
             self.video_decrypt.report_and_reset("video_decrypt");
             self.access_unit_total.report_and_reset("access_unit_total");
@@ -631,6 +640,14 @@ struct D3d11DecoderDevice {
 }
 
 #[cfg(windows)]
+#[derive(Debug, Clone, Copy, Default)]
+struct D3d11ReadbackTimings {
+    copy_enqueue: std::time::Duration,
+    map_wait: std::time::Duration,
+    cpu_copy: std::time::Duration,
+}
+
+#[cfg(windows)]
 impl D3d11DecoderDevice {
     fn new() -> Result<Self, i32> {
         let mut device = None;
@@ -675,7 +692,7 @@ impl D3d11DecoderDevice {
         buffer: &IMFMediaBuffer,
         width: u32,
         height: u32,
-    ) -> Result<Option<(Vec<u8>, usize)>, i32> {
+    ) -> Result<Option<(Vec<u8>, usize, D3d11ReadbackTimings)>, i32> {
         let dxgi = match buffer.cast::<IMFDXGIBuffer>() {
             Ok(value) => value,
             Err(_) => return Ok(None),
@@ -734,6 +751,7 @@ impl D3d11DecoderDevice {
             .as_ref()
             .expect("staging texture initialized")
             .0;
+        let copy_started = Instant::now();
         unsafe {
             self.context.CopySubresourceRegion(
                 staging,
@@ -746,12 +764,15 @@ impl D3d11DecoderDevice {
                 None,
             );
         }
+        let copy_enqueue = copy_started.elapsed();
+        let map_started = Instant::now();
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
         unsafe {
             self.context
                 .Map(staging, subresource, D3D11_MAP_READ, 0, Some(&mut mapped))
         }
         .map_err(|error| error.code().0)?;
+        let map_wait = map_started.elapsed();
         let result = (|| {
             let pitch = mapped.RowPitch as usize;
             if mapped.pData.is_null() || pitch < width as usize {
@@ -764,6 +785,7 @@ impl D3d11DecoderDevice {
             if length > MAX_DECODED_NV12_BYTES {
                 return Err(windows_062::Win32::Foundation::E_INVALIDARG.0);
             }
+            let cpu_copy_started = Instant::now();
             let mut data = vec![0u8; length];
             for row in 0..rows {
                 unsafe {
@@ -774,7 +796,12 @@ impl D3d11DecoderDevice {
                     );
                 }
             }
-            Ok((data, pitch))
+            let cpu_copy = cpu_copy_started.elapsed();
+            Ok((data, pitch, D3d11ReadbackTimings {
+                copy_enqueue,
+                map_wait,
+                cpu_copy,
+            }))
         })();
         unsafe { self.context.Unmap(staging, subresource) };
         result.map(Some)
@@ -1510,7 +1537,13 @@ impl<'runtime> H264Decoder<'runtime> {
             let gpu_frame = match (self.d3d11.as_mut(), first_buffer.as_ref()) {
                 (Some(device), Some(buffer)) => {
                     match device.copy_nv12_surface(buffer, width, height) {
-                        Ok(frame) => frame,
+                        Ok(Some((data, stride, timings))) => {
+                            self.latency.record("d3d11_copy_enqueue", timings.copy_enqueue);
+                            self.latency.record("d3d11_map_wait", timings.map_wait);
+                            self.latency.record("d3d11_cpu_copy", timings.cpu_copy);
+                            Some((data, stride))
+                        }
+                        Ok(None) => None,
                         Err(hresult) => {
                             tracing::debug!(
                                 hresult = format_args!("0x{:08X}", hresult as u32),
