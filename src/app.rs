@@ -363,7 +363,6 @@ impl Render for PhoneControlApp {
                             {
                                 tracing::warn!(error = %format!("{error:#}"), "Could not attach BLE mouse/keyboard forwarding to ZenLink VideoView");
                             }
-                            view.start_source(crate::airplay::zenlink_video_source());
                             if let Ok(mut slot) = self.zenlink_video_view.lock() {
                                 *slot = Some(view);
                                 tracing::info!(
@@ -392,6 +391,11 @@ impl Render for PhoneControlApp {
             self.quit_subscription = Some(cx.on_app_quit(|this, _cx| {
                 tracing::info!("GPUI application-quit cleanup: begin");
                 this.fallback_worker_cancel.store(true, Ordering::Release);
+                if let Ok(mut view) = this.zenlink_video_view.lock() {
+                    if let Some(view) = view.as_mut() {
+                        view.stop();
+                    }
+                }
                 let _ = crate::airplay::stop();
                 if let Ok(mut view) = this.zenlink_video_view.lock() {
                     view.take();
@@ -430,8 +434,10 @@ impl Render for PhoneControlApp {
             tracing::debug!("Starting GPUI AirPlay frame and device-state poll task");
             crate::logging::startup_checkpoint("render: before frame poll spawn");
             let fallback_worker_cancel = self.fallback_worker_cancel.clone();
+            let zenlink_video_view = Arc::clone(&self.zenlink_video_view);
             self.frame_poll_task = Some(cx.spawn(async move |this, cx| {
                 let mut pairing_refresh_ticks = 0u8;
+                let mut last_zenlink_receiver_state = u8::MAX;
                 // Once native presentation fails, prepare subsequent bitmap
                 // fallback frames on the background executor rather than
                 // converting NV12/BGRA while the GPUI thread is blocked.
@@ -726,6 +732,23 @@ impl Render for PhoneControlApp {
                     } else {
                         None
                     };
+
+                    let zenlink_receiver_state = crate::airplay::zenlink_receiver_state();
+                    if zenlink_receiver_state != last_zenlink_receiver_state {
+                        if let Ok(mut slot) = zenlink_video_view.lock() {
+                            if let Some(view) = slot.as_mut() {
+                                if zenlink_receiver_state == 0 {
+                                    view.stop();
+                                    crate::airplay::end_zenlink_video_session();
+                                } else if last_zenlink_receiver_state == 0
+                                    || last_zenlink_receiver_state == u8::MAX
+                                {
+                                    view.start_source(crate::airplay::zenlink_video_source());
+                                }
+                            }
+                        }
+                        last_zenlink_receiver_state = zenlink_receiver_state;
+                    }
 
                     let updated = this.update(cx, |this, cx| {
                         let mut changed = false;
@@ -2087,7 +2110,10 @@ fn preview_panel(
             if let Some(view) = view.as_ref() {
                 match next {
                     Some(bounds) => {
-                        view.set_bounds(bounds.x, bounds.y, bounds.width, bounds.height, true, 0)
+                        let visible = view.frame_size() != (0, 0);
+                        view.set_bounds(
+                            bounds.x, bounds.y, bounds.width, bounds.height, visible, 10,
+                        );
                     }
                     None => view.set_bounds(0, 0, 1, 1, false, 0),
                 }
