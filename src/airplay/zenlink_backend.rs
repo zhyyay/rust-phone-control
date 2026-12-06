@@ -14,8 +14,13 @@ struct ZenLinkSink {
 impl zenlink_airplay::Sink for ZenLinkSink {
     fn state(&self, state: zenlink_airplay::State) {
         tracing::info!(?state, "ZenLink AirPlay receiver state changed");
-        if state == zenlink_airplay::State::Waiting {
-            super::zenlink_video_source::end_session();
+        match state {
+            zenlink_airplay::State::Waiting => {
+                super::set_pipeline_stage(1);
+                super::zenlink_video_source::end_session();
+            }
+            zenlink_airplay::State::Connected(_) => super::set_pipeline_stage(2),
+            zenlink_airplay::State::Streaming => super::set_pipeline_stage(10),
         }
     }
 
@@ -39,6 +44,7 @@ struct ZenLinkRuntime {
 }
 
 static RUNTIME: OnceLock<Mutex<Option<ZenLinkRuntime>>> = OnceLock::new();
+static FAIRPLAY_LOADED: AtomicBool = AtomicBool::new(false);
 
 struct StartupGuard {
     armed: bool,
@@ -91,6 +97,7 @@ pub(super) fn start() -> anyhow::Result<()> {
             dll.display()
         )
     })?;
+    FAIRPLAY_LOADED.store(true, Ordering::Release);
 
     let data_dir = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -172,7 +179,7 @@ pub(super) fn start() -> anyhow::Result<()> {
         .map_err(|_| anyhow!("ZenLink runtime lock is poisoned"))?;
     *slot = Some(runtime);
     super::PIPELINE_STAGE.store(1, Ordering::Release);
-    super::FAIRPLAY_PROVIDER_CONFIGURED.store(false, Ordering::Release);
+    super::FAIRPLAY_PROVIDER_CONFIGURED.store(FAIRPLAY_LOADED.load(Ordering::Acquire), Ordering::Release);
     super::PIPELINE_FRAME_SEQUENCE.store(0, Ordering::Release);
     startup_guard.armed = false;
     tracing::info!(
@@ -185,6 +192,14 @@ pub(super) fn start() -> anyhow::Result<()> {
 
 fn config_hevc_enabled() -> bool {
     zenlink_video::decoder_available(&zenlink_core::api::Codec::Hevc)
+}
+
+pub(super) fn is_running() -> bool {
+    runtime_slot().lock().map(|slot| slot.is_some()).unwrap_or(false)
+}
+
+pub(super) fn fairplay_loaded() -> bool {
+    FAIRPLAY_LOADED.load(Ordering::Acquire)
 }
 
 pub(super) fn stop() -> anyhow::Result<()> {
@@ -206,6 +221,7 @@ pub(super) fn stop() -> anyhow::Result<()> {
     }
     super::zenlink_video_source::end_session();
     super::PIPELINE_STAGE.store(0, Ordering::Release);
+    FAIRPLAY_LOADED.store(false, Ordering::Release);
     super::FAIRPLAY_PROVIDER_CONFIGURED.store(false, Ordering::Release);
     super::PIPELINE_FRAME_SEQUENCE.store(0, Ordering::Release);
     Ok(())
