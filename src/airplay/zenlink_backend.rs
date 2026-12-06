@@ -248,6 +248,7 @@ pub(super) fn stop() -> anyhow::Result<()> {
         .map_err(|_| anyhow!("ZenLink runtime lock is poisoned"))?
         .take();
     let Some(mut runtime) = runtime else {
+        with_video_view(|view| view.stop());
         super::zenlink_video_source::end_session();
         super::PIPELINE_STAGE.store(0, Ordering::Release);
         FAIRPLAY_LOADED.store(false, Ordering::Release);
@@ -263,6 +264,7 @@ pub(super) fn stop() -> anyhow::Result<()> {
             tracing::warn!("ZenLink AirPlay server thread panicked during shutdown");
         }
     }
+    with_video_view(|view| view.stop());
     super::zenlink_video_source::end_session();
     super::PIPELINE_STAGE.store(0, Ordering::Release);
     FAIRPLAY_LOADED.store(false, Ordering::Release);
