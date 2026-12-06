@@ -65,6 +65,8 @@ mod tlv8;
 mod video;
 #[cfg(windows)]
 mod zenlink_backend;
+#[cfg(windows)]
+mod zenlink_video_source;
 pub use video::AvcColorMatrix;
 
 #[cfg(windows)]
