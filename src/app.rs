@@ -1400,7 +1400,6 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
         )
 }
 
-
 fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     let stage = div()
         .flex()
@@ -1472,7 +1471,6 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
     }
     workspace
 }
-
 
 fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     let (connection_label, connection_color) = airplay_connection_indicator(app);
@@ -1610,7 +1608,6 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 .child(Label::new("存储       —")),
         )
 }
-
 
 fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     let preview_width = app.preview_width.unwrap_or(280.0).clamp(160.0, 560.0);
