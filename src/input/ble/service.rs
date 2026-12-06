@@ -22,7 +22,6 @@ use windows_062::{
             GattServiceProviderAdvertisingParameters, GattWriteOption, GattWriteRequestedEventArgs,
         },
         },
-        Enumeration::DeviceInformation,
     },
     Foundation::TypedEventHandler,
     Storage::Streams::{DataReader, DataWriter},
@@ -227,6 +226,7 @@ impl BleHidService {
                         let device_id = clients.GetAt(0).ok()
                             .and_then(|client| client.Session().ok())
                             .and_then(|session| session.DeviceId().ok())
+                            .and_then(|device_id| device_id.Id().ok())
                             .map(|id| id.to_string());
                         if let Some(device_id) = device_id {
                             *mouse_connected_device_id.lock().unwrap_or_else(|p| p.into_inner()) = Some(device_id);
@@ -498,9 +498,9 @@ impl BleHidService {
     /// Resolves the active BLE host's friendly Windows device name.
     pub async fn connected_device_name(&self) -> Result<Option<String>> {
         let Some(device_id) = self.connected_device_id() else { return Ok(None); };
-        let info = DeviceInformation::CreateFromIdAsync(&HSTRING::from(device_id))?
+        let device = BluetoothLEDevice::FromIdAsync(&HSTRING::from(device_id))?
             .await.context("resolving connected BLE host device information")?;
-        let name = info.Name()?.to_string();
+        let name = device.Name()?.to_string();
         Ok((!name.trim().is_empty()).then_some(name))
     }
 
