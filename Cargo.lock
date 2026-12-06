@@ -5700,6 +5700,8 @@ dependencies = [
  "windows 0.62.2",
  "x25519-dalek",
  "zenlink-airplay",
+ "zenlink-core",
+ "zenlink-video",
  "zeroize",
 ]
 
@@ -8796,6 +8798,15 @@ dependencies = [
  "serde",
  "serde_json",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "zenlink-video"
+version = "2.5.17"
+dependencies = [
+ "log",
+ "windows 0.62.2",
+ "zenlink-core",
 ]
 
 [[package]]
