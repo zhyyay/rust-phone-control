@@ -1,4 +1,5 @@
 //! Adapter from ZenLink AirPlay access units to ZenLink's shared VideoSource API.
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -18,6 +19,7 @@ struct Bridge {
 }
 
 static BRIDGE: OnceLock<Bridge> = OnceLock::new();
+static RECEIVER_STATE: AtomicU8 = AtomicU8::new(0);
 
 fn bridge() -> &'static Bridge {
     BRIDGE.get_or_init(|| {
@@ -30,6 +32,14 @@ fn bridge() -> &'static Bridge {
 }
 
 /// Sender shared by the AirPlay sink. The bounded queue favours low latency over backlog.
+pub(super) fn set_receiver_state(state: u8) {
+    RECEIVER_STATE.store(state, Ordering::Release);
+}
+
+pub(super) fn receiver_state() -> u8 {
+    RECEIVER_STATE.load(Ordering::Acquire)
+}
+
 pub(super) fn sender() -> SyncSender<Event> {
     bridge().tx.clone()
 }
@@ -147,7 +157,8 @@ impl VideoSource for AirPlayVideoSource {
                         }),
                     ));
                 }
-                Event::End | Event::Frame { .. } => {}
+                Event::End => return None,
+                Event::Frame { .. } => {}
             }
         }
     }
