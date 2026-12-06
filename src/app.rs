@@ -1873,7 +1873,7 @@ fn render_preview_column(
                                 .child(Label::new("⤢"))
                                 .on_mouse_down(
                                     MouseButton::Left,
-                                    cx.listener(|this, event: &MouseDownEvent, _, _| {
+                                    cx.listener(move |this, event: &MouseDownEvent, _, _| {
                                         this.preview_resize_start = Some((
                                             event.position.x.as_f32(),
                                             event.position.y.as_f32(),
