@@ -1309,13 +1309,9 @@ impl Render for PhoneControlApp {
         // element types shallow avoids a single enormous nested builder tree.
         let header = render_header(self, cx);
         crate::logging::startup_checkpoint("render: header built");
-        let viewport = window.viewport_size();
-        let auto_width = preview_width_for_viewport(
-            viewport.width.as_f32(),
-            viewport.height.as_f32(),
-            self.show_settings,
-            self.show_debug_details,
-        );
+        // Keep the handset preview at one consistent default size for every iPhone model.
+        // Users can still resize it explicitly; changing stream resolution never changes the frame.
+        let auto_width = DEFAULT_PREVIEW_WIDTH;
         let workspace = render_workspace(self, cx, auto_width);
         crate::logging::startup_checkpoint("render: workspace built");
         let root = div()
@@ -1441,25 +1437,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
         )
 }
 
-fn preview_width_for_viewport(
-    viewport_width: f32,
-    viewport_height: f32,
-    show_settings: bool,
-    show_debug_details: bool,
-) -> f32 {
-    // Match ZenLink's contain-fit behavior: use the available stage height
-    // first, then cap the portrait handset to the remaining center-column width.
-    let side_panel_width = 236.0;
-    let settings_panel_width = if show_settings { 368.0 } else { 0.0 };
-    let horizontal_chrome = 120.0;
-    let vertical_chrome = 280.0 + if show_debug_details { 150.0 } else { 0.0 };
-    let available_width =
-        (viewport_width - side_panel_width - settings_panel_width - horizontal_chrome).max(160.0);
-    let available_height = (viewport_height - vertical_chrome).max(320.0);
-    (available_height / 2.0)
-        .min(available_width)
-        .clamp(160.0, 560.0)
-}
+const DEFAULT_PREVIEW_WIDTH: f32 = 320.0;
 
 fn render_workspace(
     app: &PhoneControlApp,
