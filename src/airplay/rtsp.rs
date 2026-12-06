@@ -3744,6 +3744,12 @@ fn screen_mirroring_info_dictionary() -> Result<Dictionary, String> {
     // capability when choosing the mirroring encoder format; the actual media
     // stream remains negotiated independently during SETUP.
     let (display_width, display_height, refresh_rate) = mirroring_display_profile();
+    tracing::info!(
+        display_width,
+        display_height,
+        refresh_rate,
+        "AirPlay /info advertised receiver display profile"
+    );
     let mut display = Dictionary::new();
     display.insert("features".into(), Value::Integer(14.into()));
     display.insert("height".into(), Value::Integer(display_height.into()));
