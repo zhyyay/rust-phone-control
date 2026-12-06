@@ -237,9 +237,7 @@ mod fallback_result_tests {
 pub struct PhoneControlApp {
     airplay_status: String,
     ble_connection_status: String,
-    #[cfg(windows)]
     apple_driver_mode: bool,
-    #[cfg(windows)]
     apple_driver_status: String,
     show_settings: bool,
     #[cfg(windows)]
