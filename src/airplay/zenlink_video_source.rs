@@ -334,7 +334,11 @@ impl RecordStream for AirPlayRecordStream {
         loop {
             // A short timeout releases the mutex periodically so send_frame()
             // can drain stale pictures when the bounded channel is full.
-            let received = {
+            // Replay frames received before the codec Config. In particular,
+            // preserve the first IDR so the decoder can start.
+            let received = if let Some(event) = self.pending.pop_front() {
+                Ok(event)
+            } else {
                 let rx = self.rx.lock().ok()?;
                 rx.recv_timeout(Duration::from_millis(40))
             };
