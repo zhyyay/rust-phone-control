@@ -1,7 +1,7 @@
 #[cfg(windows)]
 mod airplay;
-mod apple_driver;
 mod app;
+mod apple_driver;
 mod input;
 mod logging;
 
