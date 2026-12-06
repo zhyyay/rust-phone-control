@@ -26,7 +26,8 @@ use windows_062::Win32::{
         },
         Direct3D11::{
             D3D11_BIND_SHADER_RESOURCE, D3D11_COMPARISON_NEVER, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-            D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_SAMPLER_DESC, D3D11_SDK_VERSION,
+            D3D11_CREATE_DEVICE_VIDEO_SUPPORT, D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_SAMPLER_DESC,
+            D3D11_SDK_VERSION,
             D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_VIEWPORT,
             D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11PixelShader,
             ID3D11RenderTargetView, ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11Texture2D,
@@ -2243,7 +2244,7 @@ impl D3d11Device {
                 None::<&IDXGIAdapter>,
                 D3D_DRIVER_TYPE_HARDWARE,
                 HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
                 None,
                 D3D11_SDK_VERSION,
                 Some(&mut device),
@@ -2251,8 +2252,8 @@ impl D3d11Device {
                 Some(&mut immediate_context),
             )
         };
-        let (driver_name, creation_result) = match hardware_result {
-            Ok(()) => ("hardware", Ok(())),
+        let (driver_name, video_support_enabled, creation_result) = match hardware_result {
+            Ok(()) => ("hardware", true, Ok(())),
             Err(hardware_error) => {
                 tracing::warn!(
                     error = %hardware_error,
@@ -2280,7 +2281,9 @@ impl D3d11Device {
                         "Both hardware and WARP D3D11 device creation failed"
                     );
                 }
-                ("WARP", warp_result)
+                // WARP remains a compatibility fallback. It is not assumed
+                // to expose the hardware video-decode path.
+                ("WARP", false, warp_result)
             }
         };
         creation_result.context("D3D11CreateDevice failed for both hardware and WARP drivers")?;
@@ -2292,6 +2295,7 @@ impl D3d11Device {
         tracing::info!(
             driver = driver_name,
             feature_level = ?unsafe { device.GetFeatureLevel() },
+            video_support_enabled,
             "D3D11 device created"
         );
 
