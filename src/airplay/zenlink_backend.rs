@@ -1,6 +1,7 @@
 use anyhow::{Context, anyhow};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 
@@ -8,7 +9,10 @@ type StartResult = Result<u16, String>;
 
 struct ZenLinkSink {
     hevc: AtomicBool,
+    audio: Mutex<Option<SyncSender<Vec<u8>>>>,
 }
+
+static AUDIO_QUEUE_DROPS: AtomicU64 = AtomicU64::new(0);
 
 impl zenlink_airplay::Sink for ZenLinkSink {
     fn state(&self, state: zenlink_airplay::State) {
@@ -16,6 +20,11 @@ impl zenlink_airplay::Sink for ZenLinkSink {
         match state {
             zenlink_airplay::State::Waiting => {
                 tracing::info!("ZenLink AirPlay state: waiting for iPhone");
+                if let Ok(mut audio) = self.audio.lock() {
+                    // Dropping the last sender ends the per-session decoder and
+                    // WASAPI worker after it has drained the bounded queue.
+                    *audio = None;
+                }
                 let previous = super::zenlink_video_source::set_receiver_state(0);
                 super::set_pipeline_stage(1);
                 if previous != 0 {
@@ -46,6 +55,52 @@ impl zenlink_airplay::Sink for ZenLinkSink {
 
     fn frame(&self, access_unit: Vec<u8>) {
         super::zenlink_video_source::send_frame(access_unit, self.hevc.load(Ordering::Acquire));
+    }
+
+    fn audio(&self, access_unit: Vec<u8>) {
+        let Ok(mut slot) = self.audio.lock() else {
+            tracing::warn!("AirPlay audio queue lock is poisoned; dropping audio packet");
+            return;
+        };
+
+        let access_unit = if let Some(sender) = slot.as_ref() {
+            match sender.try_send(access_unit) {
+                Ok(()) => return,
+                Err(TrySendError::Full(_)) => {
+                    let dropped = AUDIO_QUEUE_DROPS.fetch_add(1, Ordering::Relaxed) + 1;
+                    if dropped == 1 || dropped % 100 == 0 {
+                        tracing::warn!(
+                            dropped,
+                            "AirPlay audio decoder is behind; dropping queued AAC-ELD packet"
+                        );
+                    }
+                    return;
+                }
+                Err(TrySendError::Disconnected(access_unit)) => {
+                    *slot = None;
+                    access_unit
+                }
+            }
+        } else {
+            access_unit
+        };
+
+        // Keep audio processing off ZenLink's Tokio UDP task. The bounded
+        // queue caps latency if decoding or the Windows output is delayed.
+        let (sender, receiver) = sync_channel(8);
+        match thread::Builder::new()
+            .name("airplay-audio-worker".into())
+            .spawn(move || super::zenlink_audio::play(receiver))
+        {
+            Ok(_) => {
+                if sender.try_send(access_unit).is_ok() {
+                    *slot = Some(sender);
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not start AirPlay audio worker");
+            }
+        }
     }
 }
 
@@ -157,6 +212,7 @@ pub(super) fn start() -> anyhow::Result<()> {
 
     let sink: Arc<dyn zenlink_airplay::Sink> = Arc::new(ZenLinkSink {
         hevc: AtomicBool::new(false),
+        audio: Mutex::new(None),
     });
     let config = zenlink_airplay::server::Config {
         name: "Rust Phone Control".to_owned(),
