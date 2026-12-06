@@ -762,7 +762,7 @@ impl Render for PhoneControlApp {
                         let preview_status = match zenlink_receiver_state {
                             0 => "等待 iPhone 连接".to_owned(),
                             1 => "iPhone 已连接，等待视频配置".to_owned(),
-                            _ => "ZenLink 正在接收投屏画面".to_owned(),
+                            _ => "ZenLink 正在接收视频数据".to_owned(),
                         };
                         if this.preview_status != preview_status {
                             this.preview_status = preview_status;
