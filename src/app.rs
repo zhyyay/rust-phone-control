@@ -350,21 +350,30 @@ impl Render for PhoneControlApp {
             self.renderer_init_attempted = true;
             match crate::video_renderer::resolve_gpui_window_hwnd(window) {
                 Ok(hwnd) => {
-                    tracing::info!(hwnd = format!("{hwnd:#x}"), "GPUI native HWND resolved for ZenLink VideoView");
+                    tracing::info!(
+                        hwnd = format!("{hwnd:#x}"),
+                        "GPUI native HWND resolved for ZenLink VideoView"
+                    );
                     match zenlink_video::VideoView::new(hwnd) {
                         Ok(mut view) => {
                             view.set_fit(zenlink_video::Fit::Contain);
                             view.set_background(0x000000);
-                            if let Err(error) = crate::video_renderer::install_zenlink_preview_input(view.hwnd()) {
+                            if let Err(error) =
+                                crate::video_renderer::install_zenlink_preview_input(view.hwnd())
+                            {
                                 tracing::warn!(error = %format!("{error:#}"), "Could not attach BLE mouse/keyboard forwarding to ZenLink VideoView");
                             }
                             view.start_source(crate::airplay::zenlink_video_source());
                             if let Ok(mut slot) = self.zenlink_video_view.lock() {
                                 *slot = Some(view);
-                                tracing::info!("ZenLink Media Foundation decoder and D3D11 VideoView started");
+                                tracing::info!(
+                                    "ZenLink Media Foundation decoder and D3D11 VideoView started"
+                                );
                             }
                         }
-                        Err(error) => tracing::error!(error = %error, "Could not create ZenLink VideoView; native video preview is unavailable"),
+                        Err(error) => {
+                            tracing::error!(error = %error, "Could not create ZenLink VideoView; native video preview is unavailable")
+                        }
                     }
                 }
                 Err(error) => tracing::warn!(
@@ -2077,9 +2086,9 @@ fn preview_panel(
         if let Ok(view) = zenlink_video_view_for_layout.lock() {
             if let Some(view) = view.as_ref() {
                 match next {
-                    Some(bounds) => view.set_bounds(
-                        bounds.x, bounds.y, bounds.width, bounds.height, true, 0,
-                    ),
+                    Some(bounds) => {
+                        view.set_bounds(bounds.x, bounds.y, bounds.width, bounds.height, true, 0)
+                    }
                     None => view.set_bounds(0, 0, 1, 1, false, 0),
                 }
             }
