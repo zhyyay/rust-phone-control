@@ -237,6 +237,10 @@ mod fallback_result_tests {
 pub struct PhoneControlApp {
     airplay_status: String,
     ble_connection_status: String,
+    #[cfg(windows)]
+    apple_driver_mode: bool,
+    #[cfg(windows)]
+    apple_driver_status: String,
     show_settings: bool,
     #[cfg(windows)]
     pending_airplay_controller: Option<String>,
@@ -1548,6 +1552,49 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                         .h(px(8.))
                         .rounded_full()
                         .bg(gpui_kit::rgb(connection_color)),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .px_2()
+                .pt_2()
+                .child(Label::new("连接模式"))
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            Button::new("mode-studio")
+                                .label("ZenLink Studio")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.apple_driver_mode = false;
+                                    this.apple_driver_status = "已切换到 Studio：使用 AirPlay 无线投屏".into();
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("mode-apple-driver")
+                                .primary()
+                                .label("Apple Driver")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.apple_driver_mode = true;
+                                    this.apple_driver_status = "Apple Driver 模式已选择。请连接 iPhone、解锁并在手机上点按“信任此电脑”，然后扫描设备。".into();
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .child(Label::new(if app.apple_driver_mode { "当前模式：Apple Driver" } else { "当前模式：ZenLink Studio" }))
+                .child(Label::new(if app.apple_driver_status.is_empty() { "Apple Driver：首次设置需要数据线信任配对，之后可使用 Wi-Fi。" } else { app.apple_driver_status.as_str() }))
+                .child(
+                    Button::new("apple-driver-scan")
+                        .label("扫描 Apple 设备")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.apple_driver_status = crate::apple_driver::scan_devices();
+                            cx.notify();
+                        })),
                 ),
         )
         .child(
