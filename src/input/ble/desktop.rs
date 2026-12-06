@@ -11,7 +11,7 @@ use std::{
         mpsc::{self, RecvTimeoutError, SyncSender, TrySendError},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use super::{BleInputController, controller::MAX_TEXT_CHARACTERS};
@@ -62,6 +62,7 @@ const COMMAND_QUEUE_CAPACITY: usize = 256;
 // Bound coalesced motion backlog to roughly 17 signed-7-bit HID reports per axis.
 const POINTER_MOVE_BATCH_LIMIT: i64 = 2_048;
 static CONNECTION_STATE: AtomicU8 = AtomicU8::new(0);
+static CONNECTED_DEVICE_NAME: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 static SUBSCRIPTION_GENERATION: AtomicU64 = AtomicU64::new(0);
 static WORKER_STATE: AtomicU8 = AtomicU8::new(0);
 static WORKER_EPOCH: AtomicU64 = AtomicU64::new(0);
@@ -139,6 +140,12 @@ fn publish_connection_state(controller: &Option<BleInputController>) {
     CONNECTION_STATE.store(encoded, Ordering::Release);
 }
 
+/// Returns the friendly name of the connected BLE host, when available.
+pub fn connected_device_name() -> Option<String> {
+    CONNECTED_DEVICE_NAME.get_or_init(|| Mutex::new(None))
+        .lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
 /// Returns the most recently observed HID report subscription generation.
 /// The native preview uses this to discard per-connection pointer and wheel state.
 pub fn subscription_generation() -> u64 {
@@ -191,6 +198,7 @@ fn spawn_worker() -> Result<WorkerSenders> {
             }
 
             let mut controller: Option<BleInputController> = None;
+            let mut last_name_lookup = Instant::now();
             publish_connection_state(&controller);
             loop {
                 // Control commands use a separate reserved channel and are checked first,
@@ -201,6 +209,19 @@ fn spawn_worker() -> Result<WorkerSenders> {
                         Ok(command) => command,
                         Err(RecvTimeoutError::Timeout) => {
                             publish_connection_state(&controller);
+                            if last_name_lookup.elapsed() >= Duration::from_secs(1) {
+                                last_name_lookup = Instant::now();
+                                let name = runtime.block_on(async {
+                                    match controller.as_ref() {
+                                        Some(active) if active.connection_state() != crate::input::ble::BleConnectionState::Disconnected => active.connected_device_name().await,
+                                        _ => Ok(None),
+                                    }
+                                });
+                                match name {
+                                    Ok(name) => *CONNECTED_DEVICE_NAME.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner()) = name,
+                                    Err(error) => tracing::debug!(error = %format!("{error:#}"), "Could not resolve connected BLE device name"),
+                                }
+                            }
                             continue;
                         }
                         Err(RecvTimeoutError::Disconnected) => break,
@@ -252,6 +273,7 @@ fn spawn_worker() -> Result<WorkerSenders> {
                             }
                         }
                         Command::Stop => {
+                            *CONNECTED_DEVICE_NAME.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner()) = None;
                             WORKER_STATE.store(WORKER_STOPPING, Ordering::Release);
                             if let Some(running) = controller.take() {
                                 let release_result = running
