@@ -91,6 +91,10 @@ jobs:
           if (-not (Test-Path $playfairLicense -PathType Leaf)) { throw "ZenLink PlayFair license is missing: $playfairLicense" }
           Copy-Item $playfair (Join-Path $stage "playfair.dll")
           Copy-Item $playfairLicense (Join-Path $stage "LICENSES/PLAYFAIR-GPL-3.0.md")
+          $zlaac = "vendor/zenlink/ZenshiroDev/resources/windows/native/zlaac/zlaac.dll"
+          if (-not (Test-Path $zlaac -PathType Leaf)) { throw "ZenLink AAC-ELD runtime is missing: $zlaac" }
+          Copy-Item $zlaac (Join-Path $stage "zlaac.dll")
+          Copy-Item "LICENSES/LGPL-2.1-or-later.txt" (Join-Path $stage "LICENSES/LGPL-2.1-or-later.txt")
           Copy-Item "README.md" (Join-Path $stage "README.md")
           Copy-Item "LICENSE" (Join-Path $stage "LICENSE")
           Copy-Item "THIRD_PARTY_NOTICES.md" (Join-Path $stage "THIRD_PARTY_NOTICES.md")
