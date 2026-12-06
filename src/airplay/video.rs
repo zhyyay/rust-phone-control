@@ -1644,7 +1644,7 @@ impl LatestFrameMailbox {
                 .as_nanos()
                 .min(u64::MAX as u128) as u64;
             self.consumed.fetch_add(1, Ordering::Relaxed);
-            let _ = self.consumed_age_total_nanos.fetch_update(
+            let _ = self.consumed_age_total_nanos.try_update(
                 Ordering::Relaxed,
                 Ordering::Relaxed,
                 |total| Some(total.saturating_add(age_nanos)),
