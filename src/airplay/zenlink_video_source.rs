@@ -34,6 +34,8 @@ static CONFIG_COUNT: AtomicU64 = AtomicU64::new(0);
 static FRAME_COUNT: AtomicU64 = AtomicU64::new(0);
 static KEYFRAME_COUNT: AtomicU64 = AtomicU64::new(0);
 static DROPPED_FRAME_COUNT: AtomicU64 = AtomicU64::new(0);
+static VIDEO_RECORD_COUNT: AtomicU64 = AtomicU64::new(0);
+static VIDEO_RECORD_KEYFRAME_COUNT: AtomicU64 = AtomicU64::new(0);
 
 fn bridge() -> &'static Bridge {
     BRIDGE.get_or_init(|| Bridge {
@@ -62,6 +64,8 @@ pub(super) fn source() -> Box<dyn VideoSource> {
     FRAME_COUNT.store(0, Ordering::Release);
     KEYFRAME_COUNT.store(0, Ordering::Release);
     DROPPED_FRAME_COUNT.store(0, Ordering::Release);
+    VIDEO_RECORD_COUNT.store(0, Ordering::Release);
+    VIDEO_RECORD_KEYFRAME_COUNT.store(0, Ordering::Release);
     let (tx, rx) = mpsc::sync_channel(6);
     let channel = Channel {
         tx,
@@ -288,6 +292,12 @@ impl VideoSource for AirPlayVideoSource {
             };
             match event {
                 Event::Config(info) => {
+                    tracing::info!(
+                        codec = ?info.codec,
+                        description_bytes = info.description.len(),
+                        display = ?info.display,
+                        "ZenLink VideoSource opened with codec configuration"
+                    );
                     return Some((
                         info,
                         Box::new(AirPlayRecordStream {
@@ -330,15 +340,39 @@ impl RecordStream for AirPlayRecordStream {
                 Err(RecvTimeoutError::Disconnected) => return None,
             };
             match event {
-                Event::Config(info) => return Some(Record::Config(info)),
+                Event::Config(info) => {
+                    tracing::info!(
+                        codec = ?info.codec,
+                        description_bytes = info.description.len(),
+                        display = ?info.display,
+                        "ZenLink decoder requested updated codec configuration"
+                    );
+                    return Some(Record::Config(info));
+                }
                 Event::Frame { data, key } => {
+                    let count = VIDEO_RECORD_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+                    if key {
+                        VIDEO_RECORD_KEYFRAME_COUNT.fetch_add(1, Ordering::Relaxed);
+                    }
+                    if count <= 5 || count % 120 == 0 {
+                        tracing::info!(
+                            record_count = count,
+                            keyframe_records = VIDEO_RECORD_KEYFRAME_COUNT.load(Ordering::Relaxed),
+                            bytes = data.len(),
+                            keyframe = key,
+                            "AirPlay frame delivered to ZenLink decoder"
+                        );
+                    }
                     return Some(Record::Frame {
                         key,
                         rebuild: false,
                         data,
                     });
                 }
-                Event::End => return None,
+                Event::End => {
+                    tracing::info!("ZenLink VideoSource record stream ended");
+                    return None;
+                },
             }
         }
     }
