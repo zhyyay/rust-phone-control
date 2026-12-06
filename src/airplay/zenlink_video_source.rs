@@ -1,5 +1,5 @@
 //! Adapter from ZenLink AirPlay access units to ZenLink's shared VideoSource API.
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -152,7 +152,10 @@ pub(super) fn send_frame(data: Vec<u8>, hevc: bool) {
             if let Err(TrySendError::Full(_)) = channel.tx.try_send(event) {
                 let dropped = DROPPED_FRAME_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
                 if dropped == 1 || dropped % 120 == 0 {
-                    tracing::warn!(dropped, "ZenLink video source queue is full; dropping frames");
+                    tracing::warn!(
+                        dropped,
+                        "ZenLink video source queue is full; dropping frames"
+                    );
                 }
             }
         }
