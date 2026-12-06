@@ -414,11 +414,6 @@ pub fn setup_code() -> String {
 }
 
 #[cfg(windows)]
-pub fn zenlink_video_source() -> Box<dyn zenlink_core::source::VideoSource> {
-    zenlink_video_source::source()
-}
-
-#[cfg(windows)]
 pub fn register_zenlink_video_view(view: Arc<Mutex<Option<zenlink_video::VideoView>>>) {
     zenlink_backend::register_video_view(view);
 }
@@ -426,11 +421,6 @@ pub fn register_zenlink_video_view(view: Arc<Mutex<Option<zenlink_video::VideoVi
 #[cfg(windows)]
 pub fn zenlink_receiver_state() -> u8 {
     zenlink_video_source::receiver_state()
-}
-
-#[cfg(windows)]
-pub fn end_zenlink_video_session() {
-    zenlink_video_source::end_session()
 }
 
 #[cfg(windows)]
