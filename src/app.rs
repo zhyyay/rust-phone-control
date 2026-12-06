@@ -1,13 +1,13 @@
-use gpui::{InteractiveElement, StatefulInteractiveElement};
 #[cfg(windows)]
 use gpui::MouseButton;
-use gpui_kit::prelude::FluentBuilder;
+use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_kit::component::{
     ActiveTheme as _,
     button::{Button, ButtonVariants},
     input::{Input, InputState},
     label::Label,
 };
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 #[cfg(windows)]
 use rust_phone_control::input::{InputEvent, MouseButtons};
@@ -1252,12 +1252,19 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                     gpui_kit::rgb(0x263244)
                 })
                 .child(
-                    div().w(px(8.)).h(px(8.)).rounded_full()
+                    div()
+                        .w(px(8.))
+                        .h(px(8.))
+                        .rounded_full()
                         .bg(gpui_kit::rgb(connection_color)),
                 )
                 .text_color(cx.theme().foreground)
                 .child(Label::new(connection_label))
-                .child(Label::new(if running { "· 接收服务运行中" } else { "· 接收服务未启动" })), 
+                .child(Label::new(if running {
+                    "· 接收服务运行中"
+                } else {
+                    "· 接收服务未启动"
+                })),
         )
         .child(Label::new("设置"))
 }
@@ -1265,7 +1272,13 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
 fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     // Keep the live preview in the first viewport. Security details are shown
     // only when there is an actionable approval or a recent approval result.
-    let mut workspace = div().flex().flex_col().flex_1().min_w(px(0.)).min_h(px(0.)).gap_2();
+    let mut workspace = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.))
+        .min_h(px(0.))
+        .gap_2();
     if app.pending_airplay_controller.is_some() || !app.airplay_approval_status.is_empty() {
         workspace = workspace.child(pending_airplay_approval_panel(app, cx));
     }
@@ -1324,9 +1337,17 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 .child(Label::new("我的设备"))
                 .child(Label::new("▣  iPhone"))
                 .child(
-                    div().flex().items_center().gap_2()
-                        .child(div().w(px(8.)).h(px(8.)).rounded_full()
-                            .bg(gpui_kit::rgb(airplay_connection_indicator(app).1)))
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .w(px(8.))
+                                .h(px(8.))
+                                .rounded_full()
+                                .bg(gpui_kit::rgb(airplay_connection_indicator(app).1)),
+                        )
                         .child(Label::new(airplay_connection_indicator(app).0)),
                 ),
         )
@@ -1422,65 +1443,76 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .min_w(px(0.))
                 .min_h(px(0.))
                 .child(
-                                            div()
-                                                .flex()
-                                                .flex_col()
-                                                .w(px(preview_width))
-                                                .h(px(preview_width * 2.))
-                                                .p_1()
-                                                .rounded_xl()
-                                                .bg(gpui_kit::rgb(0xAEB8C6))
-                                                .border_1()
-                                                .border_color(gpui_kit::rgb(0xE2E8F0))
-                                                .child(preview_panel_for_app(app))
-                                                .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, _| {
-                                                    this.preview_pointer_position = Some((
-                                                        event.position.x.as_f32(),
-                                                        event.position.y.as_f32(),
-                                                    ));
-                                                    queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                                                        InputEvent::PointerButtons(MouseButtons::LEFT),
-                                                    ));
-                                                }))
-                                                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
-                                                    if !event.dragging() {
-                                                        return;
-                                                    }
-                                                    let current = (event.position.x.as_f32(), event.position.y.as_f32());
-                                                    if let Some(previous) = this.preview_pointer_position {
-                                                        let dx = (current.0 - previous.0)
-                                                            .round()
-                                                            .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
-                                                        let dy = (current.1 - previous.1)
-                                                            .round()
-                                                            .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
-                                                        if dx != 0 || dy != 0 {
-                                                            queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                                                                InputEvent::PointerMove { dx, dy },
-                                                            ));
-                                                        }
-                                                    }
-                                                    this.preview_pointer_position = Some(current);
-                                                }))
-                                                .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| {
-                                                    this.preview_pointer_position = None;
-                                                    queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                                                        InputEvent::PointerButtons(MouseButtons::NONE),
-                                                    ));
-                                                }))
-                                                .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &gpui::MouseUpEvent, _, _| {
-                                                    this.preview_pointer_position = None;
-                                                    queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                                                        InputEvent::PointerButtons(MouseButtons::NONE),
-                                                    ));
-                                                }))
-                                                .on_mouse_exit(cx.listener(|this, _: &MouseExitEvent, _, _| {
-                                                    if this.preview_pointer_position.take().is_some() {
-                                                        queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                                                            InputEvent::PointerButtons(MouseButtons::NONE),
-                                                        ));
-                                                    }
-                                                }))
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w(px(preview_width))
+                        .h(px(preview_width * 2.))
+                        .p_1()
+                        .rounded_xl()
+                        .bg(gpui_kit::rgb(0xAEB8C6))
+                        .border_1()
+                        .border_color(gpui_kit::rgb(0xE2E8F0))
+                        .child(preview_panel_for_app(app))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, event: &MouseDownEvent, _, _| {
+                                this.preview_pointer_position =
+                                    Some((event.position.x.as_f32(), event.position.y.as_f32()));
+                                queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                                    InputEvent::PointerButtons(MouseButtons::LEFT),
+                                ));
+                            }),
+                        )
+                        .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
+                            if !event.dragging() {
+                                return;
+                            }
+                            let current = (event.position.x.as_f32(), event.position.y.as_f32());
+                            if let Some(previous) = this.preview_pointer_position {
+                                let dx = (current.0 - previous.0)
+                                    .round()
+                                    .clamp(i16::MIN as f32, i16::MAX as f32)
+                                    as i16;
+                                let dy = (current.1 - previous.1)
+                                    .round()
+                                    .clamp(i16::MIN as f32, i16::MAX as f32)
+                                    as i16;
+                                if dx != 0 || dy != 0 {
+                                    queue_ble(
+                                        rust_phone_control::input::ble::desktop::dispatch_event(
+                                            InputEvent::PointerMove { dx, dy },
+                                        ),
+                                    );
+                                }
+                            }
+                            this.preview_pointer_position = Some(current);
+                        }))
+                        .on_mouse_up(
+                            MouseButton::Left,
+                            cx.listener(|this, _: &MouseUpEvent, _, _| {
+                                this.preview_pointer_position = None;
+                                queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                                    InputEvent::PointerButtons(MouseButtons::NONE),
+                                ));
+                            }),
+                        )
+                        .on_mouse_up_out(
+                            MouseButton::Left,
+                            cx.listener(|this, _: &gpui::MouseUpEvent, _, _| {
+                                this.preview_pointer_position = None;
+                                queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                                    InputEvent::PointerButtons(MouseButtons::NONE),
+                                ));
+                            }),
+                        )
+                        .on_mouse_exit(cx.listener(|this, _: &MouseExitEvent, _, _| {
+                            if this.preview_pointer_position.take().is_some() {
+                                queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                                    InputEvent::PointerButtons(MouseButtons::NONE),
+                                ));
+                            }
+                        })),
                 )
                 .child(
                     div()
@@ -1529,7 +1561,11 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         .pt_1()
                         .child(
                             Button::new("toggle-transport-details")
-                                .label(if app.show_debug_details { "隐藏传输详情" } else { "显示传输详情" })
+                                .label(if app.show_debug_details {
+                                    "隐藏传输详情"
+                                } else {
+                                    "显示传输详情"
+                                })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.show_debug_details = !this.show_debug_details;
                                     cx.notify();
@@ -1564,15 +1600,13 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         .gap_2()
                         .pt_2()
                         .child(Label::new("画质"))
-                        .child(
-                            Button::new("quality-smooth")
-                                .label("流畅 720p")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.mirroring_quality = 0;
-                                    crate::airplay::set_mirroring_quality(0);
-                                    cx.notify();
-                                })),
-                        )
+                        .child(Button::new("quality-smooth").label("流畅 720p").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.mirroring_quality = 0;
+                                crate::airplay::set_mirroring_quality(0);
+                                cx.notify();
+                            }),
+                        ))
                         .child(
                             Button::new("quality-standard")
                                 .label("标准 1080p")
@@ -1582,15 +1616,13 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                     cx.notify();
                                 })),
                         )
-                        .child(
-                            Button::new("quality-high")
-                                .label("高清 1440p")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.mirroring_quality = 2;
-                                    crate::airplay::set_mirroring_quality(2);
-                                    cx.notify();
-                                })),
-                        ),
+                        .child(Button::new("quality-high").label("高清 1440p").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.mirroring_quality = 2;
+                                crate::airplay::set_mirroring_quality(2);
+                                cx.notify();
+                            }),
+                        )),
                 ),
         )
 }
