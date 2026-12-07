@@ -2,7 +2,7 @@
 mod airplay;
 mod app;
 mod apple_driver;
-mod input;
+use rust_phone_control::input;
 mod logging;
 
 #[cfg(windows)]
