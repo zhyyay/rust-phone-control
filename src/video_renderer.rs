@@ -987,11 +987,29 @@ fn dispatch_native_touch(contact: bool, x: i16, y: i16) -> bool {
     if !crate::apple_touch::is_connected() {
         return false;
     }
-    if let Some((x, y)) = map_native_preview_position(x, y) {
-        let _ = crate::apple_touch::dispatch(contact, x, y);
-    } else if !contact {
-        // A release must always be sent, even if the pointer ended in an aspect-fit letterbox.
-        let _ = crate::apple_touch::dispatch(false, 0, 0);
+    if let Some((mapped_x, mapped_y)) = map_native_preview_position(x, y) {
+        let queued = crate::apple_touch::dispatch(contact, mapped_x, mapped_y);
+        if !queued {
+            tracing::warn!(
+                contact,
+                preview_x = x,
+                preview_y = y,
+                mapped_x,
+                mapped_y,
+                "Native preview touch was not accepted by the Apple touch queue"
+            );
+        }
+    } else {
+        tracing::warn!(
+            contact,
+            preview_x = x,
+            preview_y = y,
+            "Native preview touch is outside the fitted video viewport or frame geometry is unavailable"
+        );
+        if !contact {
+            // A release must always be sent, even if the pointer ended in an aspect-fit letterbox.
+            let _ = crate::apple_touch::dispatch(false, 0, 0);
+        }
     }
     true
 }
