@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Reflection;
 using IPhoneMirror.App.Services;
 
 const string TargetId = "rust-phone-control-session";
@@ -85,6 +86,49 @@ try
                     Write(new { ok = !pending && !failed, clickAttempted = true, buttons, holdMs,
                         connected = hid.IsConnected, mouseReady = hid.IsMouseReady,
                         mousePending = pending, transportFailed = failed, status = hid.Status, error = hid.Error });
+                    break;
+                }
+                case "mouse-click-ack":
+                {
+                    if (!hid.IsMouseReady)
+                    {
+                        Write(new { ok = false, error = "Mouse HID report is not subscribed by the connected iPhone.",
+                            connected = hid.IsConnected, mouseReady = hid.IsMouseReady, status = hid.Status });
+                        break;
+                    }
+                    if (hid.HasPendingInput)
+                    {
+                        Write(new { ok = false, error = "Mouse report pump is busy; retry after it becomes idle.",
+                            mousePending = true, transportFailed = hid.HasTransportFailure });
+                        break;
+                    }
+
+                    var buttons = root.TryGetProperty("buttons", out var b) ? b.GetByte() : (byte)1;
+                    if (buttons == 0) throw new ArgumentOutOfRangeException("buttons", "Click buttons must be non-zero.");
+                    var holdMs = root.TryGetProperty("hold_ms", out var h) ? Math.Clamp(h.GetInt32(), 80, 500) : 160;
+                    var senderField = typeof(BluetoothHidMouseService).GetField("_sendInputReport",
+                        BindingFlags.Instance | BindingFlags.NonPublic);
+                    var sender = senderField?.GetValue(hid) as Func<byte, byte[], Func<bool>?, Task<bool>>;
+                    if (sender is null)
+                        throw new InvalidOperationException("Pinned iPhoneMirror HID sender delegate was not found.");
+
+                    // Diagnostic path: invoke the same upstream GATT sender directly and await
+                    // its bool result. This bypasses only the queue, not the HID/GATT transport.
+                    var press = false;
+                    var release = false;
+                    try
+                    {
+                        press = await sender(2, [buttons, 0, 0, 0, 0, 0], null);
+                        if (press) await Task.Delay(holdMs, stop.Token);
+                    }
+                    finally
+                    {
+                        release = await sender(2, [0, 0, 0, 0, 0, 0], null);
+                    }
+                    Write(new { ok = press && release, clickAttempted = true, acknowledgedByGatt = press && release,
+                        reportId = 2, pressNotified = press, releaseNotified = release, buttons, holdMs,
+                        connected = hid.IsConnected, mouseReady = hid.IsMouseReady,
+                        transportFailed = hid.HasTransportFailure, status = hid.Status, error = hid.Error });
                     break;
                 }
                 case "keyboard":
