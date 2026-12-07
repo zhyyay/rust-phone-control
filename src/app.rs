@@ -1489,7 +1489,9 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
                 .border_1()
                 .border_color(gpui_kit::rgb(0xE2E8F0))
                 .child(Label::new("电脑鼠标直接操作手机"))
-                .child(Label::new("移动鼠标指向 App，单击打开；拖动和滚轮可继续操作")),
+                .child(Label::new(
+                    "移动鼠标指向 App，单击打开；拖动和滚轮可继续操作",
+                )),
         );
     let mut workspace = div()
         .flex()
@@ -1746,81 +1748,76 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
 fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     // Match ZenLink's central stage: it occupies the available workspace,
     // while the video child is independently aspect-fitted inside it.
-    div()
-        .flex()
-        .flex_1()
-        .min_w(px(0.))
-        .min_h(px(0.))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w(px(0.))
-                .min_h(px(0.))
-                .rounded_xl()
-                .bg(gpui_kit::rgb(0xF7F8FC))
-                .border_1()
-                .border_color(gpui_kit::rgb(0xE5E9F0))
-                .child(preview_panel_for_app(app))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, event: &MouseDownEvent, _, _| {
-                        this.preview_pointer_position =
-                            Some((event.position.x.as_f32(), event.position.y.as_f32()));
+    div().flex().flex_1().min_w(px(0.)).min_h(px(0.)).child(
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.))
+            .min_h(px(0.))
+            .rounded_xl()
+            .bg(gpui_kit::rgb(0xF7F8FC))
+            .border_1()
+            .border_color(gpui_kit::rgb(0xE5E9F0))
+            .child(preview_panel_for_app(app))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, _| {
+                    this.preview_pointer_position =
+                        Some((event.position.x.as_f32(), event.position.y.as_f32()));
+                    queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                        InputEvent::PointerButtons(MouseButtons::LEFT),
+                    ));
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
+                if !event.dragging() {
+                    return;
+                }
+                let current = (event.position.x.as_f32(), event.position.y.as_f32());
+                if let Some(previous) = this.preview_pointer_position {
+                    let dx = (current.0 - previous.0)
+                        .round()
+                        .clamp(i16::MIN as f32, i16::MAX as f32)
+                        as i16;
+                    let dy = (current.1 - previous.1)
+                        .round()
+                        .clamp(i16::MIN as f32, i16::MAX as f32)
+                        as i16;
+                    if dx != 0 || dy != 0 {
                         queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                            InputEvent::PointerButtons(MouseButtons::LEFT),
-                        ));
-                    }),
-                )
-                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
-                    if !event.dragging() {
-                        return;
-                    }
-                    let current = (event.position.x.as_f32(), event.position.y.as_f32());
-                    if let Some(previous) = this.preview_pointer_position {
-                        let dx = (current.0 - previous.0)
-                            .round()
-                            .clamp(i16::MIN as f32, i16::MAX as f32)
-                            as i16;
-                        let dy = (current.1 - previous.1)
-                            .round()
-                            .clamp(i16::MIN as f32, i16::MAX as f32)
-                            as i16;
-                        if dx != 0 || dy != 0 {
-                            queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                                InputEvent::PointerMove { dx, dy },
-                            ));
-                        }
-                    }
-                    this.preview_pointer_position = Some(current);
-                }))
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|this, _: &MouseUpEvent, _, _| {
-                        this.preview_pointer_position = None;
-                        queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                            InputEvent::PointerButtons(MouseButtons::NONE),
-                        ));
-                    }),
-                )
-                .on_mouse_up_out(
-                    MouseButton::Left,
-                    cx.listener(|this, _: &gpui::MouseUpEvent, _, _| {
-                        this.preview_pointer_position = None;
-                        queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                            InputEvent::PointerButtons(MouseButtons::NONE),
-                        ));
-                    }),
-                )
-                .on_mouse_exit(cx.listener(|this, _: &MouseExitEvent, _, _| {
-                    if this.preview_pointer_position.take().is_some() {
-                        queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                            InputEvent::PointerButtons(MouseButtons::NONE),
+                            InputEvent::PointerMove { dx, dy },
                         ));
                     }
-                })),
-        )
+                }
+                this.preview_pointer_position = Some(current);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, _| {
+                    this.preview_pointer_position = None;
+                    queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                        InputEvent::PointerButtons(MouseButtons::NONE),
+                    ));
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &gpui::MouseUpEvent, _, _| {
+                    this.preview_pointer_position = None;
+                    queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                        InputEvent::PointerButtons(MouseButtons::NONE),
+                    ));
+                }),
+            )
+            .on_mouse_exit(cx.listener(|this, _: &MouseExitEvent, _, _| {
+                if this.preview_pointer_position.take().is_some() {
+                    queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
+                        InputEvent::PointerButtons(MouseButtons::NONE),
+                    ));
+                }
+            })),
+    )
 }
 
 fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
