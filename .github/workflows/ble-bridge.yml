@@ -1,0 +1,30 @@
+name: BLE bridge build
+
+on:
+  push:
+    branches: [feature/phase1-foundation]
+    paths:
+      - "tools/RustPhoneControl.BleBridge/**"
+      - "vendor/iPhoneMirror"
+      - ".gitmodules"
+      - ".github/workflows/ble-bridge.yml"
+  pull_request:
+    paths:
+      - "tools/RustPhoneControl.BleBridge/**"
+      - "vendor/iPhoneMirror"
+      - ".gitmodules"
+      - ".github/workflows/ble-bridge.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Build iPhoneMirror BLE bridge
+        run: dotnet build tools/RustPhoneControl.BleBridge/RustPhoneControl.BleBridge.csproj --configuration Release
