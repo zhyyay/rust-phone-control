@@ -35,7 +35,7 @@ use ::plist::{Dictionary, Value};
 
 /// Receiver display profile advertised to iOS during /info capability negotiation.
 /// Changes take effect when the iPhone starts a new mirroring negotiation.
-static MIRRORING_QUALITY: AtomicU8 = AtomicU8::new(1);
+static MIRRORING_QUALITY: AtomicU8 = AtomicU8::new(0);
 
 pub fn set_mirroring_quality(profile: u8) {
     MIRRORING_QUALITY.store(profile.min(2), Ordering::Release);
