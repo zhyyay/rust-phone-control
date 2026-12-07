@@ -23,6 +23,6 @@ pub use descriptor::{
     HID_REPORT_MAP, HID_REPORT_MAP_CHARACTERISTIC, HID_REPORT_REFERENCE, HID_SERVICE,
     REPORT_TYPE_INPUT,
 };
-pub use reports::{KeyboardReport, MouseReport};
+pub use reports::{DigitizerReport, KeyboardReport, MouseReport};
 #[cfg(windows)]
 pub use service::BleConnectionState;
