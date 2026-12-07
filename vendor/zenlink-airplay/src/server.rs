@@ -207,8 +207,20 @@ impl Inner {
         let mut last_method = String::new();
         let mut last_url = String::new();
         let mut last_cseq = String::new();
-        let mut close_reason = "peer_closed_or_rtsp_read_failed";
-        while let Some(req) = crate::rtsp::read(&mut r).await {
+        let mut close_reason = "peer_closed_eof";
+        loop {
+            let req = match crate::rtsp::read_detailed(&mut r).await {
+                Ok(Some(req)) => req,
+                Ok(None) => {
+                    close_reason = "peer_closed_eof";
+                    break;
+                }
+                Err(error) => {
+                    close_reason = "rtsp_read_failed";
+                    log::warn!("airplay: {ip} RTSP request read failed: {error}");
+                    break;
+                }
+            };
             last_method.clone_from(&req.method);
             last_url.clone_from(&req.url);
             last_cseq = req.headers.get("cseq").cloned().unwrap_or_default();
