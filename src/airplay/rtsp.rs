@@ -1899,7 +1899,7 @@ pub fn serve_with_fairplay_provider(
         ) {
             ("OPTIONS", _, "RTSP/1.0") => {
                 let response = format!(
-                    "RTSP/1.0 200 OK\r\nCSeq: {}\r\nServer: RustPhoneControl/0.1\r\nPublic: OPTIONS, GET, POST, SETUP, RECORD, TEARDOWN, fp-setup\r\nContent-Length: 0\r\n\r\n",
+                    "RTSP/1.0 200 OK\r\nCSeq: {}\r\nServer: RustPhoneControl/0.1\r\nPublic: OPTIONS, GET, POST, SETUP, RECORD, TEARDOWN, GET_PARAMETER, SET_PARAMETER, fp-setup\r\nContent-Length: 0\r\n\r\n",
                     request.cseq
                 );
                 write_response(&mut stream, &response, 200)?;
@@ -2398,6 +2398,32 @@ pub fn serve_with_fairplay_provider(
                         write_response(&mut stream, &response, status)?;
                     }
                 }
+            }
+            ("GET_PARAMETER", _, "RTSP/1.0") => {
+                // AirPlay senders use GET_PARAMETER as a session keep-alive.
+                // A volume query expects a text/parameters body; an empty
+                // request is a keep-alive probe and receives an empty 200.
+                let (content_type, body) = if request
+                    .body
+                    .windows(b"volume".len())
+                    .any(|window| window.eq_ignore_ascii_case(b"volume"))
+                {
+                    ("Content-Type: text/parameters\\r\\n", "volume: 0.000000\\r\\n")
+                } else {
+                    ("", "")
+                };
+                let session_header = optional_session_header(rtsp_session_id.as_deref());
+                let response = format!(
+                    "RTSP/1.0 200 OK\\r\\nCSeq: {}\\r\\nServer: RustPhoneControl/0.1\\r\\n{session_header}{content_type}Content-Length: {}\\r\\n\\r\\n{body}",
+                    request.cseq,
+                    body.len()
+                );
+                tracing::debug!(
+                    body_bytes = request.body.len(),
+                    response_body_bytes = body.len(),
+                    "Acknowledging AirPlay GET_PARAMETER keep-alive"
+                );
+                write_response(&mut stream, &response, 200)?;
             }
             ("RECORD", _, "RTSP/1.0") => {
                 let session_header = optional_session_header(rtsp_session_id.as_deref());
