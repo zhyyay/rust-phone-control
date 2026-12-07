@@ -231,7 +231,9 @@ impl BleHidService {
                             .and_then(|device_id| device_id.Id().ok())
                             .map(|id| id.to_string());
                         if let Some(device_id) = device_id {
-                            *mouse_connected_device_id.lock().unwrap_or_else(|p| p.into_inner()) = Some(device_id);
+                            *mouse_connected_device_id
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner()) = Some(device_id);
                         }
                     }
                     if !apply_subscription_change_if_active(
@@ -271,13 +273,17 @@ impl BleHidService {
                         .unwrap_or_else(|p| p.into_inner());
                     let count = clients.Size().unwrap_or(0);
                     if count > 0 {
-                        let device_id = clients.GetAt(0).ok()
+                        let device_id = clients
+                            .GetAt(0)
+                            .ok()
                             .and_then(|client| client.Session().ok())
                             .and_then(|session| session.DeviceId().ok())
                             .and_then(|id| id.Id().ok())
                             .map(|id| id.to_string());
                         if let Some(device_id) = device_id {
-                            *keyboard_connected_device_id.lock().unwrap_or_else(|p| p.into_inner()) = Some(device_id);
+                            *keyboard_connected_device_id
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner()) = Some(device_id);
                         }
                     }
                     if !apply_subscription_change_if_active(
@@ -503,7 +509,10 @@ impl BleHidService {
 
     /// Returns the Windows device ID of the subscribed BLE host.
     pub fn connected_device_id(&self) -> Option<String> {
-        self.connected_device_id.lock().unwrap_or_else(|p| p.into_inner()).clone()
+        self.connected_device_id
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
     }
 
     /// Resolves the active BLE host's friendly Windows device name.
@@ -512,7 +521,8 @@ impl BleHidService {
             return Ok(None);
         };
         let device = BluetoothLEDevice::FromIdAsync(&HSTRING::from(device_id))?
-            .await.context("resolving connected BLE host device information")?;
+            .await
+            .context("resolving connected BLE host device information")?;
         let name = device.Name()?.to_string();
         Ok((!name.trim().is_empty()).then_some(name))
     }
