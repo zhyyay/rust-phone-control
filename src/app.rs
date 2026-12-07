@@ -2105,9 +2105,27 @@ fn pending_airplay_approval_panel(
 
 #[cfg(windows)]
 fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
+    // The ZenLink VideoView owns its own decoder and swap chain. Its visibility
+    // must follow frames decoded by that pipeline, not the legacy GPUI/D3D11
+    // presenter or its asynchronous bitmap fallback. Otherwise the VideoView
+    // stays hidden, its render loop skips Present, and presented_fps remains 0.
+    let zenlink_has_decoded_frame = app
+        .zenlink_video_view
+        .lock()
+        .ok()
+        .and_then(|slot| {
+            slot.as_ref().map(|view| {
+                let (width, height) = view.source_size();
+                width > 0 && height > 0
+            })
+        })
+        .unwrap_or(false);
+    let show_zenlink_video_view = zenlink_has_decoded_frame
+        || (app.preview_has_presented_frame && app.preview_image.is_none());
+
     preview_panel(
         app.preview_image.clone(),
-        app.preview_has_presented_frame && app.preview_image.is_none(),
+        show_zenlink_video_view,
         Arc::clone(&app.preview_surface_bounds),
         Arc::clone(&app.zenlink_video_view),
     )
