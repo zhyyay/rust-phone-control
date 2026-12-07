@@ -16,50 +16,75 @@ pub struct Request {
 /// Biggest header block or body accepted (iOS sends a few kB at most).
 const LIMIT: usize = 1 << 20;
 
-/// The next request; `None` at the end of the connection or on garbage.
-pub async fn read<R: AsyncBufRead + Unpin>(r: &mut R) -> Option<Request> {
+/// The next request, with transport/framing failures kept distinct from EOF.
+pub async fn read_detailed<R: AsyncBufRead + Unpin>(
+    r: &mut R,
+) -> Result<Option<Request>, String> {
     let mut head = Vec::new();
     loop {
         // Bounded read: a peer that never sends a newline must not grow the buffer forever.
         let left = (LIMIT + 1).saturating_sub(head.len()) as u64;
         let n = (&mut *r)
             .take(left)
-            .read_until(b'\n', &mut head)
+            .read_until(b'\\n', &mut head)
             .await
-            .ok()?;
-        if n == 0 || head.len() > LIMIT {
-            return None;
+            .map_err(|error| format!("RTSP header read error: {error}"))?;
+        if n == 0 {
+            return if head.is_empty() {
+                Ok(None)
+            } else {
+                Err("RTSP peer closed in the middle of a header".into())
+            };
         }
-        if head == b"\r\n" {
+        if head.len() > LIMIT {
+            return Err(format!("RTSP header exceeded {LIMIT} bytes"));
+        }
+        if head == b"\\r\\n" {
             head.clear(); // a stray blank line between requests
-        } else if head.ends_with(b"\r\n\r\n") {
+        } else if head.ends_with(b"\\r\\n\\r\\n") {
             break;
         }
     }
     let text = String::from_utf8_lossy(&head);
-    let mut lines = text.split("\r\n");
-    let mut first = lines.next()?.split(' ');
-    let method = first.next()?.to_string();
+    let mut lines = text.split("\\r\\n");
+    let first_line = lines
+        .next()
+        .ok_or_else(|| "RTSP request line is missing".to_string())?;
+    let mut first = first_line.split(' ');
+    let method = first
+        .next()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "RTSP request method is missing".to_string())?
+        .to_string();
     let url = first.next().unwrap_or("").to_string();
     let headers: HashMap<String, String> = lines
-        .filter_map(|l| l.split_once(':'))
-        .map(|(k, v)| (k.trim().to_lowercase(), v.trim().to_string()))
+        .filter_map(|line| line.split_once(':'))
+        .map(|(key, value)| (key.trim().to_lowercase(), value.trim().to_string()))
         .collect();
-    let len: usize = headers
-        .get("content-length")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
+    let len: usize = match headers.get("content-length") {
+        Some(value) => value
+            .parse()
+            .map_err(|_| format!("invalid RTSP Content-Length: {value:?}"))?,
+        None => 0,
+    };
     if len > LIMIT {
-        return None;
+        return Err(format!("RTSP body exceeded {LIMIT} bytes (Content-Length={len})"));
     }
     let mut body = vec![0; len];
-    r.read_exact(&mut body).await.ok()?;
-    Some(Request {
+    r.read_exact(&mut body)
+        .await
+        .map_err(|error| format!("RTSP body read error (expected {len} bytes): {error}"))?;
+    Ok(Some(Request {
         method,
         url,
         headers,
         body,
-    })
+    }))
+}
+
+/// Backwards-compatible convenience reader; detailed callers should use [read_detailed].
+pub async fn read<R: AsyncBufRead + Unpin>(r: &mut R) -> Option<Request> {
+    read_detailed(r).await.ok().flatten()
 }
 
 pub fn reply(status: &str, cseq: &str, extra: &[(&str, String)], body: &[u8]) -> Vec<u8> {
