@@ -71,11 +71,17 @@ pub fn dispatch(contact: bool, x: u16, y: u16) -> bool {
     if !is_connected() {
         return false;
     }
-    commands()
+    let queued = commands()
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .as_ref()
-        .is_some_and(|tx| tx.send(Touch { contact, x, y }).is_ok())
+        .is_some_and(|tx| tx.send(Touch { contact, x, y }).is_ok());
+    if queued {
+        tracing::debug!(contact, x, y, "Queued Apple touchscreen event");
+    } else {
+        tracing::warn!(contact, x, y, "Apple touchscreen event could not be queued");
+    }
+    queued
 }
 
 pub fn status() -> &'static str {
@@ -185,6 +191,15 @@ async fn run(
             touch.y as f32 / 65535.0,
             degrees,
         );
+        tracing::debug!(
+            contact = touch.contact,
+            frame_x = touch.x,
+            frame_y = touch.y,
+            rotation = degrees,
+            device_x = x,
+            device_y = y,
+            "Sending Apple touchscreen HID event"
+        );
         if let Err(error) = hid
             .run(hid::Cmd::Touch {
                 contact: touch.contact,
@@ -194,7 +209,10 @@ async fn run(
             .await
         {
             STATE.store(3, Ordering::Release);
-            return Err(format!("发送 iPhone 触摸事件失败：{error}"));
+            return Err(format!(
+                "发送 iPhone 触摸事件失败（按下={}，坐标={},{}）：{error}",
+                touch.contact, x, y
+            ));
         }
     }
     Ok(())
