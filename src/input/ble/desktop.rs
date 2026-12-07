@@ -67,6 +67,22 @@ static SUBSCRIPTION_GENERATION: AtomicU64 = AtomicU64::new(0);
 static WORKER_STATE: AtomicU8 = AtomicU8::new(0);
 static WORKER_EPOCH: AtomicU64 = AtomicU64::new(0);
 
+static INPUT_NOT_READY_DROPS: AtomicU64 = AtomicU64::new(0);
+
+fn log_input_not_ready(source: &'static str) {
+    let count = INPUT_NOT_READY_DROPS.fetch_add(1, Ordering::Relaxed) + 1;
+    if count == 1 || count % 120 == 0 {
+        tracing::warn!(
+            count,
+            source,
+            worker_state = WORKER_STATE.load(Ordering::Acquire),
+            connection_state = CONNECTION_STATE.load(Ordering::Acquire),
+            generation = SUBSCRIPTION_GENERATION.load(Ordering::Acquire),
+            "Dropped preview input because BLE HID subscriptions are not ready"
+        );
+    }
+}
+
 const WORKER_STOPPED: u8 = 0;
 const WORKER_STARTING: u8 = 1;
 const WORKER_ADVERTISING: u8 = 2;
@@ -539,6 +555,7 @@ fn accumulate_pointer_move(batch: &mut PointerMoveBatch, dx: i16, dy: i16) {
 
 fn queue_pointer_move(dx: i16, dy: i16) -> Result<()> {
     if !input_ready() {
+        log_input_not_ready("pointer_move");
         return Ok(());
     }
     let mut queue = pointer_moves()
@@ -547,6 +564,7 @@ fn queue_pointer_move(dx: i16, dy: i16) -> Result<()> {
     // Read readiness and epoch while holding the queue lock. This prevents
     // a caller from publishing a batch using an epoch sampled before a restart.
     if !input_ready() {
+        log_input_not_ready("pointer_move_locked");
         return Ok(());
     }
     let generation = SUBSCRIPTION_GENERATION.load(Ordering::Acquire);
@@ -783,6 +801,7 @@ pub fn dispatch_event(event: InputEvent) -> Result<()> {
     }
 
     if !input_ready() {
+        log_input_not_ready("dispatch_event");
         return Ok(());
     }
 
