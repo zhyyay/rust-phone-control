@@ -700,6 +700,7 @@ fn read_mirror_stream(
 
     let mut received = 0u64;
     let mut received_bytes = 0u64;
+    let mut termination_reason = "receiver_stopped".to_owned();
     while running.load(Ordering::Acquire) {
         let packet_started_at = Instant::now();
         let mut header = [0u8; SCREEN_MIRROR_HEADER_SIZE];
@@ -711,10 +712,16 @@ fn read_mirror_stream(
             packet_started_at,
         ) {
             Ok(true) => {}
-            Ok(false) => break,
+            Ok(false) => {
+                termination_reason = "receiver_stopped_during_header".to_owned();
+                break;
+            }
             Err(error) => {
-                if error.kind() != io::ErrorKind::UnexpectedEof {
-                    tracing::debug!(%peer_addr, %error, "AirPlay mirror TCP header read ended");
+                termination_reason = format!("header_read_{}", error.kind());
+                if error.kind() == io::ErrorKind::UnexpectedEof {
+                    tracing::info!(%peer_addr, %error, "iPhone closed AirPlay mirror TCP stream");
+                } else {
+                    tracing::warn!(%peer_addr, %error, "AirPlay mirror TCP header read failed");
                 }
                 break;
             }
@@ -723,6 +730,7 @@ fn read_mirror_stream(
         let payload_size =
             u32::from_le_bytes([header[0], header[1], header[2], header[3]]) as usize;
         if payload_size > MAX_MIRROR_PAYLOAD_BYTES {
+            termination_reason = "oversized_payload".to_owned();
             tracing::warn!(%peer_addr, payload_size, "Rejecting oversized AirPlay mirror payload");
             break;
         }
@@ -730,24 +738,36 @@ fn read_mirror_stream(
         let mut packet_bytes = Vec::with_capacity(SCREEN_MIRROR_HEADER_SIZE + payload_size);
         packet_bytes.extend_from_slice(&header);
         packet_bytes.resize(SCREEN_MIRROR_HEADER_SIZE + payload_size, 0);
-        if payload_size > 0
-            && !matches!(
-                read_exact_while_running_since(
-                    &mut stream,
-                    &mut packet_bytes[SCREEN_MIRROR_HEADER_SIZE..],
-                    running,
-                    MIRROR_CLIENT_IDLE_TIMEOUT,
-                    packet_started_at,
-                ),
-                Ok(true)
-            )
-        {
-            break;
+        if payload_size > 0 {
+            match read_exact_while_running_since(
+                &mut stream,
+                &mut packet_bytes[SCREEN_MIRROR_HEADER_SIZE..],
+                running,
+                MIRROR_CLIENT_IDLE_TIMEOUT,
+                packet_started_at,
+            ) {
+                Ok(true) => {}
+                Ok(false) => {
+                    termination_reason = "receiver_stopped_during_payload".to_owned();
+                    break;
+                }
+                Err(error) => {
+                    termination_reason = format!("payload_read_{}", error.kind());
+                    tracing::warn!(
+                        %peer_addr,
+                        %error,
+                        payload_size,
+                        "AirPlay mirror TCP payload read failed"
+                    );
+                    break;
+                }
+            }
         }
 
         let parsed = match parse_screen_mirror_packet(&packet_bytes) {
             Ok(packet) => packet,
             Err(error) => {
+                termination_reason = "invalid_packet".to_owned();
                 let header_prefix_hex = header[..32]
                     .iter()
                     .map(|byte| format!("{byte:02X}"))
@@ -792,6 +812,7 @@ fn read_mirror_stream(
         // packet. A bounded blocking send applies backpressure instead.
         let packet_bytes_received = packet_bytes.len() as u64;
         if !send_packet_while_running(sender, MediaWorkerMessage::Packet(owned), running) {
+            termination_reason = "media_worker_unavailable_or_receiver_stopped".to_owned();
             break;
         }
         if received == 0 {
@@ -811,6 +832,7 @@ fn read_mirror_stream(
         %peer_addr,
         received_packets = received,
         received_bytes,
+        termination_reason,
         "AirPlay mirror TCP stream reader stopped"
     );
 }
