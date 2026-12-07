@@ -32,6 +32,8 @@ use super::descriptor::{
 };
 use super::reports::{KEYBOARD_REPORT_LEN, KeyboardReport, MOUSE_REPORT_LEN, MouseReport};
 
+static MOUSE_REPORTS_SENT: AtomicU64 = AtomicU64::new(0);
+
 /// Observable HID subscription state for the active BLE peer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BleConnectionState {
@@ -384,6 +386,14 @@ impl BleHidService {
                     result.ProtocolError()
                 );
             }
+        }
+        let sent = MOUSE_REPORTS_SENT.fetch_add(1, Ordering::Relaxed) + 1;
+        if sent == 1 || sent % 100 == 0 {
+            tracing::info!(
+                sent,
+                generation = expected_generation,
+                "Windows BLE mouse HID notification completed successfully"
+            );
         }
         Ok(())
     }
