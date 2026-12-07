@@ -19,10 +19,6 @@ use windows_062::Win32::Graphics::Direct3D::ID3DBlob;
 use windows_062::Win32::{
     Foundation::{HMODULE, HWND},
     Graphics::{
-        Gdi::{
-            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
-            DeleteObject,
-        },
         Direct3D::{
             D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL,
             D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
@@ -46,18 +42,21 @@ use windows_062::Win32::{
             DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter, IDXGIDevice, IDXGIFactory2,
             IDXGISwapChain1,
         },
+        Gdi::{
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
+            DeleteObject,
+        },
     },
     UI::{
         Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture, SetFocus},
         WindowsAndMessaging::{
-            HCURSOR, CallWindowProcW, CreateIconIndirect, CreateWindowExW, DefWindowProcW,
-            DestroyCursor, DestroyWindow, GWLP_WNDPROC, HTCLIENT, ICONINFO, IsWindow, SetCursor,
-            SW_HIDE, SW_SHOW,
-            SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOZORDER, SetWindowLongPtrW,
-            SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_SETCURSOR,
-            WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK,
-            WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-            WM_NCDESTROY, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDBLCLK,
+            CallWindowProcW, CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyCursor,
+            DestroyWindow, GWLP_WNDPROC, HCURSOR, HTCLIENT, ICONINFO, IsWindow, SW_HIDE, SW_SHOW,
+            SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOZORDER, SetCursor,
+            SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_CAPTURECHANGED,
+            WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN,
+            WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
+            WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_XBUTTONDBLCLK,
             WM_XBUTTONDOWN, WM_XBUTTONUP, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
         },
     },
@@ -916,12 +915,7 @@ fn map_preview_delta_to_device_points(
     frame_width: u32,
     frame_height: u32,
 ) -> Option<(i16, i16)> {
-    let viewport = fit_video_viewport(
-        surface_width,
-        surface_height,
-        frame_width,
-        frame_height,
-    )?;
+    let viewport = fit_video_viewport(surface_width, surface_height, frame_width, frame_height)?;
     let logical_width = frame_width as f32 / 3.0;
     let logical_height = frame_height as f32 / 3.0;
     let scale_x = logical_width / viewport[2];
@@ -971,22 +965,16 @@ fn map_native_preview_position(x: i16, y: i16) -> Option<(u16, u16)> {
         let renderer = renderer.try_borrow().ok()?;
         let device = renderer.as_ref()?;
         let (surface_width, surface_height) = device.swap_chain_size?;
-        let (frame_width, frame_height) =
-            device.nv12_texture_size.or(device.video_texture_size)?;
-        let viewport = fit_video_viewport(
-            surface_width,
-            surface_height,
-            frame_width,
-            frame_height,
-        )?;
+        let (frame_width, frame_height) = device.nv12_texture_size.or(device.video_texture_size)?;
+        let viewport =
+            fit_video_viewport(surface_width, surface_height, frame_width, frame_height)?;
         let local_x = x as f32 - viewport[0];
         let local_y = y as f32 - viewport[1];
         if local_x < 0.0 || local_y < 0.0 || local_x > viewport[2] || local_y > viewport[3] {
             return None;
         }
-        let normalize = |value: f32, extent: f32| {
-            ((value / extent).clamp(0.0, 1.0) * 65535.0).round() as u16
-        };
+        let normalize =
+            |value: f32, extent: f32| ((value / extent).clamp(0.0, 1.0) * 65535.0).round() as u16;
         Some((
             normalize(local_x, viewport[2]),
             normalize(local_y, viewport[3]),
@@ -1130,32 +1118,23 @@ fn native_preview_touch_cursor() -> Option<HCURSOR> {
     };
 
     let mut bits = std::ptr::null_mut();
-    let color_bitmap = unsafe {
-        CreateDIBSection(
-            None,
-            &info,
-            DIB_RGB_COLORS,
-            &mut bits,
-            None,
-            0,
-        )
-    }
-    .ok()?;
+    let color_bitmap =
+        unsafe { CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0) }.ok()?;
     if bits.is_null() {
-        unsafe { let _ = DeleteObject(color_bitmap.into()); }
+        unsafe {
+            let _ = DeleteObject(color_bitmap.into());
+        }
         return None;
     }
     unsafe {
-        std::ptr::copy_nonoverlapping(
-            pixels.as_ptr(),
-            bits.cast::<u32>(),
-            pixels.len(),
-        );
+        std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits.cast::<u32>(), pixels.len());
     }
 
     let mask_bitmap = unsafe { CreateBitmap(SIZE, SIZE, 1, 1, None) };
     if mask_bitmap.0.is_null() {
-        unsafe { let _ = DeleteObject(color_bitmap.into()); }
+        unsafe {
+            let _ = DeleteObject(color_bitmap.into());
+        }
         return None;
     }
 
@@ -1249,8 +1228,7 @@ unsafe extern "system" fn native_preview_wndproc(
                 let _ = SetFocus(Some(hwnd));
                 SetCapture(hwnd)
             };
-            let touch_handled = button == MouseButtons::LEFT
-                && dispatch_native_touch(true, x, y);
+            let touch_handled = button == MouseButtons::LEFT && dispatch_native_touch(true, x, y);
             if !touch_handled {
                 if let Err(error) = crate::input::ble::desktop::dispatch_event(
                     InputEvent::PointerButtons(next_buttons),
@@ -1303,12 +1281,9 @@ unsafe extern "system" fn native_preview_wndproc(
                     if dx != 0 || dy != 0 {
                         let (dx, dy) = map_native_preview_delta(dx, dy);
                         if dx != 0 || dy != 0 {
-                            if let Err(error) =
-                                crate::input::ble::desktop::dispatch_event(InputEvent::PointerMove {
-                                    dx,
-                                    dy,
-                                })
-                            {
+                            if let Err(error) = crate::input::ble::desktop::dispatch_event(
+                                InputEvent::PointerMove { dx, dy },
+                            ) {
                                 tracing::warn!(error = %error, "Could not dispatch native preview pointer movement");
                             }
                         }
@@ -1370,8 +1345,7 @@ unsafe extern "system" fn native_preview_wndproc(
                 NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
                 let _ = unsafe { ReleaseCapture() };
             }
-            let touch_handled = button == MouseButtons::LEFT
-                && dispatch_native_touch(false, x, y);
+            let touch_handled = button == MouseButtons::LEFT && dispatch_native_touch(false, x, y);
             if !touch_handled {
                 if let Err(error) = crate::input::ble::desktop::dispatch_event(
                     InputEvent::PointerButtons(next_buttons),
@@ -4137,10 +4111,8 @@ mod viewport_tests {
     #[test]
     fn maps_preview_motion_to_iphone_logical_points_at_three_x_scale() {
         // A 1179x2556 iPhone frame is 393x852 UIKit points at 3x scale.
-        let mapped = super::map_preview_delta_to_device_points(
-            100, 100, 393, 852, 1179, 2556,
-        )
-        .unwrap();
+        let mapped =
+            super::map_preview_delta_to_device_points(100, 100, 393, 852, 1179, 2556).unwrap();
         assert_eq!(mapped, (100, 100));
     }
 
@@ -4148,10 +4120,8 @@ mod viewport_tests {
     fn maps_motion_using_the_aspect_fit_video_viewport_not_the_black_bars() {
         // Landscape video in a portrait preview: the actual video is only
         // 1080x607.5 surface pixels, centered vertically.
-        let mapped = super::map_preview_delta_to_device_points(
-            100, 100, 1080, 1920, 1920, 1080,
-        )
-        .unwrap();
+        let mapped =
+            super::map_preview_delta_to_device_points(100, 100, 1080, 1920, 1920, 1080).unwrap();
         assert_eq!(mapped, (59, 59));
     }
 
