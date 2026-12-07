@@ -204,7 +204,14 @@ impl Inner {
             pair: PairVerify::default(),
             keys: None,
         };
+        let mut last_method = String::new();
+        let mut last_url = String::new();
+        let mut last_cseq = String::new();
+        let mut close_reason = "peer_closed_or_rtsp_read_failed";
         while let Some(req) = crate::rtsp::read(&mut r).await {
+            last_method.clone_from(&req.method);
+            last_url.clone_from(&req.url);
+            last_cseq = req.headers.get("cseq").cloned().unwrap_or_default();
             let (status, extra, body) = self.dispatch(&mut conn, &req).await;
             if !(req.method == "POST" && req.url == "/feedback") {
                 log::info!(
@@ -216,10 +223,12 @@ impl Inner {
                 );
             }
             let cseq = req.headers.get("cseq").map(String::as_str).unwrap_or("0");
-            if w.write_all(&crate::rtsp::reply(status, cseq, &extra, &body))
+            if let Err(error) = w
+                .write_all(&crate::rtsp::reply(status, cseq, &extra, &body))
                 .await
-                .is_err()
             {
+                close_reason = "rtsp_response_write_failed";
+                log::warn!("airplay: {ip} RTSP response write failed: {error}");
                 break;
             }
             let idle = {
@@ -227,10 +236,13 @@ impl Inner {
                 s.mirror.is_none() && s.audio.is_empty()
             };
             if req.method == "TEARDOWN" && idle {
+                close_reason = "client_teardown";
                 break;
             }
         }
-        log::info!("airplay: {ip} disconnected");
+        log::info!(
+            "airplay: {ip} disconnected; reason={close_reason}, last_request={last_method} {last_url}, cseq={last_cseq}"
+        );
         let mut s = self.streams.lock().unwrap();
         if s.client.as_deref() == Some(ip.as_str()) {
             s.client = None;
