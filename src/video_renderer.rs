@@ -1048,11 +1048,11 @@ fn native_preview_touch_cursor() -> Option<HCURSOR> {
         );
     }
 
-    let mask_bitmap = unsafe { CreateBitmap(SIZE, SIZE, 1, 1, None) }.ok();
-    let Some(mask_bitmap) = mask_bitmap else {
+    let mask_bitmap = unsafe { CreateBitmap(SIZE, SIZE, 1, 1, None) };
+    if mask_bitmap.0 == 0 {
         unsafe { let _ = DeleteObject(color_bitmap.into()); }
         return None;
-    };
+    }
 
     let icon_info = ICONINFO {
         fIcon: BOOL(0),
