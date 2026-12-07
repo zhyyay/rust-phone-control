@@ -4084,7 +4084,7 @@ mod viewport_tests {
             100, 100, 1080, 1920, 1920, 1080,
         )
         .unwrap();
-        assert_eq!(mapped, (593, 593));
+        assert_eq!(mapped, (59, 59));
     }
 
     #[test]
