@@ -99,11 +99,27 @@ async fn run(
     use zenlink_apple::{hid, link::Link, wifi};
 
     let dir = wifi::record_dir().ok_or("当前 Windows 用户目录不可用")?;
-    let records = wifi::records(&dir);
+    let mut records = wifi::records(&dir);
+    if !records.iter().any(|record| record.udid == udid) {
+        // RemotePairing's Wi-Fi credentials are provisioned once over USB.
+        // If the phone is not cabled, this returns a clear setup error and leaves BLE untouched.
+        match wifi::prepare(&udid).await {
+            Ok(true) => {
+                tracing::info!(udid = %udid, "Created iPhone Wi-Fi RemotePairing record over USB");
+                records = wifi::records(&dir);
+            }
+            Ok(false) => {
+                return Err("iPhone 未完成 Wi-Fi 配对；请用数据线连接并在手机上确认信任，再重试".into());
+            }
+            Err(error) => {
+                return Err(format!("缺少 Wi-Fi 配对记录；请先用数据线连接 iPhone 并确认信任：{error}"));
+            }
+        }
+    }
     let record = records
         .into_iter()
         .find(|record| record.udid == udid)
-        .ok_or("没有找到此设备的 Wi-Fi RemotePairing 配对记录；请先通过 USB 信任配对一次")?;
+        .ok_or("Wi-Fi 配对记录仍不可用；请重新连接数据线完成配对")?;
     let found = tokio::time::timeout(
         Duration::from_secs(8),
         wifi::browse(std::slice::from_ref(&record), Duration::from_secs(6)),
