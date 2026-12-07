@@ -1605,6 +1605,35 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
         );
     }
 
+    if let Some(udid) = app.selected_apple_device.clone() {
+        rail = rail.child(
+            Button::new("apple-wifi-touch-connect")
+                .label("连接 Wi-Fi 触控（隐藏手机鼠标指针）")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.apple_driver_status = match crate::apple_touch::start(udid.clone()) {
+                        Ok(()) => "Wi-Fi 触控正在连接；请保持手机与电脑在同一网络".into(),
+                        Err(error) => format!("Wi-Fi 触控启动失败：{error}"),
+                    };
+                    cx.notify();
+                })),
+        );
+    }
+    rail = rail.child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(Label::new(crate::apple_touch::status()))
+            .child(
+                Button::new("apple-wifi-touch-stop")
+                    .label("断开 Wi-Fi 触控")
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        crate::apple_touch::stop();
+                        cx.notify();
+                    })),
+            ),
+    );
+
     rail = rail.child(
         Button::new("connect-device")
             .label(if app.show_connect_panel {
