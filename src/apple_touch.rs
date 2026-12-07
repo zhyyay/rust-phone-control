@@ -3,8 +3,8 @@
 
 use std::{
     sync::{
-        atomic::{AtomicU8, AtomicU32, Ordering},
         Mutex, OnceLock,
+        atomic::{AtomicU8, AtomicU32, Ordering},
     },
     time::Duration,
 };
@@ -136,13 +136,16 @@ async fn run(
         .map_err(|_| "建立 iPhone RemotePairing 隧道超时")??;
     let info = link.info().await?;
     if !link.display_offered() {
-        link.ensure_ddi(&info.version, |_| {}).await.map_err(|error| {
-            if error == zenlink_apple::link::DEV_MODE_OFF {
-                "iPhone 尚未开启开发者模式：请在“设置-隐私与安全性-开发者模式”开启并重启手机".to_owned()
-            } else {
-                format!("iPhone 触控服务尚未就绪：{error}")
-            }
-        })?;
+        link.ensure_ddi(&info.version, |_| {})
+            .await
+            .map_err(|error| {
+                if error == zenlink_apple::link::DEV_MODE_OFF {
+                    "iPhone 尚未开启开发者模式：请在“设置-隐私与安全性-开发者模式”开启并重启手机"
+                        .to_owned()
+                } else {
+                    format!("iPhone 触控服务尚未就绪：{error}")
+                }
+            })?;
     }
 
     let rotation = std::sync::Arc::new(AtomicU32::new(0));
