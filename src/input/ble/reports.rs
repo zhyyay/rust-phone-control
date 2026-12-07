@@ -70,6 +70,61 @@ impl KeyboardReport {
     }
 }
 
+/// Seven-byte absolute single-contact digitizer report (Report ID 3).
+/// Coordinates use the 0..=10000 logical range advertised by the HID descriptor.
+pub const DIGITIZER_REPORT_LEN: usize = 7;
+pub const DIGITIZER_COORDINATE_MAX: u16 = 10_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DigitizerReport {
+    pub tip_switch: bool,
+    pub in_range: bool,
+    pub contact_id: u8,
+    pub x: u16,
+    pub y: u16,
+}
+
+impl DigitizerReport {
+    pub const fn new(tip_switch: bool, in_range: bool, contact_id: u8, x: u16, y: u16) -> Self {
+        Self {
+            tip_switch,
+            in_range,
+            contact_id,
+            x: clamp_coordinate(x),
+            y: clamp_coordinate(y),
+        }
+    }
+
+    /// A released contact retains its last coordinate; sending (0, 0) on lift can
+    /// create a spurious jump on hosts that process the final contact position.
+    pub const fn release(contact_id: u8, x: u16, y: u16) -> Self {
+        Self::new(false, false, contact_id, x, y)
+    }
+
+    pub const fn as_bytes(self) -> [u8; DIGITIZER_REPORT_LEN] {
+        let flags = (self.tip_switch as u8) | ((self.in_range as u8) << 1);
+        let x = self.x.to_le_bytes();
+        let y = self.y.to_le_bytes();
+        [
+            flags,
+            self.contact_id,
+            x[0],
+            x[1],
+            y[0],
+            y[1],
+            if self.tip_switch { 1 } else { 0 },
+        ]
+    }
+}
+
+pub const fn clamp_coordinate(value: u16) -> u16 {
+    if value > DIGITIZER_COORDINATE_MAX {
+        DIGITIZER_COORDINATE_MAX
+    } else {
+        value
+    }
+}
+
 /// Clamp a relative movement value to the signed 8-bit range advertised by the descriptor.
 pub const fn clamp_i16_to_i8(value: i16) -> i8 {
     if value > i8::MAX as i16 {
@@ -94,6 +149,24 @@ pub const fn hid_information() -> [u8; 4] {
 mod tests {
     use super::*;
     use crate::input::event::{KeyModifiers, MouseButtons};
+
+    #[test]
+    fn digitizer_report_serializes_absolute_contact_and_release() {
+        let pressed = DigitizerReport::new(true, true, 7, 2_500, 7_500);
+        assert_eq!(pressed.as_bytes(), [0b0000_0011, 7, 0xC4, 0x09, 0x4C, 0x1D, 1]);
+
+        let released = DigitizerReport::release(7, 2_500, 7_500);
+        assert_eq!(released.as_bytes(), [0, 7, 0xC4, 0x09, 0x4C, 0x1D, 0]);
+        assert_eq!(released.as_bytes().len(), DIGITIZER_REPORT_LEN);
+    }
+
+    #[test]
+    fn digitizer_coordinates_are_clamped_to_descriptor_range() {
+        let report = DigitizerReport::new(true, true, 0, u16::MAX, 12_000);
+        assert_eq!(report.x, 10_000);
+        assert_eq!(report.y, 10_000);
+        assert_eq!(report.as_bytes()[2..6], [0x10, 0x27, 0x10, 0x27]);
+    }
 
     #[test]
     fn mouse_report_length_matches_report_descriptor_fields() {
