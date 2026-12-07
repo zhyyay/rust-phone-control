@@ -2408,13 +2408,13 @@ pub fn serve_with_fairplay_provider(
                     .windows(b"volume".len())
                     .any(|window| window.eq_ignore_ascii_case(b"volume"))
                 {
-                    ("Content-Type: text/parameters\\r\\n", "volume: 0.000000\\r\\n")
+                    ("Content-Type: text/parameters\r\n", "volume: 0.000000\r\n")
                 } else {
                     ("", "")
                 };
                 let session_header = optional_session_header(rtsp_session_id.as_deref());
                 let response = format!(
-                    "RTSP/1.0 200 OK\\r\\nCSeq: {}\\r\\nServer: RustPhoneControl/0.1\\r\\n{session_header}{content_type}Content-Length: {}\\r\\n\\r\\n{body}",
+                    "RTSP/1.0 200 OK\r\nCSeq: {}\r\nServer: RustPhoneControl/0.1\r\n{session_header}{content_type}Content-Length: {}\r\n\r\n{body}",
                     request.cseq,
                     body.len()
                 );
