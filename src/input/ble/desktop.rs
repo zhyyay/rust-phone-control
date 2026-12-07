@@ -158,8 +158,11 @@ fn publish_connection_state(controller: &Option<BleInputController>) {
 
 /// Returns the friendly name of the connected BLE host, when available.
 pub fn connected_device_name() -> Option<String> {
-    CONNECTED_DEVICE_NAME.get_or_init(|| Mutex::new(None))
-        .lock().unwrap_or_else(|p| p.into_inner()).clone()
+    CONNECTED_DEVICE_NAME
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
 }
 
 /// Returns the most recently observed HID report subscription generation.
