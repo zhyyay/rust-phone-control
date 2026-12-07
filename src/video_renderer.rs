@@ -903,6 +903,64 @@ fn fit_video_viewport(
     ])
 }
 
+/// Convert preview-surface deltas into iPhone logical-point deltas.
+///
+/// AirPlay frames from the supported iPhone 12/17 devices are delivered at 3x
+/// UIKit scale. The video is aspect-fit into the D3D surface, so use the exact
+/// same viewport geometry as the renderer instead of forwarding raw HWND pixels.
+fn map_preview_delta_to_device_points(
+    dx: i16,
+    dy: i16,
+    surface_width: u32,
+    surface_height: u32,
+    frame_width: u32,
+    frame_height: u32,
+) -> Option<(i16, i16)> {
+    let viewport = fit_video_viewport(
+        surface_width,
+        surface_height,
+        frame_width,
+        frame_height,
+    )?;
+    let logical_width = frame_width as f32 / 3.0;
+    let logical_height = frame_height as f32 / 3.0;
+    let scale_x = logical_width / viewport[2];
+    let scale_y = logical_height / viewport[3];
+    let mapped_x = (dx as f32 * scale_x).round();
+    let mapped_y = (dy as f32 * scale_y).round();
+    Some((
+        mapped_x.clamp(i16::MIN as f32, i16::MAX as f32) as i16,
+        mapped_y.clamp(i16::MIN as f32, i16::MAX as f32) as i16,
+    ))
+}
+
+/// Read the most recently uploaded frame geometry and map a preview delta.
+/// If no decoded frame is available yet, preserve the legacy 1:1 movement.
+fn map_native_preview_delta(dx: i16, dy: i16) -> (i16, i16) {
+    THREAD_RENDERER.with(|renderer| {
+        let renderer = renderer.borrow();
+        let Some(device) = renderer.as_ref() else {
+            return (dx, dy);
+        };
+        let Some((surface_width, surface_height)) = device.swap_chain_size else {
+            return (dx, dy);
+        };
+        let frame_size = device.nv12_texture_size.or(device.video_texture_size);
+        let Some((frame_width, frame_height)) = frame_size else {
+            return (dx, dy);
+        };
+        map_preview_delta_to_device_points(
+            dx,
+            dy,
+            surface_width,
+            surface_height,
+            frame_width,
+            frame_height,
+        )
+        .unwrap_or((dx, dy))
+    })
+}
+
 /// Named process-wide D3D11 counters; safe to read from the GPUI diagnostics poll.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PreviewMetrics {
@@ -1185,13 +1243,16 @@ unsafe extern "system" fn native_preview_wndproc(
                     let dx = x.saturating_sub(previous_x);
                     let dy = y.saturating_sub(previous_y);
                     if dx != 0 || dy != 0 {
-                        if let Err(error) =
-                            crate::input::ble::desktop::dispatch_event(InputEvent::PointerMove {
-                                dx,
-                                dy,
-                            })
-                        {
-                            tracing::warn!(error = %error, "Could not dispatch native preview pointer movement");
+                        let (dx, dy) = map_native_preview_delta(dx, dy);
+                        if dx != 0 || dy != 0 {
+                            if let Err(error) =
+                                crate::input::ble::desktop::dispatch_event(InputEvent::PointerMove {
+                                    dx,
+                                    dy,
+                                })
+                            {
+                                tracing::warn!(error = %error, "Could not dispatch native preview pointer movement");
+                            }
                         }
                     }
                 }
@@ -4003,6 +4064,33 @@ mod viewport_tests {
             Some(deadline),
         ));
         assert!(!super::recovery_cooldown_active(now, None));
+    }
+
+    #[test]
+    fn maps_preview_motion_to_iphone_logical_points_at_three_x_scale() {
+        // A 1179x2556 iPhone frame is 393x852 UIKit points at 3x scale.
+        let mapped = super::map_preview_delta_to_device_points(
+            100, 100, 393, 852, 1179, 2556,
+        )
+        .unwrap();
+        assert_eq!(mapped, (100, 100));
+    }
+
+    #[test]
+    fn maps_motion_using_the_aspect_fit_video_viewport_not_the_black_bars() {
+        // Landscape video in a portrait preview: the actual video is only
+        // 1080x607.5 surface pixels, centered vertically.
+        let mapped = super::map_preview_delta_to_device_points(
+            100, 100, 1080, 1920, 1920, 1080,
+        )
+        .unwrap();
+        assert_eq!(mapped, (593, 593));
+    }
+
+    #[test]
+    fn preview_motion_mapping_rejects_zero_sized_geometry() {
+        assert!(super::map_preview_delta_to_device_points(1, 1, 0, 100, 100, 100).is_none());
+        assert!(super::map_preview_delta_to_device_points(1, 1, 100, 100, 0, 100).is_none());
     }
 
     #[test]
