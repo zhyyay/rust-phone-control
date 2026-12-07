@@ -17,7 +17,7 @@ use std::{
 };
 use windows_062::Win32::Graphics::Direct3D::ID3DBlob;
 use windows_062::Win32::{
-    Foundation::{HMODULE, HWND},
+    Foundation::{HCURSOR, HMODULE, HWND},
     Graphics::{
         Direct3D::{
             D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL,
@@ -46,10 +46,11 @@ use windows_062::Win32::{
     UI::{
         Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture, SetFocus},
         WindowsAndMessaging::{
-            CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_WNDPROC,
-            IsWindow, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW,
-            SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_EX_STYLE,
-            WM_CAPTURECHANGED, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK,
+            CallWindowProcW, CreateCursor, CreateWindowExW, DefWindowProcW, DestroyCursor,
+            DestroyWindow, GWLP_WNDPROC, HTCLIENT, IsWindow, SetCursor, SW_HIDE, SW_SHOW,
+            SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOZORDER, SetWindowLongPtrW,
+            SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_SETCURSOR,
+            WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK,
             WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
             WM_NCDESTROY, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDBLCLK,
             WM_XBUTTONDOWN, WM_XBUTTONUP, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
@@ -958,6 +959,8 @@ thread_local! {
     static NATIVE_PREVIEW_ORIGINAL_WNDPROC: Cell<isize> = const { Cell::new(0) };
     /// HWND currently associated with the thread-local subclass procedure.
     static NATIVE_PREVIEW_SUBCLASS_HWND: Cell<isize> = const { Cell::new(0) };
+    /// Small touch-dot cursor used only while the pointer is over the native phone preview.
+    static NATIVE_PREVIEW_TOUCH_CURSOR: Cell<isize> = const { Cell::new(0) };
     /// D3D11 immediate contexts remain on the GPUI thread that first initializes them.
     static THREAD_RENDERER: RefCell<Option<D3d11Device>> = const { RefCell::new(None) };
     /// Borrowed GPUI parent HWND; never destroyed or re-parented by this module.
@@ -975,6 +978,57 @@ thread_local! {
     static DEVICE_RECOVERY_RETRY_AFTER: Cell<Option<Instant>> = const { Cell::new(None) };
     /// Consecutive failed recovery attempts; reset only after a successful first Present.
     static DEVICE_RECOVERY_FAILURE_STREAK: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Build a 16x16 monochrome cursor: a white touch dot with a black outline.
+const fn touch_cursor_masks() -> ([u8; 32], [u8; 32]) {
+    let mut and_mask = [0xff; 32];
+    let mut xor_mask = [0x00; 32];
+    let mut y = 0usize;
+    while y < 16 {
+        let mut x = 0usize;
+        while x < 16 {
+            let dx = x as i32 - 8;
+            let dy = y as i32 - 8;
+            let distance_squared = dx * dx + dy * dy;
+            let in_dot = distance_squared <= 25;
+            if in_dot {
+                let index = y * 2 + x / 8;
+                let bit = 1u8 << (7 - (x % 8));
+                // AND=0/XOR=0 gives a black outline; AND=0/XOR=1 gives white.
+                and_mask[index] &= !bit;
+                if distance_squared <= 9 {
+                    xor_mask[index] |= bit;
+                }
+            }
+            x += 1;
+        }
+        y += 1;
+    }
+    (and_mask, xor_mask)
+}
+
+fn native_preview_touch_cursor() -> Option<HCURSOR> {
+    let existing = NATIVE_PREVIEW_TOUCH_CURSOR.with(Cell::get);
+    if existing != 0 {
+        return Some(HCURSOR(existing as *mut c_void));
+    }
+
+    let (and_mask, xor_mask) = touch_cursor_masks();
+    let cursor = unsafe {
+        CreateCursor(
+            None,
+            8,
+            8,
+            16,
+            16,
+            and_mask.as_ptr().cast::<c_void>(),
+            xor_mask.as_ptr().cast::<c_void>(),
+        )
+    }
+    .ok()?;
+    NATIVE_PREVIEW_TOUCH_CURSOR.with(|slot| slot.set(cursor.0 as isize));
+    Some(cursor)
 }
 
 unsafe extern "system" fn native_preview_wndproc(
@@ -1014,6 +1068,13 @@ unsafe extern "system" fn native_preview_wndproc(
     let y = ((lparam.0 as u32 >> 16) as u16) as i16;
 
     match message {
+        WM_SETCURSOR if (lparam.0 as u32 & 0xffff) == HTCLIENT as u32 => {
+            if let Some(cursor) = native_preview_touch_cursor() {
+                // SetCursor in WM_SETCURSOR prevents DefWindowProc from restoring the arrow.
+                unsafe { SetCursor(Some(cursor)) };
+                return windows_062::Win32::Foundation::LRESULT(1);
+            }
+        }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK | WM_RBUTTONDOWN
         | WM_RBUTTONDBLCLK | WM_XBUTTONDOWN | WM_XBUTTONDBLCLK => {
             let button = match message {
@@ -1222,6 +1283,16 @@ unsafe extern "system" fn native_preview_wndproc(
             let had_held_input = take_native_preview_held_input();
             if message == WM_NCDESTROY {
                 NATIVE_PREVIEW_WHEEL_REMAINDER.with(|remainder| remainder.set(0));
+                if let Some(cursor_raw) = NATIVE_PREVIEW_TOUCH_CURSOR.with(|slot| {
+                    let raw = slot.replace(0);
+                    (raw != 0).then_some(raw)
+                }) {
+                    // Release the custom cursor after the child HWND is being destroyed.
+                    unsafe {
+                        SetCursor(None);
+                        let _ = DestroyCursor(HCURSOR(cursor_raw as *mut c_void));
+                    }
+                }
                 NATIVE_PREVIEW_PAN_REMAINDER.with(|remainder| remainder.set(0));
                 // Clear only the subclass state belonging to this HWND.
                 // A stale WM_NCDESTROY must never reset a newer window's procedure.
