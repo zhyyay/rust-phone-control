@@ -938,7 +938,11 @@ fn map_preview_delta_to_device_points(
 /// If no decoded frame is available yet, preserve the legacy 1:1 movement.
 fn map_native_preview_delta(dx: i16, dy: i16) -> (i16, i16) {
     THREAD_RENDERER.with(|renderer| {
-        let renderer = renderer.borrow();
+        // WndProc can be reached while a render callback is active. Never panic
+        // on a nested RefCell borrow; keep the previous 1:1 behavior instead.
+        let Ok(renderer) = renderer.try_borrow() else {
+            return (dx, dy);
+        };
         let Some(device) = renderer.as_ref() else {
             return (dx, dy);
         };
