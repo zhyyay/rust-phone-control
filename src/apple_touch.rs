@@ -117,10 +117,14 @@ async fn run(
                 records = wifi::records(&dir);
             }
             Ok(false) => {
-                return Err("iPhone 未完成 Wi-Fi 配对；请用数据线连接并在手机上确认信任，再重试".into());
+                return Err(
+                    "iPhone 未完成 Wi-Fi 配对；请用数据线连接并在手机上确认信任，再重试".into(),
+                );
             }
             Err(error) => {
-                return Err(format!("缺少 Wi-Fi 配对记录；请先用数据线连接 iPhone 并确认信任：{error}"));
+                return Err(format!(
+                    "缺少 Wi-Fi 配对记录；请先用数据线连接 iPhone 并确认信任：{error}"
+                ));
             }
         }
     }
