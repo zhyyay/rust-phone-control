@@ -1004,7 +1004,7 @@ fn native_preview_touch_cursor() -> Option<HCURSOR> {
                 } else if distance <= 4.5 {
                     0xffffff00
                 } else {
-                    0xffffd000
+                    0xff00e5ff
                 }
             } else {
                 0x00000000
