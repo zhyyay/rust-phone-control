@@ -1,3 +1,7 @@
 [submodule "vendor/zenlink"]
 	path = vendor/zenlink
 	url = https://github.com/zenvyzenshiro/zenlink.git
+
+[submodule "vendor/IceScreenTouch"]
+	path = vendor/IceScreenTouch
+	url = https://github.com/shinplaster/IceScreenTouch.git
