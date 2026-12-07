@@ -300,7 +300,7 @@ impl PhoneControlApp {
         let mut app = Self::default();
         #[cfg(windows)]
         {
-            app.mirroring_quality = 1;
+            app.mirroring_quality = 0;
             crate::airplay::set_mirroring_quality(app.mirroring_quality);
         }
         app.keyboard_input = Some(cx.new(|cx| {
