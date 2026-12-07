@@ -88,7 +88,15 @@ pub fn status() -> &'static str {
 }
 
 pub fn stop() {
-    *commands().lock().unwrap_or_else(|p| p.into_inner()) = None;
+    let mut slot = commands().lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(tx) = slot.as_ref() {
+        let _ = tx.send(Touch {
+            contact: false,
+            x: 0,
+            y: 0,
+        });
+    }
+    *slot = None;
     STATE.store(0, Ordering::Release);
 }
 
@@ -157,6 +165,12 @@ async fn run(
     ));
     let ipad = info.device_class == "iPad";
     let mut hid = hid::Hid::new(link.adapter.clone(), link.rsd.clone(), ipad);
+    // iOS shows the system mouse pointer as soon as the BLE HID mouse is connected.
+    // The Apple touchscreen path is now authoritative, so stop the combined BLE
+    // mouse/keyboard peripheral to make the mirrored video contain no second pointer.
+    if let Err(error) = crate::input::ble::desktop::stop() {
+        tracing::warn!(%error, "Could not stop BLE HID after Wi-Fi touchscreen became ready");
+    }
     STATE.store(2, Ordering::Release);
     tracing::info!(udid = %udid, device = %info.name, ios = %info.version, "Apple Wi-Fi touchscreen input ready");
 
