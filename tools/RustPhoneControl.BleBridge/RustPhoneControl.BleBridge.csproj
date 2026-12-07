@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>$(WindowsTfm)</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\vendor\IceScreenTouch\src\IceScreenTouch.Core\IceScreenTouch.Core.csproj" />
+    <ProjectReference Include="..\..\vendor\IceScreenTouch\src\IceScreenTouch.Ble\IceScreenTouch.Ble.csproj" />
+  </ItemGroup>
+</Project>
