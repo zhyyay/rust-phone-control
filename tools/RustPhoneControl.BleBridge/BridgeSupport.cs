@@ -8,6 +8,17 @@ namespace IPhoneMirror.App.Localization
         internal static string Format(string key, params object?[] values) =>
             values.Length == 0 ? key : $"{key}: {string.Join(", ", values)}";
     }
+
+    internal static class LocalizedText
+    {
+        internal static string Resource(string key, string value) => value;
+        internal static string Format(string key, params object?[] values) =>
+            values.Length == 0 ? key : $"{key}: {string.Join(", ", values)}";
+        internal static bool IsLocalized(string value) => false;
+        internal static string Join(string separator, IEnumerable<string?> values) =>
+            string.Join(separator, values.Where(value => !string.IsNullOrWhiteSpace(value)));
+        internal static string Refresh(string value) => value;
+    }
 }
 
 namespace IPhoneMirror.App.Services
