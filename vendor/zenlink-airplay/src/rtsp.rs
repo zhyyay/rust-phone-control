@@ -26,7 +26,7 @@ pub async fn read_detailed<R: AsyncBufRead + Unpin>(
         let left = (LIMIT + 1).saturating_sub(head.len()) as u64;
         let n = (&mut *r)
             .take(left)
-            .read_until(b'\\n', &mut head)
+            .read_until(b'\n', &mut head)
             .await
             .map_err(|error| format!("RTSP header read error: {error}"))?;
         if n == 0 {
@@ -39,14 +39,14 @@ pub async fn read_detailed<R: AsyncBufRead + Unpin>(
         if head.len() > LIMIT {
             return Err(format!("RTSP header exceeded {LIMIT} bytes"));
         }
-        if head == b"\\r\\n" {
+        if head == b"\r\n" {
             head.clear(); // a stray blank line between requests
-        } else if head.ends_with(b"\\r\\n\\r\\n") {
+        } else if head.ends_with(b"\r\n\r\n") {
             break;
         }
     }
     let text = String::from_utf8_lossy(&head);
-    let mut lines = text.split("\\r\\n");
+    let mut lines = text.split("\r\n");
     let first_line = lines
         .next()
         .ok_or_else(|| "RTSP request line is missing".to_string())?;
