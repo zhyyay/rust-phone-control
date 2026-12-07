@@ -19,6 +19,10 @@ use windows_062::Win32::Graphics::Direct3D::ID3DBlob;
 use windows_062::Win32::{
     Foundation::{HCURSOR, HMODULE, HWND},
     Graphics::{
+        Gdi::{
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
+            DeleteObject,
+        },
         Direct3D::{
             D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL,
             D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
@@ -46,8 +50,9 @@ use windows_062::Win32::{
     UI::{
         Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture, SetFocus},
         WindowsAndMessaging::{
-            CallWindowProcW, CreateCursor, CreateWindowExW, DefWindowProcW, DestroyCursor,
-            DestroyWindow, GWLP_WNDPROC, HTCLIENT, IsWindow, SetCursor, SW_HIDE, SW_SHOW,
+            CallWindowProcW, CreateIconIndirect, CreateWindowExW, DefWindowProcW,
+            DestroyCursor, DestroyWindow, GWLP_WNDPROC, HTCLIENT, ICONINFO, IsWindow, SetCursor,
+            SW_HIDE, SW_SHOW,
             SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOZORDER, SetWindowLongPtrW,
             SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_SETCURSOR,
             WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK,
@@ -980,53 +985,89 @@ thread_local! {
     static DEVICE_RECOVERY_FAILURE_STREAK: Cell<u32> = const { Cell::new(0) };
 }
 
-/// Build a 16x16 monochrome cursor: a white touch dot with a black outline.
-const fn touch_cursor_masks() -> ([u8; 32], [u8; 32]) {
-    let mut and_mask = [0xff; 32];
-    let mut xor_mask = [0x00; 32];
-    let mut y = 0usize;
-    while y < 16 {
-        let mut x = 0usize;
-        while x < 16 {
-            let dx = x as i32 - 8;
-            let dy = y as i32 - 8;
-            let distance_squared = dx * dx + dy * dy;
-            let in_dot = distance_squared <= 25;
-            if in_dot {
-                let index = y * 2 + x / 8;
-                let bit = 1u8 << (7 - (x % 8));
-                // AND=0/XOR=0 gives a black outline; AND=0/XOR=1 gives white.
-                and_mask[index] &= !bit;
-                if distance_squared <= 9 {
-                    xor_mask[index] |= bit;
-                }
-            }
-            x += 1;
-        }
-        y += 1;
-    }
-    (and_mask, xor_mask)
-}
-
+/// Create a high-contrast, full-color touch marker for both bright and dark phone content.
+/// The cyan outer ring and yellow center remain visible over black letterboxing and video.
 fn native_preview_touch_cursor() -> Option<HCURSOR> {
-    let existing = NATIVE_PREVIEW_TOUCH_CURSOR.with(Cell::get);
-    if existing != 0 {
-        return Some(HCURSOR(existing as *mut c_void));
+    const SIZE: i32 = 28;
+    const CENTER: f32 = 13.5;
+    let mut pixels = vec![0u32; (SIZE * SIZE) as usize];
+
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let dx = x as f32 - CENTER;
+            let dy = y as f32 - CENTER;
+            let distance = (dx * dx + dy * dy).sqrt();
+            let pixel = if distance <= 12.5 {
+                // Thick near-black outline, bright cyan body, yellow center.
+                if distance >= 10.0 {
+                    0xff101820
+                } else if distance <= 4.5 {
+                    0xffffff00
+                } else {
+                    0xffffd000
+                }
+            } else {
+                0x00000000
+            };
+            pixels[(y * SIZE + x) as usize] = pixel;
+        }
     }
 
-    let (and_mask, xor_mask) = touch_cursor_masks();
-    let cursor = unsafe {
-        CreateCursor(
+    let mut info = BITMAPINFO::default();
+    info.bmiHeader = BITMAPINFOHEADER {
+        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+        biWidth: SIZE,
+        biHeight: -SIZE,
+        biPlanes: 1,
+        biBitCount: 32,
+        biCompression: BI_RGB.0,
+        ..Default::default()
+    };
+
+    let mut bits = std::ptr::null_mut();
+    let color_bitmap = unsafe {
+        CreateDIBSection(
             None,
-            8,
-            8,
-            16,
-            16,
-            and_mask.as_ptr().cast::<c_void>(),
-            xor_mask.as_ptr().cast::<c_void>(),
+            &info,
+            DIB_RGB_COLORS,
+            &mut bits,
+            None,
+            0,
         )
     }
     .ok()?;
+    if bits.is_null() {
+        unsafe { let _ = DeleteObject(color_bitmap.into()); }
+        return None;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            pixels.as_ptr(),
+            bits.cast::<u32>(),
+            pixels.len(),
+        );
+    }
+
+    let mask_bitmap = unsafe { CreateBitmap(SIZE, SIZE, 1, 1, None) }.ok();
+    let Some(mask_bitmap) = mask_bitmap else {
+        unsafe { let _ = DeleteObject(color_bitmap.into()); }
+        return None;
+    };
+
+    let icon_info = ICONINFO {
+        fIcon: BOOL(0),
+        xHotspot: (SIZE / 2) as u32,
+        yHotspot: (SIZE / 2) as u32,
+        hbmMask: mask_bitmap,
+        hbmColor: color_bitmap,
+    };
+    let icon = unsafe { CreateIconIndirect(&icon_info) };
+    unsafe {
+        let _ = DeleteObject(color_bitmap.into());
+        let _ = DeleteObject(mask_bitmap.into());
+    }
+    let icon = icon.ok()?;
+    let cursor = HCURSOR(icon.0);
     NATIVE_PREVIEW_TOUCH_CURSOR.with(|slot| slot.set(cursor.0 as isize));
     Some(cursor)
 }
