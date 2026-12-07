@@ -72,6 +72,8 @@ static PRESENT_FAILURES: AtomicU64 = AtomicU64::new(0);
 static LAST_PRESENT_HRESULT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static DEVICE_REMOVAL_HRESULT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static DEVICE_RECOVERY_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
+/// Rate-limited native preview mouse-move diagnostics.
+static NATIVE_PREVIEW_MOUSE_MOVE_MESSAGES: AtomicU64 = AtomicU64::new(0);
 /// Generation-tagged recovery phase. Packing both values into one atomic
 /// prevents an older frame from clearing the state of a newer recovery.
 static DEVICE_RECOVERY_STATE: AtomicU64 =
@@ -1030,6 +1032,12 @@ unsafe extern "system" fn native_preview_wndproc(
             let next_buttons = update_mouse_button_state(previous_buttons, button, true);
             NATIVE_PREVIEW_HELD_BUTTONS.with(|held| held.set(next_buttons));
             NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(Some((x, y))));
+            tracing::info!(
+                hwnd = format!("{hwnd_raw:#x}"),
+                generation,
+                ble_state = ?crate::input::ble::desktop::connection_state(),
+                "Native preview received mouse button-down"
+            );
             unsafe {
                 let _ = SetFocus(Some(hwnd));
                 SetCapture(hwnd)
@@ -1041,6 +1049,16 @@ unsafe extern "system" fn native_preview_wndproc(
             }
         }
         WM_MOUSEMOVE => {
+            let move_count = NATIVE_PREVIEW_MOUSE_MOVE_MESSAGES.fetch_add(1, Ordering::Relaxed) + 1;
+            if move_count == 1 || move_count % 120 == 0 {
+                tracing::info!(
+                    move_count,
+                    hwnd = format!("{hwnd_raw:#x}"),
+                    generation,
+                    ble_state = ?crate::input::ble::desktop::connection_state(),
+                    "Native preview mouse-move messages received"
+                );
+            }
             // Forward ordinary hover movement as well as dragging. Without this,
             // the phone receives clicks but the pointer cannot reach an app icon
             // unless the user holds the mouse button while moving.
@@ -1264,6 +1282,11 @@ fn install_native_preview_input(hwnd: HWND) -> anyhow::Result<()> {
     }
     NATIVE_PREVIEW_ORIGINAL_WNDPROC.with(|original| original.set(previous));
     NATIVE_PREVIEW_SUBCLASS_HWND.with(|owner| owner.set(hwnd_raw));
+    tracing::info!(
+        hwnd = format!("{hwnd_raw:#x}"),
+        previous_wndproc = format!("{previous:#x}"),
+        "BLE mouse/keyboard input subclass installed on ZenLink preview HWND"
+    );
     Ok(())
 }
 
