@@ -2,6 +2,6 @@
 	path = vendor/zenlink
 	url = https://github.com/zenvyzenshiro/zenlink.git
 
-[submodule "vendor/IceScreenTouch"]
-	path = vendor/IceScreenTouch
-	url = https://github.com/shinplaster/IceScreenTouch.git
+[submodule "vendor/iPhoneMirror"]
+	path = vendor/iPhoneMirror
+	url = https://github.com/RayrenSX/iPhoneMirror.git
