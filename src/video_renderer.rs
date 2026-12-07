@@ -17,7 +17,7 @@ use std::{
 };
 use windows_062::Win32::Graphics::Direct3D::ID3DBlob;
 use windows_062::Win32::{
-    Foundation::{HCURSOR, HMODULE, HWND},
+    Foundation::{HMODULE, HWND},
     Graphics::{
         Gdi::{
             BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
@@ -50,7 +50,7 @@ use windows_062::Win32::{
     UI::{
         Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture, SetFocus},
         WindowsAndMessaging::{
-            CallWindowProcW, CreateIconIndirect, CreateWindowExW, DefWindowProcW,
+            HCURSOR, CallWindowProcW, CreateIconIndirect, CreateWindowExW, DefWindowProcW,
             DestroyCursor, DestroyWindow, GWLP_WNDPROC, HTCLIENT, ICONINFO, IsWindow, SetCursor,
             SW_HIDE, SW_SHOW,
             SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOZORDER, SetWindowLongPtrW,
