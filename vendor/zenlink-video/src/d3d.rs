@@ -110,19 +110,17 @@ pub struct Slot {
     pub src: RECT,
 }
 
-/// Frames handed from the decoder to the screen, oldest first.
+/// Frames handed from the decoder to the screen.
 ///
-/// A short queue instead of "newest wins": frames from the phone arrive with
-/// network / backend jitter, so two can land within one screen refresh. Newest
-/// wins dropped the first and the next refresh showed the same picture again,
-/// a visible stutter every few seconds when the phone's 60 fps drifts against
-/// a 60 Hz screen (and in OBS capture). The queue shows each frame once, one
-/// per refresh, and only skips one when it falls more than a frame behind.
+/// Keep at most one decoded frame waiting for presentation. When rendering
+/// falls behind, discard the stale waiting frame and retain the newest one;
+/// this bounds renderer-added latency to roughly one display refresh instead
+/// of allowing a multi-frame FIFO to make the picture visibly trail the phone.
+/// H.264 packets are still decoded in order upstream; only decoded surfaces
+/// waiting for presentation are replaceable.
 pub const SLOTS: usize = 6;
-/// Frames that may wait for the screen (each is one refresh of added delay).
-pub const MAX_QUEUE: usize = 3;
-/// A backlog of two or more frames kept this long is cut by one frame.
-pub const CATCH_UP: std::time::Duration = std::time::Duration::from_millis(250);
+/// At most one decoded frame may wait for the next presentation.
+pub const MAX_QUEUE: usize = 1;
 
 #[derive(Default)]
 pub struct Ring {
@@ -132,7 +130,6 @@ pub struct Ring {
     /// The slot on screen (shown again until a newer frame is due).
     pub showing: Option<usize>,
     pub seq: u64,
-    behind_since: Option<std::time::Instant>,
     /// Signalled on every push: the render thread presents a new frame as
     /// soon as it is decoded instead of at the next refresh (B-17).
     pub arrived: std::sync::Arc<std::sync::Condvar>,
@@ -182,32 +179,16 @@ impl Ring {
     /// Frame for this screen refresh: the next waiting one, or the one already
     /// on screen. Returns (slot, frames skipped to catch up).
     pub fn next(&mut self) -> (Option<usize>, u64) {
-        let mut skipped = 0;
         if let Some(i) = self.queue.pop_front() {
             self.showing = Some(i);
         }
-        if self.queue.len() >= 2 {
-            let since = *self
-                .behind_since
-                .get_or_insert_with(std::time::Instant::now);
-            if since.elapsed() >= CATCH_UP {
-                if let Some(i) = self.queue.pop_front() {
-                    self.showing = Some(i);
-                    skipped = 1;
-                }
-                self.behind_since = None;
-            }
-        } else {
-            self.behind_since = None;
-        }
-        (self.showing, skipped)
+        (self.showing, 0)
     }
 
     /// Forget every frame (casting stopped).
     pub fn clear(&mut self) {
         self.queue.clear();
         self.showing = None;
-        self.behind_since = None;
     }
 }
 
@@ -216,16 +197,16 @@ mod ring_tests {
     use super::*;
 
     #[test]
-    fn shows_each_frame_once_in_order() {
+    fn newest_decoded_frame_replaces_stale_waiting_frame() {
         let mut r = Ring::default();
         let (a, _) = r.free_slot();
         r.push(a);
         let (b, _) = r.free_slot();
         assert_ne!(a, b);
-        r.push(b); // two frames within one refresh: both are kept
-        assert_eq!(r.next(), (Some(a), 0));
+        assert_eq!(r.push(b), 1); // discard the stale frame waiting for presentation
+        assert_eq!(r.queue.len(), 1);
         assert_eq!(r.next(), (Some(b), 0));
-        assert_eq!(r.next(), (Some(b), 0)); // nothing new: same picture again
+        assert_eq!(r.next(), (Some(b), 0)); // no new frame: keep the current picture
     }
 
     #[test]
@@ -255,19 +236,16 @@ mod ring_tests {
     }
 
     #[test]
-    fn catches_up_on_a_lasting_backlog() {
+    fn sustained_input_never_builds_a_multi_frame_presentation_backlog() {
         let mut r = Ring::default();
-        for _ in 0..3 {
+        for _ in 0..10 {
             let (i, _) = r.free_slot();
             r.push(i);
+            assert!(r.queue.len() <= 1);
         }
-        assert_eq!(r.next().1, 0); // 2 left: backlog starts
-        std::thread::sleep(CATCH_UP + std::time::Duration::from_millis(20));
-        let (i, _) = r.free_slot();
-        r.push(i); // 3 waiting
-        let (_, skipped) = r.next();
-        assert_eq!(skipped, 1);
         assert_eq!(r.queue.len(), 1);
+        assert_eq!(r.next().1, 0);
+        assert!(r.queue.is_empty());
     }
 
     #[test]
