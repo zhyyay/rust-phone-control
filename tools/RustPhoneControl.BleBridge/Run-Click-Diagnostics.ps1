@@ -1,0 +1,66 @@
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+Set-Location $root
+
+Write-Host "== Rust Phone Control BLE click diagnostics ==" -ForegroundColor Cyan
+Write-Host "[1/3] Updating branch..."
+git pull --ff-only origin feature/phase1-foundation
+if ($LASTEXITCODE -ne 0) { throw "git pull failed ($LASTEXITCODE)" }
+
+Write-Host "[2/3] Building BLE bridge..."
+dotnet build tools/RustPhoneControl.BleBridge/RustPhoneControl.BleBridge.csproj -c Release
+if ($LASTEXITCODE -ne 0) { throw "dotnet build failed ($LASTEXITCODE)" }
+
+Write-Host "[3/3] Starting bridge..."
+$project = Join-Path $root "tools/RustPhoneControl.BleBridge/RustPhoneControl.BleBridge.csproj"
+$psi = New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName = "dotnet"
+$psi.Arguments = 'run --no-build -c Release --project "' + $project + '"'
+$psi.WorkingDirectory = $root
+$psi.UseShellExecute = $false
+$psi.RedirectStandardInput = $true
+$psi.RedirectStandardOutput = $true
+$psi.RedirectStandardError = $true
+$psi.CreateNoWindow = $false
+
+$p = New-Object System.Diagnostics.Process
+$p.StartInfo = $psi
+$null = $p.Start()
+$p.OutputDataReceived += { if ($_.Data) { Write-Host "[BRIDGE] $($_.Data)" } }
+$p.ErrorDataReceived += { if ($_.Data) { Write-Host "[BLE] $($_.Data)" -ForegroundColor DarkYellow } }
+$p.BeginOutputReadLine()
+$p.BeginErrorReadLine()
+
+try {
+    Start-Sleep -Seconds 2
+    $p.StandardInput.WriteLine('{"command":"start","device_name":"Rust Phone Control"}')
+    $p.StandardInput.Flush()
+
+    Write-Host "等待 iPhone 蓝牙连接。请留意日志中的 connected=True 和 mouseReady=True。"
+    Write-Host "最多等待 120 秒..."
+    Start-Sleep -Seconds 120
+
+    Write-Host ""
+    Write-Host "请确认上方日志出现 mouseReady=True 且 connected=True。" -ForegroundColor Yellow
+    Write-Host "在 iPhone 上打开小说 App，并把灰色指针移到要测试的位置。"
+    Read-Host "准备好后按 Enter，执行一次左键点击诊断"
+
+    $p.StandardInput.WriteLine('{"command":"mouse-click-ack","hold_ms":160}')
+    $p.StandardInput.Flush()
+    Start-Sleep -Seconds 3
+    $p.StandardInput.WriteLine('{"command":"status"}')
+    $p.StandardInput.Flush()
+    Start-Sleep -Seconds 2
+
+    Write-Host ""
+    Write-Host "诊断结束。请完整复制上方 [BRIDGE] 与 [BLE] 日志发回。"
+    Read-Host "按 Enter 退出 Bridge"
+}
+finally {
+    if (-not $p.HasExited) {
+        try { $p.StandardInput.WriteLine('{"command":"quit"}'); $p.StandardInput.Flush() } catch {}
+        Start-Sleep -Milliseconds 500
+        try { $p.Kill() } catch {}
+    }
+    $p.Dispose()
+}
