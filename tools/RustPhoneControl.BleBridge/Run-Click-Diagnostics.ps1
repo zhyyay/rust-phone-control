@@ -21,34 +21,36 @@ $psi.UseShellExecute = $false
 $psi.RedirectStandardInput = $true
 $psi.RedirectStandardOutput = $true
 $psi.RedirectStandardError = $true
-$psi.CreateNoWindow = $false
+$psi.CreateNoWindow = $true
 
 $p = New-Object System.Diagnostics.Process
 $p.StartInfo = $psi
 $null = $p.Start()
-$p.OutputDataReceived += { if ($_.Data) { Write-Host "[BRIDGE] $($_.Data)" } }
-$p.ErrorDataReceived += { if ($_.Data) { Write-Host "[BLE] $($_.Data)" -ForegroundColor DarkYellow } }
+$p.OutputDataReceived += { if ($_.Data) { Write-Host ("[BRIDGE] " + $_.Data) } }
+$p.ErrorDataReceived += { if ($_.Data) { Write-Host ("[BLE] " + $_.Data) -ForegroundColor DarkYellow } }
 $p.BeginOutputReadLine()
 $p.BeginErrorReadLine()
 
 try {
     Start-Sleep -Seconds 2
-    $p.StandardInput.WriteLine('{"command":"start","device_name":"Rust Phone Control"}')
+    $startCommand = @{ command = "start"; device_name = "Rust Phone Control" } | ConvertTo-Json -Compress
+    $p.StandardInput.WriteLine($startCommand)
     $p.StandardInput.Flush()
 
     Write-Host "等待 iPhone 蓝牙连接。请留意日志中的 connected=True 和 mouseReady=True。"
     Write-Host "最多等待 120 秒..."
-    Start-Sleep -Seconds 120
+    Read-Host "手机连接并看到 mouseReady=True 后，按 Enter 继续"
 
-    Write-Host ""
-    Write-Host "请确认上方日志出现 mouseReady=True 且 connected=True。" -ForegroundColor Yellow
-    Write-Host "在 iPhone 上打开小说 App，并把灰色指针移到要测试的位置。"
+    Write-Host "请在 iPhone 小说 App 中把灰色指针移动到要测试的位置。"
     Read-Host "准备好后按 Enter，执行一次左键点击诊断"
 
-    $p.StandardInput.WriteLine('{"command":"mouse-click-ack","hold_ms":160}')
+    $clickCommand = @{ command = "mouse-click-ack"; hold_ms = 160 } | ConvertTo-Json -Compress
+    $p.StandardInput.WriteLine($clickCommand)
     $p.StandardInput.Flush()
     Start-Sleep -Seconds 3
-    $p.StandardInput.WriteLine('{"command":"status"}')
+
+    $statusCommand = @{ command = "status" } | ConvertTo-Json -Compress
+    $p.StandardInput.WriteLine($statusCommand)
     $p.StandardInput.Flush()
     Start-Sleep -Seconds 2
 
@@ -58,7 +60,11 @@ try {
 }
 finally {
     if (-not $p.HasExited) {
-        try { $p.StandardInput.WriteLine('{"command":"quit"}'); $p.StandardInput.Flush() } catch {}
+        try {
+            $quitCommand = @{ command = "quit" } | ConvertTo-Json -Compress
+            $p.StandardInput.WriteLine($quitCommand)
+            $p.StandardInput.Flush()
+        } catch {}
         Start-Sleep -Milliseconds 500
         try { $p.Kill() } catch {}
     }
