@@ -1015,9 +1015,14 @@ fn render_session(inner: &Inner) -> Result<()> {
         let mut proc_: Option<Processor> = None;
         let mut shown_seq = u64::MAX;
         let mut probe = PacingProbe::new();
-        // ZL_PRESENT=vblank: the v2.2.31 behaviour (present every refresh,
-        // new frames only at a refresh), for A/B measurements.
-        let on_arrival = std::env::var("ZL_PRESENT").map_or(true, |v| v != "vblank");
+        // Prefer immediate flip-model presentation with a one-frame latency
+        // cap. DWM can pick up the newest back buffer without adding an
+        // additional vblank wait after the frame has already been decoded.
+        // Set ZL_PRESENT=vblank to restore synchronized presentation for A/B
+        // testing if a particular display/driver shows tearing or judder.
+        let present_vblank = std::env::var("ZL_PRESENT").is_ok_and(|v| v == "vblank");
+        let on_arrival = !present_vblank;
+        let present_interval = if present_vblank { 1 } else { 0 };
         let mut handled_resize = 0u64;
         let mut capture_hwnd = HWND(inner.capture_hwnd as _);
         let mut capture: Option<Capture> = None;
@@ -1247,7 +1252,7 @@ fn render_session(inner: &Inner) -> Result<()> {
             }
             drop(back);
             let t_present = std::time::Instant::now();
-            if sc.Present(1, DXGI_PRESENT(0)).is_ok() {
+            if sc.Present(present_interval, DXGI_PRESENT(0)).is_ok() {
                 inner.stats.presented.fetch_add(1, Relaxed);
             }
             let us = |a: std::time::Instant, b: std::time::Instant| (b - a).as_micros() as u32;
