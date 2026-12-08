@@ -1342,15 +1342,19 @@ impl Render for PhoneControlApp {
 }
 
 fn airplay_connection_indicator(app: &PhoneControlApp) -> (&'static str, u32) {
-    if !app.preview_status.is_empty()
-        && !app.preview_status.contains("镜像已断开")
-        && !app.preview_status.contains("失败")
+    // Receiver lifecycle states such as "waiting for iPhone" or "waiting for
+    // video configuration" are not proof of a working mirror session. Only
+    // report connected after a real preview frame has been presented.
+    if app.preview_status.contains("镜像已断开") {
+        ("已断开", 0xEAB308)
+    } else if app.preview_status.starts_with("D3D11 原生预览")
+        || app.preview_status.starts_with("GPUI 图像回退（D3D11 不可用）")
     {
         ("连接成功", 0x22C55E)
-    } else if app.preview_status.contains("镜像已断开") {
-        ("已断开", 0xEAB308)
+    } else if app.preview_status.contains("失败") {
+        ("连接失败", 0xEF4444)
     } else {
-        ("未连接", 0x9CA3AF)
+        ("等待投屏", 0x9CA3AF)
     }
 }
 
