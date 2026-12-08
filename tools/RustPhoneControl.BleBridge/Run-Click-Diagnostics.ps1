@@ -26,8 +26,14 @@ $psi.CreateNoWindow = $true
 $p = New-Object System.Diagnostics.Process
 $p.StartInfo = $psi
 $null = $p.Start()
-$p.OutputDataReceived += { if ($_.Data) { Write-Host ("[BRIDGE] " + $_.Data) } }
-$p.ErrorDataReceived += { if ($_.Data) { Write-Host ("[BLE] " + $_.Data) -ForegroundColor DarkYellow } }
+# PowerShell does not expose .NET Process events as assignable properties.
+# Register-ObjectEvent is the supported event-subscription mechanism.
+$outEvent = Register-ObjectEvent -InputObject $p -EventName OutputDataReceived -SourceIdentifier "BleBridgeStdout" -Action {
+    if ($EventArgs.Data) { Write-Host ("[BRIDGE] " + $EventArgs.Data) }
+}
+$errEvent = Register-ObjectEvent -InputObject $p -EventName ErrorDataReceived -SourceIdentifier "BleBridgeStderr" -Action {
+    if ($EventArgs.Data) { Write-Host ("[BLE] " + $EventArgs.Data) -ForegroundColor DarkYellow }
+}
 $p.BeginOutputReadLine()
 $p.BeginErrorReadLine()
 
@@ -68,5 +74,9 @@ finally {
         Start-Sleep -Milliseconds 500
         try { $p.Kill() } catch {}
     }
+    Unregister-Event -SourceIdentifier "BleBridgeStdout" -ErrorAction SilentlyContinue
+    Unregister-Event -SourceIdentifier "BleBridgeStderr" -ErrorAction SilentlyContinue
+    if ($outEvent) { Remove-Job -Id $outEvent.Id -Force -ErrorAction SilentlyContinue }
+    if ($errEvent) { Remove-Job -Id $errEvent.Id -Force -ErrorAction SilentlyContinue }
     $p.Dispose()
 }
