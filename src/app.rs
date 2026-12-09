@@ -1761,16 +1761,32 @@ fn render_mirroring_actions_panel(
     // Keep the concrete Button type; defer type erasure to the parent container.
     crate::logging::startup_checkpoint("sidebar: wireless button ready for composition");
 
-    let usb_button = Button::new("mirroring-usb-control")
-        .icon(fluent_icon(include_bytes!("../assets/fluent/usb-plug-24-regular.svg")))
+    crate::logging::startup_checkpoint("sidebar: before USB button");
+    let usb_icon_data: &'static [u8] =
+        include_bytes!("../assets/fluent/usb-plug-24-regular.svg");
+    crate::logging::startup_checkpoint("sidebar: USB icon bytes ready");
+
+    let usb_icon = fluent_icon(usb_icon_data);
+    crate::logging::startup_checkpoint("sidebar: USB icon parsed");
+
+    let usb_button = Button::new("mirroring-usb-control");
+    crate::logging::startup_checkpoint("sidebar: USB button created");
+
+    let usb_button = usb_button
+        .icon(usb_icon)
         .label("USB 控制")
         .tooltip("当前投屏链路不需要 USB 数据线")
-        .ghost()
+        .ghost();
+    crate::logging::startup_checkpoint("sidebar: USB button configured");
+
+    let usb_button = usb_button
         .on_click(cx.listener(|this, _, _, cx| {
             this.apple_driver_status = "无线投屏与蓝牙控制不需要连接 USB 数据线".to_owned();
             cx.notify();
-        }))
-        .into_any_element();
+        }));
+    crate::logging::startup_checkpoint("sidebar: USB button callback configured");
+
+    let usb_button = usb_button.into_any_element();
     crate::logging::startup_checkpoint("sidebar: USB button built");
 
     let bluetooth_button = Button::new("mirroring-bluetooth-control")
