@@ -1405,7 +1405,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .min_w(px(0.))
                 .min_h(px(0.))
                 .bg(gpui_kit::rgb(0xF5F6FA))
-                .child(preview_panel_for_app(app, false))
+                .child(preview_panel_for_app(app))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, _| {
@@ -1675,7 +1675,7 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                             div().flex().flex_1().min_h(px(0.)).min_w(px(0.))
                                 .rounded_lg().overflow_hidden()
                                 .bg(gpui_kit::rgb(0xF8FAFC))
-                                .child(preview_panel_for_app(app, true))
+                                .child(preview_panel_for_app(app))
                         )
                 )
         )
@@ -1815,7 +1815,7 @@ fn pending_airplay_approval_panel(
 }
 
 #[cfg(windows)]
-fn preview_panel_for_app(app: &PhoneControlApp, compact: bool) -> impl IntoElement {
+fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
     let preview_surface_bounds = Arc::clone(&app.preview_surface_bounds);
     let preview_window = Arc::clone(&app.iphonemirror_preview_window);
     let visible = app.iphonemirror_active;
@@ -1850,15 +1850,7 @@ fn preview_panel_for_app(app: &PhoneControlApp, compact: bool) -> impl IntoEleme
                 height: (bounds.size.height.as_f32() * scale).round() as i32,
             });
             let phone_bounds = stage.map(|stage| {
-                let mut fitted = fit_phone_preview_bounds(stage, frame_width, frame_height, scale);
-                if compact {
-                    // Compact settings preview stays within its dedicated right-side card.
-                    fitted.width = fitted.width.min((250.0 * scale).round() as i32);
-                    fitted.height = fitted.height.min((480.0 * scale).round() as i32);
-                    fitted.x = stage.x + (stage.width - fitted.width).max(0) / 2;
-                    fitted.y = stage.y + (stage.height - fitted.height).max(0) / 2;
-                }
-                fitted
+                fit_phone_preview_bounds(stage, frame_width, frame_height, scale)
             });
             if let Ok(mut current) = preview_surface_bounds.lock() {
                 *current = phone_bounds;
@@ -1883,7 +1875,7 @@ fn preview_panel_for_app(app: &PhoneControlApp, compact: bool) -> impl IntoEleme
 }
 
 #[cfg(not(windows))]
-fn preview_panel_for_app(_: &PhoneControlApp, _: bool) -> impl IntoElement {
+fn preview_panel_for_app(_: &PhoneControlApp) -> impl IntoElement {
     Label::new("实时投屏预览仅支持 Windows")
 }
 
