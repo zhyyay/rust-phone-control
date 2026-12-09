@@ -26,3 +26,5 @@ pub use descriptor::{
 pub use reports::{DigitizerReport, KeyboardReport, MouseReport};
 #[cfg(windows)]
 pub use service::BleConnectionState;
+#[cfg(windows)]
+pub use windows::{PairedBleDevice, paired_ble_devices};
