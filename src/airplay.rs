@@ -6,6 +6,8 @@
 //! implementation remains available only through its explicit provider APIs.
 
 mod audio;
+#[cfg(windows)]
+pub mod iphonemirror;
 mod config;
 #[cfg(windows)]
 #[allow(dead_code)]

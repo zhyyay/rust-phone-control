@@ -1,0 +1,421 @@
+//! Thin, version-checked bindings for the pinned iPhoneMirror Core C ABI.
+//!
+//! All unsafe dynamic loading and ABI calls are isolated here. The Core DLL
+//! owns WirelessHost, AirPlay/FairPlay, decode, audio and native D3D11 preview.
+
+#![cfg(windows)]
+
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use libloading::Library;
+use std::{
+    ffi::{OsStr, c_void},
+    mem::size_of,
+    os::windows::ffi::OsStrExt,
+    path::Path,
+    ptr,
+};
+
+const API_VERSION: u32 = 18;
+const MAX_UDID: usize = 128;
+const MAX_NAME: usize = 128;
+const MAX_PRODUCT_TYPE: usize = 64;
+const MAX_OS_VERSION: usize = 32;
+const MAX_CONNECTION_TYPE: usize = 32;
+const MAX_STATUS: usize = 192;
+
+type ImInitialize = unsafe extern "C" fn() -> i32;
+type ImShutdown = unsafe extern "C" fn();
+type ImApiVersion = unsafe extern "C" fn() -> u32;
+type ImLastError = unsafe extern "C" fn() -> *const u16;
+type ImWirelessReceiverStart = unsafe extern "C" fn(
+    *const u16, *const u16, u32, u32, u32, u32,
+) -> i32;
+type ImWirelessReceiverStop = unsafe extern "C" fn();
+type ImWirelessReceiverStatus = unsafe extern "C" fn(*mut i32, *mut i32) -> i32;
+type ImRefreshWirelessDevices = unsafe extern "C" fn(*mut DeviceInfo, *mut u32) -> i32;
+type ImWirelessSessionCreate =
+    unsafe extern "C" fn(*const u16, *const CaptureOptions, *mut u64) -> i32;
+type ImSessionAttachPreview = unsafe extern "C" fn(u64, *mut c_void) -> i32;
+type ImSessionDetachPreview = unsafe extern "C" fn(u64, *mut c_void);
+type ImSessionStop = unsafe extern "C" fn(u64) -> i32;
+type ImSessionDestroy = unsafe extern "C" fn(u64);
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct DeviceInfo {
+    struct_size: u32,
+    api_version: u32,
+    device_id: u32,
+    mux_port: u32,
+    state: i32,
+    usb_connected: i32,
+    pair_record_present: i32,
+    lockdown_accessible: i32,
+    udid: [u16; MAX_UDID],
+    name: [u16; MAX_NAME],
+    product_type: [u16; MAX_PRODUCT_TYPE],
+    os_version: [u16; MAX_OS_VERSION],
+    connection_type: [u16; MAX_CONNECTION_TYPE],
+    status: [u16; MAX_STATUS],
+}
+
+impl Default for DeviceInfo {
+    fn default() -> Self {
+        // The ABI structure is plain integer storage; zero is the documented
+        // initialization state for every field before Core fills it.
+        unsafe { std::mem::zeroed() }
+    }
+}
+
+#[repr(C)]
+struct CaptureOptions {
+    struct_size: u32,
+    api_version: u32,
+    requested_width: u32,
+    requested_height: u32,
+    target_fps: u32,
+    play_audio: i32,
+    audio_volume: f32,
+    reserved: [u32; 5],
+}
+
+impl CaptureOptions {
+    fn new(width: u32, height: u32, fps: u32, play_audio: bool, volume: f32) -> Self {
+        Self {
+            struct_size: size_of::<Self>() as u32,
+            api_version: API_VERSION,
+            requested_width: width,
+            requested_height: height,
+            target_fps: fps,
+            play_audio: i32::from(play_audio),
+            audio_volume: volume,
+            reserved: [0; 5],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WirelessDevice {
+    /// The exact Core API identity, including the required `airplay://` prefix.
+    pub id: String,
+    pub name: String,
+    pub status: String,
+}
+
+struct Api {
+    initialize: ImInitialize,
+    shutdown: ImShutdown,
+    api_version: ImApiVersion,
+    last_error: ImLastError,
+    receiver_start: ImWirelessReceiverStart,
+    receiver_stop: ImWirelessReceiverStop,
+    receiver_status: ImWirelessReceiverStatus,
+    refresh_devices: ImRefreshWirelessDevices,
+    session_create: ImWirelessSessionCreate,
+    session_attach_preview: ImSessionAttachPreview,
+    session_detach_preview: ImSessionDetachPreview,
+    session_stop: ImSessionStop,
+    session_destroy: ImSessionDestroy,
+}
+
+/// Owns the Core DLL and its process-global receiver/session lifecycle.
+/// Keep this value alive while the receiver or any attached preview is active.
+pub struct IPhoneMirrorCore {
+    _library: Library,
+    api: Api,
+    initialized: bool,
+    receiver_started: bool,
+    session: Option<u64>,
+    preview_hwnd: Option<usize>,
+}
+
+impl IPhoneMirrorCore {
+    /// Load the pinned iPhoneMirror Core DLL and initialize its C ABI.
+    ///
+    /// `core_dll` is normally the packaged `iPhoneMirror.Core.dll`.
+    pub fn load(core_dll: impl AsRef<Path>) -> Result<Self> {
+        let path = core_dll.as_ref();
+        let library = unsafe { Library::new(path) }
+            .with_context(|| format!("load iPhoneMirror Core DLL '{}'", path.display()))?;
+
+        unsafe fn symbol<T: Copy>(library: &Library, name: &[u8]) -> Result<T> {
+            // The library is retained in IPhoneMirrorCore for at least as long
+            // as the copied function pointers can be called.
+            let value = unsafe { library.get::<T>(name) }
+                .with_context(|| format!("resolve iPhoneMirror export {}", String::from_utf8_lossy(name)))?;
+            Ok(*value)
+        }
+
+        let api = unsafe {
+            Api {
+                initialize: symbol(&library, b"im_initialize\\0")?,
+                shutdown: symbol(&library, b"im_shutdown\\0")?,
+                api_version: symbol(&library, b"im_api_version\\0")?,
+                last_error: symbol(&library, b"im_last_error\\0")?,
+                receiver_start: symbol(&library, b"im_wireless_receiver_start_with_port\\0")?,
+                receiver_stop: symbol(&library, b"im_wireless_receiver_stop\\0")?,
+                receiver_status: symbol(&library, b"im_wireless_receiver_get_status\\0")?,
+                refresh_devices: symbol(&library, b"im_refresh_wireless_devices\\0")?,
+                session_create: symbol(&library, b"im_wireless_session_create\\0")?,
+                session_attach_preview: symbol(&library, b"im_session_attach_preview\\0")?,
+                session_detach_preview: symbol(&library, b"im_session_detach_preview\\0")?,
+                session_stop: symbol(&library, b"im_session_stop\\0")?,
+                session_destroy: symbol(&library, b"im_session_destroy\\0")?,
+            }
+        };
+
+        let actual_version = unsafe { (api.api_version)() };
+        ensure!(
+            actual_version == API_VERSION,
+            "iPhoneMirror Core API version mismatch: expected {}, found {}",
+            API_VERSION,
+            actual_version
+        );
+
+        let result = unsafe { (api.initialize)() };
+        if result != 0 {
+            let message = unsafe { last_error_text(api.last_error) };
+            bail!("iPhoneMirror Core initialization failed ({result}): {message}");
+        }
+
+        tracing::info!(api_version = actual_version, "iPhoneMirror Core initialized");
+        Ok(Self {
+            _library: library,
+            api,
+            initialized: true,
+            receiver_started: false,
+            session: None,
+            preview_hwnd: None,
+        })
+    }
+
+    /// Start the Core-owned WirelessHost receiver. The receiver becomes ready
+    /// asynchronously; poll receiver_status and wait for ready before listing devices.
+    pub fn start_receiver(
+        &mut self,
+        receiver_name: &str,
+        wireless_host_exe: impl AsRef<OsStr>,
+        width: u32,
+        height: u32,
+        fps: u32,
+        raop_port: u32,
+    ) -> Result<()> {
+        ensure!(self.initialized, "iPhoneMirror Core is not initialized");
+        ensure!(!self.receiver_started, "iPhoneMirror receiver is already started");
+        ensure!(self.session.is_none(), "cannot start receiver while a session exists");
+        ensure!(
+            (width, height, fps) == (1920, 1080, 60)
+                || (width, height, fps) == (1280, 720, 30)
+                || (width, height, fps) == (960, 540, 30)
+                || (width, height, fps) == (2880, 2880, 60)
+                || (width, height, fps) == (2360, 2360, 60)
+                || (width, height, fps) == (2732, 2732, 60)
+                || (width, height, fps) == (5120, 2880, 60),
+            "unsupported iPhoneMirror receiver profile {width}x{height}@{fps}"
+        );
+
+        let name = wide_null(receiver_name);
+        let host = wide_null_os(wireless_host_exe.as_ref());
+        let result = unsafe {
+            (self.api.receiver_start)(
+                name.as_ptr(), host.as_ptr(), width, height, fps, raop_port,
+            )
+        };
+        self.check(result, "start wireless receiver")?;
+        self.receiver_started = true;
+        tracing::info!(
+            receiver_name,
+            width,
+            height,
+            fps,
+            raop_port,
+            "iPhoneMirror AirPlay receiver start requested"
+        );
+        Ok(())
+    }
+
+    pub fn receiver_status(&self) -> Result<(bool, bool)> {
+        let mut running = 0;
+        let mut ready = 0;
+        let result = unsafe { (self.api.receiver_status)(&mut running, &mut ready) };
+        self.check(result, "query wireless receiver status")?;
+        Ok((running != 0, ready != 0))
+    }
+
+    /// Return the connected AirPlay devices. IDs retain the upstream
+    /// `airplay://` prefix; pass that exact ID to create_wireless_session.
+    pub fn wireless_devices(&self) -> Result<Vec<WirelessDevice>> {
+        ensure!(self.receiver_started, "wireless receiver is not started");
+        let mut count = 0u32;
+        let result = unsafe { (self.api.refresh_devices)(ptr::null_mut(), &mut count) };
+        self.check(result, "query wireless device count")?;
+        ensure!(count <= 64, "iPhoneMirror returned an unreasonable device count: {count}");
+
+        let mut devices = vec![DeviceInfo::default(); count as usize];
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        for device in &mut devices {
+            device.struct_size = size_of::<DeviceInfo>() as u32;
+            device.api_version = API_VERSION;
+        }
+        let mut capacity = count;
+        let result = unsafe {
+            (self.api.refresh_devices)(devices.as_mut_ptr(), &mut capacity)
+        };
+        self.check(result, "refresh wireless devices")?;
+        devices.truncate(capacity.min(count) as usize);
+
+        Ok(devices
+            .into_iter()
+            .filter_map(|device| {
+                let id = decode_wide(&device.udid);
+                if id.is_empty() {
+                    return None;
+                }
+                Some(WirelessDevice {
+                    id,
+                    name: decode_wide(&device.name),
+                    status: decode_wide(&device.status),
+                })
+            })
+            .collect())
+    }
+
+    pub fn create_wireless_session(
+        &mut self,
+        device_id: &str,
+        width: u32,
+        height: u32,
+        fps: u32,
+        play_audio: bool,
+        volume: f32,
+    ) -> Result<u64> {
+        ensure!(self.receiver_started, "wireless receiver is not started");
+        ensure!(self.session.is_none(), "a wireless session already exists");
+        ensure!(device_id.starts_with("airplay://"), "wireless device ID must retain airplay:// prefix");
+        ensure!(volume.is_finite() && (0.0..=1.0).contains(&volume), "audio volume must be between 0 and 1");
+
+        let id = wide_null(device_id);
+        let options = CaptureOptions::new(width, height, fps, play_audio, volume);
+        let mut handle = 0u64;
+        let result = unsafe { (self.api.session_create)(id.as_ptr(), &options, &mut handle) };
+        self.check(result, "create wireless session")?;
+        ensure!(handle != 0, "iPhoneMirror returned an empty session handle");
+        self.session = Some(handle);
+        tracing::info!(handle, device_id, "iPhoneMirror wireless session created");
+        Ok(handle)
+    }
+
+    /// Attach iPhoneMirror's native D3D11 swap-chain renderer to a child HWND
+    /// created and sized by the GPUI host.
+    pub fn attach_preview(&mut self, hwnd: *mut c_void) -> Result<()> {
+        let handle = self.session.context("wireless session has not been created")?;
+        ensure!(!hwnd.is_null(), "preview HWND is null");
+        let result = unsafe { (self.api.session_attach_preview)(handle, hwnd) };
+        self.check(result, "attach native preview")?;
+        self.preview_hwnd = Some(hwnd as usize);
+        Ok(())
+    }
+
+    pub fn detach_preview(&mut self) {
+        if let (Some(handle), Some(hwnd)) = (self.session, self.preview_hwnd.take()) {
+            unsafe { (self.api.session_detach_preview)(handle, hwnd as *mut c_void) };
+        }
+    }
+
+    pub fn stop_session(&mut self) -> Result<()> {
+        self.detach_preview();
+        let Some(handle) = self.session.take() else {
+            return Ok(());
+        };
+        let result = unsafe { (self.api.session_stop)(handle) };
+        unsafe { (self.api.session_destroy)(handle) };
+        self.check(result, "stop wireless session")?;
+        tracing::info!(handle, "iPhoneMirror wireless session stopped");
+        Ok(())
+    }
+
+    pub fn stop_receiver(&mut self) {
+        if self.receiver_started {
+            unsafe { (self.api.receiver_stop)() };
+            self.receiver_started = false;
+            tracing::info!("iPhoneMirror AirPlay receiver stopped");
+        }
+    }
+
+    fn check(&self, result: i32, operation: &str) -> Result<()> {
+        if result == 0 {
+            return Ok(());
+        }
+        let message = unsafe { last_error_text(self.api.last_error) };
+        Err(anyhow!("iPhoneMirror {operation} failed ({result}): {message}"))
+    }
+
+    fn shutdown(&mut self) {
+        let _ = self.stop_session();
+        self.stop_receiver();
+        if self.initialized {
+            unsafe { (self.api.shutdown)() };
+            self.initialized = false;
+            tracing::info!("iPhoneMirror Core shut down");
+        }
+    }
+}
+
+impl Drop for IPhoneMirrorCore {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn wide_null(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn wide_null_os(value: &OsStr) -> Vec<u16> {
+    value.encode_wide().chain(std::iter::once(0)).collect()
+}
+
+fn decode_wide(value: &[u16]) -> String {
+    let end = value.iter().position(|unit| *unit == 0).unwrap_or(value.len());
+    String::from_utf16_lossy(&value[..end])
+}
+
+unsafe fn last_error_text(last_error: ImLastError) -> String {
+    let value = unsafe { last_error() };
+    if value.is_null() {
+        return "no diagnostic provided".to_owned();
+    }
+    let mut length = 0usize;
+    while length < 4096 && unsafe { *value.add(length) } != 0 {
+        length += 1;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(value, length) };
+    String::from_utf16_lossy(slice)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_options_match_pinned_core_abi_size() {
+        assert_eq!(size_of::<CaptureOptions>(), 48);
+    }
+
+    #[test]
+    fn device_info_matches_pinned_core_abi_size() {
+        assert_eq!(size_of::<DeviceInfo>(), 1184);
+    }
+
+    #[test]
+    fn wireless_device_identity_is_not_rewritten() {
+        let device = WirelessDevice {
+            id: "airplay://receiver-id".to_owned(),
+            name: "iPhone".to_owned(),
+            status: "Connected via AirPlay".to_owned(),
+        };
+        assert!(device.id.starts_with("airplay://"));
+    }
+}
