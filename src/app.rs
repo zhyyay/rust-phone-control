@@ -311,8 +311,6 @@ pub struct PhoneControlApp {
     #[cfg(windows)]
     frame_poll_task: Option<Task<()>>,
     #[cfg(windows)]
-    fallback_worker_cancel: Arc<AtomicBool>,
-    #[cfg(windows)]
     quit_subscription: Option<Subscription>,
 }
 
@@ -352,7 +350,6 @@ impl Drop for PhoneControlApp {
             // Signal detached fallback workers before releasing UI-owned state.
             // Conversion already in progress is allowed to finish, but it must
             // not publish a result after application teardown has begun.
-            self.fallback_worker_cancel.store(true, Ordering::Release);
             // Drop the task explicitly so its cancellation point is visible in
             // the log. The task is cancelled before the image it may publish.
             if let Some(task) = self.frame_poll_task.take() {
@@ -419,7 +416,6 @@ impl Render for PhoneControlApp {
             );
             self.quit_subscription = Some(cx.on_app_quit(|this, _cx| {
                 tracing::info!("GPUI application-quit cleanup: begin");
-                this.fallback_worker_cancel.store(true, Ordering::Release);
                 // Stop all GPUI-side users of the native VideoView before
                 // dropping it. The poll task can still call set_bounds while
                 // it owns the shared view slot, so cancel it before teardown.
@@ -1739,93 +1735,6 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
 #[cfg(not(windows))]
 fn preview_panel_for_app(_: &PhoneControlApp) -> impl IntoElement {
     Label::new("实时投屏预览仅支持 Windows")
-}
-
-#[cfg(windows)]
-fn decoded_frame_to_bmp(
-    frame: &crate::airplay::DecodedVideoFrame,
-    is_cancelled: impl Fn() -> bool + Copy,
-) -> Result<Vec<u8>, &'static str> {
-    if is_cancelled() {
-        return Err("frame conversion cancelled");
-    }
-    match frame {
-        crate::airplay::DecodedVideoFrame::Bgra(frame) => bgra_frame_to_bmp(frame, is_cancelled),
-        crate::airplay::DecodedVideoFrame::Nv12(frame) => crate::airplay::Nv12Frame {
-            width: frame.width,
-            height: frame.height,
-            y_stride: frame.y_stride,
-            uv_stride: frame.uv_stride,
-            data: &frame.data,
-        }
-        .to_bgra_cancellable_with_color_matrix(frame.color_matrix, is_cancelled)
-        .map_err(|_| "NV12 fallback conversion failed")
-        .and_then(|bgra| bgra_frame_to_bmp(&bgra, is_cancelled)),
-    }
-}
-
-#[cfg(windows)]
-fn bgra_frame_to_bmp(
-    frame: &crate::airplay::BgraFrame,
-    is_cancelled: impl Fn() -> bool + Copy,
-) -> Result<Vec<u8>, &'static str> {
-    let width = usize::try_from(frame.width).map_err(|_| "frame width overflow")?;
-    let height = usize::try_from(frame.height).map_err(|_| "frame height overflow")?;
-    if width == 0 || height == 0 || width > 8192 || height > 8192 {
-        return Err("frame dimensions are invalid");
-    }
-
-    let row_bytes = width.checked_mul(4).ok_or("frame row size overflow")?;
-    if frame.stride < row_bytes {
-        return Err("BGRA stride is smaller than the pixel row");
-    }
-    let source_bytes = frame
-        .stride
-        .checked_mul(height)
-        .ok_or("BGRA source size overflow")?;
-    if frame.data.len() < source_bytes {
-        return Err("BGRA frame buffer is truncated");
-    }
-    let pixel_bytes = row_bytes
-        .checked_mul(height)
-        .ok_or("BMP image size overflow")?;
-    const MAX_FALLBACK_BITMAP_BYTES: usize = 128 * 1024 * 1024;
-    if pixel_bytes > MAX_FALLBACK_BITMAP_BYTES {
-        return Err("fallback bitmap exceeds 128 MiB");
-    }
-    let file_bytes = 54usize
-        .checked_add(pixel_bytes)
-        .ok_or("BMP file size overflow")?;
-    let file_bytes_u32 = u32::try_from(file_bytes).map_err(|_| "BMP file exceeds 4 GiB")?;
-    let width_i32 = i32::try_from(width).map_err(|_| "BMP width overflow")?;
-    let height_i32 = i32::try_from(height).map_err(|_| "BMP height overflow")?;
-
-    let mut bmp = Vec::with_capacity(file_bytes);
-    bmp.extend_from_slice(b"BM");
-    bmp.extend_from_slice(&file_bytes_u32.to_le_bytes());
-    bmp.extend_from_slice(&[0; 4]);
-    bmp.extend_from_slice(&54u32.to_le_bytes());
-    bmp.extend_from_slice(&40u32.to_le_bytes());
-    bmp.extend_from_slice(&width_i32.to_le_bytes());
-    bmp.extend_from_slice(&(-height_i32).to_le_bytes());
-    bmp.extend_from_slice(&1u16.to_le_bytes());
-    bmp.extend_from_slice(&32u16.to_le_bytes());
-    bmp.extend_from_slice(&0u32.to_le_bytes());
-    bmp.extend_from_slice(&(pixel_bytes as u32).to_le_bytes());
-    bmp.extend_from_slice(&2835i32.to_le_bytes());
-    bmp.extend_from_slice(&2835i32.to_le_bytes());
-    bmp.extend_from_slice(&[0; 8]);
-
-    for row in 0..height {
-        if is_cancelled() {
-            return Err("frame conversion cancelled");
-        }
-        let start = row
-            .checked_mul(frame.stride)
-            .ok_or("BGRA row offset overflow")?;
-        bmp.extend_from_slice(&frame.data[start..start + row_bytes]);
-    }
-    Ok(bmp)
 }
 
 #[cfg(windows)]
