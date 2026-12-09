@@ -441,11 +441,9 @@ pub fn start_iphonemirror() -> anyhow::Result<()> {
 
     let runtime = iphonemirror::IPhoneMirrorRuntime::new()
         .map_err(|error| anyhow::anyhow!("create iPhoneMirror runtime worker: {error:#}"))?;
-    let (width, height, fps) = match MIRRORING_QUALITY.load(Ordering::Acquire) {
-        1 => (1920, 1080, 60),
-        2 => (2560, 1440, 60),
-        _ => (1280, 720, 60),
-    };
+    // The Core currently accepts only explicit native capability profiles.
+    // Start conservatively at 720p30 until profile negotiation is wired to UI.
+    let (width, height, fps) = (1280, 720, 30);
     runtime.start("Rust Phone Control", width, height, fps, 7000)
         .map_err(|error| anyhow::anyhow!("start iPhoneMirror receiver: {error:#}"))?;
     *slot = Some(runtime);
