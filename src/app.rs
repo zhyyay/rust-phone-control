@@ -1723,16 +1723,21 @@ fn render_mirroring_actions_panel(
 
     crate::logging::startup_checkpoint("sidebar: header button ready for composition");
 
-    // Keep the concrete GPUI Button type until it is inserted into the header.
-    // Avoid eagerly erasing the element type during the first render.
+    // Diagnostic isolation: build the header with its title only. The button is
+    // intentionally omitted for this run to determine whether GPUI's child
+    // composition or the button element triggers the stack overflow.
+    let header_title = Label::new("投屏操作");
+    crate::logging::startup_checkpoint("sidebar: header title created");
+
     let header = div()
         .flex()
         .items_center()
         .justify_between()
         .h(px(36.))
-        .child(Label::new("投屏操作"))
-        .child(header_button)
-        .into_any_element();
+        .child(header_title);
+    crate::logging::startup_checkpoint("sidebar: header title inserted");
+
+    let header = header.into_any_element();
     crate::logging::startup_checkpoint("sidebar: header built");
 
     let wireless_button = Button::new("mirroring-wireless-control")
