@@ -523,24 +523,21 @@ impl Render for PhoneControlApp {
         // Keep the handset preview at one consistent default size for every iPhone model.
         let workspace = render_workspace(self, cx);
         crate::logging::startup_checkpoint("render: workspace built");
-        let content = div()
+        let body = div()
             .flex()
-            .flex_col()
             .flex_1()
             .min_w(px(0.))
             .min_h(px(0.))
-            .gap_2()
-            .child(header)
+            .child(render_navigation_rail(self, cx))
             .child(workspace);
         let root = div()
             .flex()
+            .flex_col()
             .size_full()
-            .p_2()
-            .gap_2()
-            .bg(gpui_kit::rgb(0xF3F4F6))
+            .bg(gpui_kit::rgb(0xFFFFFF))
             .text_color(cx.theme().foreground)
-            .child(render_navigation_rail(self, cx))
-            .child(content);
+            .child(header)
+            .child(body);
         crate::logging::startup_checkpoint("render: element tree built");
         root
     }
@@ -566,12 +563,11 @@ fn render_navigation_rail(
         .flex()
         .flex_col()
         .items_center()
-        .w(px(60.))
+        .w(px(54.))
         .h_full()
         .gap_3()
         .p_2()
-        .rounded_xl()
-        .bg(gpui_kit::rgb(0xF3F4F6))
+        .bg(gpui_kit::rgb(0xF7F8FA))
         .child(
             div()
                 .flex()
@@ -652,13 +648,12 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
         .flex()
         .items_center()
         .justify_between()
-        .h(px(58.))
+        .h(px(68.))
         .px_4()
         .gap_3()
-        .rounded_xl()
         .bg(gpui_kit::rgb(0xFFFFFF))
-        .border_1()
-        .border_color(gpui_kit::rgb(0xE5EAF1))
+        .border_b_1()
+        .border_color(gpui_kit::rgb(0xE5E7EB))
         .child(
             div()
                 .flex()
@@ -1002,7 +997,7 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
             .flex_1()
             .min_w(px(0.))
             .min_h(px(0.))
-            .gap_3()
+            .gap_0()
             .child(sidebar)
             .child(preview)
             .into_any_element()
@@ -1077,14 +1072,13 @@ fn render_mirroring_actions_panel(
     div()
         .flex()
         .flex_col()
-        .w(px(248.))
+        .w(px(228.))
         .h_full()
         .min_h(px(0.))
         .gap_3()
         .p_3()
-        .rounded_xl()
         .bg(gpui_kit::rgb(0xFFFFFF))
-        .border_1()
+        .border_r_1()
         .border_color(gpui_kit::rgb(0xE5E7EB))
         .child(
             div()
@@ -1354,7 +1348,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
         .flex_1()
         .min_w(px(0.))
         .min_h(px(0.))
-        .gap_2()
+        .gap_0()
         .child(render_preview_toolbar(cx))
         .child(
             div()
@@ -1363,10 +1357,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .flex_1()
                 .min_w(px(0.))
                 .min_h(px(0.))
-                .rounded_xl()
-                .bg(gpui_kit::rgb(0xF1F2F4))
-                .border_1()
-                .border_color(gpui_kit::rgb(0xE1E3E6))
+                .bg(gpui_kit::rgb(0xF5F6FA))
                 .child(preview_panel_for_app(app))
             .on_mouse_down(
                 MouseButton::Left,
@@ -1437,11 +1428,10 @@ fn render_preview_toolbar(
         .items_center()
         .justify_between()
         .gap_2()
-        .h(px(44.))
+        .h(px(42.))
         .px_3()
-        .rounded_lg()
         .bg(gpui_kit::rgb(0xFFFFFF))
-        .border_1()
+        .border_b_1()
         .border_color(gpui_kit::rgb(0xE5E7EB))
         .child(
             div()
