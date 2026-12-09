@@ -432,22 +432,29 @@ fn iphonemirror_runtime_slot(
 /// The legacy receiver is stopped first; the two backends are never run together.
 #[cfg(windows)]
 pub fn start_iphonemirror() -> anyhow::Result<()> {
+    tracing::info!("User requested iPhoneMirror Core receiver start");
     let mut slot = iphonemirror_runtime_slot()
         .lock()
         .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
     if slot.is_some() {
         return Err(anyhow::anyhow!("iPhoneMirror receiver is already running"));
     }
+    tracing::info!("Stopping ZenLink before starting the exclusive iPhoneMirror receiver");
     zenlink_backend::stop()
         .map_err(|error| anyhow::anyhow!("stop ZenLink before switching receiver: {error:#}"))?;
+    tracing::info!("ZenLink receiver stopped");
 
     let runtime = iphonemirror::IPhoneMirrorRuntime::new()
         .map_err(|error| anyhow::anyhow!("create iPhoneMirror runtime worker: {error:#}"))?;
     // The Core currently accepts only explicit native capability profiles.
     // Start conservatively at 720p30 until profile negotiation is wired to UI.
     let (width, height, fps) = (1280, 720, 30);
+    tracing::info!(receiver_name = "Rust Phone Control", width, height, fps, raop_port = 7000, "Starting iPhoneMirror Core receiver");
     runtime.start("Rust Phone Control", width, height, fps, 7000)
-        .map_err(|error| anyhow::anyhow!("start iPhoneMirror receiver: {error:#}"))?;
+        .map_err(|error| {
+            tracing::error!(error = %format!("{error:#}"), "iPhoneMirror Core receiver startup failed");
+            anyhow::anyhow!("start iPhoneMirror receiver: {error:#}")
+        })?;
     *slot = Some(runtime);
     tracing::info!(width, height, fps, "iPhoneMirror receiver started as exclusive AirPlay backend");
     Ok(())
@@ -470,9 +477,14 @@ pub fn iphonemirror_wireless_devices() -> anyhow::Result<Vec<iphonemirror::Wirel
     let slot = iphonemirror_runtime_slot()
         .lock()
         .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
-    slot.as_ref()
+    let devices = slot.as_ref()
         .ok_or_else(|| anyhow::anyhow!("iPhoneMirror receiver is not running"))?
-        .wireless_devices()
+        .wireless_devices()?;
+    tracing::info!(device_count = devices.len(), "iPhoneMirror AirPlay device discovery snapshot");
+    for device in &devices {
+        tracing::info!(device_name = %device.name, device_id = %device.id, device_status = %device.status, "iPhoneMirror discovered AirPlay device");
+    }
+    Ok(devices)
 }
 
 /// Create a wireless mirroring session for the exact discovered Core device ID.
