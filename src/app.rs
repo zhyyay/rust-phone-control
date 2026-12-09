@@ -1705,7 +1705,10 @@ fn render_iphonemirror_controls(
                             let task = cx.spawn(async move |this, cx| {
                                 let result = cx.background_executor().spawn(async move {
                                     crate::airplay::select_iphonemirror_device(&selected_id)?;
-                                    crate::airplay::attach_iphonemirror_preview(hwnd as *mut std::ffi::c_void)?;
+                                    if let Err(error) = crate::airplay::attach_iphonemirror_preview(hwnd as *mut std::ffi::c_void) {
+                                        let _ = crate::airplay::stop_iphonemirror_session();
+                                        return Err(error);
+                                    }
                                     Ok::<(), anyhow::Error>(())
                                 }).await;
                                 let _ = this.update(cx, |this, cx| {
@@ -1821,7 +1824,7 @@ fn render_iphonemirror_controls(
                                 this.iphonemirror_devices = devices;
                                 if !this.iphonemirror_active {
                                     this.iphonemirror_status = format!(
-                                        "Core 接收器运行中，发现 {} 台设备",
+                                        "Core 接收器运行中，发现 {} 台设备；请在 iPhone 控制中心打开屏幕镜像",
                                         this.iphonemirror_devices.len()
                                     );
                                 }
@@ -3473,6 +3476,8 @@ fn reset_iphonemirror_ui_state(app: &mut PhoneControlApp) {
     app.iphonemirror_busy = false;
     app.iphonemirror_devices.clear();
     app.iphonemirror_status = "iPhoneMirror Core 已停止".to_owned();
+    app.preview_has_presented_frame = false;
+    app.preview_status = "镜像已断开".to_owned();
     if let Some(task) = app.iphonemirror_task.take() {
         drop(task);
     }
