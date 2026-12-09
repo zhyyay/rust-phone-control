@@ -476,11 +476,116 @@ impl Render for PhoneControlApp {
                             let _ = this.update(cx, |app, cx| {
                                 if !app.iphonemirror_active
                                     && !app.iphonemirror_busy
-                                    && app.iphonemirror_devices != devices
                                 {
-                                    app.iphonemirror_devices = devices;
-                                    cx.notify();
+                                    app.iphonemirror_devices = devices.clone();
                                 }
+
+                                // The iPhone has already selected this AirPlay receiver.
+                                // Start the Core mirroring session automatically; no second
+                                // "Connect iPhone" click should be required on the desktop.
+                                let connected = devices.iter().find(|device| {
+                                    let status = device.status.to_ascii_lowercase();
+                                    status.contains("connected via")
+                                        || status == "connected"
+                                        || device.status.contains("已连接")
+                                }).cloned();
+
+                                if !app.iphonemirror_active && !app.iphonemirror_busy {
+                                    if let Some(device) = connected {
+                                        let hwnd = app.iphonemirror_preview_window.lock().ok()
+                                            .and_then(|slot| slot.as_ref().map(|preview| preview.hwnd() as usize))
+                                            .filter(|hwnd| *hwnd != 0);
+                                        if let Some(hwnd) = hwnd {
+                                            app.iphonemirror_busy = true;
+                                            app.iphonemirror_status = format!("检测到 {} 已连接，正在自动启动镜像…", device.name);
+                                            let device_id = device.id.clone();
+                                            let device_name = if device.name.is_empty() { "iPhone".to_owned() } else { device.name.clone() };
+                                            let product_type = if device.product_type.is_empty() {
+                                                "型号：暂不可获取".to_owned()
+                                            } else {
+                                                format!("型号：{}", iphone_model_name(&device.product_type))
+                                            };
+                                            let os_version = if device.os_version.is_empty() {
+                                                "iOS：暂不可获取".to_owned()
+                                            } else {
+                                                format!("iOS：{}", device.os_version)
+                                            };
+                                            let connection_type = if device.connection_type.is_empty() {
+                                                "连接方式：AirPlay".to_owned()
+                                            } else {
+                                                format!("连接方式：{}", device.connection_type)
+                                            };
+                                            let device_status = format!("状态：{}", device.status);
+                                            let task = cx.spawn(async move |this, cx| {
+                                                let result = cx.background_executor().spawn(async move {
+                                                    crate::airplay::select_iphonemirror_device(&device_id)?;
+                                                    if let Err(error) = crate::airplay::attach_iphonemirror_preview(hwnd as *mut std::ffi::c_void) {
+                                                        let _ = crate::airplay::stop_iphonemirror_session();
+                                                        return Err(error);
+                                                    }
+                                                    Ok::<(), anyhow::Error>(())
+                                                }).await;
+                                                let _ = this.update(cx, |app, cx| {
+                                                    app.iphonemirror_busy = false;
+                                                    match result {
+                                                        Ok(()) => {
+                                                            app.iphonemirror_preview_claimed = true;
+                                                            let activated = app.iphonemirror_preview_window.lock().ok()
+                                                                .and_then(|slot| slot.as_ref().map(|preview| preview.activate_input()));
+                                                            match activated {
+                                                                Some(Ok(())) => {
+                                                                    app.iphonemirror_active = true;
+                                                                    app.preview_has_presented_frame = false;
+                                                                    app.preview_status = "iPhoneMirror 等待视频帧".to_owned();
+                                                                    app.iphonemirror_status = format!("{device_name} 已自动连接，正在等待视频帧");
+                                                                }
+                                                                Some(Err(error)) => {
+                                                                    app.iphonemirror_status = format!("预览输入切换失败：{error:#}");
+                                                                }
+                                                                None => {
+                                                                    app.iphonemirror_status = "预览窗口不可用".to_owned();
+                                                                }
+                                                            }
+                                                        }
+                                                        Err(error) => {
+                                                            app.iphonemirror_status = format!("自动连接失败：{error:#}");
+                                                            tracing::error!(error = %error, "Automatic iPhoneMirror session start failed");
+                                                        }
+                                                    }
+                                                    cx.notify();
+                                                });
+
+                                                if result.is_ok() {
+                                                    for _ in 0..240 {
+                                                        cx.background_executor().timer(Duration::from_millis(500)).await;
+                                                        let status = cx.background_executor().spawn(async move {
+                                                            crate::airplay::iphonemirror_session_status()
+                                                        }).await;
+                                                        let Ok(status) = status else { break; };
+                                                        let _ = this.update(cx, |app, cx| {
+                                                            if app.iphonemirror_active {
+                                                                app.preview_status = if status.video_frames > 0 {
+                                                                    "iPhoneMirror 原生预览".to_owned()
+                                                                } else {
+                                                                    "iPhoneMirror 等待视频帧".to_owned()
+                                                                };
+                                                                app.iphonemirror_status = format!(
+                                                                    "{}\n{} · {} · {} · {}\n投屏：{}x{} · {:.1} FPS · {:.1} ms · 视频帧 {} · 音频包 {} · {} Hz · {} 声道",
+                                                                    device_name, product_type, os_version, connection_type, device_status,
+                                                                    status.width, status.height, status.fps, status.latency_ms,
+                                                                    status.video_frames, status.audio_packets, status.audio_sample_rate, status.audio_channels
+                                                                );
+                                                                cx.notify();
+                                                            }
+                                                        });
+                                                    }
+                                                }
+                                            });
+                                            app.iphonemirror_task = Some(task);
+                                        }
+                                    }
+                                }
+                                cx.notify();
                             });
                         }
                     }
