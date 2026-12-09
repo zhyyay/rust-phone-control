@@ -680,14 +680,29 @@ impl Render for PhoneControlApp {
             .min_h(px(0.))
             .child(render_navigation_rail(self, cx))
             .child(workspace);
+        // Keep the native window's outer corners on a soft neutral surface,
+        // then clip the actual app canvas to a rounded white card. This avoids
+        // dark-looking corner bleed while keeping the header and workspace
+        // visually unified.
         let root = div()
             .flex()
-            .flex_col()
             .size_full()
-            .bg(gpui_kit::rgb(0xFFFFFF))
-            .text_color(cx.theme().foreground)
-            .child(header)
-            .child(body);
+            .p_2()
+            .bg(gpui_kit::rgb(0xEEF2F7))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .min_w(px(0.))
+                    .min_h(px(0.))
+                    .rounded_xl()
+                    .overflow_hidden()
+                    .bg(gpui_kit::rgb(0xFFFFFF))
+                    .text_color(cx.theme().foreground)
+                    .child(header)
+                    .child(body),
+            );
         crate::logging::startup_checkpoint("render: element tree built");
         root
     }
