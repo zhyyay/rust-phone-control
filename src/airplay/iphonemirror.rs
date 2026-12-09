@@ -475,6 +475,196 @@ impl Drop for IPhoneMirrorCore {
     }
 }
 
+
+/// Commands are executed on one dedicated thread. The Core DLL, function
+/// pointers, receiver and session never leave that thread.
+enum RuntimeCommand {
+    Start {
+        receiver_name: String,
+        paths: IPhoneMirrorRuntimePaths,
+        width: u32,
+        height: u32,
+        fps: u32,
+        raop_port: u32,
+        reply: std::sync::mpsc::Sender<Result<(), String>>,
+    },
+    Devices(std::sync::mpsc::Sender<Result<Vec<WirelessDevice>, String>>),
+    Select {
+        device_id: String,
+        width: u32,
+        height: u32,
+        fps: u32,
+        play_audio: bool,
+        volume: f32,
+        reply: std::sync::mpsc::Sender<Result<u64, String>>,
+    },
+    AttachPreview {
+        hwnd: usize,
+        reply: std::sync::mpsc::Sender<Result<(), String>>,
+    },
+    SessionStatus(std::sync::mpsc::Sender<Result<WirelessSessionStatus, String>>),
+    StopSession(std::sync::mpsc::Sender<Result<(), String>>),
+    Shutdown,
+}
+
+/// Thread-safe command handle for the iPhoneMirror native runtime.
+///
+/// All native API calls are serialized on the worker. Calls are synchronous
+/// from the caller's perspective, so UI code should invoke them from a GPUI
+/// background task rather than from render.
+pub struct IPhoneMirrorRuntime {
+    commands: std::sync::mpsc::Sender<RuntimeCommand>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl IPhoneMirrorRuntime {
+    pub fn new() -> Result<Self> {
+        let (commands, receiver) = std::sync::mpsc::channel();
+        let worker = std::thread::Builder::new()
+            .name("iphonemirror-core-runtime".to_owned())
+            .spawn(move || {
+                let mut core: Option<IPhoneMirrorCore> = None;
+                while let Ok(command) = receiver.recv() {
+                    match command {
+                        RuntimeCommand::Start {
+                            receiver_name, paths, width, height, fps, raop_port, reply,
+                        } => {
+                            let result = (|| -> Result<()> {
+                                ensure!(core.is_none(), "iPhoneMirror runtime is already started");
+                                let mut loaded = IPhoneMirrorCore::load(&paths.core_dll)?;
+                                loaded.start_receiver(
+                                    &receiver_name, &paths.wireless_host_exe,
+                                    width, height, fps, raop_port,
+                                )?;
+                                loaded.wait_until_ready(Duration::from_secs(20))?;
+                                core = Some(loaded);
+                                Ok(())
+                            })().map_err(|error| format!("{error:#}"));
+                            let _ = reply.send(result);
+                        }
+                        RuntimeCommand::Devices(reply) => {
+                            let result = core.as_ref()
+                                .context("iPhoneMirror runtime is not started")
+                                .and_then(IPhoneMirrorCore::wireless_devices)
+                                .map_err(|error| format!("{error:#}"));
+                            let _ = reply.send(result);
+                        }
+                        RuntimeCommand::Select {
+                            device_id, width, height, fps, play_audio, volume, reply,
+                        } => {
+                            let result = core.as_mut()
+                                .context("iPhoneMirror runtime is not started")
+                                .and_then(|core| core.create_wireless_session(
+                                    &device_id, width, height, fps, play_audio, volume,
+                                ))
+                                .map_err(|error| format!("{error:#}"));
+                            let _ = reply.send(result);
+                        }
+                        RuntimeCommand::AttachPreview { hwnd, reply } => {
+                            let result = core.as_mut()
+                                .context("iPhoneMirror runtime is not started")
+                                .and_then(|core| core.attach_preview(hwnd as *mut c_void))
+                                .map_err(|error| format!("{error:#}"));
+                            let _ = reply.send(result);
+                        }
+                        RuntimeCommand::SessionStatus(reply) => {
+                            let result = core.as_ref()
+                                .context("iPhoneMirror runtime is not started")
+                                .and_then(IPhoneMirrorCore::session_status)
+                                .map_err(|error| format!("{error:#}"));
+                            let _ = reply.send(result);
+                        }
+                        RuntimeCommand::StopSession(reply) => {
+                            let result = core.as_mut()
+                                .context("iPhoneMirror runtime is not started")
+                                .and_then(IPhoneMirrorCore::stop_session)
+                                .map_err(|error| format!("{error:#}"));
+                            let _ = reply.send(result);
+                        }
+                        RuntimeCommand::Shutdown => {
+                            // Drop detaches/stops the session, stops the receiver,
+                            // shuts down Core, then unloads the retained DLL.
+                            drop(core.take());
+                            break;
+                        }
+                    }
+                }
+                drop(core);
+            })?;
+        Ok(Self { commands, worker: Some(worker) })
+    }
+
+    fn receive<T>(
+        &self,
+        build: impl FnOnce(std::sync::mpsc::Sender<Result<T, String>>) -> RuntimeCommand,
+    ) -> Result<T> {
+        let (reply, response) = std::sync::mpsc::channel();
+        self.commands.send(build(reply))
+            .map_err(|_| anyhow!("iPhoneMirror runtime worker has stopped"))?;
+        response.recv()
+            .map_err(|_| anyhow!("iPhoneMirror runtime worker dropped its response"))?
+            .map_err(anyhow)
+    }
+
+    pub fn start(
+        &self,
+        receiver_name: impl Into<String>,
+        width: u32,
+        height: u32,
+        fps: u32,
+        raop_port: u32,
+    ) -> Result<()> {
+        let paths = IPhoneMirrorRuntimePaths::staged_for_current_executable()?;
+        self.receive(|reply| RuntimeCommand::Start {
+            receiver_name: receiver_name.into(), paths, width, height, fps, raop_port, reply,
+        })
+    }
+
+    pub fn wireless_devices(&self) -> Result<Vec<WirelessDevice>> {
+        self.receive(RuntimeCommand::Devices)
+    }
+
+    pub fn select_device(
+        &self,
+        device_id: impl Into<String>,
+        width: u32,
+        height: u32,
+        fps: u32,
+        play_audio: bool,
+        volume: f32,
+    ) -> Result<u64> {
+        let device_id = device_id.into();
+        self.receive(|reply| RuntimeCommand::Select {
+            device_id, width, height, fps, play_audio, volume, reply,
+        })
+    }
+
+    pub fn attach_preview(&self, hwnd: *mut c_void) -> Result<()> {
+        ensure!(!hwnd.is_null(), "preview HWND is null");
+        let hwnd = hwnd as usize;
+        self.receive(|reply| RuntimeCommand::AttachPreview { hwnd, reply })
+    }
+
+    pub fn session_status(&self) -> Result<WirelessSessionStatus> {
+        self.receive(RuntimeCommand::SessionStatus)
+    }
+
+    pub fn stop_session(&self) -> Result<()> {
+        self.receive(RuntimeCommand::StopSession)
+    }
+}
+
+impl Drop for IPhoneMirrorRuntime {
+    fn drop(&mut self) {
+        let _ = self.commands.send(RuntimeCommand::Shutdown);
+        if let Some(worker) = self.worker.take() {
+            if worker.join().is_err() {
+                tracing::error!("iPhoneMirror runtime worker panicked during shutdown");
+            }
+        }
+    }
+}
+
 fn wide_null(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
 }
