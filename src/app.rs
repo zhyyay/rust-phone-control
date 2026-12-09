@@ -1982,6 +1982,7 @@ fn render_mirroring_actions_panel(
         app.ble_connection_status.as_str()
     };
     let connected_device_name = crate::airplay::connected_device_name()
+        .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| "等待 iPhone 连接".to_owned());
 
     div()
