@@ -44,7 +44,7 @@ use windows_062::Win32::{
         },
         Gdi::{
             BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, CreateRoundRectRgn,
-            DIB_RGB_COLORS, DeleteObject,
+            DIB_RGB_COLORS, DeleteObject, HGDIOBJ,
         },
     },
     UI::{
@@ -1659,7 +1659,7 @@ impl IPhoneMirrorPreviewWindow {
         if !region.is_invalid() {
             let applied = unsafe { SetWindowRgn(hwnd, Some(region), true) };
             if applied == 0 {
-                unsafe { DeleteObject(region) };
+                unsafe { DeleteObject(HGDIOBJ(region.0)) };
                 anyhow::bail!("SetWindowRgn failed for the iPhoneMirror preview child");
             }
         }
