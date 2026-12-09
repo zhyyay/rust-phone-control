@@ -7,13 +7,13 @@ diff --git a/src/WirelessHost/DnsSdShim.cpp b/src/WirelessHost/DnsSdShim.cpp
  
 +void dns_sd_diagnostic(std::string_view message) noexcept {
 +    try {
-+        std::array<char, MAX_PATH> path{};
-+        const auto length = GetTempPathA(
++        std::array<wchar_t, MAX_PATH> path{};
++        const auto length = GetTempPathW(
 +            static_cast<DWORD>(path.size()), path.data());
 +        if (length == 0 || length >= path.size()) return;
-+        std::string file(path.data(), length);
-+        file += "iPhoneMirror-DnsSd.log";
-+        const auto handle = CreateFileA(file.c_str(), FILE_APPEND_DATA,
++        std::wstring file(path.data(), length);
++        file += L"iPhoneMirror-DnsSd.log";
++        const auto handle = CreateFileW(file.c_str(), FILE_APPEND_DATA,
 +            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
 +            nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 +        if (handle == INVALID_HANDLE_VALUE) return;
