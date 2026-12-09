@@ -957,8 +957,8 @@ fn render_iphonemirror_controls(
                 ))
                 .child(div().w_full().h(px(1.)).bg(gpui_kit::rgb(0xE5E7EB)))
                 .child(
-                    Label::new(format!("数据统计: 视频帧 {video_frames} · 音频包 {audio_packets}"))
-                        .text_color(gpui_kit::rgb(0x9CA3AF)),
+                    div().text_color(gpui_kit::rgb(0x9CA3AF))
+                        .child(Label::new(format!("数据统计: 视频帧 {video_frames} · 音频包 {audio_packets}"))),
                 ),
         )
 }
