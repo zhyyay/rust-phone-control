@@ -486,6 +486,28 @@ pub fn select_iphonemirror_device(device_id: &str) -> anyhow::Result<u64> {
         .select_device(device_id, 1280, 720, 30, true, 1.0)
 }
 
+/// Read live state for the currently selected iPhoneMirror session.
+#[cfg(windows)]
+pub fn iphonemirror_session_status() -> anyhow::Result<iphonemirror::WirelessSessionStatus> {
+    let slot = iphonemirror_runtime_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
+    slot.as_ref()
+        .ok_or_else(|| anyhow::anyhow!("iPhoneMirror receiver is not running"))?
+        .session_status()
+}
+
+/// Stop only the selected mirroring session while keeping AirPlay discovery active.
+#[cfg(windows)]
+pub fn stop_iphonemirror_session() -> anyhow::Result<()> {
+    let slot = iphonemirror_runtime_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
+    slot.as_ref()
+        .ok_or_else(|| anyhow::anyhow!("iPhoneMirror receiver is not running"))?
+        .stop_session()
+}
+
 /// Attach the active iPhoneMirror session to its dedicated native preview HWND.
 #[cfg(windows)]
 pub fn attach_iphonemirror_preview(hwnd: *mut std::ffi::c_void) -> anyhow::Result<()> {
