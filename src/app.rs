@@ -388,38 +388,16 @@ impl Render for PhoneControlApp {
                 Ok(hwnd) => {
                     tracing::info!(
                         hwnd = format!("{hwnd:#x}"),
-                        "GPUI native HWND resolved for ZenLink VideoView"
+                        "GPUI native HWND resolved for iPhoneMirror preview"
                     );
-                    match zenlink_video::VideoView::new(hwnd) {
-                        Ok(mut view) => {
-                            view.set_fit(zenlink_video::Fit::Contain);
-                            view.set_background(0x000000);
-                            if let Err(error) =
-                                crate::video_renderer::install_zenlink_preview_input(view.hwnd())
-                            {
-                                tracing::warn!(error = %format!("{error:#}"), "Could not attach BLE mouse/keyboard forwarding to ZenLink VideoView");
-                            }
-                            if let Ok(mut slot) = self.zenlink_video_view.lock() {
-                                *slot = Some(view);
-                                tracing::info!("ZenLink VideoView created for the GPUI preview");
-                            }
-                            crate::airplay::register_zenlink_video_view(Arc::clone(
-                                &self.zenlink_video_view,
-                            ));
-                        }
-                        Err(error) => {
-                            tracing::error!(error = %error, "Could not create ZenLink VideoView; native video preview is unavailable")
-                        }
-                    }
-                    // Stage the Core-owned child independently of ZenLink renderer
-                    // creation. The Core path must still work if the legacy view
-                    // cannot initialize on this graphics driver.
+                    // iPhoneMirror Core owns decoding and the native D3D11 swap
+                    // chain. Do not create a second legacy video renderer here.
                     if let Ok(mut preview) = self.iphonemirror_preview_window.lock() {
                         if preview.is_none() {
                             match crate::video_renderer::IPhoneMirrorPreviewWindow::new_unsubclassed(hwnd) {
                                 Ok(window) => {
                                     *preview = Some(window);
-                                    tracing::info!("Staged hidden iPhoneMirror preview child HWND without taking BLE input ownership");
+                                    tracing::info!("Staged hidden iPhoneMirror preview child HWND");
                                 }
                                 Err(error) => tracing::warn!(
                                     error = %format!("{error:#}"),
@@ -431,7 +409,7 @@ impl Render for PhoneControlApp {
                 }
                 Err(error) => tracing::warn!(
                     error = %format!("{error:#}"),
-                    "Could not resolve the GPUI HWND for ZenLink VideoView"
+                    "Could not resolve the GPUI HWND for iPhoneMirror preview"
                 ),
             }
         }
@@ -1660,9 +1638,6 @@ fn render_iphonemirror_controls(
                                     this.iphonemirror_busy = false;
                                     match result {
                                         Ok(()) => {
-                                            if let Ok(mut legacy) = this.zenlink_video_view.lock() {
-                                                drop(legacy.take());
-                                            }
                                             this.iphonemirror_preview_claimed = true;
                                             let activated = match this.iphonemirror_preview_window.lock() {
                                                 Ok(slot) => match slot.as_ref() {
@@ -3095,7 +3070,7 @@ fn start_airplay_status() -> String {
     match crate::airplay::start() {
         Ok(()) => {
             tracing::info!("AirPlay start button completed successfully");
-            "接收服务运行中".to_owned()
+            "iPhoneMirror 接收服务运行中".to_owned()
         }
         Err(error) => {
             let message = format!("{error:#}");
