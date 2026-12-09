@@ -1781,6 +1781,39 @@ fn render_iphonemirror_controls(
                 })),
         )
         .child(
+            Button::new("iphonemirror-refresh")
+                .label("刷新设备")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.iphonemirror_busy {
+                        return;
+                    }
+                    this.iphonemirror_busy = true;
+                    let task = cx.spawn(async move |this, cx| {
+                        let result = cx.background_executor().spawn(async move {
+                            crate::airplay::iphonemirror_wireless_devices()
+                        }).await;
+                        let _ = this.update(cx, |this, cx| {
+                            this.iphonemirror_busy = false;
+                            match result {
+                                Ok(devices) => {
+                                    this.iphonemirror_devices = devices;
+                                    this.iphonemirror_status = format!(
+                                        "已刷新，发现 {} 台设备",
+                                        this.iphonemirror_devices.len()
+                                    );
+                                }
+                                Err(error) => {
+                                    this.iphonemirror_status = format!("刷新失败：{error:#}");
+                                }
+                            }
+                            cx.notify();
+                        });
+                    });
+                    this.iphonemirror_task = Some(task);
+                    cx.notify();
+                })),
+        )
+        .child(
             Button::new("iphonemirror-session-stop")
                 .label("断开当前设备")
                 .on_click(cx.listener(|this, _, _, cx| {
