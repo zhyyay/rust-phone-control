@@ -1409,10 +1409,7 @@ fn render_navigation_rail(
     cx: &Context<PhoneControlApp>,
 ) -> impl IntoElement {
     let nav_button = |id: &'static str, icon: Icon, tooltip: &'static str, selected: bool| {
-        let button = Button::new(id)
-            .icon(icon)
-            .tooltip(tooltip)
-            .compact();
+        let button = Button::new(id).icon(icon).tooltip(tooltip).compact();
         if selected { button.secondary() } else { button.ghost() }
     };
 
@@ -1458,20 +1455,6 @@ fn render_navigation_rail(
         )
         .child(
             nav_button(
-                "nav-device-hub",
-                fluent_icon(include_bytes!("../assets/fluent/apps-24-regular.svg")),
-                "设备中心",
-                app.active_navigation == 2,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.active_navigation = 2;
-                this.show_settings = false;
-                this.apple_driver_status = "设备中心".to_owned();
-                cx.notify();
-            })),
-        )
-        .child(
-            nav_button(
                 "nav-settings",
                 fluent_icon(include_bytes!("../assets/fluent/settings-24-regular.svg")),
                 "设置",
@@ -1480,49 +1463,6 @@ fn render_navigation_rail(
             .on_click(cx.listener(|this, _, _, cx| {
                 this.active_navigation = 3;
                 this.show_settings = true;
-                cx.notify();
-            })),
-        )
-        .child(div().w_full().h(px(1.)).my_1().bg(gpui_kit::rgb(0xE5E7EB)))
-        .child(
-            nav_button(
-                "nav-device-binding",
-                fluent_icon(include_bytes!("../assets/fluent/usb-plug-24-regular.svg")),
-                "设备绑定",
-                app.active_navigation == 4,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.active_navigation = 4;
-                this.show_settings = false;
-                this.show_connect_panel = true;
-                cx.notify();
-            })),
-        )
-        .child(
-            nav_button(
-                "nav-output",
-                fluent_icon(include_bytes!("../assets/fluent/video-recording-20-regular.svg")),
-                "输出",
-                app.active_navigation == 5,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.active_navigation = 5;
-                this.show_settings = true;
-                this.external_receiver_status = "输出设置".to_owned();
-                cx.notify();
-            })),
-        )
-        .child(
-            nav_button(
-                "nav-driver",
-                fluent_icon(include_bytes!("../assets/fluent/developer-board-20-regular.svg")),
-                "驱动管理",
-                app.active_navigation == 6,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.active_navigation = 6;
-                this.show_settings = true;
-                this.apple_driver_mode = true;
                 cx.notify();
             })),
         )
@@ -1537,7 +1477,7 @@ fn render_navigation_rail(
             .on_click(cx.listener(|this, _, _, cx| {
                 this.active_navigation = 7;
                 this.show_settings = true;
-                this.external_receiver_status = "iPhoneMirror · Rust + GPUI".to_owned();
+                this.external_receiver_status = "Rust Phone Control".to_owned();
                 cx.notify();
             })),
         )
@@ -1563,7 +1503,6 @@ fn airplay_connection_indicator(app: &PhoneControlApp) -> (&'static str, u32) {
 
 fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     let (connection_label, connection_color) = airplay_connection_indicator(app);
-    let running = app.airplay_status.contains("运行中") || app.airplay_status.contains("Running");
     div()
         .flex()
         .items_center()
@@ -1596,7 +1535,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                         .flex()
                         .flex_col()
                         .gap_0()
-                        .child(Label::new("iPhoneMirror"))
+                        .child(Label::new("Rust Phone Control"))
                         .child(Label::new("无线设备连接与屏幕镜像")),
                 ),
         )
@@ -1608,9 +1547,9 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                 .px_3()
                 .py_2()
                 .rounded_full()
-                .bg(gpui_kit::rgb(0xF0FDF4))
+                .bg(gpui_kit::rgb(0xF8FAFC))
                 .border_1()
-                .border_color(gpui_kit::rgb(0xBBF7D0))
+                .border_color(gpui_kit::rgb(0xE2E8F0))
                 .child(
                     div()
                         .w(px(8.))
@@ -1618,13 +1557,8 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                         .rounded_full()
                         .bg(gpui_kit::rgb(connection_color)),
                 )
-                .child(Label::new(if running {
-                    "投屏中"
-                } else {
-                    connection_label
-                })),
+                .child(Label::new(connection_label)),
         )
-        .child(render_iphonemirror_controls(app, cx))
         .child(div().flex_1())
         .child(
             div()
@@ -1635,7 +1569,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                     Button::new("airplay-start-header")
                         .primary()
                         .icon(fluent_icon(include_bytes!("../assets/fluent/video-recording-20-regular.svg")))
-                        .label("开始")
+                        .label("启动接收器")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.airplay_status = start_legacy_airplay_from_ui(this);
                             cx.notify();
@@ -1644,7 +1578,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                 .child(
                     Button::new("airplay-stop-header")
                         .icon(fluent_icon(include_bytes!("../assets/fluent/dismiss-20-regular.svg")))
-                        .label("停止")
+                        .label("停止接收器")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.airplay_status = stop_airplay_status();
                             reset_iphonemirror_ui_state(this);
@@ -1914,59 +1848,21 @@ fn render_iphonemirror_controls(
 }
 
 fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
-    crate::logging::startup_checkpoint("workspace: before left sidebar");
-    let sidebar = render_left_sidebar(app, cx).into_any_element();
-    crate::logging::startup_checkpoint("workspace: left sidebar built");
-
-    let preview = render_preview_column(app, cx).into_any_element();
-    crate::logging::startup_checkpoint("workspace: preview column built");
-
-    let mut stage = div()
-        .flex()
-        .flex_1()
-        .min_w(px(0.))
-        .min_h(px(0.))
-        .gap_2()
-        .p_2()
-        .rounded_xl()
-        .bg(gpui_kit::rgb(0xF5F6F8))
-        .border_1()
-        .border_color(gpui_kit::rgb(0xE3E5E8))
-        .child(sidebar)
-        .child(preview);
-    if app.show_settings {
-        crate::logging::startup_checkpoint("workspace: before settings panel");
-        let settings = render_settings_panel(app, cx).into_any_element();
-        crate::logging::startup_checkpoint("workspace: settings panel built");
-        stage = stage.child(div().w(px(362.)).h_full().child(settings));
-    }
-    let stage = stage.into_any_element();
-    crate::logging::startup_checkpoint("workspace: stage built");
-
-    let dock = div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(38.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .px_4()
-                .h(px(34.))
-                .rounded_2xl()
-                .bg(gpui_kit::rgb(0xFFFFFF))
-                .border_1()
-                .border_color(gpui_kit::rgb(0xE2E8F0))
-                .child(Label::new("电脑鼠标直接操作手机"))
-                .child(Label::new(
-                    "移动鼠标指向 App，单击打开；拖动和滚轮可继续操作",
-                )),
-        )
-        .into_any_element();
-    crate::logging::startup_checkpoint("workspace: dock built");
+    let content = if app.show_settings {
+        render_settings_panel(app, cx).into_any_element()
+    } else {
+        let sidebar = render_left_sidebar(app, cx).into_any_element();
+        let preview = render_preview_column(app, cx).into_any_element();
+        div()
+            .flex()
+            .flex_1()
+            .min_w(px(0.))
+            .min_h(px(0.))
+            .gap_3()
+            .child(sidebar)
+            .child(preview)
+            .into_any_element()
+    };
 
     let mut workspace = div()
         .flex()
@@ -1974,38 +1870,51 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
         .flex_1()
         .min_w(px(0.))
         .min_h(px(0.))
-        .gap_1()
-        .child(stage)
-        .child(dock);
-    if app.pending_airplay_controller.is_some() || !app.airplay_approval_status.is_empty() {
-        let approval = pending_airplay_approval_panel(app, cx).into_any_element();
-        workspace = workspace.child(approval);
+        .gap_2()
+        .child(content);
+
+    if !app.show_settings {
+        let dock = div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(34.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .px_4()
+                    .h(px(30.))
+                    .rounded_lg()
+                    .bg(gpui_kit::rgb(0xFFFFFF))
+                    .border_1()
+                    .border_color(gpui_kit::rgb(0xE2E8F0))
+                    .child(Label::new("电脑鼠标可直接操作手机"))
+                    .child(Label::new("点击、拖动和滚轮操作需先连接蓝牙 HID")),
+            )
+            .into_any_element();
+        workspace = workspace.child(dock);
     }
-    crate::logging::startup_checkpoint("workspace: complete");
-    workspace.into_any_element()
+
+    if app.pending_airplay_controller.is_some() || !app.airplay_approval_status.is_empty() {
+        workspace = workspace.child(pending_airplay_approval_panel(app, cx));
+    }
+
+    workspace
 }
 
 fn render_wireless_controls(
     app: &PhoneControlApp,
     cx: &Context<PhoneControlApp>,
 ) -> AnyElement {
-    crate::logging::startup_checkpoint("sidebar: wireless controls helper entered");
     let selected_device = app.selected_apple_device.clone();
-    crate::logging::startup_checkpoint("sidebar: before wireless button");
-    let wireless_icon_data: &'static [u8] =
-        include_bytes!("../assets/fluent/phone-desktop-24-regular.svg");
-    crate::logging::startup_checkpoint("sidebar: wireless icon bytes ready");
 
-    let wireless_icon = fluent_icon(wireless_icon_data);
-    crate::logging::startup_checkpoint("sidebar: wireless icon parsed");
-
-    let wireless_button = Button::new("mirroring-wireless-control");
-    crate::logging::startup_checkpoint("sidebar: wireless button created");
-
-    let wireless_button = wireless_button
-        .icon(wireless_icon)
-        .label("无线控制")
-        .tooltip("启动所选 iPhone 的无线触控")
+    let wireless_button = Button::new("mirroring-wireless-control")
+        .icon(fluent_icon(include_bytes!("../assets/fluent/phone-desktop-24-regular.svg")))
+        .label("无线触控")
+        .tooltip("启动所选 iPhone 的 Wi-Fi 触控")
         .ghost()
         .on_click(cx.listener(move |this, _, _, cx| {
             this.apple_driver_status = match selected_device.clone() {
@@ -2013,61 +1922,33 @@ fn render_wireless_controls(
                     Ok(()) => "Wi-Fi 触控正在连接".to_owned(),
                     Err(error) => format!("Wi-Fi 触控启动失败：{error}"),
                 },
-                None => "请先到设备列表选择已配对的 iPhone".to_owned(),
+                None => "请先到设备页选择已配对的 iPhone".to_owned(),
             };
             cx.notify();
         }));
-    crate::logging::startup_checkpoint("sidebar: wireless button configured");
-
-    crate::logging::startup_checkpoint("sidebar: wireless button configured");
-
-    crate::logging::startup_checkpoint("sidebar: before USB button");
-    let usb_icon_data: &'static [u8] =
-        include_bytes!("../assets/fluent/usb-plug-24-regular.svg");
-    crate::logging::startup_checkpoint("sidebar: USB icon bytes ready");
-
-    let usb_icon = fluent_icon(usb_icon_data);
-    crate::logging::startup_checkpoint("sidebar: USB icon parsed");
-
-    let usb_button = Button::new("mirroring-usb-control");
-    crate::logging::startup_checkpoint("sidebar: USB button created");
-
-    let usb_button = usb_button
-        .icon(usb_icon)
-        .label("USB 控制")
-        .tooltip("当前投屏链路不需要 USB 数据线")
-        .ghost();
-    crate::logging::startup_checkpoint("sidebar: USB button configured");
-
-    let usb_button = usb_button
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.apple_driver_status = "无线投屏与蓝牙控制不需要连接 USB 数据线".to_owned();
-            cx.notify();
-        }));
-    crate::logging::startup_checkpoint("sidebar: USB button callback configured");
-
-    let usb_button = usb_button.into_any_element();
-    crate::logging::startup_checkpoint("sidebar: USB button built");
 
     let bluetooth_button = Button::new("mirroring-bluetooth-control")
         .icon(fluent_icon(include_bytes!("../assets/fluent/cursor-20-regular.svg")))
-        .label("蓝牙鼠标控制")
-        .tooltip("启动 iPhoneMirror BLE HID 控制")
+        .label("启动蓝牙 HID")
+        .tooltip("启动蓝牙鼠标与键盘控制")
         .ghost()
-        .on_click(|_, _, _| start_ble())
-        .into_any_element();
-    crate::logging::startup_checkpoint("sidebar: Bluetooth button built");
+        .on_click(|_, _, _| start_ble());
 
-    let wireless_controls = div()
+    div()
         .flex()
         .flex_col()
         .gap_2()
         .child(wireless_button)
-        .child(usb_button)
         .child(bluetooth_button)
-        .into_any_element();
-    crate::logging::startup_checkpoint("sidebar: wireless controls built");
-    wireless_controls
+        .child(
+            Button::new("mirroring-bluetooth-stop")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/dismiss-20-regular.svg")))
+                .label("停止蓝牙 HID")
+                .tooltip("停止蓝牙鼠标与键盘控制")
+                .ghost()
+                .on_click(|_, _, _| stop_ble()),
+        )
+        .into_any_element()
 }
 
 fn render_media_controls(cx: &Context<PhoneControlApp>) -> AnyElement {
@@ -2193,67 +2074,73 @@ fn render_mirroring_actions_panel(
     app: &PhoneControlApp,
     cx: &Context<PhoneControlApp>,
 ) -> AnyElement {
-    crate::logging::startup_checkpoint("sidebar: mirroring panel entered");
-
-    let header_icon = fluent_icon(include_bytes!("../assets/fluent/projection-screen-24-regular.svg"));
-    let header_button = Button::new("mirroring-open-devices")
-        .icon(header_icon)
-        .tooltip("打开设备列表")
-        .ghost()
-        .compact()
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.active_navigation = 1;
-            cx.notify();
-        }));
     let header = div()
         .flex()
         .items_center()
         .justify_between()
-        .h(px(36.))
-        .child(Label::new("投屏操作"))
-        .child(header_button)
-        .into_any_element();
+        .h(px(38.))
+        .child(Label::new("投屏与控制"))
+        .child(
+            Button::new("mirroring-open-devices")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/projection-screen-24-regular.svg")))
+                .tooltip("打开设备列表")
+                .ghost()
+                .compact()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.active_navigation = 1;
+                    cx.notify();
+                })),
+        );
 
-    let wireless_controls = render_wireless_controls(app, cx);
-    let media_controls = render_media_controls(cx);
-    let utility_controls = render_utility_controls(cx);
-
-    let separator = div()
-        .w_full()
-        .h(px(1.))
-        .my_1()
-        .bg(gpui_kit::rgb(0xE5E7EB))
-        .into_any_element();
-    let footer = Label::new(if app.ble_connection_status.is_empty() {
-        "蓝牙 HID：未启动"
+    let bluetooth_status = if app.ble_connection_status.is_empty() {
+        "蓝牙 HID 尚未启动"
     } else {
         app.ble_connection_status.as_str()
-    })
-    .into_any_element();
+    };
 
     div()
         .flex()
         .flex_col()
-        .w(px(300.))
+        .w(px(248.))
         .h_full()
         .min_h(px(0.))
-        .overflow_y_scrollbar()
+        .gap_3()
         .p_3()
-        .gap_2()
         .rounded_xl()
         .bg(gpui_kit::rgb(0xFFFFFF))
         .border_1()
         .border_color(gpui_kit::rgb(0xE5E7EB))
         .child(header)
-        .child(Label::new("无线镜像、蓝牙控制与预览工具"))
-        .child(wireless_controls)
-        .child(separator)
-        .child(media_controls)
-        .child(utility_controls)
-        .child(div().flex_1().into_any_element())
-        .child(footer)
+        .child(Label::new("无线连接"))
+        .child(render_wireless_controls(app, cx))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_3()
+                .rounded_lg()
+                .bg(gpui_kit::rgb(0xF8FAFC))
+                .border_1()
+                .border_color(gpui_kit::rgb(0xE2E8F0))
+                .child(Label::new("蓝牙状态"))
+                .child(Label::new(bluetooth_status)),
+        )
+        .child(div().flex_1())
+        .child(
+            Button::new("mirroring-open-settings")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/settings-24-regular.svg")))
+                .label("投屏画质与设置")
+                .ghost()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.active_navigation = 3;
+                    this.show_settings = true;
+                    cx.notify();
+                })),
+        )
         .into_any_element()
 }
+
 fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     if app.active_navigation == 0 {
         render_mirroring_actions_panel(app, cx).into_any_element()
@@ -2267,7 +2154,7 @@ fn render_devices_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
         .flex()
         .flex_col()
         .id("device-sidebar")
-        .w(px(300.))
+        .w(px(248.))
         .h_full()
         .min_h(px(0.))
         .overflow_y_scrollbar()
@@ -2437,66 +2324,7 @@ fn render_devices_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
             ),
     );
 
-    rail = rail.child(
-        Button::new("connect-device")
-            .label(if app.show_connect_panel {
-                "收起 USB 连接"
-            } else {
-                "＋ USB 数据线（后续完善）"
-            })
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.show_connect_panel = !this.show_connect_panel;
-                cx.notify();
-            })),
-    );
 
-    if app.show_connect_panel {
-        rail = rail.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .p_3()
-                .rounded_lg()
-                .bg(gpui_kit::rgb(0xF8FAFC))
-                .border_1()
-                .border_color(gpui_kit::rgb(0xE2E8F0))
-                .child(Label::new("USB 有线连接"))
-                .child(Label::new(
-                    "用于设备识别和首次信任配对；有线投屏能力后续接入",
-                ))
-                .child(
-                    Button::new("apple-driver-scan")
-                        .label("扫描 USB / 已配对设备")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            match crate::apple_driver::scan_devices() {
-                                Ok(devices) => {
-                                    let previous = this.selected_apple_device.clone();
-                                    this.apple_devices = devices;
-                                    this.selected_apple_device = previous
-                                        .filter(|id| {
-                                            this.apple_devices.iter().any(|device| &device.id == id)
-                                        })
-                                        .or_else(|| {
-                                            this.apple_devices
-                                                .first()
-                                                .map(|device| device.id.clone())
-                                        });
-                                    this.apple_driver_status =
-                                        format!("已识别 {} 台设备", this.apple_devices.len());
-                                }
-                                Err(error) => this.apple_driver_status = error,
-                            }
-                            cx.notify();
-                        })),
-                )
-                .child(Label::new(if app.apple_driver_status.is_empty() {
-                    "连接数据线、解锁 iPhone，并在手机上确认“信任此电脑”。"
-                } else {
-                    app.apple_driver_status.as_str()
-                })),
-        );
-    }
     rail
 }
 
@@ -2589,128 +2417,62 @@ fn render_preview_toolbar(
     div()
         .flex()
         .items_center()
-        .gap_1()
+        .justify_between()
+        .gap_2()
         .h(px(44.))
-        .px_2()
+        .px_3()
         .rounded_lg()
         .bg(gpui_kit::rgb(0xFFFFFF))
         .border_1()
         .border_color(gpui_kit::rgb(0xE5E7EB))
         .child(
-            Button::new("preview-bluetooth-control")
-                .icon(fluent_icon(include_bytes!("../assets/fluent/cursor-20-regular.svg")))
-                .label("蓝牙控制")
-                .tooltip("蓝牙鼠标与键盘控制")
-                .ghost()
-                .compact()
-                .on_click(|_, _, _| start_ble()),
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(Label::new("iPhone 预览"))
+                .child(Label::new("无线镜像")),
         )
         .child(
-            Button::new("preview-media-output")
-                .icon(fluent_icon(include_bytes!("../assets/fluent/video-recording-20-regular.svg")))
-                .label("媒体输出")
-                .tooltip("媒体输出设置")
-                .ghost()
-                .compact()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.external_receiver_status = "媒体输出设置正在迁移".to_owned();
-                    cx.notify();
-                })),
-        )
-        .child(
-            Button::new("preview-image-settings")
-                .icon(fluent_icon(include_bytes!("../assets/fluent/image-edit-20-regular.svg")))
-                .label("图像设置")
-                .tooltip("调整投屏画面")
-                .ghost()
-                .compact()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.show_settings = true;
-                    this.active_navigation = 3;
-                    cx.notify();
-                })),
-        )
-        .child(
-            Button::new("preview-separate-window")
-                .icon(fluent_icon(include_bytes!("../assets/fluent/window-new-20-regular.svg")))
-                .label("独立窗口")
-                .tooltip("在独立窗口显示投屏")
-                .ghost()
-                .compact()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.preview_status = "独立预览窗口功能正在迁移".to_owned();
-                    cx.notify();
-                })),
-        )
-        .child(
-            Button::new("preview-screenshot")
-                .icon(fluent_icon(include_bytes!("../assets/fluent/screenshot-20-regular.svg")))
-                .label("截图")
-                .tooltip("保存当前投屏画面")
-                .ghost()
-                .compact()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.preview_status = "截图功能正在迁移".to_owned();
-                    cx.notify();
-                })),
-        )
-        .child(
-            Button::new("preview-copy-screen-text")
-                .icon(fluent_icon(include_bytes!("../assets/fluent/copy-20-regular.svg")))
-                .label("复制文字")
-                .tooltip("识别并复制屏幕文字")
-                .ghost()
-                .compact()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.preview_status = "屏幕文字识别功能正在迁移".to_owned();
-                    cx.notify();
-                })),
-        )
-        .child(
-            Button::new("preview-refresh")
-                .icon(fluent_icon(include_bytes!("../assets/fluent/arrow-clockwise-20-regular.svg")))
-                .label("刷新")
-                .tooltip("刷新设备列表")
-                .ghost()
-                .compact()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    match crate::apple_driver::scan_devices() {
-                        Ok(devices) => {
-                            let previous = this.selected_apple_device.clone();
-                            this.apple_devices = devices;
-                            this.selected_apple_device = previous
-                                .filter(|id| this.apple_devices.iter().any(|device| &device.id == id))
-                                .or_else(|| this.apple_devices.first().map(|device| device.id.clone()));
-                            this.apple_driver_status = format!("已识别 {} 台设备", this.apple_devices.len());
-                        }
-                        Err(error) => this.apple_driver_status = error,
-                    }
-                    cx.notify();
-                })),
-        )
-        .child(
-            Button::new("preview-send-files")
-                .icon(fluent_icon(include_bytes!("../assets/fluent/folder-open-20-regular.svg")))
-                .label("发送文件")
-                .tooltip("向 iPhone 发送文件")
-                .ghost()
-                .compact()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.preview_status = "文件发送功能正在迁移".to_owned();
-                    cx.notify();
-                })),
-        )
-        .child(
-            Button::new("preview-fullscreen")
-                .icon(fluent_icon(include_bytes!("../assets/fluent/full-screen-maximize-20-regular.svg")))
-                .label("全屏")
-                .tooltip("全屏预览")
-                .ghost()
-                .compact()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.preview_status = "全屏预览功能正在迁移".to_owned();
-                    cx.notify();
-                })),
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    Button::new("preview-image-settings")
+                        .icon(fluent_icon(include_bytes!("../assets/fluent/image-edit-20-regular.svg")))
+                        .label("画质")
+                        .tooltip("调整投屏画质")
+                        .ghost()
+                        .compact()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_settings = true;
+                            this.active_navigation = 3;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("preview-refresh")
+                        .icon(fluent_icon(include_bytes!("../assets/fluent/arrow-clockwise-20-regular.svg")))
+                        .label("刷新设备")
+                        .tooltip("刷新已识别设备")
+                        .ghost()
+                        .compact()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            match crate::apple_driver::scan_devices() {
+                                Ok(devices) => {
+                                    let previous = this.selected_apple_device.clone();
+                                    this.apple_devices = devices;
+                                    this.selected_apple_device = previous
+                                        .filter(|id| this.apple_devices.iter().any(|device| &device.id == id))
+                                        .or_else(|| this.apple_devices.first().map(|device| device.id.clone()));
+                                    this.apple_driver_status = format!("已识别 {} 台设备", this.apple_devices.len());
+                                }
+                                Err(error) => this.apple_driver_status = error,
+                            }
+                            cx.notify();
+                        })),
+                ),
         )
 }
 
