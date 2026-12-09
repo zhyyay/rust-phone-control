@@ -1782,9 +1782,9 @@ fn render_iphonemirror_controls(
         )
         .child(
             Button::new("iphonemirror-core-start")
-                .label(if app.iphonemirror_busy { "Core 启动中…" } else { "启动 iPhoneMirror Core" })
+                 .label(if app.iphonemirror_busy { "Core 启动中…" } else if app.iphonemirror_active { "iPhoneMirror 已连接" } else { "启动 iPhoneMirror Core" })
                 .on_click(cx.listener(|this, _, _, cx| {
-                    if this.iphonemirror_busy {
+                    if this.iphonemirror_busy || this.iphonemirror_active {
                         return;
                     }
                     this.iphonemirror_busy = true;
