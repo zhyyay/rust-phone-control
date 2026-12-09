@@ -132,7 +132,15 @@ pub struct WirelessSessionStatus {
 pub struct WirelessDevice {
     /// The exact Core API identity, including the required `airplay://` prefix.
     pub id: String,
+    /// User-facing device name advertised by the connected iPhone.
     pub name: String,
+    /// Apple product identifier, for example iPhone15,2.
+    pub product_type: String,
+    /// iOS version reported by the device-management layer, when available.
+    pub os_version: String,
+    /// Transport reported by iPhoneMirror Core (for example Wi-Fi).
+    pub connection_type: String,
+    /// Current Core discovery/session state.
     pub status: String,
 }
 
@@ -390,6 +398,9 @@ impl IPhoneMirrorCore {
                 Some(WirelessDevice {
                     id,
                     name: decode_wide(&device.name),
+                    product_type: decode_wide(&device.product_type),
+                    os_version: decode_wide(&device.os_version),
+                    connection_type: decode_wide(&device.connection_type),
                     status: decode_wide(&device.status),
                 })
             })
@@ -760,6 +771,9 @@ mod tests {
         let device = WirelessDevice {
             id: "airplay://receiver-id".to_owned(),
             name: "iPhone".to_owned(),
+            product_type: "iPhone15,2".to_owned(),
+            os_version: "18.0".to_owned(),
+            connection_type: "Wi-Fi".to_owned(),
             status: "Connected via AirPlay".to_owned(),
         };
         assert!(device.id.starts_with("airplay://"));
