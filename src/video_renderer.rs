@@ -1634,7 +1634,7 @@ impl IPhoneMirrorPreviewWindow {
             return;
         }
         let hwnd = HWND(self.hwnd as *mut c_void);
-        if unsafe { IsWindow(hwnd) }.as_bool() {
+        if unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             unsafe { DestroyWindow(hwnd) };
         }
         self.hwnd = 0;
