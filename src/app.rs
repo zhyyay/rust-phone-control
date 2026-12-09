@@ -1919,18 +1919,26 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
 fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     // Match ZenLink's central stage: it occupies the available workspace,
     // while the video child is independently aspect-fitted inside it.
-    div().flex().flex_1().min_w(px(0.)).min_h(px(0.)).child(
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w(px(0.))
-            .min_h(px(0.))
-            .rounded_xl()
-            .bg(gpui_kit::rgb(0xF4F5F7))
-            .border_1()
-            .border_color(gpui_kit::rgb(0xE1E3E6))
-            .child(preview_panel_for_app(app))
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w(px(0.))
+        .min_h(px(0.))
+        .gap_2()
+        .child(render_preview_toolbar(cx))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.))
+                .min_h(px(0.))
+                .rounded_xl()
+                .bg(gpui_kit::rgb(0xF4F5F7))
+                .border_1()
+                .border_color(gpui_kit::rgb(0xE1E3E6))
+                .child(preview_panel_for_app(app))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, _| {
@@ -1988,7 +1996,138 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                     ));
                 }
             })),
-    )
+        )
+}
+
+fn render_preview_toolbar(
+    cx: &Context<PhoneControlApp>,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .h(px(44.))
+        .px_2()
+        .rounded_lg()
+        .bg(gpui_kit::rgb(0xFFFFFF))
+        .border_1()
+        .border_color(gpui_kit::rgb(0xE5E7EB))
+        .child(
+            Button::new("preview-bluetooth-control")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/cursor-20-regular.svg")))
+                .label("蓝牙控制")
+                .tooltip("蓝牙鼠标与键盘控制")
+                .ghost()
+                .compact()
+                .on_click(|_, _, _| start_ble()),
+        )
+        .child(
+            Button::new("preview-media-output")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/video-recording-20-regular.svg")))
+                .label("媒体输出")
+                .tooltip("媒体输出设置")
+                .ghost()
+                .compact()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.external_receiver_status = "媒体输出设置正在迁移".to_owned();
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("preview-image-settings")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/image-edit-20-regular.svg")))
+                .label("图像设置")
+                .tooltip("调整投屏画面")
+                .ghost()
+                .compact()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_settings = true;
+                    this.active_navigation = 3;
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("preview-separate-window")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/window-new-20-regular.svg")))
+                .label("独立窗口")
+                .tooltip("在独立窗口显示投屏")
+                .ghost()
+                .compact()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.preview_status = "独立预览窗口功能正在迁移".to_owned();
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("preview-screenshot")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/screenshot-20-regular.svg")))
+                .label("截图")
+                .tooltip("保存当前投屏画面")
+                .ghost()
+                .compact()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.preview_status = "截图功能正在迁移".to_owned();
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("preview-copy-screen-text")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/copy-20-regular.svg")))
+                .label("复制文字")
+                .tooltip("识别并复制屏幕文字")
+                .ghost()
+                .compact()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.preview_status = "屏幕文字识别功能正在迁移".to_owned();
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("preview-refresh")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/arrow-clockwise-20-regular.svg")))
+                .label("刷新")
+                .tooltip("刷新设备列表")
+                .ghost()
+                .compact()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    match crate::apple_driver::scan_devices() {
+                        Ok(devices) => {
+                            let previous = this.selected_apple_device.clone();
+                            this.apple_devices = devices;
+                            this.selected_apple_device = previous
+                                .filter(|id| this.apple_devices.iter().any(|device| &device.id == id))
+                                .or_else(|| this.apple_devices.first().map(|device| device.id.clone()));
+                            this.apple_driver_status = format!("已识别 {} 台设备", this.apple_devices.len());
+                        }
+                        Err(error) => this.apple_driver_status = error,
+                    }
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("preview-send-files")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/folder-open-20-regular.svg")))
+                .label("发送文件")
+                .tooltip("向 iPhone 发送文件")
+                .ghost()
+                .compact()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.preview_status = "文件发送功能正在迁移".to_owned();
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("preview-fullscreen")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/full-screen-maximize-20-regular.svg")))
+                .label("全屏")
+                .tooltip("全屏预览")
+                .ghost()
+                .compact()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.preview_status = "全屏预览功能正在迁移".to_owned();
+                    cx.notify();
+                })),
+        )
 }
 
 fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
