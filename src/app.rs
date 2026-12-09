@@ -1075,16 +1075,16 @@ fn render_mirroring_actions_panel(
                 .items_center()
                 .justify_between()
                 .h(px(32.))
-                .child(div().text_color(gpui_kit::rgb(0x111827)).child(Label::new("投屏来源")))
-                .text_size(px(14.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(div().text_color(gpui_kit::rgb(0x111827)).text_size(px(14.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("投屏来源")))
                 .child(
                     div()
                         .px_2()
                         .py_1()
                         .rounded_full()
                         .bg(gpui_kit::rgb(0xF3F4F6))
-                        .child(div().text_color(gpui_kit::rgb(0x6B7280)).child(Label::new(format!("{source_count} 个来源")))),
+                        .child(div().text_color(gpui_kit::rgb(0x6B7280)).text_size(px(12.))
+                            .child(Label::new(format!("{source_count} 个来源")))),
                 ),
         )
         .child(render_iphonemirror_controls(app, cx))
