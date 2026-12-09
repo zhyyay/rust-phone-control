@@ -1758,9 +1758,8 @@ fn render_mirroring_actions_panel(
         .ghost();
     crate::logging::startup_checkpoint("sidebar: wireless button configured");
 
-    // Temporarily omit the cx.listener callback to isolate listener construction.
-    let wireless_button = wireless_button.into_any_element();
-    crate::logging::startup_checkpoint("sidebar: wireless button built");
+    // Keep the concrete Button type; defer type erasure to the parent container.
+    crate::logging::startup_checkpoint("sidebar: wireless button ready for composition");
 
     let usb_button = Button::new("mirroring-usb-control")
         .icon(fluent_icon(include_bytes!("../assets/fluent/usb-plug-24-regular.svg")))
