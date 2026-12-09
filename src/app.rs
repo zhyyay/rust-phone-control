@@ -1691,55 +1691,12 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
     workspace.into_any_element()
 }
 
-fn render_mirroring_actions_panel(
+fn render_wireless_controls(
     app: &PhoneControlApp,
     cx: &Context<PhoneControlApp>,
-) -> impl IntoElement {
-    crate::logging::startup_checkpoint("sidebar: mirroring panel entered");
-
+) -> AnyElement {
+    crate::logging::startup_checkpoint("sidebar: wireless controls helper entered");
     let selected_device = app.selected_apple_device.clone();
-    crate::logging::startup_checkpoint("sidebar: selected device cloned");
-
-    let header_icon_data: &'static [u8] =
-        include_bytes!("../assets/fluent/projection-screen-24-regular.svg");
-    crate::logging::startup_checkpoint("sidebar: header icon bytes ready");
-
-    let header_icon = fluent_icon(header_icon_data);
-    crate::logging::startup_checkpoint("sidebar: header icon parsed");
-
-    let header_button = Button::new("mirroring-open-devices");
-    crate::logging::startup_checkpoint("sidebar: header button created");
-
-    let header_button = header_button
-        .icon(header_icon)
-        .tooltip("打开设备列表")
-        .ghost()
-        .compact()
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.active_navigation = 1;
-            cx.notify();
-        }));
-    crate::logging::startup_checkpoint("sidebar: header button configured");
-
-    crate::logging::startup_checkpoint("sidebar: header button ready for composition");
-
-    // Diagnostic isolation: build the header with its title only. The button is
-    // intentionally omitted for this run to determine whether GPUI's child
-    // composition or the button element triggers the stack overflow.
-    let header_title = Label::new("投屏操作");
-    crate::logging::startup_checkpoint("sidebar: header title created");
-
-    let header = div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .h(px(36.))
-        .child(header_title);
-    crate::logging::startup_checkpoint("sidebar: header title inserted");
-
-    let header = header.into_any_element();
-    crate::logging::startup_checkpoint("sidebar: header built");
-
     crate::logging::startup_checkpoint("sidebar: before wireless button");
     let wireless_icon_data: &'static [u8] =
         include_bytes!("../assets/fluent/phone-desktop-24-regular.svg");
@@ -1755,11 +1712,20 @@ fn render_mirroring_actions_panel(
         .icon(wireless_icon)
         .label("无线控制")
         .tooltip("启动所选 iPhone 的无线触控")
-        .ghost();
+        .ghost()
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.apple_driver_status = match selected_device.clone() {
+                Some(udid) => match crate::apple_touch::start(udid) {
+                    Ok(()) => "Wi-Fi 触控正在连接".to_owned(),
+                    Err(error) => format!("Wi-Fi 触控启动失败：{error}"),
+                },
+                None => "请先到设备列表选择已配对的 iPhone".to_owned(),
+            };
+            cx.notify();
+        }));
     crate::logging::startup_checkpoint("sidebar: wireless button configured");
 
-    // Keep the concrete Button type; defer type erasure to the parent container.
-    crate::logging::startup_checkpoint("sidebar: wireless button ready for composition");
+    crate::logging::startup_checkpoint("sidebar: wireless button configured");
 
     crate::logging::startup_checkpoint("sidebar: before USB button");
     let usb_icon_data: &'static [u8] =
@@ -1807,7 +1773,10 @@ fn render_mirroring_actions_panel(
         .child(bluetooth_button)
         .into_any_element();
     crate::logging::startup_checkpoint("sidebar: wireless controls built");
+    wireless_controls
+}
 
+fn render_media_controls(cx: &Context<PhoneControlApp>) -> AnyElement {
     let media_output_button = Button::new("mirroring-media-output")
         .icon(fluent_icon(include_bytes!("../assets/fluent/video-recording-20-regular.svg")))
         .label("媒体输出")
@@ -1848,7 +1817,10 @@ fn render_mirroring_actions_panel(
         .child(separate_window_button)
         .into_any_element();
     crate::logging::startup_checkpoint("sidebar: media controls built");
+    media_controls
+}
 
+fn render_utility_controls(cx: &Context<PhoneControlApp>) -> AnyElement {
     let screenshot_button = Button::new("mirroring-screenshot")
         .icon(fluent_icon(include_bytes!("../assets/fluent/screenshot-20-regular.svg")))
         .label("截图")
@@ -1920,6 +1892,37 @@ fn render_mirroring_actions_panel(
         .child(fullscreen_button)
         .into_any_element();
     crate::logging::startup_checkpoint("sidebar: utility controls built");
+    utility_controls
+}
+
+fn render_mirroring_actions_panel(
+    app: &PhoneControlApp,
+    cx: &Context<PhoneControlApp>,
+) -> AnyElement {
+    crate::logging::startup_checkpoint("sidebar: mirroring panel entered");
+
+    let header_icon = fluent_icon(include_bytes!("../assets/fluent/projection-screen-24-regular.svg"));
+    let header_button = Button::new("mirroring-open-devices")
+        .icon(header_icon)
+        .tooltip("打开设备列表")
+        .ghost()
+        .compact()
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.active_navigation = 1;
+            cx.notify();
+        }));
+    let header = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(px(36.))
+        .child(Label::new("投屏操作"))
+        .child(header_button)
+        .into_any_element();
+
+    let wireless_controls = render_wireless_controls(app, cx);
+    let media_controls = render_media_controls(cx);
+    let utility_controls = render_utility_controls(cx);
 
     let separator = div()
         .w_full()
@@ -1934,7 +1937,6 @@ fn render_mirroring_actions_panel(
     })
     .into_any_element();
 
-    crate::logging::startup_checkpoint("sidebar: assembling panel");
     div()
         .flex()
         .flex_col()
@@ -1958,7 +1960,6 @@ fn render_mirroring_actions_panel(
         .child(footer)
         .into_any_element()
 }
-
 fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     if app.active_navigation == 0 {
         render_mirroring_actions_panel(app, cx).into_any_element()
