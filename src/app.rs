@@ -770,6 +770,7 @@ fn render_navigation_rail(
                 app.active_navigation == 3,
             )
             .on_click(cx.listener(|this, _, _, cx| {
+                hide_native_iphonemirror_preview(this);
                 this.active_navigation = 3;
                 this.show_settings = true;
                 cx.notify();
@@ -1501,6 +1502,7 @@ fn render_preview_toolbar(
                         .ghost()
                         .compact()
                         .on_click(cx.listener(|this, _, _, cx| {
+                            hide_native_iphonemirror_preview(this);
                             this.show_settings = true;
                             this.active_navigation = 3;
                             cx.notify();
@@ -1798,6 +1800,18 @@ fn pending_airplay_approval_panel(
 ) -> impl IntoElement {
     Label::new("AirPlay 设备授权仅在 Windows 上可用")
 }
+
+#[cfg(windows)]
+fn hide_native_iphonemirror_preview(app: &PhoneControlApp) {
+    if let Ok(preview) = app.iphonemirror_preview_window.lock() {
+        if let Some(preview) = preview.as_ref() {
+            let _ = preview.set_bounds(0, 0, 1, 1, false);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn hide_native_iphonemirror_preview(_: &PhoneControlApp) {}
 
 #[cfg(windows)]
 fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
