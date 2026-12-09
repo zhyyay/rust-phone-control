@@ -35,6 +35,7 @@ type ImWirelessReceiverStatus = unsafe extern "C" fn(*mut i32, *mut i32) -> i32;
 type ImRefreshWirelessDevices = unsafe extern "C" fn(*mut DeviceInfo, *mut u32) -> i32;
 type ImWirelessSessionCreate =
     unsafe extern "C" fn(*const u16, *const CaptureOptions, *mut u64) -> i32;
+type ImSessionGetStatus = unsafe extern "C" fn(u64, *mut CaptureStatus) -> i32;
 type ImSessionAttachPreview = unsafe extern "C" fn(u64, *mut c_void) -> i32;
 type ImSessionDetachPreview = unsafe extern "C" fn(u64, *mut c_void);
 type ImSessionStop = unsafe extern "C" fn(u64) -> i32;
@@ -94,6 +95,38 @@ impl CaptureOptions {
     }
 }
 
+#[repr(C)]
+struct CaptureStatus {
+    struct_size: u32,
+    api_version: u32,
+    state: i32,
+    width: u32,
+    height: u32,
+    _alignment_padding: u32,
+    fps: f64,
+    latency_ms: f64,
+    video_frames: u64,
+    audio_packets: u64,
+    audio_sample_rate: u32,
+    audio_channels: u32,
+    failure_kind: i32,
+    failure_stage: i32,
+    error_code: i32,
+    message: [u16; MAX_STATUS],
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct WirelessSessionStatus {
+    pub state: i32,
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+    pub latency_ms: f64,
+    pub video_frames: u64,
+    pub audio_packets: u64,
+    pub message: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WirelessDevice {
     /// The exact Core API identity, including the required `airplay://` prefix.
@@ -112,6 +145,7 @@ struct Api {
     receiver_status: ImWirelessReceiverStatus,
     refresh_devices: ImRefreshWirelessDevices,
     session_create: ImWirelessSessionCreate,
+    session_get_status: ImSessionGetStatus,
     session_attach_preview: ImSessionAttachPreview,
     session_detach_preview: ImSessionDetachPreview,
     session_stop: ImSessionStop,
@@ -157,6 +191,7 @@ impl IPhoneMirrorCore {
                 receiver_status: symbol(&library, b"im_wireless_receiver_get_status\\0")?,
                 refresh_devices: symbol(&library, b"im_refresh_wireless_devices\\0")?,
                 session_create: symbol(&library, b"im_wireless_session_create\\0")?,
+                session_get_status: symbol(&library, b"im_session_get_status\\0")?,
                 session_attach_preview: symbol(&library, b"im_session_attach_preview\\0")?,
                 session_detach_preview: symbol(&library, b"im_session_detach_preview\\0")?,
                 session_stop: symbol(&library, b"im_session_stop\\0")?,
@@ -307,6 +342,25 @@ impl IPhoneMirrorCore {
         Ok(handle)
     }
 
+    pub fn session_status(&self) -> Result<WirelessSessionStatus> {
+        let handle = self.session.context("wireless session has not been created")?;
+        let mut status: CaptureStatus = unsafe { std::mem::zeroed() };
+        status.struct_size = size_of::<CaptureStatus>() as u32;
+        status.api_version = API_VERSION;
+        let result = unsafe { (self.api.session_get_status)(handle, &mut status) };
+        self.check(result, "query wireless session status")?;
+        Ok(WirelessSessionStatus {
+            state: status.state,
+            width: status.width,
+            height: status.height,
+            fps: status.fps,
+            latency_ms: status.latency_ms,
+            video_frames: status.video_frames,
+            audio_packets: status.audio_packets,
+            message: decode_wide(&status.message),
+        })
+    }
+
     /// Attach iPhoneMirror's native D3D11 swap-chain renderer to a child HWND
     /// created and sized by the GPUI host.
     pub fn attach_preview(&mut self, hwnd: *mut c_void) -> Result<()> {
@@ -407,6 +461,11 @@ mod tests {
     #[test]
     fn device_info_matches_pinned_core_abi_size() {
         assert_eq!(size_of::<DeviceInfo>(), 1184);
+    }
+
+    #[test]
+    fn capture_status_matches_pinned_core_abi_size() {
+        assert_eq!(size_of::<CaptureStatus>(), 464);
     }
 
     #[test]

@@ -51,6 +51,15 @@ explicitly destroy the ZenLink view before attaching iPhoneMirror.
 
 ## Rust integration boundary
 
+Implementation progress (commit `261cd796`): `src/airplay/iphonemirror.rs`
+now contains the Windows-only dynamic C ABI wrapper. It checks API version 18,
+loads the receiver/device/session/preview lifecycle exports, preserves the
+`airplay://` wireless device identity, and has compile-time-independent ABI
+size unit tests for `DeviceInfo`, `CaptureOptions`, and `CaptureStatus`.
+The wrapper is not yet selected by the application startup path and has not
+been compiled on Windows or exercised against the native DLL.
+
+
 Implement a Windows-only, version-checked dynamic C ABI wrapper using the
 already-present `libloading` dependency. Mirror only the exact public ABI
 structs and function signatures needed for receiver start/status, wireless
@@ -111,6 +120,6 @@ individual license differs.
 
 ## Current implementation status
 
-This document records the selected integration design. The Rust C ABI wrapper,
-runtime packaging, application backend switch, and real-device validation are
-not yet implemented. ZenLink must not be removed until the parity gate passes.
+This document records the selected integration design. The Rust C ABI wrapper is present but not yet Windows-compiled or wired into
+the application lifecycle. Runtime packaging, preview child-window ownership,
+application backend switch, and real-device validation are not yet implemented. ZenLink must not be removed until the parity gate passes.
