@@ -56,7 +56,36 @@ function Install-IPhoneMirrorDnsSdDiagnostics {
         if ($callCount -ne 7) {
             throw "DNS-SD diagnostic marker exists but expected 6 call sites plus the helper; found $($callCount - 1) call sites."
         }
-        Write-Host 'iPhoneMirror DNS-SD diagnostics are already installed.'
+
+        # Repair the two format strings emitted by diagnostics V1. Keep this
+        # migration here because the submodule source is patched in-place and
+        # the marker survives subsequent build-script runs.
+        $updated = $source
+        $updated = $updated.Replace(
+            'dns_sd_diagnostic("register_return service={} type={} interface={} status={} status_hex=0x{:08X} callback_started={}", logical->name, logical->regtype, interface_index, static_cast<std::uint32_t>(status), operation->completion.callback_started());',
+            'dns_sd_diagnostic("register_return service={} type={} interface={} status={} status_hex=0x{:08X} callback_started={}", logical->name, logical->regtype, interface_index, static_cast<std::uint32_t>(status), static_cast<std::uint32_t>(status), operation->completion.callback_started());')
+        $updated = $updated.Replace(
+            'dns_sd_diagnostic("register_callback service={} type={} interface={} status={} status_hex=0x{:08X}", logical->name, logical->regtype, operation->logical_interface, static_cast<std::uint32_t>(status));',
+            'dns_sd_diagnostic("register_callback service={} type={} interface={} status={} status_hex=0x{:08X}", logical->name, logical->regtype, operation->logical_interface, static_cast<std::uint32_t>(status), static_cast<std::uint32_t>(status));')
+
+        if ($updated -ne $source) {
+            $tempPath = $sourcePath + '.dnssd-diagnostics.tmp'
+            $backupPath = $sourcePath + '.dnssd-diagnostics.replace-backup'
+            if (Test-Path -LiteralPath $tempPath) { Remove-Item -LiteralPath $tempPath -Force }
+            if (Test-Path -LiteralPath $backupPath) { Remove-Item -LiteralPath $backupPath -Force }
+            try {
+                [IO.File]::WriteAllText($tempPath, $updated, [Text.UTF8Encoding]::new($false))
+                [IO.File]::Replace($tempPath, $sourcePath, $backupPath)
+                Remove-Item -LiteralPath $backupPath -Force
+            }
+            finally {
+                if (Test-Path -LiteralPath $tempPath) { Remove-Item -LiteralPath $tempPath -Force }
+            }
+            Write-Host 'Repaired iPhoneMirror DNS-SD diagnostic format arguments.'
+        }
+        else {
+            Write-Host 'iPhoneMirror DNS-SD diagnostics are already installed and valid.'
+        }
         return
     }
 
@@ -107,13 +136,13 @@ void dns_sd_diagnostic(std::format_string<Args...> format, Args&&... args) noexc
 
     $registerReturnAnchor = '        &operation->cancel);'
     $registerReturnReplacement = $registerReturnAnchor + $newline +
-        '    dns_sd_diagnostic("register_return service={} type={} interface={} status={} status_hex=0x{:08X} callback_started={}", logical->name, logical->regtype, interface_index, static_cast<std::uint32_t>(status), operation->completion.callback_started());'
+        '    dns_sd_diagnostic("register_return service={} type={} interface={} status={} status_hex=0x{:08X} callback_started={}", logical->name, logical->regtype, interface_index, static_cast<std::uint32_t>(status), static_cast<std::uint32_t>(status), operation->completion.callback_started());'
     $updated = Replace-ExactOnce $updated $registerReturnAnchor $registerReturnReplacement 'DnsServiceRegister return'
 
     $callbackAnchor = '    const auto& logical = operation->logical;' + $newline + '    try {'
     $callbackReplacement = $callbackAnchor + $newline +
         '        if (operation->kind == DnsOperationKind::Register) {' + $newline +
-        '            dns_sd_diagnostic("register_callback service={} type={} interface={} status={} status_hex=0x{:08X}", logical->name, logical->regtype, operation->logical_interface, static_cast<std::uint32_t>(status));' + $newline +
+        '            dns_sd_diagnostic("register_callback service={} type={} interface={} status={} status_hex=0x{:08X}", logical->name, logical->regtype, operation->logical_interface, static_cast<std::uint32_t>(status), static_cast<std::uint32_t>(status));' + $newline +
         '        }'
     $updated = Replace-ExactOnce $updated $callbackAnchor $callbackReplacement 'DNS-SD completion callback'
 
