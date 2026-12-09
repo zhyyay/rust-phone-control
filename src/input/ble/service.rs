@@ -57,7 +57,8 @@ pub struct BleHidService {
     subscription_transition_lock: Arc<Mutex<()>>,
     mouse_subscribers: Arc<AtomicUsize>,
     keyboard_subscribers: Arc<AtomicUsize>,
-    connected_device_id: Arc<Mutex<Option<String>>>,
+    mouse_connected_device_id: Arc<Mutex<Option<String>>>,
+    keyboard_connected_device_id: Arc<Mutex<Option<String>>>,
 }
 
 impl BleHidService {
@@ -93,7 +94,8 @@ impl BleHidService {
         let subscription_transition_lock = Arc::new(Mutex::new(()));
         let mouse_subscribers = Arc::new(AtomicUsize::new(0));
         let keyboard_subscribers = Arc::new(AtomicUsize::new(0));
-        let connected_device_id = Arc::new(Mutex::new(None));
+        let mouse_connected_device_id = Arc::new(Mutex::new(None));
+        let keyboard_connected_device_id = Arc::new(Mutex::new(None));
         let control_point = create_characteristic(
             &hid_service,
             HID_CONTROL_POINT,
@@ -210,7 +212,7 @@ impl BleHidService {
         let mouse_subscription_generation = Arc::clone(&subscription_generation);
         let mouse_subscription_count = Arc::clone(&mouse_subscribers);
         let mouse_subscription_stopped = Arc::clone(&stopped);
-        let mouse_connected_device_id = Arc::clone(&connected_device_id);
+        let mouse_peer_id = Arc::clone(&mouse_connected_device_id);
         mouse_report.SubscribedClientsChanged(&TypedEventHandler::<
             GattLocalCharacteristic,
             IInspectable,
@@ -222,20 +224,14 @@ impl BleHidService {
                         .lock()
                         .unwrap_or_else(|p| p.into_inner());
                     let count = clients.Size().unwrap_or(0);
-                    if count > 0 {
-                        let device_id = clients
-                            .GetAt(0)
-                            .ok()
+                    let device_id = if count == 1 {
+                        clients.GetAt(0).ok()
                             .and_then(|client| client.Session().ok())
                             .and_then(|session| session.DeviceId().ok())
                             .and_then(|device_id| device_id.Id().ok())
-                            .map(|id| id.to_string());
-                        if let Some(device_id) = device_id {
-                            *mouse_connected_device_id
-                                .lock()
-                                .unwrap_or_else(|p| p.into_inner()) = Some(device_id);
-                        }
-                    }
+                            .map(|id| id.to_string())
+                    } else { None };
+                    *mouse_peer_id.lock().unwrap_or_else(|p| p.into_inner()) = device_id;
                     if !apply_subscription_change_if_active(
                         count as usize,
                         &mouse_subscription_stopped,
@@ -260,7 +256,7 @@ impl BleHidService {
         let keyboard_subscription_generation = Arc::clone(&subscription_generation);
         let keyboard_subscription_count = Arc::clone(&keyboard_subscribers);
         let keyboard_subscription_stopped = Arc::clone(&stopped);
-        let keyboard_connected_device_id = Arc::clone(&connected_device_id);
+        let keyboard_peer_id = Arc::clone(&keyboard_connected_device_id);
         keyboard_report.SubscribedClientsChanged(&TypedEventHandler::<
             GattLocalCharacteristic,
             IInspectable,
@@ -272,20 +268,14 @@ impl BleHidService {
                         .lock()
                         .unwrap_or_else(|p| p.into_inner());
                     let count = clients.Size().unwrap_or(0);
-                    if count > 0 {
-                        let device_id = clients
-                            .GetAt(0)
-                            .ok()
+                    let device_id = if count == 1 {
+                        clients.GetAt(0).ok()
                             .and_then(|client| client.Session().ok())
                             .and_then(|session| session.DeviceId().ok())
-                            .and_then(|id| id.Id().ok())
-                            .map(|id| id.to_string());
-                        if let Some(device_id) = device_id {
-                            *keyboard_connected_device_id
-                                .lock()
-                                .unwrap_or_else(|p| p.into_inner()) = Some(device_id);
-                        }
-                    }
+                            .and_then(|device_id| device_id.Id().ok())
+                            .map(|id| id.to_string())
+                    } else { None };
+                    *keyboard_peer_id.lock().unwrap_or_else(|p| p.into_inner()) = device_id;
                     if !apply_subscription_change_if_active(
                         count as usize,
                         &keyboard_subscription_stopped,
@@ -334,7 +324,8 @@ impl BleHidService {
             subscription_transition_lock,
             mouse_subscribers,
             keyboard_subscribers,
-            connected_device_id,
+            mouse_connected_device_id,
+            keyboard_connected_device_id,
         })
     }
 
@@ -484,7 +475,7 @@ impl BleHidService {
             expected_generation,
             self.suspended.load(Ordering::Acquire),
             self.stopped.load(Ordering::Acquire),
-        )
+        ) && self.connection_state() == BleConnectionState::Ready
     }
 
     /// Returns whether the HID host has suspended input reports.
@@ -499,9 +490,17 @@ impl BleHidService {
 
     /// Reports whether the iPhone subscribed to the mouse and keyboard input reports.
     pub fn connection_state(&self) -> BleConnectionState {
+        let mouse_count = self.mouse_subscribers.load(Ordering::Acquire);
+        let keyboard_count = self.keyboard_subscribers.load(Ordering::Acquire);
+        let mouse_id = self.mouse_connected_device_id.lock().unwrap_or_else(|p| p.into_inner());
+        let keyboard_id = self.keyboard_connected_device_id.lock().unwrap_or_else(|p| p.into_inner());
+        let same_single_peer = mouse_count == 1
+            && keyboard_count == 1
+            && mouse_id.is_some()
+            && mouse_id == keyboard_id;
         connection_state_from_flags(
-            self.mouse_subscribers.load(Ordering::Acquire) > 0,
-            self.keyboard_subscribers.load(Ordering::Acquire) > 0,
+            same_single_peer,
+            same_single_peer,
             self.suspended.load(Ordering::Acquire),
             self.stopped.load(Ordering::Acquire),
         )
@@ -509,10 +508,10 @@ impl BleHidService {
 
     /// Returns the Windows device ID of the subscribed BLE host.
     pub fn connected_device_id(&self) -> Option<String> {
-        self.connected_device_id
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
+        if self.connection_state() != BleConnectionState::Ready {
+            return None;
+        }
+        self.mouse_connected_device_id.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     /// Resolves the active BLE host's friendly Windows device name.
@@ -554,6 +553,8 @@ impl BleHidService {
         );
         self.mouse_subscribers.store(0, Ordering::Release);
         self.keyboard_subscribers.store(0, Ordering::Release);
+        *self.mouse_connected_device_id.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        *self.keyboard_connected_device_id.lock().unwrap_or_else(|p| p.into_inner()) = None;
 
         let mut first_error = None;
         for provider in &self.providers {
