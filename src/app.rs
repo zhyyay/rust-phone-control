@@ -823,9 +823,14 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                 } else {
                     fluent_icon(include_bytes!("../assets/fluent/video-recording-20-regular.svg"))
                 };
-                Button::new("airplay-toggle-header")
-                    .primary()
-                    .rounded(cx.theme().radius_full())
+                let button = Button::new("airplay-toggle-header")
+                    .rounded(cx.theme().radius_full());
+                let button = if receiver_running {
+                    button.danger()
+                } else {
+                    button.primary()
+                };
+                button
                     .icon(button_icon)
                     .label(button_label)
                     .disabled(app.iphonemirror_busy)
