@@ -33,8 +33,8 @@ if (Test-Path -LiteralPath $DiagnosticPatch -PathType Leaf) {
     # Run git through cmd.exe so expected native stderr from a failed
     # --reverse check cannot become a terminating PowerShell error.
     $gitExe = (Get-Command git.exe -ErrorAction Stop).Source
-    $gitPrefix = '""' + $gitExe + '"" -C ""' + $SourceRoot + '"" apply '
-    $patchArg = '""' + $DiagnosticPatch + '""'
+    $gitPrefix = '"' + $gitExe + '" -C "' + $SourceRoot + '" apply '
+    $patchArg = '"' + $DiagnosticPatch + '"'
 
     & $env:ComSpec /d /c ($gitPrefix + '--reverse --check ' + $patchArg + ' >nul 2>nul')
     $reverseCheckExit = $LASTEXITCODE
