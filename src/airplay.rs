@@ -422,7 +422,74 @@ pub fn zenlink_receiver_state() -> u8 {
 }
 
 #[cfg(windows)]
+fn iphonemirror_runtime_slot(
+) -> &'static Mutex<Option<iphonemirror::IPhoneMirrorRuntime>> {
+    static RUNTIME: OnceLock<Mutex<Option<iphonemirror::IPhoneMirrorRuntime>>> = OnceLock::new();
+    RUNTIME.get_or_init(|| Mutex::new(None))
+}
+
+/// Start iPhoneMirror as the exclusive AirPlay receiver backend.
+/// The legacy receiver is stopped first; the two backends are never run together.
+#[cfg(windows)]
+pub fn start_iphonemirror() -> anyhow::Result<()> {
+    let mut slot = iphonemirror_runtime_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
+    ensure!(slot.is_none(), "iPhoneMirror receiver is already running");
+    zenlink_backend::stop()
+        .map_err(|error| anyhow::anyhow!("stop ZenLink before switching receiver: {error:#}"))?;
+
+    let runtime = iphonemirror::IPhoneMirrorRuntime::new()
+        .map_err(|error| anyhow::anyhow!("create iPhoneMirror runtime worker: {error:#}"))?;
+    let (width, height, fps) = match MIRRORING_QUALITY.load(Ordering::Acquire) {
+        1 => (1920, 1080, 60),
+        2 => (2560, 1440, 60),
+        _ => (1280, 720, 60),
+    };
+    runtime.start("Rust Phone Control", width, height, fps, 7000)
+        .map_err(|error| anyhow::anyhow!("start iPhoneMirror receiver: {error:#}"))?;
+    *slot = Some(runtime);
+    tracing::info!(width, height, fps, "iPhoneMirror receiver started as exclusive AirPlay backend");
+    Ok(())
+}
+
+/// Stop and unload the iPhoneMirror backend, if it is active.
+#[cfg(windows)]
+pub fn stop_iphonemirror() -> anyhow::Result<()> {
+    let runtime = iphonemirror_runtime_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?
+        .take();
+    drop(runtime);
+    Ok(())
+}
+
+/// Query the currently discovered iPhoneMirror wireless devices.
+#[cfg(windows)]
+pub fn iphonemirror_wireless_devices() -> anyhow::Result<Vec<iphonemirror::WirelessDevice>> {
+    let slot = iphonemirror_runtime_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
+    slot.as_ref()
+        .context("iPhoneMirror receiver is not running")?
+        .wireless_devices()
+}
+
+/// Attach the active iPhoneMirror session to its dedicated native preview HWND.
+#[cfg(windows)]
+pub fn attach_iphonemirror_preview(hwnd: *mut std::ffi::c_void) -> anyhow::Result<()> {
+    let slot = iphonemirror_runtime_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
+    slot.as_ref()
+        .context("iPhoneMirror receiver is not running")?
+        .attach_preview(hwnd)
+}
+
+/// Start the legacy ZenLink backend, first shutting down iPhoneMirror if needed.
+#[cfg(windows)]
 pub fn start() -> anyhow::Result<()> {
+    stop_iphonemirror()?;
     zenlink_backend::start()
 }
 
@@ -999,6 +1066,7 @@ pub fn video_frame_mailbox_stats() -> anyhow::Result<Option<LatestFrameMailboxSt
 #[cfg(windows)]
 pub fn stop() -> anyhow::Result<()> {
     zenlink_backend::stop()?;
+    stop_iphonemirror()?;
     let _lifecycle = receiver_lifecycle()
         .lock()
         .map_err(|_| anyhow::anyhow!("AirPlay lifecycle lock is poisoned"))?;
