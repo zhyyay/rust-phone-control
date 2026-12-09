@@ -1522,7 +1522,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
         .flex()
         .items_center()
         .justify_between()
-        .h(px(46.))
+        .h(px(58.))
         .px_4()
         .gap_3()
         .rounded_xl()
@@ -1636,7 +1636,7 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
         .when(app.show_settings, |layout| {
             layout.child(
                 div()
-                    .w(px(312.))
+                    .w(px(362.))
                     .h_full()
                     .child(render_settings_panel(app, cx)),
             )
@@ -1683,7 +1683,7 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
         .flex()
         .flex_col()
         .id("device-sidebar")
-        .w(px(264.))
+        .w(px(300.))
         .h_full()
         .min_h(px(0.))
         .overflow_y_scrollbar()

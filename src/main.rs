@@ -42,7 +42,7 @@ fn main() -> Result<()> {
         logging::startup_checkpoint("gpui: window-close observer registered");
 
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(size(px(1280.), px(820.)), cx)),
+            window_bounds: Some(WindowBounds::centered(size(px(1540.), px(900.)), cx)),
             ..Default::default()
         };
         logging::startup_checkpoint("gpui: opening window");
