@@ -1731,7 +1731,7 @@ fn render_mirroring_actions_panel(
         )
         .child(Label::new("无线镜像、蓝牙控制与预览工具"))
         .child(
-            Button::new("mirroring-wireless-control").into_any_element()
+            Button::new("mirroring-wireless-control")
                 .icon(fluent_icon(include_bytes!("../assets/fluent/phone-desktop-24-regular.svg")))
                 .label("无线控制")
                 .tooltip("启动所选 iPhone 的无线触控")
@@ -1745,10 +1745,10 @@ fn render_mirroring_actions_panel(
                         None => "请先到设备列表选择已配对的 iPhone".to_owned(),
                     };
                     cx.notify();
-                })),
+                })).into_any_element(),
         )
         .child(
-            Button::new("mirroring-usb-control").into_any_element()
+            Button::new("mirroring-usb-control")
                 .icon(fluent_icon(include_bytes!("../assets/fluent/usb-plug-24-regular.svg")))
                 .label("USB 控制")
                 .tooltip("当前投屏链路不需要 USB 数据线")
@@ -1756,19 +1756,19 @@ fn render_mirroring_actions_panel(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.apple_driver_status = "无线投屏与蓝牙控制不需要连接 USB 数据线".to_owned();
                     cx.notify();
-                })),
+                })).into_any_element(),
         )
         .child(
-            Button::new("mirroring-bluetooth-control").into_any_element()
+            Button::new("mirroring-bluetooth-control")
                 .icon(fluent_icon(include_bytes!("../assets/fluent/cursor-20-regular.svg")))
                 .label("蓝牙鼠标控制")
                 .tooltip("启动 iPhoneMirror BLE HID 控制")
                 .ghost()
-                .on_click(|_, _, _| start_ble()),
+                .on_click(|_, _, _| start_ble()).into_any_element(),
         )
         .child(div().w_full().h(px(1.)).my_1().bg(gpui_kit::rgb(0xE5E7EB)))
         .child(
-            Button::new("mirroring-media-output").into_any_element()
+            Button::new("mirroring-media-output")
                 .icon(fluent_icon(include_bytes!("../assets/fluent/video-recording-20-regular.svg")))
                 .label("媒体输出")
                 .tooltip("媒体输出设置")
@@ -1776,10 +1776,10 @@ fn render_mirroring_actions_panel(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.external_receiver_status = "媒体输出设置正在迁移".to_owned();
                     cx.notify();
-                })),
+                })).into_any_element(),
         )
         .child(
-            Button::new("mirroring-image-settings").into_any_element()
+            Button::new("mirroring-image-settings")
                 .icon(fluent_icon(include_bytes!("../assets/fluent/image-edit-20-regular.svg")))
                 .label("图像设置")
                 .tooltip("调整投屏画面")
@@ -1788,10 +1788,10 @@ fn render_mirroring_actions_panel(
                     this.show_settings = true;
                     this.active_navigation = 3;
                     cx.notify();
-                })),
+                })).into_any_element(),
         )
         .child(
-            Button::new("mirroring-separate-window").into_any_element()
+            Button::new("mirroring-separate-window")
                 .icon(fluent_icon(include_bytes!("../assets/fluent/window-new-20-regular.svg")))
                 .label("独立预览窗口")
                 .tooltip("在独立窗口显示投屏")
@@ -1799,10 +1799,10 @@ fn render_mirroring_actions_panel(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.preview_status = "独立预览窗口功能正在迁移".to_owned();
                     cx.notify();
-                })),
+                })).into_any_element(),
         )
         .child(
-            Button::new("mirroring-screenshot").into_any_element()
+            Button::new("mirroring-screenshot")
                 .icon(fluent_icon(include_bytes!("../assets/fluent/screenshot-20-regular.svg")))
                 .label("截图")
                 .tooltip("保存当前投屏画面")
@@ -1810,10 +1810,10 @@ fn render_mirroring_actions_panel(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.preview_status = "截图功能正在迁移".to_owned();
                     cx.notify();
-                })),
+                })).into_any_element(),
         )
         .child(
-            Button::new("mirroring-copy-screen-text").into_any_element()
+            Button::new("mirroring-copy-screen-text")
                 .icon(fluent_icon(include_bytes!("../assets/fluent/copy-20-regular.svg")))
                 .label("复制屏幕文字")
                 .tooltip("识别并复制屏幕文字")
@@ -1821,10 +1821,10 @@ fn render_mirroring_actions_panel(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.preview_status = "屏幕文字识别功能正在迁移".to_owned();
                     cx.notify();
-                })),
+                })).into_any_element(),
         )
         .child(
-            Button::new("mirroring-refresh-preview").into_any_element()
+            Button::new("mirroring-refresh-preview")
                 .icon(fluent_icon(include_bytes!("../assets/fluent/arrow-clockwise-20-regular.svg")))
                 .label("刷新设备")
                 .tooltip("刷新已识别的设备")
@@ -1842,10 +1842,10 @@ fn render_mirroring_actions_panel(
                         Err(error) => this.apple_driver_status = error,
                     }
                     cx.notify();
-                })),
+                })).into_any_element(),
         )
         .child(
-            Button::new("mirroring-send-files").into_any_element()
+            Button::new("mirroring-send-files")
                 .icon(fluent_icon(include_bytes!("../assets/fluent/folder-open-20-regular.svg")))
                 .label("发送文件")
                 .tooltip("向 iPhone 发送文件")
@@ -1853,10 +1853,10 @@ fn render_mirroring_actions_panel(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.preview_status = "文件发送功能正在迁移".to_owned();
                     cx.notify();
-                })),
+                })).into_any_element(),
         )
         .child(
-            Button::new("mirroring-fullscreen").into_any_element()
+            Button::new("mirroring-fullscreen")
                 .icon(fluent_icon(include_bytes!("../assets/fluent/full-screen-maximize-20-regular.svg")))
                 .label("全屏预览")
                 .tooltip("全屏预览")
@@ -1864,7 +1864,7 @@ fn render_mirroring_actions_panel(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.preview_status = "全屏预览功能正在迁移".to_owned();
                     cx.notify();
-                })),
+                })).into_any_element(),
         )
         .child(div().flex_1())
         .child(Label::new(if app.ble_connection_status.is_empty() {
