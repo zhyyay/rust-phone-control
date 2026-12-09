@@ -30,20 +30,24 @@ if ($LASTEXITCODE -ne 0 -or $actualRevision -ne $ExpectedRevision) {
 }
 $DiagnosticPatch = Join-Path $RepoRoot 'patches\iphonemirror-dnssd-diagnostics.patch'
 if (Test-Path -LiteralPath $DiagnosticPatch -PathType Leaf) {
-    # Merge native stderr into stdout: Windows PowerShell can promote native
-    # stderr to a terminating error when ErrorActionPreference is Stop.
-    & git -C $SourceRoot apply --reverse --check $DiagnosticPatch 2>&1 | Out-Null
+    # Run git through cmd.exe so expected native stderr from a failed
+    # --reverse check cannot become a terminating PowerShell error.
+    $gitExe = (Get-Command git.exe -ErrorAction Stop).Source
+    $gitPrefix = '""' + $gitExe + '"" -C ""' + $SourceRoot + '"" apply '
+    $patchArg = '""' + $DiagnosticPatch + '""'
+
+    & $env:ComSpec /d /c ($gitPrefix + '--reverse --check ' + $patchArg + ' >nul 2>nul')
     $reverseCheckExit = $LASTEXITCODE
     if ($reverseCheckExit -eq 0) {
         Write-Host 'iPhoneMirror DNS-SD diagnostics patch is already applied.'
     }
     else {
-        & git -C $SourceRoot apply --check $DiagnosticPatch 2>&1 | Out-Null
+        & $env:ComSpec /d /c ($gitPrefix + '--check ' + $patchArg + ' >nul 2>nul')
         $forwardCheckExit = $LASTEXITCODE
         if ($forwardCheckExit -ne 0) {
-            throw 'iPhoneMirror DNS-SD diagnostics patch does not apply cleanly to the pinned submodule.'
+            throw 'iPhoneMirror DNS-SD diagnostics patch does not apply cleanly to the pinned submodule. Check the submodule revision and local changes.'
         }
-        & git -C $SourceRoot apply $DiagnosticPatch 2>&1 | Out-Null
+        & $env:ComSpec /d /c ($gitPrefix + $patchArg + ' >nul 2>nul')
         if ($LASTEXITCODE -ne 0) {
             throw "Failed to apply iPhoneMirror DNS-SD diagnostics patch: $LASTEXITCODE"
         }
