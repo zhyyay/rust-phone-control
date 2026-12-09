@@ -1862,9 +1862,13 @@ fn render_mirroring_actions_panel(
 
 fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     if app.active_navigation == 0 {
-        return render_mirroring_actions_panel(app, cx);
+        render_mirroring_actions_panel(app, cx)
+    } else {
+        render_devices_sidebar(app, cx)
     }
+}
 
+fn render_devices_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     let mut rail = div()
         .flex()
         .flex_col()
