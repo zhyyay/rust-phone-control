@@ -1,0 +1,90 @@
+diff --git a/src/WirelessHost/DnsSdShim.cpp b/src/WirelessHost/DnsSdShim.cpp
+--- a/src/WirelessHost/DnsSdShim.cpp
++++ b/src/WirelessHost/DnsSdShim.cpp
+@@ -32,6 +32,32 @@
+ 
+ namespace {
+ 
++void dns_sd_diagnostic(std::string_view message) noexcept {
++    try {
++        std::array<char, MAX_PATH> path{};
++        const auto length = GetTempPathA(
++            static_cast<DWORD>(path.size()), path.data());
++        if (length == 0 || length >= path.size()) return;
++        std::string file(path.data(), length);
++        file += "iPhoneMirror-DnsSd.log";
++        const auto handle = CreateFileA(file.c_str(), FILE_APPEND_DATA,
++            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++            nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
++        if (handle == INVALID_HANDLE_VALUE) return;
++
++        SYSTEMTIME now{};
++        GetLocalTime(&now);
++        const auto line = std::format(
++            "[{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}] {}\r\n",
++            now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute,
++            now.wSecond, now.wMilliseconds, message);
++        DWORD written{};
++        WriteFile(handle, line.data(), static_cast<DWORD>(line.size()),
++            &written, nullptr);
++        CloseHandle(handle);
++        OutputDebugStringA(line.c_str());
++    } catch (...) {
++    }
++}
++
+ std::wstring receiver_mode() {
+@@ -697,6 +723,12 @@
+     }
+ 
+     pin_dns_sd_module();
++    dns_sd_diagnostic(std::format(
++        "register_begin service={} type={} requested_interface={} selected_interface={} native_interface={} port={}",
++        logical->name, logical->regtype, logical->requested_interface,
++        interface_index, operation->request.InterfaceIndex,
++        ntohs(logical->request.wPort)));
+     const auto status = DnsServiceRegister(&operation->request,
+         &operation->cancel);
++    dns_sd_diagnostic(std::format(
++        "register_return service={} type={} interface={} status={} status_hex=0x{:08X} callback_started={}",
++        logical->name, logical->regtype, interface_index, status,
++        static_cast<std::uint32_t>(status),
++        operation->completion.callback_started()));
+@@ -781,6 +813,11 @@
+     }
+     const auto& logical = operation->logical;
++    if (operation->kind == DnsOperationKind::Register) {
++        dns_sd_diagnostic(std::format(
++            "register_callback service={} type={} interface={} status={} status_hex=0x{:08X}",
++            logical->name, logical->regtype, operation->logical_interface,
++            status, static_cast<std::uint32_t>(status)));
++    }
+     try {
+@@ -936,6 +973,9 @@
+         // Combined mode follows AirPlay receivers such as UxPlay and
+         // publishes the matching RAOP and AirPlay records as one device.
+         if (!media_mode && !audio_withdrawal_test) {
++            dns_sd_diagnostic(std::format(
++                "register_skipped service={} type=_raop._tcp mode=mirror port={}",
++                name, network_port));
+             *output = registration.release();
+             return 0;
+         }
+@@ -965,6 +1005,12 @@
+     auto service_name = instance_name + L"." + widen(regtype) + L".local";
+     const auto selected_interface = preferred_dns_sd_interface(interface_index);
+     registration->interface_index = selected_interface.value_or(0);
++    dns_sd_diagnostic(std::format(
++        "register_request name={} type={} port={} requested_interface={} selected_interface={}",
++        name, regtype, network_port, interface_index,
++        selected_interface.value_or(0)));
+@@ -1038,6 +1084,10 @@
+     // servers just because DNS-SD is unavailable on one adapter.
+     if (!logical->instance) {
++        dns_sd_diagnostic(std::format(
++            "construct_instance_failed name={} type={} requested_interface={} selected_interface={} port={}",
++            name, regtype, interface_index,
++            selected_interface.value_or(0), network_port));
+         *output = registration.release();
+         return 0;
+     }
