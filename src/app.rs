@@ -1737,28 +1737,6 @@ fn render_iphonemirror_controls(
                                     }
                                     cx.notify();
                                 });
-                                // AirPlay discovery can complete after the receiver is ready.
-                                // Refresh briefly so the iPhone appears after the user selects it
-                                // from Control Center, without blocking the GPUI thread.
-                                for _ in 0..60 {
-                                    cx.background_executor().timer(Duration::from_secs(1)).await;
-                                    let devices = cx.background_executor().spawn(async move {
-                                        crate::airplay::iphonemirror_wireless_devices()
-                                    }).await;
-                                    let Ok(devices) = devices else {
-                                        break;
-                                    };
-                                    let _ = this.update(cx, |this, cx| {
-                                        this.iphonemirror_devices = devices;
-                                        if !this.iphonemirror_active {
-                                            this.iphonemirror_status = format!(
-                                                "Core 接收器运行中，发现 {} 台设备",
-                                                this.iphonemirror_devices.len()
-                                            );
-                                        }
-                                        cx.notify();
-                                    });
-                                }
                             });
                             this.iphonemirror_task = Some(task);
                             cx.notify();
@@ -1794,6 +1772,28 @@ fn render_iphonemirror_controls(
                             }
                             cx.notify();
                         });
+                        // AirPlay discovery can complete after the receiver is ready.
+                        // Refresh briefly so the iPhone appears after the user selects it
+                        // from Control Center, without blocking the GPUI thread.
+                        for _ in 0..60 {
+                            cx.background_executor().timer(Duration::from_secs(1)).await;
+                            let devices = cx.background_executor().spawn(async move {
+                                crate::airplay::iphonemirror_wireless_devices()
+                            }).await;
+                            let Ok(devices) = devices else {
+                                break;
+                            };
+                            let _ = this.update(cx, |this, cx| {
+                                this.iphonemirror_devices = devices;
+                                if !this.iphonemirror_active {
+                                    this.iphonemirror_status = format!(
+                                        "Core 接收器运行中，发现 {} 台设备",
+                                        this.iphonemirror_devices.len()
+                                    );
+                                }
+                                cx.notify();
+                            });
+                        }
                     });
                     this.iphonemirror_task = Some(task);
                     cx.notify();
