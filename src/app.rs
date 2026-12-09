@@ -819,7 +819,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                     "开始投屏"
                 };
                 let button_icon = if receiver_running {
-                    fluent_icon(include_bytes!("../assets/fluent/stop-20-regular.svg"))
+                    fluent_icon(include_bytes!("../assets/fluent/dismiss-20-regular.svg"))
                 } else {
                     fluent_icon(include_bytes!("../assets/fluent/video-recording-20-regular.svg"))
                 };
