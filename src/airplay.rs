@@ -182,6 +182,17 @@ pub fn airplay_diagnostics() -> anyhow::Result<AirPlayDiagnostics> {
 }
 
 #[cfg(windows)]
+/// Return the sender name reported by the active ZenLink AirPlay session.
+#[cfg(windows)]
+pub fn connected_device_name() -> Option<String> {
+    zenlink_backend::connected_device_name()
+}
+
+#[cfg(not(windows))]
+pub fn connected_device_name() -> Option<String> {
+    None
+}
+
 pub fn pipeline_status_label() -> &'static str {
     match PIPELINE_STAGE.load(Ordering::Acquire) {
         0 => "ZenLink AirPlay：未启动",
