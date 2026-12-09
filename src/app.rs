@@ -770,7 +770,6 @@ fn render_navigation_rail(
                 app.active_navigation == 3,
             )
             .on_click(cx.listener(|this, _, _, cx| {
-                hide_native_iphonemirror_preview(this);
                 this.active_navigation = 3;
                 this.show_settings = true;
                 cx.notify();
@@ -1406,7 +1405,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .min_w(px(0.))
                 .min_h(px(0.))
                 .bg(gpui_kit::rgb(0xF5F6FA))
-                .child(preview_panel_for_app(app))
+                .child(preview_panel_for_app(app, false))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, _| {
@@ -1502,7 +1501,6 @@ fn render_preview_toolbar(
                         .ghost()
                         .compact()
                         .on_click(cx.listener(|this, _, _, cx| {
-                            hide_native_iphonemirror_preview(this);
                             this.show_settings = true;
                             this.active_navigation = 3;
                             cx.notify();
@@ -1665,6 +1663,21 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         .overflow_y_scrollbar()
                         .child(section)
                 )
+                .child(
+                    div().flex().flex_col().w(px(272.)).min_w(px(240.)).h_full()
+                        .gap_2().p_3().rounded_xl()
+                        .bg(gpui_kit::rgb(0xFFFFFF))
+                        .border_1().border_color(gpui_kit::rgb(0xE5E7EB))
+                        .child(div().flex().items_center().justify_between()
+                            .child(Label::new("实时预览"))
+                            .child(Label::new(if app.iphonemirror_active { "已连接" } else { "待机" })))
+                        .child(
+                            div().flex().flex_1().min_h(px(0.)).min_w(px(0.))
+                                .rounded_lg().overflow_hidden()
+                                .bg(gpui_kit::rgb(0xF8FAFC))
+                                .child(preview_panel_for_app(app, true))
+                        )
+                )
         )
 }
 fn pending_airplay_approval_panel(
@@ -1802,19 +1815,7 @@ fn pending_airplay_approval_panel(
 }
 
 #[cfg(windows)]
-fn hide_native_iphonemirror_preview(app: &PhoneControlApp) {
-    if let Ok(preview) = app.iphonemirror_preview_window.lock() {
-        if let Some(preview) = preview.as_ref() {
-            let _ = preview.set_bounds(0, 0, 1, 1, false);
-        }
-    }
-}
-
-#[cfg(not(windows))]
-fn hide_native_iphonemirror_preview(_: &PhoneControlApp) {}
-
-#[cfg(windows)]
-fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
+fn preview_panel_for_app(app: &PhoneControlApp, compact: bool) -> impl IntoElement {
     let preview_surface_bounds = Arc::clone(&app.preview_surface_bounds);
     let preview_window = Arc::clone(&app.iphonemirror_preview_window);
     let visible = app.iphonemirror_active;
@@ -1836,8 +1837,9 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
                 .justify_center()
                 .gap_3()
                 .text_color(gpui_kit::rgb(0x475569))
-                .child(Label::new(if visible { "iPhoneMirror 正在呈现画面" } else { "等待 iPhone 连接" }))
-                .child(Label::new("在 iPhone 控制中心打开「屏幕镜像」")),
+                .when(!visible, |panel| panel
+                    .child(Label::new("等待 iPhone 连接"))
+                    .child(Label::new("在 iPhone 控制中心打开「屏幕镜像」"))),
         )
         .on_children_prepainted(move |children, window, _cx| {
             let scale = window.scale_factor();
@@ -1848,7 +1850,15 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
                 height: (bounds.size.height.as_f32() * scale).round() as i32,
             });
             let phone_bounds = stage.map(|stage| {
-                fit_phone_preview_bounds(stage, frame_width, frame_height, scale)
+                let mut fitted = fit_phone_preview_bounds(stage, frame_width, frame_height, scale);
+                if compact {
+                    // Compact settings preview stays within its dedicated right-side card.
+                    fitted.width = fitted.width.min((250.0 * scale).round() as i32);
+                    fitted.height = fitted.height.min((480.0 * scale).round() as i32);
+                    fitted.x = stage.x + (stage.width - fitted.width).max(0) / 2;
+                    fitted.y = stage.y + (stage.height - fitted.height).max(0) / 2;
+                }
+                fitted
             });
             if let Ok(mut current) = preview_surface_bounds.lock() {
                 *current = phone_bounds;
@@ -1873,7 +1883,7 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
 }
 
 #[cfg(not(windows))]
-fn preview_panel_for_app(_: &PhoneControlApp) -> impl IntoElement {
+fn preview_panel_for_app(_: &PhoneControlApp, _: bool) -> impl IntoElement {
     Label::new("实时投屏预览仅支持 Windows")
 }
 
