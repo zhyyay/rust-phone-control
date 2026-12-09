@@ -1781,6 +1781,35 @@ fn render_iphonemirror_controls(
                 })),
         )
         .child(
+            Button::new("iphonemirror-session-stop")
+                .label("断开当前设备")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.iphonemirror_busy || !this.iphonemirror_active {
+                        return;
+                    }
+                    this.iphonemirror_busy = true;
+                    this.iphonemirror_status = "正在断开当前 iPhone…".to_owned();
+                    let task = cx.spawn(async move |this, cx| {
+                        let result = cx.background_executor().spawn(async move {
+                            crate::airplay::stop_iphonemirror_session()
+                        }).await;
+                        let _ = this.update(cx, |this, cx| {
+                            this.iphonemirror_busy = false;
+                            this.iphonemirror_active = false;
+                            this.preview_status = "镜像已断开".to_owned();
+                            this.preview_has_presented_frame = false;
+                            this.iphonemirror_status = match result {
+                                Ok(()) => "当前设备已断开，可以选择另一台 iPhone".to_owned(),
+                                Err(error) => format!("断开失败：{error:#}"),
+                            };
+                            cx.notify();
+                        });
+                    });
+                    this.iphonemirror_task = Some(task);
+                    cx.notify();
+                })),
+        )
+        .child(
             Button::new("iphonemirror-core-start")
                  .label(if app.iphonemirror_busy { "Core 启动中…" } else if app.iphonemirror_active { "iPhoneMirror 已连接" } else { "启动 iPhoneMirror Core" })
                 .on_click(cx.listener(|this, _, _, cx| {
