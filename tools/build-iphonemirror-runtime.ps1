@@ -28,33 +28,126 @@ $actualRevision = (& git -C $SourceRoot rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0 -or $actualRevision -ne $ExpectedRevision) {
     throw "Unexpected iPhoneMirror revision. Expected $ExpectedRevision, found $actualRevision"
 }
-$DiagnosticPatch = Join-Path $RepoRoot 'patches\iphonemirror-dnssd-diagnostics.patch'
-if (Test-Path -LiteralPath $DiagnosticPatch -PathType Leaf) {
-    # Run git through cmd.exe so expected native stderr from a failed
-    # --reverse check cannot become a terminating PowerShell error.
-    $gitExe = (Get-Command git.exe -ErrorAction Stop).Source
-    $gitPrefix = '"' + $gitExe + '" -C "' + $SourceRoot + '" apply '
-    $patchArg = '"' + $DiagnosticPatch + '"'
+function Replace-ExactOnce {
+    param(
+        [string]$Text,
+        [string]$Anchor,
+        [string]$Replacement,
+        [string]$Description
+    )
 
-    & $env:ComSpec /d /c ($gitPrefix + '--reverse --check ' + $patchArg + ' >nul 2>nul')
-    $reverseCheckExit = $LASTEXITCODE
-    if ($reverseCheckExit -eq 0) {
-        Write-Host 'iPhoneMirror DNS-SD diagnostics patch is already applied.'
-    }
-    else {
-        & $env:ComSpec /d /c ($gitPrefix + '--check ' + $patchArg + ' >nul 2>nul')
-        $forwardCheckExit = $LASTEXITCODE
-        if ($forwardCheckExit -ne 0) {
-            throw 'iPhoneMirror DNS-SD diagnostics patch does not apply cleanly to the pinned submodule. Check the submodule revision and local changes.'
-        }
-        & $env:ComSpec /d /c ($gitPrefix + $patchArg + ' >nul 2>nul')
-        if ($LASTEXITCODE -ne 0) {
-            throw "Failed to apply iPhoneMirror DNS-SD diagnostics patch: $LASTEXITCODE"
-        }
-        Write-Host 'Applied iPhoneMirror DNS-SD diagnostics patch.'
-    }
+    $first = $Text.IndexOf($Anchor, [StringComparison]::Ordinal)
+    if ($first -lt 0) { throw "DNS-SD diagnostic anchor not found: $Description" }
+    $second = $Text.IndexOf($Anchor, $first + $Anchor.Length, [StringComparison]::Ordinal)
+    if ($second -ge 0) { throw "DNS-SD diagnostic anchor is not unique: $Description" }
+    return $Text.Substring(0, $first) + $Replacement + $Text.Substring($first + $Anchor.Length)
 }
 
+function Install-IPhoneMirrorDnsSdDiagnostics {
+    $sourcePath = Join-Path $SourceRoot 'src\WirelessHost\DnsSdShim.cpp'
+    if (-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) {
+        throw "DNS-SD source file is missing: $sourcePath"
+    }
+
+    $source = [IO.File]::ReadAllText($sourcePath)
+    $marker = '// IPHONE_MIRROR_DNSSD_DIAGNOSTICS_V1'
+    if ($source.Contains($marker)) {
+        $callCount = [regex]::Matches($source, 'dns_sd_diagnostic\(').Count
+        if ($callCount -ne 7) {
+            throw "DNS-SD diagnostic marker exists but expected 6 call sites plus the helper; found $($callCount - 1) call sites."
+        }
+        Write-Host 'iPhoneMirror DNS-SD diagnostics are already installed.'
+        return
+    }
+
+    $newline = [regex]::Match($source, "\r\n|\n").Value
+    if ([string]::IsNullOrEmpty($newline)) { throw 'Unable to determine DnsSdShim.cpp newline format.' }
+
+    $helper = @'
+template <typename... Args>
+void dns_sd_diagnostic(std::format_string<Args...> format, Args&&... args) noexcept {
+    try {
+        const auto message = std::format(format, std::forward<Args>(args)...);
+        std::array<wchar_t, MAX_PATH> path{};
+        const auto length = GetTempPathW(
+            static_cast<DWORD>(path.size()), path.data());
+        if (length == 0 || length >= path.size()) return;
+        std::wstring file(path.data(), length);
+        file += L"iPhoneMirror-DnsSd.log";
+        const auto handle = CreateFileW(file.c_str(), FILE_APPEND_DATA,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle == INVALID_HANDLE_VALUE) return;
+        SYSTEMTIME now{};
+        GetLocalTime(&now);
+        const auto line = std::format(
+            "[{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}] {}\r\n",
+            now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute,
+            now.wSecond, now.wMilliseconds, message);
+        DWORD written{};
+        WriteFile(handle, line.data(), static_cast<DWORD>(line.size()),
+            &written, nullptr);
+        CloseHandle(handle);
+        OutputDebugStringA(line.c_str());
+    } catch (...) {
+    }
+}
+'@
+    $helper = $helper.Trim()
+    $helper = $helper.Replace([char]10, [string]$newline)
+
+    $updated = $source
+    $updated = Replace-ExactOnce $updated 'namespace {' ('namespace {' + $newline + $marker + $newline + $helper + $newline) 'anonymous namespace opening'
+
+    $registerPinAnchor = '    pin_dns_sd_module();' + $newline + '    const auto status = DnsServiceRegister(&operation->request,'
+    $registerPinReplacement = '    pin_dns_sd_module();' + $newline +
+        '    dns_sd_diagnostic("register_begin service={} type={} interface={} native_interface={}", logical->name, logical->regtype, interface_index, operation->request.InterfaceIndex);' + $newline +
+        '    const auto status = DnsServiceRegister(&operation->request,'
+    $updated = Replace-ExactOnce $updated $registerPinAnchor $registerPinReplacement 'DnsServiceRegister call site'
+
+    $registerReturnAnchor = '        &operation->cancel);'
+    $registerReturnReplacement = $registerReturnAnchor + $newline +
+        '    dns_sd_diagnostic("register_return service={} type={} interface={} status={} status_hex=0x{:08X} callback_started={}", logical->name, logical->regtype, interface_index, static_cast<std::uint32_t>(status), operation->completion.callback_started());'
+    $updated = Replace-ExactOnce $updated $registerReturnAnchor $registerReturnReplacement 'DnsServiceRegister return'
+
+    $callbackAnchor = '    const auto& logical = operation->logical;' + $newline + '    try {'
+    $callbackReplacement = $callbackAnchor + $newline +
+        '        if (operation->kind == DnsOperationKind::Register) {' + $newline +
+        '            dns_sd_diagnostic("register_callback service={} type={} interface={} status={} status_hex=0x{:08X}", logical->name, logical->regtype, operation->logical_interface, static_cast<std::uint32_t>(status));' + $newline +
+        '        }'
+    $updated = Replace-ExactOnce $updated $callbackAnchor $callbackReplacement 'DNS-SD completion callback'
+
+    $raopAnchor = '        if (!media_mode && !audio_withdrawal_test) {'
+    $raopReplacement = $raopAnchor + $newline +
+        '            dns_sd_diagnostic("register_skipped service={} type=_raop._tcp mode=mirror port={}", name, network_port);'
+    $updated = Replace-ExactOnce $updated $raopAnchor $raopReplacement 'mirror-mode RAOP skip'
+
+    $interfaceAnchor = '    const auto selected_interface = preferred_dns_sd_interface(interface_index);'
+    $interfaceReplacement = $interfaceAnchor + $newline +
+        '    dns_sd_diagnostic("register_request name={} type={} port={} requested_interface={} selected_interface={}", name, regtype, network_port, interface_index, selected_interface.value_or(0));'
+    $updated = Replace-ExactOnce $updated $interfaceAnchor $interfaceReplacement 'selected DNS-SD interface'
+
+    $instanceAnchor = '    if (!logical->instance) {'
+    $instanceReplacement = $instanceAnchor + $newline +
+        '        dns_sd_diagnostic("construct_instance_failed name={} type={} requested_interface={} selected_interface={} port={}", name, regtype, interface_index, selected_interface.value_or(0), network_port);'
+    $updated = Replace-ExactOnce $updated $instanceAnchor $instanceReplacement 'DNS-SD instance construction failure'
+
+    $callCount = [regex]::Matches($updated, 'dns_sd_diagnostic\(').Count
+    if ($callCount -ne 7) { throw "Expected 6 DNS-SD diagnostic call sites plus the helper; found $($callCount - 1). No source changes were written." }
+
+    $tempPath = $sourcePath + '.dnssd-diagnostics.tmp'
+    if (Test-Path -LiteralPath $tempPath) { Remove-Item -LiteralPath $tempPath -Force }
+    try {
+        [IO.File]::WriteAllText($tempPath, $updated, [Text.UTF8Encoding]::new($false))
+        [IO.File]::Replace($tempPath, $sourcePath, $null)
+    }
+    finally {
+        if (Test-Path -LiteralPath $tempPath) { Remove-Item -LiteralPath $tempPath -Force }
+    }
+    Write-Host 'Installed iPhoneMirror DNS-SD diagnostics using verified unique source anchors.'
+}
+
+Install-IPhoneMirrorDnsSdDiagnostics
 if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
     throw 'CMake 3.25 or newer is required and must be available on PATH.'
 }
