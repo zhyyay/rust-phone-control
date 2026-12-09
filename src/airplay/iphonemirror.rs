@@ -155,6 +155,36 @@ struct Api {
 
 /// Owns the Core DLL and its process-global receiver/session lifecycle.
 /// Keep this value alive while the receiver or any attached preview is active.
+/// Paths staged by tools/build-iphonemirror-runtime.ps1 beside the desktop executable.
+/// The Core DLL and WirelessHost must come from the same pinned native build.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IPhoneMirrorRuntimePaths {
+    pub core_dll: std::path::PathBuf,
+    pub wireless_host_exe: std::path::PathBuf,
+}
+
+impl IPhoneMirrorRuntimePaths {
+    /// Resolve the packaged runtime relative to the actual application executable.
+    /// This deliberately does not search PATH or arbitrary working directories:
+    /// loading a different Core/host version could violate the pinned C ABI.
+    pub fn beside_executable(executable: impl AsRef<Path>) -> Result<Self> {
+        let executable = executable.as_ref();
+        let directory = executable.parent().context("application executable has no parent directory")?;
+        let paths = Self {
+            core_dll: directory.join("iPhoneMirror.Core.dll"),
+            wireless_host_exe: directory.join("Wireless").join("iPhoneMirror.WirelessHost.exe"),
+        };
+        ensure!(paths.core_dll.is_file(), "iPhoneMirror Core DLL is missing: {}. Run tools/build-iphonemirror-runtime.ps1.", paths.core_dll.display());
+        ensure!(paths.wireless_host_exe.is_file(), "iPhoneMirror WirelessHost is missing: {}. Run tools/build-iphonemirror-runtime.ps1.", paths.wireless_host_exe.display());
+        Ok(paths)
+    }
+
+    pub fn staged_for_current_executable() -> Result<Self> {
+        let executable = std::env::current_exe().context("resolve current application executable")?;
+        Self::beside_executable(executable)
+    }
+}
+
 pub struct IPhoneMirrorCore {
     _library: Library,
     api: Api,
@@ -474,6 +504,16 @@ unsafe fn last_error_text(last_error: ImLastError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_paths_use_executable_directory_and_wireless_subdirectory() {
+        let paths = IPhoneMirrorRuntimePaths {
+            core_dll: std::path::PathBuf::from(r"C:\\app\\iPhoneMirror.Core.dll"),
+            wireless_host_exe: std::path::PathBuf::from(r"C:\\app\\Wireless\\iPhoneMirror.WirelessHost.exe"),
+        };
+        assert!(paths.core_dll.ends_with("iPhoneMirror.Core.dll"));
+        assert!(paths.wireless_host_exe.ends_with(std::path::Path::new("Wireless").join("iPhoneMirror.WirelessHost.exe")));
+    }
 
     #[test]
     fn capture_options_match_pinned_core_abi_size() {
