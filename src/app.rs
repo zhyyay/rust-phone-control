@@ -552,9 +552,7 @@ fn render_navigation_rail(
         .gap_3()
         .p_2()
         .rounded_xl()
-        .bg(gpui_kit::rgb(0xFFFFFF))
-        .border_1()
-        .border_color(gpui_kit::rgb(0xE5E7EB))
+        .bg(gpui_kit::rgb(0xF3F4F6))
         .child(
             div()
                 .flex()
