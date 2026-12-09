@@ -41,8 +41,7 @@ diff --git a/src/WirelessHost/DnsSdShim.cpp b/src/WirelessHost/DnsSdShim.cpp
 +    dns_sd_diagnostic(std::format(
 +        "register_begin service={} type={} requested_interface={} selected_interface={} native_interface={}",
 +        logical->name, logical->regtype, logical->requested_interface,
-+        interface_index, operation->request.InterfaceIndex,
-+        operation->request.InterfaceIndex));
++        interface_index, operation->request.InterfaceIndex));
      const auto status = DnsServiceRegister(&operation->request,
          &operation->cancel);
 +    dns_sd_diagnostic(std::format(
