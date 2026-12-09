@@ -1616,6 +1616,10 @@ fn render_iphonemirror_controls(
                     let os_version = if device.os_version.is_empty() { "iOS：暂不可获取".to_owned() } else { format!("iOS：{}", device.os_version) };
                     let connection_type = if device.connection_type.is_empty() { "连接方式：AirPlay".to_owned() } else { format!("连接方式：{}", device.connection_type) };
                     let device_status = if device.status.is_empty() { "状态：已发现".to_owned() } else { format!("状态：{}", device.status) };
+                    let selected_product_type = product_type.clone();
+                    let selected_os_version = os_version.clone();
+                    let selected_connection_type = connection_type.clone();
+                    let selected_device_status = device_status.clone();
                     div().flex().flex_col().gap_1().p_2().rounded_lg()
                         .bg(gpui_kit::rgb(0xFFFFFF))
                         .border_1().border_color(gpui_kit::rgb(0xE5E7EB))
@@ -1638,6 +1642,10 @@ fn render_iphonemirror_controls(
                             // The GPUI listener is Fn and may be invoked repeatedly.
                             // Clone per invocation before moving the name into the task.
                             let selected_name = device_name.clone();
+                            let selected_product_type = selected_product_type.clone();
+                            let selected_os_version = selected_os_version.clone();
+                            let selected_connection_type = selected_connection_type.clone();
+                            let selected_device_status = selected_device_status.clone();
                             let task = cx.spawn(async move |this, cx| {
                                 let result = cx.background_executor().spawn(async move {
                                     crate::airplay::select_iphonemirror_device(&selected_id)?;
@@ -1700,8 +1708,12 @@ fn render_iphonemirror_controls(
                                                 this.preview_status = "iPhoneMirror 等待视频帧".to_owned();
                                             }
                                             this.iphonemirror_status = format!(
-                                                "{} · {}x{} · {:.1} FPS · {:.1} ms · 视频帧 {}",
+                                                "{}\n{} · {} · {} · {}\n投屏：{}x{} · {:.1} FPS · {:.1} ms · 视频帧 {}",
                                                 selected_name,
+                                                selected_product_type,
+                                                selected_os_version,
+                                                selected_connection_type,
+                                                selected_device_status,
                                                 status.width,
                                                 status.height,
                                                 status.fps,
