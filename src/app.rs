@@ -1615,6 +1615,64 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                     connection_label
                 })),
         )
+        .child(render_iphonemirror_controls(app, cx))
+        .child(div().flex_1())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    Button::new("airplay-start-header")
+                        .primary()
+                        .icon(fluent_icon(include_bytes!("../assets/fluent/video-recording-20-regular.svg")))
+                        .label("开始")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.airplay_status = start_airplay_status();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("airplay-stop-header")
+                        .icon(fluent_icon(include_bytes!("../assets/fluent/dismiss-20-regular.svg")))
+                        .label("停止")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.airplay_status = stop_airplay_status();
+                            this.iphonemirror_active = false;
+                            this.iphonemirror_busy = false;
+                            this.iphonemirror_devices.clear();
+                            this.iphonemirror_status = "iPhoneMirror Core 已停止".to_owned();
+                            if let Some(task) = this.iphonemirror_task.take() {
+                                drop(task);
+                            }
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("open-settings")
+                        .icon(fluent_icon(include_bytes!("../assets/fluent/settings-24-regular.svg")))
+                        .label(if app.show_settings {
+                            "关闭设置"
+                        } else {
+                            "设置"
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_settings = !this.show_settings;
+                            cx.notify();
+                        })),
+                ),
+        )
+}
+
+#[cfg(windows)]
+fn render_iphonemirror_controls(
+    app: &PhoneControlApp,
+    cx: &Context<PhoneControlApp>,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
         .child(
             div()
                 .flex()
@@ -1707,86 +1765,48 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                         }))
                 })),
         )
-        .child(div().flex_1())
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(
-                    Button::new("iphonemirror-core-start")
-                        .label(if app.iphonemirror_busy { "Core 启动中…" } else { "启动 iPhoneMirror Core" })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if this.iphonemirror_busy {
-                                return;
-                            }
-                            this.iphonemirror_busy = true;
-                            this.iphonemirror_status = "正在启动 iPhoneMirror Core…".to_owned();
-                            this.iphonemirror_devices.clear();
-                            let task = cx.spawn(async move |this, cx| {
-                                let result = cx.background_executor().spawn(async move {
-                                    crate::airplay::start_iphonemirror()?;
-                                    crate::airplay::iphonemirror_wireless_devices()
-                                }).await;
-                                let _ = this.update(cx, |this, cx| {
-                                    this.iphonemirror_busy = false;
-                                    match result {
-                                        Ok(devices) => {
-                                            this.iphonemirror_status = format!("Core 接收器已启动，发现 {} 台设备", devices.len());
-                                            this.iphonemirror_devices = devices;
-                                        }
-                                        Err(error) => {
-                                            this.iphonemirror_status = format!("Core 启动失败：{error:#}");
-                                            tracing::error!(error = %error, "iPhoneMirror Core receiver start failed");
-                                        }
-                                    }
-                                    cx.notify();
-                                });
-                            });
-                            this.iphonemirror_task = Some(task);
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("airplay-start-header")
-                        .primary()
-                        .icon(fluent_icon(include_bytes!("../assets/fluent/video-recording-20-regular.svg")))
-                        .label("开始")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.airplay_status = start_airplay_status();
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("airplay-stop-header")
-                        .icon(fluent_icon(include_bytes!("../assets/fluent/dismiss-20-regular.svg")))
-                        .label("停止")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.airplay_status = stop_airplay_status();
-                            this.iphonemirror_active = false;
+            Button::new("iphonemirror-core-start")
+                .label(if app.iphonemirror_busy { "Core 启动中…" } else { "启动 iPhoneMirror Core" })
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.iphonemirror_busy {
+                        return;
+                    }
+                    this.iphonemirror_busy = true;
+                    this.iphonemirror_status = "正在启动 iPhoneMirror Core…".to_owned();
+                    this.iphonemirror_devices.clear();
+                    let task = cx.spawn(async move |this, cx| {
+                        let result = cx.background_executor().spawn(async move {
+                            crate::airplay::start_iphonemirror()?;
+                            crate::airplay::iphonemirror_wireless_devices()
+                        }).await;
+                        let _ = this.update(cx, |this, cx| {
                             this.iphonemirror_busy = false;
-                            this.iphonemirror_devices.clear();
-                            this.iphonemirror_status = "iPhoneMirror Core 已停止".to_owned();
-                            if let Some(task) = this.iphonemirror_task.take() {
-                                drop(task);
+                            match result {
+                                Ok(devices) => {
+                                    this.iphonemirror_status = format!("Core 接收器已启动，发现 {} 台设备", devices.len());
+                                    this.iphonemirror_devices = devices;
+                                }
+                                Err(error) => {
+                                    this.iphonemirror_status = format!("Core 启动失败：{error:#}");
+                                    tracing::error!(error = %error, "iPhoneMirror Core receiver start failed");
+                                }
                             }
                             cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("open-settings")
-                        .icon(fluent_icon(include_bytes!("../assets/fluent/settings-24-regular.svg")))
-                        .label(if app.show_settings {
-                            "关闭设置"
-                        } else {
-                            "设置"
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.show_settings = !this.show_settings;
-                            cx.notify();
-                        })),
-                ),
+                        });
+                    });
+                    this.iphonemirror_task = Some(task);
+                    cx.notify();
+                })),
         )
+}
+
+#[cfg(not(windows))]
+fn render_iphonemirror_controls(
+    _: &PhoneControlApp,
+    _: &Context<PhoneControlApp>,
+) -> impl IntoElement {
+    div()
 }
 
 fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
