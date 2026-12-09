@@ -4,13 +4,57 @@
 //! Actual HID, Battery, and Device Information publication and advertising live in service.rs.
 
 use anyhow::{Context, Result};
-use windows_062::Devices::Bluetooth::BluetoothError;
+use windows_062::Devices::Bluetooth::{BluetoothError, BluetoothLEDevice};
+use windows_062::Devices::Enumeration::DeviceInformation;
 use windows_062::Devices::Bluetooth::GenericAttributeProfile::{
     GattServiceProvider, GattServiceUuids,
 };
 
 use crate::input::ble::{BleCapability, BleCapabilityStatus};
 use crate::platform::windows::bluetooth::default_adapter_info;
+
+
+/// A BLE device paired in the Windows Bluetooth settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairedBleDevice {
+    /// WinRT device identifier. Keep opaque; do not display it as a friendly name.
+    pub id: String,
+    pub name: String,
+}
+
+/// Enumerate Windows-paired Bluetooth LE devices.
+///
+/// This reports Windows pairing records only. It does not imply that a device is
+/// currently connected to the HID GATT service or subscribed to its input reports.
+pub async fn paired_ble_devices() -> Result<Vec<PairedBleDevice>> {
+    let selector = BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)
+        .context("building paired BLE device selector")?;
+    let devices = DeviceInformation::FindAllAsyncAqsFilter(&selector)?
+        .await
+        .context("enumerating Windows-paired BLE devices")?;
+
+    let mut paired = Vec::new();
+    for index in 0..devices.Size()? {
+        let device = devices.GetAt(index)?;
+        if !device.Pairing()?.IsPaired()? {
+            continue;
+        }
+
+        let id = device.Id()?.to_string();
+        let name = device.Name()?.to_string();
+        if !id.is_empty() && !name.is_empty() {
+            paired.push(PairedBleDevice { id, name });
+        }
+    }
+
+    paired.sort_by(|left, right| {
+        left.name
+            .to_lowercase()
+            .cmp(&right.name.to_lowercase())
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    Ok(paired)
+}
 
 /// Probe adapter role support and Windows HID GATT service-provider creation.
 ///
