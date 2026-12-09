@@ -1676,6 +1676,28 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                                     }
                                     cx.notify();
                                 });
+                                // AirPlay discovery can complete after the receiver is ready.
+                                // Refresh briefly so the iPhone appears after the user selects it
+                                // from Control Center, without blocking the GPUI thread.
+                                for _ in 0..60 {
+                                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                                    let devices = cx.background_executor().spawn(async move {
+                                        crate::airplay::iphonemirror_wireless_devices()
+                                    }).await;
+                                    let Ok(devices) = devices else {
+                                        break;
+                                    };
+                                    let _ = this.update(cx, |this, cx| {
+                                        this.iphonemirror_devices = devices;
+                                        if !this.iphonemirror_active {
+                                            this.iphonemirror_status = format!(
+                                                "Core 接收器运行中，发现 {} 台设备",
+                                                this.iphonemirror_devices.len()
+                                            );
+                                        }
+                                        cx.notify();
+                                    });
+                                }
                             });
                             this.iphonemirror_task = Some(task);
                             cx.notify();
@@ -1738,6 +1760,13 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                         .label("停止")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.airplay_status = stop_airplay_status();
+                            this.iphonemirror_active = false;
+                            this.iphonemirror_busy = false;
+                            this.iphonemirror_devices.clear();
+                            this.iphonemirror_status = "iPhoneMirror Core 已停止".to_owned();
+                            if let Some(task) = this.iphonemirror_task.take() {
+                                drop(task);
+                            }
                             cx.notify();
                         })),
                 )
