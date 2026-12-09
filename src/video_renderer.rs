@@ -44,7 +44,7 @@ use windows_062::Win32::{
         },
         Gdi::{
             BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, CreateRoundRectRgn,
-            DIB_RGB_COLORS, DeleteObject, HGDIOBJ,
+            DIB_RGB_COLORS, DeleteObject, HGDIOBJ, SetWindowRgn,
         },
     },
     UI::{
@@ -53,7 +53,7 @@ use windows_062::Win32::{
             CallWindowProcW, CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyCursor,
             DestroyWindow, GWLP_WNDPROC, HCURSOR, HTCLIENT, ICONINFO, IsWindow, SW_HIDE, SW_SHOW,
             SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOZORDER, SetCursor,
-            SetWindowLongPtrW, SetWindowPos, SetWindowRgn, ShowWindow, WINDOW_EX_STYLE, WM_CAPTURECHANGED,
+            SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_CAPTURECHANGED,
             WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN,
             WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
             WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_XBUTTONDBLCLK,
