@@ -448,12 +448,9 @@ pub fn start_iphonemirror() -> anyhow::Result<()> {
         .lock()
         .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
     if slot.is_some() {
-        return Err(anyhow::anyhow!("iPhoneMirror receiver is already running"));
+        tracing::debug!("iPhoneMirror receiver is already running");
+        return Ok(());
     }
-    tracing::info!("Stopping ZenLink before starting the exclusive iPhoneMirror receiver");
-    zenlink_backend::stop()
-        .map_err(|error| anyhow::anyhow!("stop ZenLink before switching receiver: {error:#}"))?;
-    tracing::info!("ZenLink receiver stopped");
 
     let runtime = iphonemirror::IPhoneMirrorRuntime::new()
         .map_err(|error| anyhow::anyhow!("create iPhoneMirror runtime worker: {error:#}"))?;
@@ -542,11 +539,10 @@ pub fn attach_iphonemirror_preview(hwnd: *mut std::ffi::c_void) -> anyhow::Resul
         .attach_preview(hwnd)
 }
 
-/// Start the legacy ZenLink backend, first shutting down iPhoneMirror if needed.
+/// Start the application's single supported wireless AirPlay receiver.
 #[cfg(windows)]
 pub fn start() -> anyhow::Result<()> {
-    stop_iphonemirror()?;
-    zenlink_backend::start()
+    start_iphonemirror()
 }
 
 /// Start the experimental in-tree receiver with a configured FairPlay SAP provider.
@@ -1121,11 +1117,8 @@ pub fn video_frame_mailbox_stats() -> anyhow::Result<Option<LatestFrameMailboxSt
 
 #[cfg(windows)]
 pub fn stop() -> anyhow::Result<()> {
-    // Always release both backends even if one reports a shutdown error.
-    let zenlink_result = zenlink_backend::stop();
-    let iphonemirror_result = stop_iphonemirror();
-    zenlink_result?;
-    iphonemirror_result?;
+    // The desktop application uses iPhoneMirror as its only AirPlay backend.
+    stop_iphonemirror()?;
     let _lifecycle = receiver_lifecycle()
         .lock()
         .map_err(|_| anyhow::anyhow!("AirPlay lifecycle lock is poisoned"))?;
