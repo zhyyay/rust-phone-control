@@ -513,7 +513,7 @@ impl BleHidService {
         let same_single_peer = mouse_count == 1
             && keyboard_count == 1
             && mouse_id.is_some()
-            && mouse_id == keyboard_id;
+            && mouse_id.as_ref() == keyboard_id.as_ref();
         if same_single_peer {
             BleConnectionState::Ready
         } else {
