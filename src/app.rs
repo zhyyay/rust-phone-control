@@ -282,6 +282,17 @@ pub struct PhoneControlApp {
     /// BLE input ownership until the active backend is switched deliberately.
     #[cfg(windows)]
     iphonemirror_preview_window: Arc<Mutex<Option<crate::video_renderer::IPhoneMirrorPreviewWindow>>>,
+    /// iPhoneMirror Core receiver discovery and session state.
+    #[cfg(windows)]
+    iphonemirror_status: String,
+    #[cfg(windows)]
+    iphonemirror_devices: Vec<crate::airplay::iphonemirror::WirelessDevice>,
+    #[cfg(windows)]
+    iphonemirror_busy: bool,
+    #[cfg(windows)]
+    iphonemirror_active: bool,
+    #[cfg(windows)]
+    iphonemirror_task: Option<Task<()>>,
     /// Last pointer location while a left-button drag is active in the preview.
     #[cfg(windows)]
     preview_pointer_position: Option<(f32, f32)>,
@@ -1601,6 +1612,76 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                     connection_label
                 })),
         )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .max_w(px(260.))
+                .child(Label::new(app.iphonemirror_status.clone()))
+                .children(app.iphonemirror_devices.iter().map(|device| {
+                    let device_id = device.id.clone();
+                    let device_name = device.name.clone();
+                    Button::new(format!("iphonemirror-device-{device_id}"))
+                        .label(format!("连接 {device_name}"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.iphonemirror_busy || this.iphonemirror_active {
+                                return;
+                            }
+                            let hwnd = this.iphonemirror_preview_window.lock().ok()
+                                .and_then(|slot| slot.as_ref().map(|preview| preview.hwnd() as usize));
+                            let Some(hwnd) = hwnd.filter(|hwnd| *hwnd != 0) else {
+                                this.iphonemirror_status = "预览窗口尚未初始化，请稍后重试".to_owned();
+                                cx.notify();
+                                return;
+                            };
+                            this.iphonemirror_busy = true;
+                            this.iphonemirror_status = format!("正在连接 {device_name}…");
+                            let selected_id = device_id.clone();
+                            let task = cx.spawn(async move |this, cx| {
+                                let result = cx.background_executor().spawn(async move {
+                                    crate::airplay::select_iphonemirror_device(&selected_id)?;
+                                    crate::airplay::attach_iphonemirror_preview(hwnd as *mut std::ffi::c_void)?;
+                                    Ok::<(), anyhow::Error>(())
+                                }).await;
+                                let _ = this.update(cx, |this, cx| {
+                                    this.iphonemirror_busy = false;
+                                    match result {
+                                        Ok(()) => {
+                                            if let Ok(mut legacy) = this.zenlink_video_view.lock() {
+                                                drop(legacy.take());
+                                            }
+                                            let activated = match this.iphonemirror_preview_window.lock() {
+                                                Ok(slot) => match slot.as_ref() {
+                                                    Some(preview) => preview.activate_input(),
+                                                    None => Err(anyhow::anyhow!("iPhoneMirror preview window is missing")),
+                                                },
+                                                Err(_) => Err(anyhow::anyhow!("iPhoneMirror preview window lock is poisoned")),
+                                            };
+                                            match activated {
+                                                Ok(()) => {
+                                                    this.iphonemirror_active = true;
+                                                    this.iphonemirror_status = format!("{device_name} 已连接，正在等待视频帧");
+                                                }
+                                                Err(error) => {
+                                                    this.iphonemirror_status = format!("预览输入切换失败：{error:#}");
+                                                    tracing::error!(error = %error, "Could not activate iPhoneMirror preview input");
+                                                }
+                                            }
+                                        }
+                                        Err(error) => {
+                                            this.iphonemirror_status = format!("连接失败：{error:#}");
+                                            tracing::error!(error = %error, "Could not create iPhoneMirror wireless session");
+                                        }
+                                    }
+                                    cx.notify();
+                                });
+                            });
+                            this.iphonemirror_task = Some(task);
+                            cx.notify();
+                        }))
+                })),
+        )
         .child(div().flex_1())
         .child(
             div()
@@ -2769,12 +2850,14 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
             })
         })
         .unwrap_or(false);
-    let show_zenlink_video_view = zenlink_has_decoded_frame
-        || (app.preview_has_presented_frame && app.preview_image.is_none());
+    let show_zenlink_video_view = !app.iphonemirror_active
+        && (zenlink_has_decoded_frame
+            || (app.preview_has_presented_frame && app.preview_image.is_none()));
 
     preview_panel(
         app.preview_image.clone(),
         show_zenlink_video_view,
+        app.iphonemirror_active,
         Arc::clone(&app.preview_surface_bounds),
         Arc::clone(&app.zenlink_video_view),
         Arc::clone(&app.iphonemirror_preview_window),
@@ -2790,6 +2873,7 @@ fn preview_panel_for_app(_: &PhoneControlApp) -> impl IntoElement {
 fn preview_panel(
     image: Option<Arc<Image>>,
     has_presented_frame: bool,
+    iphonemirror_active: bool,
     preview_surface_bounds: Arc<Mutex<Option<PreviewSurfaceBounds>>>,
     zenlink_video_view: Arc<Mutex<Option<zenlink_video::VideoView>>>,
     iphonemirror_preview_window: Arc<Mutex<Option<crate::video_renderer::IPhoneMirrorPreviewWindow>>>,
@@ -2870,7 +2954,7 @@ fn preview_panel(
                         stage.y + inset,
                         (stage.width - inset * 2).max(1),
                         (stage.height - inset * 2).max(1),
-                        false,
+                        iphonemirror_active,
                     );
                 } else {
                     let _ = preview.set_bounds(0, 0, 1, 1, false);
