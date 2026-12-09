@@ -489,7 +489,7 @@ impl VideoView {
         let holes = self.holes.lock().unwrap().clone();
         let hwnd = HWND(self.inner.hwnd as _);
         // The GPUI parent may already have destroyed this child during teardown.
-        if !unsafe { IsWindow(hwnd) }.as_bool() {
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
         }
         unsafe {
@@ -532,7 +532,7 @@ impl VideoView {
         drop(h);
         if let Some(key) = *self.bounds.lock().unwrap() {
             let hwnd = HWND(self.inner.hwnd as _);
-            if unsafe { IsWindow(hwnd) }.as_bool() {
+            if unsafe { IsWindow(Some(hwnd)) }.as_bool() {
                 unsafe { apply_region(hwnd, key, &holes) };
             }
         }
@@ -668,13 +668,13 @@ impl Drop for VideoView {
         unsafe {
             let hwnd = HWND(self.inner.hwnd as _);
             // A closing GPUI parent may already have destroyed the child HWND.
-            if IsWindow(hwnd).as_bool() {
+            if IsWindow(Some(hwnd)).as_bool() {
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
                 let _ = DestroyWindow(hwnd);
             }
             if self.inner.capture_hwnd != 0 {
                 let capture = HWND(self.inner.capture_hwnd as _);
-                if IsWindow(capture).as_bool() {
+                if IsWindow(Some(capture)).as_bool() {
                     let _ = DestroyWindow(capture);
                 }
             }
@@ -985,14 +985,14 @@ fn render_loop(inner: &Inner) -> Result<()> {
     let hwnd = HWND(inner.hwnd as _);
     let mut errors = 0u32;
     while !inner.stop_render.load(Relaxed) {
-        if !unsafe { IsWindow(hwnd) }.as_bool() {
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             log::debug!("render: preview HWND was destroyed; stopping render thread");
             return Ok(());
         }
         match render_session(inner) {
             Ok(()) => return Ok(()),
             Err(e) => {
-                if !unsafe { IsWindow(hwnd) }.as_bool() {
+                if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
                     log::debug!("render: preview HWND was destroyed during rendering; stopping render thread");
                     return Ok(());
                 }
@@ -1052,12 +1052,12 @@ fn render_session(inner: &Inner) -> Result<()> {
         let mut capture: Option<Capture> = None;
 
         while !inner.stop_render.load(Relaxed) {
-            if !IsWindow(hwnd).as_bool() {
+            if !IsWindow(Some(hwnd)).as_bool() {
                 return Ok(());
             }
             let t_wait = std::time::Instant::now();
             WaitForSingleObjectEx(waitable, 100, true);
-            if !IsWindow(hwnd).as_bool() {
+            if !IsWindow(Some(hwnd)).as_bool() {
                 return Ok(());
             }
             if on_arrival {
