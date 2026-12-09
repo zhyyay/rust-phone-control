@@ -1600,14 +1600,15 @@ fn render_iphonemirror_controls(
 ) -> impl IntoElement {
     div()
         .flex()
-        .items_center()
+        .flex_col()
+        .w_full()
         .gap_2()
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap_1()
-                .max_w(px(260.))
+                .w_full()
+                .gap_2()
                 .child(Label::new(app.iphonemirror_status.clone()))
                 .children(app.iphonemirror_devices.iter().map(|device| {
                     let device_id = device.id.clone();
@@ -1970,33 +1971,6 @@ fn render_mirroring_actions_panel(
     app: &PhoneControlApp,
     cx: &Context<PhoneControlApp>,
 ) -> AnyElement {
-    let header = div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .h(px(38.))
-        .child(Label::new("投屏与控制"))
-        .child(
-            Button::new("mirroring-open-devices")
-                .icon(fluent_icon(include_bytes!("../assets/fluent/projection-screen-24-regular.svg")))
-                .tooltip("打开设备列表")
-                .ghost()
-                .compact()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.active_navigation = 1;
-                    cx.notify();
-                })),
-        );
-
-    let bluetooth_status = if app.ble_connection_status.is_empty() {
-        "蓝牙 HID 尚未启动"
-    } else {
-        app.ble_connection_status.as_str()
-    };
-    let connected_device_name = crate::airplay::connected_device_name()
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| "等待 iPhone 连接".to_owned());
-
     div()
         .flex()
         .flex_col()
@@ -2009,50 +1983,92 @@ fn render_mirroring_actions_panel(
         .bg(gpui_kit::rgb(0xFFFFFF))
         .border_1()
         .border_color(gpui_kit::rgb(0xE5E7EB))
-        .child(header)
-        .child(Label::new("无线连接"))
-        .child(render_wireless_controls(app, cx))
         .child(
             div()
                 .flex()
-                .flex_col()
-                .gap_1()
-                .p_3()
-                .rounded_lg()
-                .bg(gpui_kit::rgb(0xF8FAFC))
-                .border_1()
-                .border_color(gpui_kit::rgb(0xE2E8F0))
-                .child(Label::new("蓝牙状态"))
-                .child(Label::new(bluetooth_status)),
+                .items_center()
+                .justify_between()
+                .h(px(32.))
+                .child(Label::new("投屏来源"))
+                .child(Label::new(format!("{} 个来源", app.iphonemirror_devices.len()))),
         )
         .child(
             div()
                 .flex()
                 .flex_col()
-                .gap_1()
-                .p_3()
-                .rounded_lg()
-                .bg(gpui_kit::rgb(0xEFF6FF))
-                .border_1()
-                .border_color(gpui_kit::rgb(0xBFDBFE))
-                .child(Label::new("当前投屏手机"))
-                .child(Label::new(connected_device_name))
-                .child(Label::new("型号与 iOS 版本：当前 AirPlay 后端未提供")),
+                .flex_1()
+                .min_h(px(0.))
+                .gap_2()
+                .child(Label::new(if app.iphonemirror_devices.is_empty() {
+                    "当前设备".to_owned()
+                } else {
+                    "可用设备".to_owned()
+                }))
+                .child(render_iphonemirror_controls(app, cx)),
         )
         .child(div().flex_1())
-        .child(
-            Button::new("mirroring-open-settings")
-                .icon(fluent_icon(include_bytes!("../assets/fluent/settings-24-regular.svg")))
-                .label("投屏画质与设置")
-                .ghost()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.active_navigation = 3;
-                    this.show_settings = true;
-                    cx.notify();
-                })),
-        )
+        .child(Label::new("连接后请保持 Apple 设备解锁"))
         .into_any_element()
 }
+
+fn render_iphonemirror_status_bar(app: &PhoneControlApp) -> impl IntoElement {
+    let lines: Vec<&str> = app.iphonemirror_status.lines().collect();
+    let device_name = if app.iphonemirror_active {
+        lines.first().copied().unwrap_or("iPhone 已连接")
+    } else {
+        crate::airplay::connected_device_name()
+            .as_deref()
+            .unwrap_or("等待设备连接")
+    };
+    let metric_line = lines.get(2).copied().unwrap_or("");
+    let metric_parts: Vec<&str> = metric_line.split(" · ").collect();
+    let resolution = metric_parts.first()
+        .and_then(|v| v.strip_prefix("投屏："))
+        .unwrap_or("—");
+    let fps = metric_parts.get(1).copied().unwrap_or("— FPS");
+    let latency = metric_parts.get(2).copied().unwrap_or("— ms");
+    let audio = "等待音频数据";
+
+    let metric = |id: &'static str, title: &'static str, value: String, hint: &'static str| {
+        div()
+            .id(id)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.))
+            .gap_1()
+            .px_3()
+            .py_2()
+            .child(Label::new(title))
+            .child(Label::new(value))
+            .child(Label::new(hint))
+    };
+
+    div()
+        .flex()
+        .items_center()
+        .w_full()
+        .h(px(76.))
+        .rounded_xl()
+        .bg(gpui_kit::rgb(0xFFFFFF))
+        .border_1()
+        .border_color(gpui_kit::rgb(0xE5E7EB))
+        .child(metric("status-resolution", "分辨率", resolution.to_owned(), "实时视频尺寸"))
+        .child(div().w(px(1.)).h(px(48.)).bg(gpui_kit::rgb(0xE5E7EB)))
+        .child(metric("status-fps", "帧率", fps.to_owned(), "本地预览帧率"))
+        .child(div().w(px(1.)).h(px(48.)).bg(gpui_kit::rgb(0xE5E7EB)))
+        .child(metric("status-latency", "延迟", latency.to_owned(), "接收端统计"))
+        .child(div().w(px(1.)).h(px(48.)).bg(gpui_kit::rgb(0xE5E7EB)))
+        .child(metric("status-audio", "音频", audio.to_owned(), "音频状态由接收端提供"))
+        .child(div().flex().w(px(1.)).h(px(48.)).bg(gpui_kit::rgb(0xE5E7EB)))
+        .child(
+            div().flex().flex_col().flex_1().min_w(px(0.)).gap_1().px_3().py_2()
+                .child(Label::new("当前设备"))
+                .child(Label::new(device_name.to_owned()))
+                .child(Label::new(if app.iphonemirror_active { "无线 AirPlay · 已连接" } else { "无线 AirPlay · 等待连接" })),
+        )
+}
+
 
 fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     if app.active_navigation == 0 {
@@ -2213,7 +2229,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .min_w(px(0.))
                 .min_h(px(0.))
                 .rounded_xl()
-                .bg(gpui_kit::rgb(0xF4F5F7))
+                .bg(gpui_kit::rgb(0xF1F2F4))
                 .border_1()
                 .border_color(gpui_kit::rgb(0xE1E3E6))
                 .child(preview_panel_for_app(app))
@@ -2275,6 +2291,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 }
             })),
         )
+        .child(render_iphonemirror_status_bar(app))
 }
 
 fn render_preview_toolbar(
