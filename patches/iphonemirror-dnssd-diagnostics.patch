@@ -59,7 +59,7 @@ diff --git a/src/WirelessHost/DnsSdShim.cpp b/src/WirelessHost/DnsSdShim.cpp
 +            status, static_cast<std::uint32_t>(status)));
 +    }
      try {
-@@ -940,6 +983,9 @@
+@@ -939,6 +982,9 @@
          // Combined mode follows AirPlay receivers such as UxPlay and
          // publishes the matching RAOP and AirPlay records as one device.
          if (!media_mode && !audio_withdrawal_test) {
