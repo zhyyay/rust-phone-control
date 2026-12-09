@@ -103,6 +103,10 @@ impl Mft {
             // with the first frame as MF_E_TRANSFORM_STREAM_CHANGE.
             mt.SetUINT64(&MF_MT_FRAME_SIZE, (1920u64 << 32) | 1080)?;
             mt.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
+            // Live AirPlay mirroring is already delivered in decode order. Disable
+            // Media Foundation's frame-ordering buffer so B-frame reordering does not
+            // add avoidable latency to the preview path (iPhoneMirror's low-latency path).
+            mt.SetUINT32(&MF_MT_VIDEO_NO_FRAME_ORDERING, 1)?;
             t.SetInputType(0, &mt, 0)
                 .inspect_err(|e| log::warn!("decoder: set input type: {e}"))?;
 
