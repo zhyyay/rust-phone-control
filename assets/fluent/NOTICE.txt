@@ -1,0 +1,9 @@
+Fluent System Icons
+Copyright (c) 2020 Microsoft Corporation
+Source: https://github.com/microsoft/fluentui-system-icons
+License: MIT (see LICENSE.txt)
+
+These SVGs are the regular-weight Fluent symbols used by the pinned
+iPhoneMirror UI. The paths are sourced from the upstream Fluent System Icons
+repository and use currentColor so GPUI can tint them to match the active
+navigation state.

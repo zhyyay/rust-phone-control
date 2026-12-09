@@ -3,6 +3,7 @@ use gpui::MouseButton;
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_kit::component::{
     ActiveTheme as _,
+    Icon,
     button::{Button, ButtonVariants},
     input::{Input, InputState},
     label::Label,
@@ -243,6 +244,8 @@ pub struct PhoneControlApp {
     selected_apple_device: Option<String>,
     show_connect_panel: bool,
     show_settings: bool,
+    /// Selected item in the iPhoneMirror Fluent navigation rail.
+    active_navigation: u8,
     #[cfg(windows)]
     pending_airplay_controller: Option<String>,
     #[cfg(windows)]
@@ -1326,19 +1329,173 @@ impl Render for PhoneControlApp {
         // Keep the handset preview at one consistent default size for every iPhone model.
         let workspace = render_workspace(self, cx);
         crate::logging::startup_checkpoint("render: workspace built");
-        let root = div()
+        let content = div()
             .flex()
             .flex_col()
+            .flex_1()
+            .min_w(px(0.))
+            .min_h(px(0.))
+            .gap_2()
+            .child(header)
+            .child(workspace);
+        let root = div()
+            .flex()
             .size_full()
             .p_2()
             .gap_2()
-            .bg(gpui_kit::rgb(0xF3F5F9))
+            .bg(gpui_kit::rgb(0xF3F4F6))
             .text_color(cx.theme().foreground)
-            .child(header)
-            .child(workspace);
+            .child(render_navigation_rail(self, cx))
+            .child(content);
         crate::logging::startup_checkpoint("render: element tree built");
         root
     }
+}
+
+fn fluent_icon(data: &'static [u8]) -> Icon {
+    Icon::default().data(data)
+}
+
+/// Compact Fluent navigation rail matching iPhoneMirror's NavigationView.
+/// Each icon is the exact upstream Fluent System Icon artwork, not an emoji
+/// or a substitute glyph.
+fn render_navigation_rail(
+    app: &PhoneControlApp,
+    cx: &Context<PhoneControlApp>,
+) -> impl IntoElement {
+    let nav_button = |id: &'static str, icon: Icon, tooltip: &'static str, selected: bool| {
+        let button = Button::new(id)
+            .icon(icon)
+            .tooltip(tooltip)
+            .compact();
+        if selected { button.secondary() } else { button.ghost() }
+    };
+
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .w(px(48.))
+        .h_full()
+        .gap_2()
+        .p_1()
+        .rounded_xl()
+        .bg(gpui_kit::rgb(0xFFFFFF))
+        .border_1()
+        .border_color(gpui_kit::rgb(0xE5E7EB))
+        .child(
+            nav_button(
+                "nav-mirroring",
+                fluent_icon(include_bytes!("../assets/fluent/phone-desktop-24-regular.svg")),
+                "投屏",
+                app.active_navigation == 0,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.active_navigation = 0;
+                this.show_settings = false;
+                this.show_connect_panel = false;
+                cx.notify();
+            })),
+        )
+        .child(
+            nav_button(
+                "nav-devices",
+                fluent_icon(include_bytes!("../assets/fluent/projection-screen-24-regular.svg")),
+                "设备",
+                app.active_navigation == 1,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.active_navigation = 1;
+                this.show_settings = false;
+                this.show_connect_panel = false;
+                cx.notify();
+            })),
+        )
+        .child(
+            nav_button(
+                "nav-device-hub",
+                fluent_icon(include_bytes!("../assets/fluent/apps-24-regular.svg")),
+                "设备中心",
+                app.active_navigation == 2,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.active_navigation = 2;
+                this.show_settings = false;
+                this.apple_driver_status = "设备中心".to_owned();
+                cx.notify();
+            })),
+        )
+        .child(
+            nav_button(
+                "nav-settings",
+                fluent_icon(include_bytes!("../assets/fluent/settings-24-regular.svg")),
+                "设置",
+                app.active_navigation == 3,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.active_navigation = 3;
+                this.show_settings = true;
+                cx.notify();
+            })),
+        )
+        .child(div().w_full().h(px(1.)).my_1().bg(gpui_kit::rgb(0xE5E7EB)))
+        .child(
+            nav_button(
+                "nav-device-binding",
+                fluent_icon(include_bytes!("../assets/fluent/usb-plug-24-regular.svg")),
+                "设备绑定",
+                app.active_navigation == 4,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.active_navigation = 4;
+                this.show_settings = false;
+                this.show_connect_panel = true;
+                cx.notify();
+            })),
+        )
+        .child(
+            nav_button(
+                "nav-output",
+                fluent_icon(include_bytes!("../assets/fluent/video-recording-20-regular.svg")),
+                "输出",
+                app.active_navigation == 5,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.active_navigation = 5;
+                this.show_settings = true;
+                this.external_receiver_status = "输出设置".to_owned();
+                cx.notify();
+            })),
+        )
+        .child(
+            nav_button(
+                "nav-driver",
+                fluent_icon(include_bytes!("../assets/fluent/developer-board-20-regular.svg")),
+                "驱动管理",
+                app.active_navigation == 6,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.active_navigation = 6;
+                this.show_settings = true;
+                this.apple_driver_mode = true;
+                cx.notify();
+            })),
+        )
+        .child(div().flex_1())
+        .child(
+            nav_button(
+                "nav-about",
+                fluent_icon(include_bytes!("../assets/fluent/info-24-regular.svg")),
+                "关于",
+                app.active_navigation == 7,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.active_navigation = 7;
+                this.show_settings = true;
+                this.external_receiver_status = "iPhoneMirror · Rust + GPUI".to_owned();
+                cx.notify();
+            })),
+        )
 }
 
 fn airplay_connection_indicator(app: &PhoneControlApp) -> (&'static str, u32) {
