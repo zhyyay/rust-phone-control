@@ -807,31 +807,40 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
         )
         .child(div().flex_1())
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(
-                    Button::new("airplay-start-header")
-                        .primary()
-                        .icon(fluent_icon(include_bytes!("../assets/fluent/video-recording-20-regular.svg")))
-                        .label("启动接收器")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.airplay_status = start_legacy_airplay_from_ui(this);
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("airplay-stop-header")
-                        .icon(fluent_icon(include_bytes!("../assets/fluent/dismiss-20-regular.svg")))
-                        .label("停止接收器")
-                        .on_click(cx.listener(|this, _, _, cx| {
+            {
+                let receiver_running = app.airplay_status.contains("运行中")
+                    || app.iphonemirror_active
+                    || app.iphonemirror_busy;
+                let button_label = if app.iphonemirror_busy {
+                    "连接中…"
+                } else if receiver_running {
+                    "停止投屏"
+                } else {
+                    "开始投屏"
+                };
+                let button_icon = if receiver_running {
+                    fluent_icon(include_bytes!("../assets/fluent/stop-20-regular.svg"))
+                } else {
+                    fluent_icon(include_bytes!("../assets/fluent/video-recording-20-regular.svg"))
+                };
+                Button::new("airplay-toggle-header")
+                    .primary()
+                    .icon(button_icon)
+                    .label(button_label)
+                    .disabled(app.iphonemirror_busy)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let receiver_running = this.airplay_status.contains("运行中")
+                            || this.iphonemirror_active
+                            || this.iphonemirror_busy;
+                        if receiver_running {
                             this.airplay_status = stop_airplay_status();
                             reset_iphonemirror_ui_state(this);
-                            cx.notify();
-                        })),
-                )
-
+                        } else {
+                            this.airplay_status = start_legacy_airplay_from_ui(this);
+                        }
+                        cx.notify();
+                    }))
+            }
         )
 }
 
