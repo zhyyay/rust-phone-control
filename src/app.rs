@@ -1467,20 +1467,7 @@ fn render_navigation_rail(
             })),
         )
         .child(div().flex_1())
-        .child(
-            nav_button(
-                "nav-about",
-                fluent_icon(include_bytes!("../assets/fluent/info-24-regular.svg")),
-                "关于",
-                app.active_navigation == 7,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.active_navigation = 7;
-                this.show_settings = true;
-                this.external_receiver_status = "Rust Phone Control".to_owned();
-                cx.notify();
-            })),
-        )
+
 }
 
 fn airplay_connection_indicator(app: &PhoneControlApp) -> (&'static str, u32) {
@@ -1899,7 +1886,7 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
     }
 
     if app.pending_airplay_controller.is_some() || !app.airplay_approval_status.is_empty() {
-        workspace = workspace.child(pending_airplay_approval_panel(app, cx));
+        workspace = workspace.child(pending_airplay_approval_panel(app, cx).into_any_element());
     }
 
     workspace
@@ -1949,125 +1936,6 @@ fn render_wireless_controls(
                 .on_click(|_, _, _| stop_ble()),
         )
         .into_any_element()
-}
-
-fn render_media_controls(cx: &Context<PhoneControlApp>) -> AnyElement {
-    let media_output_button = Button::new("mirroring-media-output")
-        .icon(fluent_icon(include_bytes!("../assets/fluent/video-recording-20-regular.svg")))
-        .label("媒体输出")
-        .tooltip("媒体输出设置")
-        .ghost()
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.external_receiver_status = "媒体输出设置正在迁移".to_owned();
-            cx.notify();
-        }))
-        .into_any_element();
-    let image_settings_button = Button::new("mirroring-image-settings")
-        .icon(fluent_icon(include_bytes!("../assets/fluent/image-edit-20-regular.svg")))
-        .label("图像设置")
-        .tooltip("调整投屏画面")
-        .ghost()
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.show_settings = true;
-            this.active_navigation = 3;
-            cx.notify();
-        }))
-        .into_any_element();
-    let separate_window_button = Button::new("mirroring-separate-window")
-        .icon(fluent_icon(include_bytes!("../assets/fluent/window-new-20-regular.svg")))
-        .label("独立预览窗口")
-        .tooltip("在独立窗口显示投屏")
-        .ghost()
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.preview_status = "独立预览窗口功能正在迁移".to_owned();
-            cx.notify();
-        }))
-        .into_any_element();
-    let media_controls = div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(media_output_button)
-        .child(image_settings_button)
-        .child(separate_window_button)
-        .into_any_element();
-    crate::logging::startup_checkpoint("sidebar: media controls built");
-    media_controls
-}
-
-fn render_utility_controls(cx: &Context<PhoneControlApp>) -> AnyElement {
-    let screenshot_button = Button::new("mirroring-screenshot")
-        .icon(fluent_icon(include_bytes!("../assets/fluent/screenshot-20-regular.svg")))
-        .label("截图")
-        .tooltip("保存当前投屏画面")
-        .ghost()
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.preview_status = "截图功能正在迁移".to_owned();
-            cx.notify();
-        }))
-        .into_any_element();
-    let copy_text_button = Button::new("mirroring-copy-screen-text")
-        .icon(fluent_icon(include_bytes!("../assets/fluent/copy-20-regular.svg")))
-        .label("复制屏幕文字")
-        .tooltip("识别并复制屏幕文字")
-        .ghost()
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.preview_status = "屏幕文字识别功能正在迁移".to_owned();
-            cx.notify();
-        }))
-        .into_any_element();
-    let refresh_button = Button::new("mirroring-refresh-preview")
-        .icon(fluent_icon(include_bytes!("../assets/fluent/arrow-clockwise-20-regular.svg")))
-        .label("刷新设备")
-        .tooltip("刷新已识别的设备")
-        .ghost()
-        .on_click(cx.listener(|this, _, _, cx| {
-            match crate::apple_driver::scan_devices() {
-                Ok(devices) => {
-                    let previous = this.selected_apple_device.clone();
-                    this.apple_devices = devices;
-                    this.selected_apple_device = previous
-                        .filter(|id| this.apple_devices.iter().any(|device| &device.id == id))
-                        .or_else(|| this.apple_devices.first().map(|device| device.id.clone()));
-                    this.apple_driver_status = format!("已识别 {} 台设备", this.apple_devices.len());
-                }
-                Err(error) => this.apple_driver_status = error,
-            }
-            cx.notify();
-        }))
-        .into_any_element();
-    let send_files_button = Button::new("mirroring-send-files")
-        .icon(fluent_icon(include_bytes!("../assets/fluent/folder-open-20-regular.svg")))
-        .label("发送文件")
-        .tooltip("向 iPhone 发送文件")
-        .ghost()
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.preview_status = "文件发送功能正在迁移".to_owned();
-            cx.notify();
-        }))
-        .into_any_element();
-    let fullscreen_button = Button::new("mirroring-fullscreen")
-        .icon(fluent_icon(include_bytes!("../assets/fluent/full-screen-maximize-20-regular.svg")))
-        .label("全屏预览")
-        .tooltip("全屏预览")
-        .ghost()
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.preview_status = "全屏预览功能正在迁移".to_owned();
-            cx.notify();
-        }))
-        .into_any_element();
-    let utility_controls = div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(screenshot_button)
-        .child(copy_text_button)
-        .child(refresh_button)
-        .child(send_files_button)
-        .child(fullscreen_button)
-        .into_any_element();
-    crate::logging::startup_checkpoint("sidebar: utility controls built");
-    utility_controls
 }
 
 fn render_mirroring_actions_panel(
