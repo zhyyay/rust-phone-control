@@ -1545,6 +1545,108 @@ fn gpui_parent_changed(previous_parent: isize, new_parent: isize) -> bool {
     previous_parent != 0 && previous_parent != new_parent
 }
 
+/// A child HWND whose swap chain is owned by iPhoneMirror Core rather than
+/// this module's legacy D3D11 presenter. The Core session must detach from this
+/// HWND before this owner is dropped.
+pub(crate) struct IPhoneMirrorPreviewWindow {
+    hwnd: isize,
+}
+
+impl IPhoneMirrorPreviewWindow {
+    pub(crate) fn new(parent_hwnd: isize) -> anyhow::Result<Self> {
+        if parent_hwnd == 0 {
+            bail!("GPUI parent HWND is null");
+        }
+        const STATIC_CLASS: &[u16] = &[83, 84, 65, 84, 73, 67, 0];
+        const SURFACE_NAME: &[u16] = &[
+            82, 117, 115, 116, 80, 104, 111, 110, 101, 73, 80, 104, 111, 110, 101, 77, 105, 114,
+            114, 111, 114, 83, 117, 114, 102, 97, 99, 101, 0,
+        ];
+        let parent = HWND(parent_hwnd as *mut c_void);
+        let created = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                PCWSTR(STATIC_CLASS.as_ptr()),
+                PCWSTR(SURFACE_NAME.as_ptr()),
+                WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
+                0,
+                0,
+                1,
+                1,
+                Some(parent),
+                None,
+                None,
+                None,
+            )
+        }
+        .context("CreateWindowExW failed for the iPhoneMirror preview child")?;
+
+        if let Err(error) = install_native_preview_input(created) {
+            unsafe { DestroyWindow(created) };
+            return Err(error).context("install BLE input forwarding on iPhoneMirror preview");
+        }
+
+        let hwnd = created.0 as isize;
+        tracing::info!(
+            hwnd = format!("{hwnd:#x}"),
+            parent = format!("{parent_hwnd:#x}"),
+            "Created iPhoneMirror native preview child HWND"
+        );
+        Ok(Self { hwnd })
+    }
+
+    pub(crate) fn hwnd(&self) -> *mut c_void {
+        self.hwnd as *mut c_void
+    }
+
+    pub(crate) fn set_bounds(
+        &self,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        visible: bool,
+    ) -> anyhow::Result<()> {
+        let hwnd = HWND(self.hwnd as *mut c_void);
+        let (x, y, width, height) = if width <= 0 || height <= 0 {
+            (0, 0, 1, 1)
+        } else {
+            (x, y, width, height)
+        };
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                None,
+                x,
+                y,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER,
+            )
+        }
+        .context("SetWindowPos failed for the iPhoneMirror preview child")?;
+        unsafe { ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE }) };
+        Ok(())
+    }
+
+    pub(crate) fn destroy(&mut self) {
+        if self.hwnd == 0 {
+            return;
+        }
+        let hwnd = HWND(self.hwnd as *mut c_void);
+        if unsafe { IsWindow(hwnd) }.as_bool() {
+            unsafe { DestroyWindow(hwnd) };
+        }
+        self.hwnd = 0;
+    }
+}
+
+impl Drop for IPhoneMirrorPreviewWindow {
+    fn drop(&mut self) {
+        self.destroy();
+    }
+}
+
 /// Resolve the borrowed GPUI HWND without creating the legacy in-tree D3D11 presenter.
 pub(crate) fn resolve_gpui_window_hwnd(window: &gpui_kit::Window) -> anyhow::Result<isize> {
     let native_handle = HasWindowHandle::window_handle(window)

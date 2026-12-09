@@ -67,7 +67,7 @@ preview until the Rust/UI integration is complete.
 
 ## Rust integration boundary
 
-Implementation progress (commits `261cd796`, `adbee49`, `57bb60e`, and `15ba45b`): `src/airplay/iphonemirror.rs`
+Implementation progress (commits `261cd796`, `adbee49`, `57bb60e`, `15ba45b`, and the current preview-window commit): `src/airplay/iphonemirror.rs`
 now contains the Windows-only dynamic C ABI wrapper. It checks API version 18,
 loads the receiver/device/session/preview lifecycle exports, preserves the
 `airplay://` wireless device identity, and has compile-time-independent ABI
@@ -82,7 +82,9 @@ The Windows-only dynamic C ABI wrapper uses the already-present
 signatures needed for receiver start/status, wireless device enumeration,
 session create/status/attach/detach/stop/destroy, and shutdown. Unsafe FFI is
 isolated in that module. The application still needs a serialized lifecycle
-owner around this object.
+owner around this object. `src/video_renderer.rs` now also provides a separate
+child-HWND owner with BLE input forwarding for the iPhoneMirror renderer; it
+must be detached from the Core session before destruction.
 
 The wrapper must:
 - validate API version and every return code;
