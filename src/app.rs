@@ -449,6 +449,10 @@ impl Render for PhoneControlApp {
                     tracing::debug!("GPUI application-quit cleanup: frame poll task cancelled");
                 }
 
+                if let Some(task) = this.iphonemirror_task.take() {
+                    tracing::debug!("GPUI application-quit cleanup: cancelling iPhoneMirror task");
+                    drop(task);
+                }
                 if let Ok(mut view) = this.zenlink_video_view.lock() {
                     if let Some(view) = view.as_mut() {
                         view.stop();
@@ -1547,6 +1551,7 @@ fn airplay_connection_indicator(app: &PhoneControlApp) -> (&'static str, u32) {
         ("已断开", 0xEAB308)
     } else if app.preview_status.starts_with("D3D11 原生预览")
         || app.preview_status.starts_with("GPUI 图像回退（D3D11 不可用）")
+        || app.preview_status.starts_with("iPhoneMirror 原生预览")
     {
         ("连接成功", 0x22C55E)
     } else if app.preview_status.contains("失败") {
@@ -1736,6 +1741,36 @@ fn render_iphonemirror_controls(
                                     }
                                     cx.notify();
                                 });
+                                // Poll the Core session independently from the legacy
+                                // decoder mailbox so the UI reports real native frames.
+                                for _ in 0..240 {
+                                    cx.background_executor().timer(Duration::from_millis(500)).await;
+                                    let status = cx.background_executor().spawn(async move {
+                                        crate::airplay::iphonemirror_session_status()
+                                    }).await;
+                                    let Ok(status) = status else {
+                                        break;
+                                    };
+                                    let _ = this.update(cx, |this, cx| {
+                                        if this.iphonemirror_active {
+                                            if status.video_frames > 0 {
+                                                this.preview_status = "iPhoneMirror 原生预览".to_owned();
+                                            } else {
+                                                this.preview_status = "iPhoneMirror 等待视频帧".to_owned();
+                                            }
+                                            this.iphonemirror_status = format!(
+                                                "{} · {}x{} · {:.1} FPS · {:.1} ms · 视频帧 {}",
+                                                device_name,
+                                                status.width,
+                                                status.height,
+                                                status.fps,
+                                                status.latency_ms,
+                                                status.video_frames
+                                            );
+                                            cx.notify();
+                                        }
+                                    });
+                                }
                             });
                             this.iphonemirror_task = Some(task);
                             cx.notify();
