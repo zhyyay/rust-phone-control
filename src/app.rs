@@ -1740,6 +1740,7 @@ fn render_mirroring_actions_panel(
     let header = header.into_any_element();
     crate::logging::startup_checkpoint("sidebar: header built");
 
+    crate::logging::startup_checkpoint("sidebar: before wireless button");
     let wireless_button = Button::new("mirroring-wireless-control")
         .icon(fluent_icon(include_bytes!("../assets/fluent/phone-desktop-24-regular.svg")))
         .label("无线控制")
@@ -1756,6 +1757,8 @@ fn render_mirroring_actions_panel(
             cx.notify();
         }))
         .into_any_element();
+    crate::logging::startup_checkpoint("sidebar: wireless button built");
+
     let usb_button = Button::new("mirroring-usb-control")
         .icon(fluent_icon(include_bytes!("../assets/fluent/usb-plug-24-regular.svg")))
         .label("USB 控制")
@@ -1766,6 +1769,8 @@ fn render_mirroring_actions_panel(
             cx.notify();
         }))
         .into_any_element();
+    crate::logging::startup_checkpoint("sidebar: USB button built");
+
     let bluetooth_button = Button::new("mirroring-bluetooth-control")
         .icon(fluent_icon(include_bytes!("../assets/fluent/cursor-20-regular.svg")))
         .label("蓝牙鼠标控制")
@@ -1773,6 +1778,8 @@ fn render_mirroring_actions_panel(
         .ghost()
         .on_click(|_, _, _| start_ble())
         .into_any_element();
+    crate::logging::startup_checkpoint("sidebar: Bluetooth button built");
+
     let wireless_controls = div()
         .flex()
         .flex_col()
