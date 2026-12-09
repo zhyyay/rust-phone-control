@@ -14,11 +14,25 @@ struct ZenLinkSink {
 
 static AUDIO_QUEUE_DROPS: AtomicU64 = AtomicU64::new(0);
 
+static CONNECTED_DEVICE_NAME: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+fn connected_device_name_slot() -> &'static Mutex<Option<String>> {
+    CONNECTED_DEVICE_NAME.get_or_init(|| Mutex::new(None))
+}
+
+pub(super) fn connected_device_name() -> Option<String> {
+    connected_device_name_slot().lock().ok().and_then(|name| name.clone())
+}
+
+
 impl zenlink_airplay::Sink for ZenLinkSink {
     fn state(&self, state: zenlink_airplay::State) {
         tracing::info!(?state, "ZenLink AirPlay receiver state changed");
         match state {
             zenlink_airplay::State::Waiting => {
+                if let Ok(mut name) = connected_device_name_slot().lock() {
+                    *name = None;
+                }
                 tracing::info!("ZenLink AirPlay state: waiting for iPhone");
                 if let Ok(mut audio) = self.audio.lock() {
                     // Dropping the last sender ends the per-session decoder and
@@ -33,6 +47,9 @@ impl zenlink_airplay::Sink for ZenLinkSink {
                 }
             }
             zenlink_airplay::State::Connected(name) => {
+                if let Ok(mut connected_name) = connected_device_name_slot().lock() {
+                    *connected_name = Some(name.clone());
+                }
                 tracing::info!(device = %name, "ZenLink AirPlay device connected; starting VideoSource");
                 super::zenlink_video_source::set_receiver_state(1);
                 super::set_pipeline_stage(2);
