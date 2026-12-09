@@ -494,16 +494,25 @@ impl BleHidService {
         let keyboard_count = self.keyboard_subscribers.load(Ordering::Acquire);
         let mouse_id = self.mouse_connected_device_id.lock().unwrap_or_else(|p| p.into_inner());
         let keyboard_id = self.keyboard_connected_device_id.lock().unwrap_or_else(|p| p.into_inner());
+
+        if self.stopped.load(Ordering::Acquire) || (mouse_count == 0 && keyboard_count == 0) {
+            return BleConnectionState::Disconnected;
+        }
+        if self.suspended.load(Ordering::Acquire) {
+            return BleConnectionState::Suspended;
+        }
+
         let same_single_peer = mouse_count == 1
             && keyboard_count == 1
             && mouse_id.is_some()
             && mouse_id == keyboard_id;
-        connection_state_from_flags(
-            same_single_peer,
-            same_single_peer,
-            self.suspended.load(Ordering::Acquire),
-            self.stopped.load(Ordering::Acquire),
-        )
+        if same_single_peer {
+            BleConnectionState::Ready
+        } else {
+            // Multiple subscribers or different hosts on the two HID reports are
+            // deliberately treated as not-ready. Never send input in this state.
+            BleConnectionState::PartiallySubscribed
+        }
     }
 
     /// Returns the Windows device ID of the subscribed BLE host.
