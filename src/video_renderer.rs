@@ -43,7 +43,7 @@ use windows_062::Win32::{
             IDXGISwapChain1,
         },
         Gdi::{
-            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DeleteObject, DIB_RGB_COLORS,
         },
     },
     UI::{
