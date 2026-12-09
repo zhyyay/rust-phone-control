@@ -1729,6 +1729,8 @@ fn render_iphonemirror_controls(
                                             match activated {
                                                 Ok(()) => {
                                                     this.iphonemirror_active = true;
+                                                    this.preview_has_presented_frame = false;
+                                                    this.preview_status = "iPhoneMirror 等待视频帧".to_owned();
                                                     this.iphonemirror_status = format!("{device_name} 已连接，正在等待视频帧");
                                                 }
                                                 Err(error) => {
