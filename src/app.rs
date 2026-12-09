@@ -825,6 +825,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                 };
                 Button::new("airplay-toggle-header")
                     .primary()
+                    .rounded(cx.theme().radius_full())
                     .icon(button_icon)
                     .label(button_label)
                     .disabled(app.iphonemirror_busy)
