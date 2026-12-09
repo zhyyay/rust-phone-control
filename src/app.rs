@@ -888,8 +888,8 @@ fn render_iphonemirror_controls(
             .items_center()
             .justify_between()
             .gap_2()
-            .child(Label::new(label).text_color(gpui_kit::rgb(0x6B7280)))
-            .child(Label::new(value).text_color(gpui_kit::rgb(0x111827)))
+            .child(div().text_color(gpui_kit::rgb(0x6B7280)).child(Label::new(label)))
+            .child(div().text_color(gpui_kit::rgb(0x111827)).child(Label::new(value)))
     };
 
     div()
@@ -917,9 +917,8 @@ fn render_iphonemirror_controls(
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(Icon::new(fluent_icon(include_bytes!("../assets/fluent/phone-20-regular.svg"))))
-                                .child(Label::new(device_name.to_owned())
-                                    .text_color(gpui_kit::rgb(0x111827))),
+                                .child(div().text_color(gpui_kit::rgb(0x2563EB)).child(Label::new("▯")))
+                                .child(div().text_color(gpui_kit::rgb(0x111827)).child(Label::new(device_name.to_owned()))),
                         )
                         .child(
                             div()
@@ -927,12 +926,11 @@ fn render_iphonemirror_controls(
                                 .py_1()
                                 .rounded_full()
                                 .bg(gpui_kit::rgb(if connected { 0xDCFCE7 } else { 0xF3F4F6 }))
-                                .child(Label::new(if connected { "● AirPlay" } else { "○ AirPlay" })
-                                    .text_color(gpui_kit::rgb(if connected { 0x15803D } else { 0x6B7280 }))),
+                                .child(div().text_color(gpui_kit::rgb(if connected { 0x15803D } else { 0x6B7280 }))
+                                    .child(Label::new(if connected { "● AirPlay" } else { "○ AirPlay" }))),
                         ),
                 )
-                .child(Label::new(device_detail)
-                    .text_color(gpui_kit::rgb(0x4B5563))),
+                .child(div().text_color(gpui_kit::rgb(0x4B5563)).child(Label::new(device_detail))),
         )
         .child(
             div()
@@ -1077,15 +1075,14 @@ fn render_mirroring_actions_panel(
                 .items_center()
                 .justify_between()
                 .h(px(32.))
-                .child(Label::new("投屏来源").text_color(gpui_kit::rgb(0x111827)))
+                .child(div().text_color(gpui_kit::rgb(0x111827)).child(Label::new("投屏来源")))
                 .child(
                     div()
                         .px_2()
                         .py_1()
                         .rounded_full()
                         .bg(gpui_kit::rgb(0xF3F4F6))
-                        .child(Label::new(format!("{source_count} 个来源"))
-                            .text_color(gpui_kit::rgb(0x6B7280))),
+                        .child(div().text_color(gpui_kit::rgb(0x6B7280)).child(Label::new(format!("{source_count} 个来源")))),
                 ),
         )
         .child(render_iphonemirror_controls(app, cx))
