@@ -43,8 +43,8 @@ use windows_062::Win32::{
             IDXGISwapChain1,
         },
         Gdi::{
-            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
-            DeleteObject,
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, CreateRoundRectRgn,
+            DIB_RGB_COLORS, DeleteObject,
         },
     },
     UI::{
@@ -53,7 +53,7 @@ use windows_062::Win32::{
             CallWindowProcW, CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyCursor,
             DestroyWindow, GWLP_WNDPROC, HCURSOR, HTCLIENT, ICONINFO, IsWindow, SW_HIDE, SW_SHOW,
             SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOZORDER, SetCursor,
-            SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_CAPTURECHANGED,
+            SetWindowLongPtrW, SetWindowPos, SetWindowRgn, ShowWindow, WINDOW_EX_STYLE, WM_CAPTURECHANGED,
             WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN,
             WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
             WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_XBUTTONDBLCLK,
@@ -1647,6 +1647,22 @@ impl IPhoneMirrorPreviewWindow {
             )
         }
         .context("SetWindowPos failed for the iPhoneMirror preview child")?;
+
+        // The preview is a native child HWND, so GPUI's rounded clipping does
+        // not clip its pixels. Apply a real Win32 window region to round the
+        // phone display corners without changing the video renderer.
+        let corner_diameter = ((width.min(height) as f32 * 0.045).round() as i32)
+            .clamp(24, 48);
+        let region = unsafe {
+            CreateRoundRectRgn(0, 0, width + 1, height + 1, corner_diameter, corner_diameter)
+        };
+        if !region.is_invalid() {
+            let applied = unsafe { SetWindowRgn(hwnd, Some(region), true) };
+            if applied == 0 {
+                unsafe { DeleteObject(region) };
+                anyhow::bail!("SetWindowRgn failed for the iPhoneMirror preview child");
+            }
+        }
         unsafe { ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE }) };
         Ok(())
     }
