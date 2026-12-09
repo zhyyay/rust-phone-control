@@ -944,7 +944,7 @@ fn render_iphonemirror_controls(
                 .border_color(gpui_kit::rgb(0xE5E7EB))
                 .child(detail_row(
                     "连接状态",
-                    if connected { "✓ Connected via AirPlay".to_owned() } else { "等待 AirPlay 连接".to_owned() },
+                    if connected { "已连接".to_owned() } else { "等待连接".to_owned() },
                 ))
                 .child(detail_row(
                     "画面规格",
