@@ -1559,8 +1559,10 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .bg(gpui_kit::rgb(0xFFFFFF)).border_1().border_color(gpui_kit::rgb(0xE5E7EB))
                 .child(Label::new("接收画质"))
                 .child(Label::new("选择接收端能力档位"))
-                .child(div().flex().gap_2()
-                    .child(Button::new("settings-quality-smooth").primary()
+                .child(div().flex().flex_col().gap_2()
+                    .child(Button::new("settings-quality-smooth")
+                        .when(app.mirroring_quality == 0, |button| button.primary())
+                        .when(app.mirroring_quality != 0, |button| button.ghost())
                         .label(if app.mirroring_quality == 0 { "✓ 流畅 720p" } else { "流畅 720p" })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.mirroring_quality = 0;
@@ -1569,7 +1571,9 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                             if let Err(error) = this.app_settings.save() { tracing::warn!(error = %format!("{error:#}"), "Could not persist application settings"); }
                             cx.notify();
                         })))
-                    .child(Button::new("settings-quality-standard").primary()
+                     .child(Button::new("settings-quality-standard")
+                        .when(app.mirroring_quality == 1, |button| button.primary())
+                        .when(app.mirroring_quality != 1, |button| button.ghost())
                         .label(if app.mirroring_quality == 1 { "✓ 标准 1080p" } else { "标准 1080p" })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.mirroring_quality = 1;
@@ -1578,7 +1582,9 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                             if let Err(error) = this.app_settings.save() { tracing::warn!(error = %format!("{error:#}"), "Could not persist application settings"); }
                             cx.notify();
                         })))
-                    .child(Button::new("settings-quality-high").primary()
+                     .child(Button::new("settings-quality-high")
+                        .when(app.mirroring_quality == 2, |button| button.primary())
+                        .when(app.mirroring_quality != 2, |button| button.ghost())
                         .label(if app.mirroring_quality == 2 { "✓ 高清 1440p" } else { "高清 1440p" })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.mirroring_quality = 2;
