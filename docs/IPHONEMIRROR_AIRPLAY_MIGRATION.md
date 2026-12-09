@@ -67,20 +67,22 @@ preview until the Rust/UI integration is complete.
 
 ## Rust integration boundary
 
-Implementation progress (commit `261cd796`): `src/airplay/iphonemirror.rs`
+Implementation progress (commits `261cd796`, `adbee49`, `57bb60e`, and `15ba45b`): `src/airplay/iphonemirror.rs`
 now contains the Windows-only dynamic C ABI wrapper. It checks API version 18,
 loads the receiver/device/session/preview lifecycle exports, preserves the
 `airplay://` wireless device identity, and has compile-time-independent ABI
 size unit tests for `DeviceInfo`, `CaptureOptions`, and `CaptureStatus`.
-The wrapper is not yet selected by the application startup path and has not
-been compiled on Windows or exercised against the native DLL.
+The wrapper includes receiver readiness polling and session frame/status
+queries. The native build/staging script is also present. Neither has yet been
+compiled on the user's Windows machine or exercised against the native DLL.
 
 
-Implement a Windows-only, version-checked dynamic C ABI wrapper using the
-already-present `libloading` dependency. Mirror only the exact public ABI
-structs and function signatures needed for receiver start/status, wireless
-device enumeration, session create/status/attach/detach/stop/destroy, and
-shutdown. Keep all unsafe FFI inside that module.
+The Windows-only dynamic C ABI wrapper uses the already-present
+`libloading` dependency. It mirrors only the public ABI structs and function
+signatures needed for receiver start/status, wireless device enumeration,
+session create/status/attach/detach/stop/destroy, and shutdown. Unsafe FFI is
+isolated in that module. The application still needs a serialized lifecycle
+owner around this object.
 
 The wrapper must:
 - validate API version and every return code;
@@ -93,10 +95,12 @@ The wrapper must:
 - report upstream diagnostics without claiming that a device is paired or
   FairPlay-authorized unless upstream status actually establishes that fact.
 
-Build and package `iPhoneMirror.Core.dll`, `WirelessHost`, and all runtime
-dependencies from the pinned submodule. Preserve upstream notices and every
-third-party license/source obligation. Do not hand-launch WirelessHost or
-reimplement its named-pipe protocol when the Core API is available.
+The PowerShell staging script builds and packages `iPhoneMirror.Core.dll`,
+`WirelessHost`, runtime dependencies, and available upstream license notices
+from the pinned submodule. It still needs a successful Windows build run.
+Preserve upstream notices and every third-party license/source obligation. Do
+not hand-launch WirelessHost or reimplement its named-pipe protocol when the
+Core API is available.
 
 ## Rendering and input
 

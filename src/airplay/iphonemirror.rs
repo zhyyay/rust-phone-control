@@ -13,6 +13,7 @@ use std::{
     os::windows::ffi::OsStrExt,
     path::Path,
     ptr,
+    time::{Duration, Instant},
 };
 
 const API_VERSION: u32 = 18;
@@ -229,7 +230,7 @@ impl IPhoneMirrorCore {
     pub fn start_receiver(
         &mut self,
         receiver_name: &str,
-        wireless_host_exe: impl AsRef<OsStr>,
+        wireless_host_exe: impl AsRef<Path>,
         width: u32,
         height: u32,
         fps: u32,
@@ -249,8 +250,10 @@ impl IPhoneMirrorCore {
             "unsupported iPhoneMirror receiver profile {width}x{height}@{fps}"
         );
 
+        let host_path = wireless_host_exe.as_ref();
+        ensure!(host_path.is_file(), "iPhoneMirror WirelessHost executable does not exist: {}", host_path.display());
         let name = wide_null(receiver_name);
-        let host = wide_null_os(wireless_host_exe.as_ref());
+        let host = wide_null_os(host_path.as_os_str());
         let result = unsafe {
             (self.api.receiver_start)(
                 name.as_ptr(), host.as_ptr(), width, height, fps, raop_port,
@@ -267,6 +270,25 @@ impl IPhoneMirrorCore {
             "iPhoneMirror AirPlay receiver start requested"
         );
         Ok(())
+    }
+
+    pub fn wait_until_ready(&self, timeout: Duration) -> Result<()> {
+        ensure!(self.receiver_started, "wireless receiver is not started");
+        let deadline = Instant::now() + timeout;
+        loop {
+            let (running, ready) = self.receiver_status()?;
+            if ready {
+                tracing::info!(running, "iPhoneMirror AirPlay receiver is ready");
+                return Ok(());
+            }
+            if !running {
+                bail!("iPhoneMirror WirelessHost exited before the receiver became ready");
+            }
+            if Instant::now() >= deadline {
+                bail!("timed out waiting for iPhoneMirror AirPlay receiver readiness");
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 
     pub fn receiver_status(&self) -> Result<(bool, bool)> {
