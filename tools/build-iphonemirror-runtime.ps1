@@ -18,6 +18,25 @@ $actualRevision = (& git -C $SourceRoot rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0 -or $actualRevision -ne $ExpectedRevision) {
     throw "Unexpected iPhoneMirror revision. Expected $ExpectedRevision, found $actualRevision"
 }
+$DiagnosticPatch = Join-Path $RepoRoot 'patches\iphonemirror-dnssd-diagnostics.patch'
+if (Test-Path -LiteralPath $DiagnosticPatch -PathType Leaf) {
+    & git -C $SourceRoot apply --reverse --check $DiagnosticPatch 2>$null
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host 'iPhoneMirror DNS-SD diagnostics patch is already applied.'
+    }
+    else {
+        & git -C $SourceRoot apply --check $DiagnosticPatch
+        if ($LASTEXITCODE -ne 0) {
+            throw 'iPhoneMirror DNS-SD diagnostics patch does not apply cleanly to the pinned submodule.'
+        }
+        & git -C $SourceRoot apply $DiagnosticPatch
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to apply iPhoneMirror DNS-SD diagnostics patch: $LASTEXITCODE"
+        }
+        Write-Host 'Applied iPhoneMirror DNS-SD diagnostics patch.'
+    }
+}
+
 if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
     throw 'CMake 3.25 or newer is required and must be available on PATH.'
 }
