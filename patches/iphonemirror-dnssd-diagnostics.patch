@@ -1,10 +1,8 @@
 diff --git a/src/WirelessHost/DnsSdShim.cpp b/src/WirelessHost/DnsSdShim.cpp
 --- a/src/WirelessHost/DnsSdShim.cpp
 +++ b/src/WirelessHost/DnsSdShim.cpp
-@@ -29,4 +29,32 @@
- 
+@@ -30,1 +30,29 @@
  namespace {
- 
 +void dns_sd_diagnostic(std::string_view message) noexcept {
 +    try {
 +        std::array<wchar_t, MAX_PATH> path{};
@@ -17,7 +15,6 @@ diff --git a/src/WirelessHost/DnsSdShim.cpp b/src/WirelessHost/DnsSdShim.cpp
 +            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
 +            nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
 +        if (handle == INVALID_HANDLE_VALUE) return;
-+
 +        SYSTEMTIME now{};
 +        GetLocalTime(&now);
 +        const auto line = std::format(
@@ -32,25 +29,18 @@ diff --git a/src/WirelessHost/DnsSdShim.cpp b/src/WirelessHost/DnsSdShim.cpp
 +    } catch (...) {
 +    }
 +}
-+
- std::wstring receiver_mode() {
-@@ -697,5 +723,14 @@
-     }
- 
+@@ -697,1 +725,4 @@
      pin_dns_sd_module();
 +    dns_sd_diagnostic(std::format(
-+        "register_begin service={} type={} requested_interface={} selected_interface={} native_interface={}",
-+        logical->name, logical->regtype, logical->requested_interface,
-+        interface_index, operation->request.InterfaceIndex));
-     const auto status = DnsServiceRegister(&operation->request,
++        "register_begin service={} type={} interface={} native_interface={}",
++        logical->name, logical->regtype, interface_index, operation->request.InterfaceIndex));
+@@ -699,1 +730,5 @@
          &operation->cancel);
 +    dns_sd_diagnostic(std::format(
 +        "register_return service={} type={} interface={} status={} status_hex=0x{:08X} callback_started={}",
 +        logical->name, logical->regtype, interface_index, status,
-+        static_cast<std::uint32_t>(status),
-+        operation->completion.callback_started()));
-@@ -780,3 +817,9 @@
-     }
++        static_cast<std::uint32_t>(status), operation->completion.callback_started()));
+@@ -781,1 +817,6 @@
      const auto& logical = operation->logical;
 +    if (operation->kind == DnsOperationKind::Register) {
 +        dns_sd_diagnostic(std::format(
@@ -58,32 +48,18 @@ diff --git a/src/WirelessHost/DnsSdShim.cpp b/src/WirelessHost/DnsSdShim.cpp
 +            logical->name, logical->regtype, operation->logical_interface,
 +            status, static_cast<std::uint32_t>(status)));
 +    }
-     try {
-@@ -939,6 +982,9 @@
-         // record. Combined mode follows AirPlay receivers such as UxPlay and
-         // publishes the matching RAOP and AirPlay records as one device.
+@@ -941,1 +982,4 @@
          if (!media_mode && !audio_withdrawal_test) {
 +            dns_sd_diagnostic(std::format(
 +                "register_skipped service={} type=_raop._tcp mode=mirror port={}",
 +                name, network_port));
-             *output = registration.release();
-             return 0;
-         }
-@@ -964,3 +1010,7 @@
-     auto service_name = instance_name + L"." + widen(regtype) + L".local";
+@@ -965,1 +1009,4 @@
      const auto selected_interface = preferred_dns_sd_interface(interface_index);
-     registration->interface_index = selected_interface.value_or(0);
 +    dns_sd_diagnostic(std::format(
 +        "register_request name={} type={} port={} requested_interface={} selected_interface={}",
-+        name, regtype, network_port, interface_index,
-+        selected_interface.value_or(0)));
-@@ -1039,5 +1089,9 @@
-     // servers just because DNS-SD is unavailable on one adapter.
++        name, regtype, network_port, interface_index, selected_interface.value_or(0)));
+@@ -1040,1 +1087,4 @@
      if (!logical->instance) {
 +        dns_sd_diagnostic(std::format(
 +            "construct_instance_failed name={} type={} requested_interface={} selected_interface={} port={}",
-+            name, regtype, interface_index,
-+            selected_interface.value_or(0), network_port));
-         *output = registration.release();
-         return 0;
-     }
++            name, regtype, interface_index, selected_interface.value_or(0), network_port));
