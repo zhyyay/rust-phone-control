@@ -244,7 +244,7 @@ impl Inner {
             if req.method == "TEARDOWN" && idle {
                 break "client_teardown";
             }
-        }
+        };
         log::info!(
             "airplay: {ip} disconnected; reason={close_reason}, last_request={last_method} {last_url}, cseq={last_cseq}"
         );
