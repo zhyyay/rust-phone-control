@@ -1587,6 +1587,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                 .child(
                     Button::new("airplay-start-header")
                         .primary()
+                        .icon(fluent_icon(include_bytes!("../assets/fluent/video-recording-20-regular.svg")))
                         .label("开始")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.airplay_status = start_airplay_status();
@@ -1595,6 +1596,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                 )
                 .child(
                     Button::new("airplay-stop-header")
+                        .icon(fluent_icon(include_bytes!("../assets/fluent/dismiss-20-regular.svg")))
                         .label("停止")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.airplay_status = stop_airplay_status();
@@ -1603,6 +1605,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                 )
                 .child(
                     Button::new("open-settings")
+                        .icon(fluent_icon(include_bytes!("../assets/fluent/settings-24-regular.svg")))
                         .label(if app.show_settings {
                             "关闭设置"
                         } else {
@@ -1707,6 +1710,7 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
                 .child(Label::new("已识别设备"))
                 .child(
                     Button::new("refresh-apple-devices")
+                        .icon(fluent_icon(include_bytes!("../assets/fluent/arrow-clockwise-20-regular.svg")))
                         .label("刷新设备")
                         .on_click(cx.listener(|this, _, _, cx| {
                             match crate::apple_driver::scan_devices() {
