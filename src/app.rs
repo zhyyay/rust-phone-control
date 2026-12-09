@@ -1611,8 +1611,15 @@ fn render_iphonemirror_controls(
                 .child(Label::new(app.iphonemirror_status.clone()))
                 .children(app.iphonemirror_devices.iter().map(|device| {
                     let device_id = device.id.clone();
-                    let device_name = device.name.clone();
-                    Button::new(format!("iphonemirror-device-{device_id}"))
+                    let device_name = if device.name.is_empty() { "iPhone（未提供名称）".to_owned() } else { device.name.clone() };
+                    let product_type = if device.product_type.is_empty() { "型号：暂不可获取".to_owned() } else { format!("型号：{}", device.product_type) };
+                    let os_version = if device.os_version.is_empty() { "iOS：暂不可获取".to_owned() } else { format!("iOS：{}", device.os_version) };
+                    let connection_type = if device.connection_type.is_empty() { "连接方式：AirPlay".to_owned() } else { format!("连接方式：{}", device.connection_type) };
+                    let device_status = if device.status.is_empty() { "状态：已发现".to_owned() } else { format!("状态：{}", device.status) };
+                    div().flex().flex_col().gap_1().p_2().rounded_lg()
+                        .bg(gpui_kit::rgb(0xFFFFFF))
+                        .border_1().border_color(gpui_kit::rgb(0xE5E7EB))
+                        .child(Button::new(format!("iphonemirror-device-{device_id}"))
                         .label(format!("连接 {device_name}"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if this.iphonemirror_busy || this.iphonemirror_active {
@@ -1708,7 +1715,11 @@ fn render_iphonemirror_controls(
                             });
                             this.iphonemirror_task = Some(task);
                             cx.notify();
-                        }))
+                        })))
+                        .child(Label::new(product_type))
+                        .child(Label::new(os_version))
+                        .child(Label::new(connection_type))
+                        .child(Label::new(device_status))
                 })),
         )
         .child(
