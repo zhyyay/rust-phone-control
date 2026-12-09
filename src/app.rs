@@ -1697,39 +1697,32 @@ fn render_mirroring_actions_panel(
 ) -> impl IntoElement {
     crate::logging::startup_checkpoint("sidebar: mirroring panel entered");
     let selected_device = app.selected_apple_device.clone();
-    div()
+
+    let header = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(px(36.))
+        .child(Label::new("投屏操作"))
+        .child(
+            Button::new("mirroring-open-devices")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/projection-screen-24-regular.svg")))
+                .tooltip("打开设备列表")
+                .ghost()
+                .compact()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.active_navigation = 1;
+                    cx.notify();
+                }))
+                .into_any_element(),
+        )
+        .into_any_element();
+    crate::logging::startup_checkpoint("sidebar: header built");
+
+    let wireless_controls = div()
         .flex()
         .flex_col()
-        .w(px(300.))
-        .h_full()
-        .min_h(px(0.))
-        .overflow_y_scrollbar()
-        .p_3()
         .gap_2()
-        .rounded_xl()
-        .bg(gpui_kit::rgb(0xFFFFFF))
-        .border_1()
-        .border_color(gpui_kit::rgb(0xE5E7EB))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .h(px(36.))
-                .child(Label::new("投屏操作"))
-                .child(
-                    Button::new("mirroring-open-devices")
-                        .icon(fluent_icon(include_bytes!("../assets/fluent/projection-screen-24-regular.svg")))
-                        .tooltip("打开设备列表")
-                        .ghost()
-                        .compact()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.active_navigation = 1;
-                            cx.notify();
-                        })),
-                ),
-        )
-        .child(Label::new("无线镜像、蓝牙控制与预览工具"))
         .child(
             Button::new("mirroring-wireless-control")
                 .icon(fluent_icon(include_bytes!("../assets/fluent/phone-desktop-24-regular.svg")))
@@ -1745,7 +1738,8 @@ fn render_mirroring_actions_panel(
                         None => "请先到设备列表选择已配对的 iPhone".to_owned(),
                     };
                     cx.notify();
-                })).into_any_element(),
+                }))
+                .into_any_element(),
         )
         .child(
             Button::new("mirroring-usb-control")
@@ -1756,7 +1750,8 @@ fn render_mirroring_actions_panel(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.apple_driver_status = "无线投屏与蓝牙控制不需要连接 USB 数据线".to_owned();
                     cx.notify();
-                })).into_any_element(),
+                }))
+                .into_any_element(),
         )
         .child(
             Button::new("mirroring-bluetooth-control")
@@ -1764,9 +1759,16 @@ fn render_mirroring_actions_panel(
                 .label("蓝牙鼠标控制")
                 .tooltip("启动 iPhoneMirror BLE HID 控制")
                 .ghost()
-                .on_click(|_, _, _| start_ble()).into_any_element(),
+                .on_click(|_, _, _| start_ble())
+                .into_any_element(),
         )
-        .child(div().w_full().h(px(1.)).my_1().bg(gpui_kit::rgb(0xE5E7EB)))
+        .into_any_element();
+    crate::logging::startup_checkpoint("sidebar: wireless controls built");
+
+    let media_controls = div()
+        .flex()
+        .flex_col()
+        .gap_2()
         .child(
             Button::new("mirroring-media-output")
                 .icon(fluent_icon(include_bytes!("../assets/fluent/video-recording-20-regular.svg")))
@@ -1776,7 +1778,8 @@ fn render_mirroring_actions_panel(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.external_receiver_status = "媒体输出设置正在迁移".to_owned();
                     cx.notify();
-                })).into_any_element(),
+                }))
+                .into_any_element(),
         )
         .child(
             Button::new("mirroring-image-settings")
@@ -1788,7 +1791,8 @@ fn render_mirroring_actions_panel(
                     this.show_settings = true;
                     this.active_navigation = 3;
                     cx.notify();
-                })).into_any_element(),
+                }))
+                .into_any_element(),
         )
         .child(
             Button::new("mirroring-separate-window")
@@ -1799,8 +1803,16 @@ fn render_mirroring_actions_panel(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.preview_status = "独立预览窗口功能正在迁移".to_owned();
                     cx.notify();
-                })).into_any_element(),
+                }))
+                .into_any_element(),
         )
+        .into_any_element();
+    crate::logging::startup_checkpoint("sidebar: media controls built");
+
+    let utility_controls = div()
+        .flex()
+        .flex_col()
+        .gap_2()
         .child(
             Button::new("mirroring-screenshot")
                 .icon(fluent_icon(include_bytes!("../assets/fluent/screenshot-20-regular.svg")))
@@ -1810,7 +1822,8 @@ fn render_mirroring_actions_panel(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.preview_status = "截图功能正在迁移".to_owned();
                     cx.notify();
-                })).into_any_element(),
+                }))
+                .into_any_element(),
         )
         .child(
             Button::new("mirroring-copy-screen-text")
@@ -1821,7 +1834,8 @@ fn render_mirroring_actions_panel(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.preview_status = "屏幕文字识别功能正在迁移".to_owned();
                     cx.notify();
-                })).into_any_element(),
+                }))
+                .into_any_element(),
         )
         .child(
             Button::new("mirroring-refresh-preview")
@@ -1842,7 +1856,8 @@ fn render_mirroring_actions_panel(
                         Err(error) => this.apple_driver_status = error,
                     }
                     cx.notify();
-                })).into_any_element(),
+                }))
+                .into_any_element(),
         )
         .child(
             Button::new("mirroring-send-files")
@@ -1853,7 +1868,8 @@ fn render_mirroring_actions_panel(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.preview_status = "文件发送功能正在迁移".to_owned();
                     cx.notify();
-                })).into_any_element(),
+                }))
+                .into_any_element(),
         )
         .child(
             Button::new("mirroring-fullscreen")
@@ -1864,14 +1880,48 @@ fn render_mirroring_actions_panel(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.preview_status = "全屏预览功能正在迁移".to_owned();
                     cx.notify();
-                })).into_any_element(),
+                }))
+                .into_any_element(),
         )
-        .child(div().flex_1())
-        .child(Label::new(if app.ble_connection_status.is_empty() {
-            "蓝牙 HID：未启动"
-        } else {
-            app.ble_connection_status.as_str()
-        }))
+        .into_any_element();
+    crate::logging::startup_checkpoint("sidebar: utility controls built");
+
+    let separator = div()
+        .w_full()
+        .h(px(1.))
+        .my_1()
+        .bg(gpui_kit::rgb(0xE5E7EB))
+        .into_any_element();
+    let footer = Label::new(if app.ble_connection_status.is_empty() {
+        "蓝牙 HID：未启动"
+    } else {
+        app.ble_connection_status.as_str()
+    })
+    .into_any_element();
+
+    crate::logging::startup_checkpoint("sidebar: assembling panel");
+    div()
+        .flex()
+        .flex_col()
+        .w(px(300.))
+        .h_full()
+        .min_h(px(0.))
+        .overflow_y_scrollbar()
+        .p_3()
+        .gap_2()
+        .rounded_xl()
+        .bg(gpui_kit::rgb(0xFFFFFF))
+        .border_1()
+        .border_color(gpui_kit::rgb(0xE5E7EB))
+        .child(header)
+        .child(Label::new("无线镜像、蓝牙控制与预览工具"))
+        .child(wireless_controls)
+        .child(separator)
+        .child(media_controls)
+        .child(utility_controls)
+        .child(div().flex_1().into_any_element())
+        .child(footer)
+        .into_any_element()
 }
 
 fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
