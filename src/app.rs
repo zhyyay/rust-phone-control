@@ -1608,7 +1608,15 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .child(Label::new("配置 Rust Phone Control")))
             .child(Button::new("close-settings").label("返回投屏")
                 .on_click(cx.listener(|this, _, _, cx| { this.show_settings = false; this.active_navigation = 0; cx.notify(); }))))
-        .child(div().flex().flex_1().min_h(px(0.)).gap_3().child(navigation).child(section))
+        .child(
+            div().flex().flex_1().min_h(px(0.)).gap_3()
+                .child(navigation)
+                .child(
+                    div().flex().flex_col().flex_1().min_w(px(0.)).min_h(px(0.))
+                        .overflow_y_scrollbar()
+                        .child(section)
+                )
+        )
 }
 fn pending_airplay_approval_panel(
     app: &PhoneControlApp,
