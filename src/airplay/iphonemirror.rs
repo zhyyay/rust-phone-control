@@ -226,20 +226,20 @@ impl IPhoneMirrorCore {
 
         let api = unsafe {
             Api {
-                initialize: symbol(&library, b"im_initialize\\0")?,
-                shutdown: symbol(&library, b"im_shutdown\\0")?,
-                api_version: symbol(&library, b"im_api_version\\0")?,
-                last_error: symbol(&library, b"im_last_error\\0")?,
-                receiver_start: symbol(&library, b"im_wireless_receiver_start_with_port\\0")?,
-                receiver_stop: symbol(&library, b"im_wireless_receiver_stop\\0")?,
-                receiver_status: symbol(&library, b"im_wireless_receiver_get_status\\0")?,
-                refresh_devices: symbol(&library, b"im_refresh_wireless_devices\\0")?,
-                session_create: symbol(&library, b"im_wireless_session_create\\0")?,
-                session_get_status: symbol(&library, b"im_session_get_status\\0")?,
-                session_attach_preview: symbol(&library, b"im_session_attach_preview\\0")?,
-                session_detach_preview: symbol(&library, b"im_session_detach_preview\\0")?,
-                session_stop: symbol(&library, b"im_session_stop\\0")?,
-                session_destroy: symbol(&library, b"im_session_destroy\\0")?,
+                initialize: symbol(&library, b"im_initialize\0")?,
+                shutdown: symbol(&library, b"im_shutdown\0")?,
+                api_version: symbol(&library, b"im_api_version\0")?,
+                last_error: symbol(&library, b"im_last_error\0")?,
+                receiver_start: symbol(&library, b"im_wireless_receiver_start_with_port\0")?,
+                receiver_stop: symbol(&library, b"im_wireless_receiver_stop\0")?,
+                receiver_status: symbol(&library, b"im_wireless_receiver_get_status\0")?,
+                refresh_devices: symbol(&library, b"im_refresh_wireless_devices\0")?,
+                session_create: symbol(&library, b"im_wireless_session_create\0")?,
+                session_get_status: symbol(&library, b"im_session_get_status\0")?,
+                session_attach_preview: symbol(&library, b"im_session_attach_preview\0")?,
+                session_detach_preview: symbol(&library, b"im_session_detach_preview\0")?,
+                session_stop: symbol(&library, b"im_session_stop\0")?,
+                session_destroy: symbol(&library, b"im_session_destroy\0")?,
             }
         };
 
