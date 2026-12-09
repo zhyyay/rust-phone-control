@@ -207,18 +207,13 @@ impl Inner {
         let mut last_method = String::new();
         let mut last_url = String::new();
         let mut last_cseq = String::new();
-        let mut close_reason = "peer_closed_eof";
-        loop {
+        let close_reason = loop {
             let req = match crate::rtsp::read_detailed(&mut r).await {
                 Ok(Some(req)) => req,
-                Ok(None) => {
-                    close_reason = "peer_closed_eof";
-                    break;
-                }
+                Ok(None) => break "peer_closed_eof",
                 Err(error) => {
-                    close_reason = "rtsp_read_failed";
                     log::warn!("airplay: {ip} RTSP request read failed: {error}");
-                    break;
+                    break "rtsp_read_failed";
                 }
             };
             last_method.clone_from(&req.method);
@@ -239,17 +234,15 @@ impl Inner {
                 .write_all(&crate::rtsp::reply(status, cseq, &extra, &body))
                 .await
             {
-                close_reason = "rtsp_response_write_failed";
                 log::warn!("airplay: {ip} RTSP response write failed: {error}");
-                break;
+                break "rtsp_response_write_failed";
             }
             let idle = {
                 let s = self.streams.lock().unwrap();
                 s.mirror.is_none() && s.audio.is_empty()
             };
             if req.method == "TEARDOWN" && idle {
-                close_reason = "client_teardown";
-                break;
+                break "client_teardown";
             }
         }
         log::info!(
