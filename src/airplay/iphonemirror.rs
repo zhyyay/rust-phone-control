@@ -125,6 +125,8 @@ pub struct WirelessSessionStatus {
     pub latency_ms: f64,
     pub video_frames: u64,
     pub audio_packets: u64,
+    pub audio_sample_rate: u32,
+    pub audio_channels: u32,
     pub message: String,
 }
 
@@ -447,6 +449,8 @@ impl IPhoneMirrorCore {
             latency_ms: status.latency_ms,
             video_frames: status.video_frames,
             audio_packets: status.audio_packets,
+            audio_sample_rate: status.audio_sample_rate,
+            audio_channels: status.audio_channels,
             message: decode_wide(&status.message),
         })
     }
