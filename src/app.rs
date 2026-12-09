@@ -1689,6 +1689,40 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                 .items_center()
                 .gap_1()
                 .child(
+                    Button::new("iphonemirror-core-start")
+                        .label(if app.iphonemirror_busy { "Core 启动中…" } else { "启动 iPhoneMirror Core" })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if this.iphonemirror_busy {
+                                return;
+                            }
+                            this.iphonemirror_busy = true;
+                            this.iphonemirror_status = "正在启动 iPhoneMirror Core…".to_owned();
+                            this.iphonemirror_devices.clear();
+                            let task = cx.spawn(async move |this, cx| {
+                                let result = cx.background_executor().spawn(async move {
+                                    crate::airplay::start_iphonemirror()?;
+                                    crate::airplay::iphonemirror_wireless_devices()
+                                }).await;
+                                let _ = this.update(cx, |this, cx| {
+                                    this.iphonemirror_busy = false;
+                                    match result {
+                                        Ok(devices) => {
+                                            this.iphonemirror_status = format!("Core 接收器已启动，发现 {} 台设备", devices.len());
+                                            this.iphonemirror_devices = devices;
+                                        }
+                                        Err(error) => {
+                                            this.iphonemirror_status = format!("Core 启动失败：{error:#}");
+                                            tracing::error!(error = %error, "iPhoneMirror Core receiver start failed");
+                                        }
+                                    }
+                                    cx.notify();
+                                });
+                            });
+                            this.iphonemirror_task = Some(task);
+                            cx.notify();
+                        })),
+                )
+                .child(
                     Button::new("airplay-start-header")
                         .primary()
                         .icon(fluent_icon(include_bytes!("../assets/fluent/video-recording-20-regular.svg")))
