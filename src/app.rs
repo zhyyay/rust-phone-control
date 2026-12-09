@@ -153,17 +153,14 @@ fn fit_phone_preview_bounds(
     stage: PreviewSurfaceBounds,
     frame_width: u32,
     frame_height: u32,
-    scale_factor: f32,
 ) -> PreviewSurfaceBounds {
-    const MAX_WIDTH_DIP: f32 = 420.0;
-    const MAX_HEIGHT_DIP: f32 = 820.0;
-
     let source_width = frame_width.max(1) as f32;
     let source_height = frame_height.max(1) as f32;
-    let available_width = (stage.width.max(1) as f32)
-        .min(MAX_WIDTH_DIP * scale_factor.max(1.0));
-    let available_height = (stage.height.max(1) as f32)
-        .min(MAX_HEIGHT_DIP * scale_factor.max(1.0));
+    // Use the full available preview stage. A fixed 420x820 DIP cap made the
+    // phone image look artificially small in the main workspace on larger
+    // windows; aspect-fit alone is enough to prevent stretching or cropping.
+    let available_width = stage.width.max(1) as f32;
+    let available_height = stage.height.max(1) as f32;
     let fit_scale = (available_width / source_width)
         .min(available_height / source_height);
     let width = (source_width * fit_scale).round().max(1.0) as i32;
@@ -1850,7 +1847,7 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
                 height: (bounds.size.height.as_f32() * scale).round() as i32,
             });
             let phone_bounds = stage.map(|stage| {
-                fit_phone_preview_bounds(stage, frame_width, frame_height, scale)
+                fit_phone_preview_bounds(stage, frame_width, frame_height)
             });
             if let Ok(mut current) = preview_surface_bounds.lock() {
                 *current = phone_bounds;
