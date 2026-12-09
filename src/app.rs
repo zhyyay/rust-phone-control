@@ -547,14 +547,26 @@ fn render_navigation_rail(
         .flex()
         .flex_col()
         .items_center()
-        .w(px(48.))
+        .w(px(60.))
         .h_full()
-        .gap_2()
-        .p_1()
+        .gap_3()
+        .p_2()
         .rounded_xl()
         .bg(gpui_kit::rgb(0xFFFFFF))
         .border_1()
         .border_color(gpui_kit::rgb(0xE5E7EB))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(40.))
+                .rounded_xl()
+                .bg(gpui_kit::rgb(0x2563EB))
+                .text_color(gpui_kit::rgb(0xFFFFFF))
+                .child(Label::new("R")),
+        )
+        .child(div().w_full().h(px(1.)).bg(gpui_kit::rgb(0xE5E7EB)))
         .child(
             nav_button(
                 "nav-mirroring",
@@ -583,6 +595,7 @@ fn render_navigation_rail(
                 cx.notify();
             })),
         )
+        .child(div().flex_1())
         .child(
             nav_button(
                 "nav-settings",
@@ -596,8 +609,6 @@ fn render_navigation_rail(
                 cx.notify();
             })),
         )
-        .child(div().flex_1())
-
 }
 
 fn airplay_connection_indicator(app: &PhoneControlApp) -> (&'static str, u32) {
@@ -702,19 +713,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                             cx.notify();
                         })),
                 )
-                .child(
-                    Button::new("open-settings")
-                        .icon(fluent_icon(include_bytes!("../assets/fluent/settings-24-regular.svg")))
-                        .label(if app.show_settings {
-                            "关闭设置"
-                        } else {
-                            "设置"
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.show_settings = !this.show_settings;
-                            cx.notify();
-                        })),
-                ),
+
         )
 }
 
