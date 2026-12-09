@@ -1387,7 +1387,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 }
             })),
         )
-        .child(render_iphonemirror_status_bar(app))
+
 }
 
 fn render_preview_toolbar(
@@ -1561,7 +1561,9 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                             cx.notify();
                         })))
                 )
-            ).into_any_element(),
+            )
+            .child(render_iphonemirror_status_bar(app))
+            .into_any_element(),
     };
 
     div().flex().flex_col().flex_1().min_w(px(0.)).min_h(px(0.)).gap_3()
