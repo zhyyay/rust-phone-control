@@ -1638,13 +1638,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                         .label("停止")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.airplay_status = stop_airplay_status();
-                            this.iphonemirror_active = false;
-                            this.iphonemirror_busy = false;
-                            this.iphonemirror_devices.clear();
-                            this.iphonemirror_status = "iPhoneMirror Core 已停止".to_owned();
-                            if let Some(task) = this.iphonemirror_task.take() {
-                                drop(task);
-                            }
+                            reset_iphonemirror_ui_state(this);
                             cx.notify();
                         })),
                 )
@@ -3417,6 +3411,20 @@ fn start_airplay_status() -> String {
 fn start_airplay_status() -> String {
     "Unavailable · Windows only".to_owned()
 }
+
+#[cfg(windows)]
+fn reset_iphonemirror_ui_state(app: &mut PhoneControlApp) {
+    app.iphonemirror_active = false;
+    app.iphonemirror_busy = false;
+    app.iphonemirror_devices.clear();
+    app.iphonemirror_status = "iPhoneMirror Core 已停止".to_owned();
+    if let Some(task) = app.iphonemirror_task.take() {
+        drop(task);
+    }
+}
+
+#[cfg(not(windows))]
+fn reset_iphonemirror_ui_state(_: &mut PhoneControlApp) {}
 
 #[cfg(windows)]
 fn stop_airplay_status() -> String {
