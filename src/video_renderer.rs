@@ -1212,11 +1212,11 @@ unsafe extern "system" fn native_preview_wndproc(
 
     match message {
         WM_SETCURSOR if (lparam.0 as u32 & 0xffff) == HTCLIENT as u32 => {
-            if let Some(cursor) = native_preview_touch_cursor() {
-                // SetCursor in WM_SETCURSOR prevents DefWindowProc from restoring the arrow.
-                unsafe { SetCursor(Some(cursor)) };
-                return windows_062::Win32::Foundation::LRESULT(1);
-            }
+            // The iPhone renders its own BLE mouse pointer inside the mirrored
+            // video frame. Keep the desktop HWND cursor hidden here so a second
+            // local touch marker is not drawn on top of the phone's pointer.
+            unsafe { SetCursor(None) };
+            return windows_062::Win32::Foundation::LRESULT(1);
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK | WM_RBUTTONDOWN
         | WM_RBUTTONDBLCLK | WM_XBUTTONDOWN | WM_XBUTTONDBLCLK => {
