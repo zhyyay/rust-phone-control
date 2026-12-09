@@ -835,14 +835,53 @@ fn render_iphonemirror_controls(
                                 });
                                 // Poll the Core session independently from the legacy
                                 // decoder mailbox so the UI reports real native frames.
+                                let mut audio_log_tick = 0u8;
+                                let mut previous_audio_packets = 0u64;
+                                let mut previous_video_frames = 0u64;
                                 for _ in 0..240 {
                                     cx.background_executor().timer(Duration::from_millis(500)).await;
                                     let status = cx.background_executor().spawn(async move {
                                         crate::airplay::iphonemirror_session_status()
                                     }).await;
                                     let Ok(status) = status else {
+                                        tracing::warn!("iPhoneMirror session status query failed; stopping media diagnostics polling");
                                         break;
                                     };
+
+                                    // The pinned Core ABI currently exposes aggregate audio packet
+                                    // count and negotiated PCM format, but not WASAPI underrun data.
+                                    // Log deltas every two seconds so audio stalls are visible.
+                                    audio_log_tick = audio_log_tick.wrapping_add(1);
+                                    if audio_log_tick >= 4 {
+                                        audio_log_tick = 0;
+                                        let audio_packet_delta = status.audio_packets.saturating_sub(previous_audio_packets);
+                                        let video_frame_delta = status.video_frames.saturating_sub(previous_video_frames);
+                                        tracing::info!(
+                                            session_state = status.state,
+                                            audio_packets_total = status.audio_packets,
+                                            audio_packets_delta_2s = audio_packet_delta,
+                                            audio_sample_rate = status.audio_sample_rate,
+                                            audio_channels = status.audio_channels,
+                                            video_frames_total = status.video_frames,
+                                            video_frames_delta_2s = video_frame_delta,
+                                            width = status.width,
+                                            height = status.height,
+                                            fps = status.fps,
+                                            latency_ms = status.latency_ms,
+                                            core_message = %status.message,
+                                            "iPhoneMirror media diagnostics"
+                                        );
+                                        if status.audio_packets > 0 && audio_packet_delta == 0 {
+                                            tracing::warn!(
+                                                audio_packets_total = status.audio_packets,
+                                                audio_sample_rate = status.audio_sample_rate,
+                                                audio_channels = status.audio_channels,
+                                                "iPhoneMirror audio packet counter has not advanced in the last two seconds"
+                                            );
+                                        }
+                                        previous_audio_packets = status.audio_packets;
+                                        previous_video_frames = status.video_frames;
+                                    }
                                     let _ = this.update(cx, |this, cx| {
                                         if this.iphonemirror_active {
                                             if status.video_frames > 0 {
