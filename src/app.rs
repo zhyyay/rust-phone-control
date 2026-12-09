@@ -463,8 +463,27 @@ impl Render for PhoneControlApp {
         if self.frame_poll_task.is_none() {
             tracing::debug!("Starting iPhoneMirror and BLE status poll task");
             self.frame_poll_task = Some(cx.spawn(async move |this, cx| {
+                let mut device_refresh_ticks = 0u8;
                 loop {
                     cx.background_executor().timer(Duration::from_millis(500)).await;
+                    device_refresh_ticks = device_refresh_ticks.wrapping_add(1);
+                    if device_refresh_ticks >= 4 {
+                        device_refresh_ticks = 0;
+                        let devices = cx.background_executor().spawn(async move {
+                            crate::airplay::iphonemirror_wireless_devices()
+                        }).await;
+                        if let Ok(devices) = devices {
+                            let _ = this.update(cx, |app, cx| {
+                                if !app.iphonemirror_active
+                                    && !app.iphonemirror_busy
+                                    && app.iphonemirror_devices != devices
+                                {
+                                    app.iphonemirror_devices = devices;
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    }
                     let ble_state = rust_phone_control::input::ble::desktop::connection_state();
                     let ble_label = match ble_state {
                         rust_phone_control::input::ble::BleConnectionState::Disconnected => "未订阅 HID 报告",
@@ -735,7 +754,11 @@ fn render_iphonemirror_controls(
                 .children(app.iphonemirror_devices.iter().map(|device| {
                     let device_id = device.id.clone();
                     let device_name = if device.name.is_empty() { "iPhone（未提供名称）".to_owned() } else { device.name.clone() };
-                    let product_type = if device.product_type.is_empty() { "型号：暂不可获取".to_owned() } else { format!("型号：{}", device.product_type) };
+                    let product_type = if device.product_type.is_empty() {
+                        "型号：暂不可获取".to_owned()
+                    } else {
+                        format!("型号：{}", iphone_model_name(&device.product_type))
+                    };
                     let os_version = if device.os_version.is_empty() { "iOS：暂不可获取".to_owned() } else { format!("iOS：{}", device.os_version) };
                     let connection_type = if device.connection_type.is_empty() { "连接方式：AirPlay".to_owned() } else { format!("连接方式：{}", device.connection_type) };
                     let device_status = if device.status.is_empty() { "状态：已发现".to_owned() } else { format!("状态：{}", device.status) };
@@ -1050,6 +1073,36 @@ fn render_mirroring_actions_panel(
         .child(div().flex_1())
         .child(Label::new("连接后请保持 Apple 设备解锁"))
         .into_any_element()
+}
+
+fn iphone_model_name(product_type: &str) -> String {
+    let marketing_name = match product_type {
+        "iPhone13,1" => "iPhone 12 mini",
+        "iPhone13,2" => "iPhone 12",
+        "iPhone13,3" => "iPhone 12 Pro",
+        "iPhone13,4" => "iPhone 12 Pro Max",
+        "iPhone14,2" => "iPhone 13 Pro",
+        "iPhone14,3" => "iPhone 13 Pro Max",
+        "iPhone14,4" => "iPhone 13 mini",
+        "iPhone14,5" => "iPhone 13",
+        "iPhone14,6" => "iPhone SE (第 3 代)",
+        "iPhone14,7" => "iPhone 14",
+        "iPhone14,8" => "iPhone 14 Plus",
+        "iPhone15,2" => "iPhone 14 Pro",
+        "iPhone15,3" => "iPhone 14 Pro Max",
+        "iPhone15,4" => "iPhone 15",
+        "iPhone15,5" => "iPhone 15 Plus",
+        "iPhone16,1" => "iPhone 15 Pro",
+        "iPhone16,2" => "iPhone 15 Pro Max",
+        "iPhone17,1" => "iPhone 16 Pro",
+        "iPhone17,2" => "iPhone 16 Pro Max",
+        "iPhone17,3" => "iPhone 16",
+        "iPhone17,4" => "iPhone 16 Plus",
+        "iPhone18,1" => "iPhone 16 Pro",
+        "iPhone18,2" => "iPhone 16 Pro Max",
+        _ => return product_type.to_owned(),
+    };
+    format!("{marketing_name}（{product_type}）")
 }
 
 fn render_iphonemirror_status_bar(app: &PhoneControlApp) -> impl IntoElement {
