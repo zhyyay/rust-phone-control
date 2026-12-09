@@ -1678,7 +1678,193 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
     workspace
 }
 
+fn render_mirroring_actions_panel(
+    app: &PhoneControlApp,
+    cx: &Context<PhoneControlApp>,
+) -> impl IntoElement {
+    let selected_device = app.selected_apple_device.clone();
+    div()
+        .flex()
+        .flex_col()
+        .w(px(300.))
+        .h_full()
+        .min_h(px(0.))
+        .overflow_y_scrollbar()
+        .p_3()
+        .gap_2()
+        .rounded_xl()
+        .bg(gpui_kit::rgb(0xFFFFFF))
+        .border_1()
+        .border_color(gpui_kit::rgb(0xE5E7EB))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .h(px(36.))
+                .child(Label::new("投屏操作"))
+                .child(
+                    Button::new("mirroring-open-devices")
+                        .icon(fluent_icon(include_bytes!("../assets/fluent/projection-screen-24-regular.svg")))
+                        .tooltip("打开设备列表")
+                        .ghost()
+                        .compact()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.active_navigation = 1;
+                            cx.notify();
+                        })),
+                ),
+        )
+        .child(Label::new("无线镜像、蓝牙控制与预览工具"))
+        .child(
+            Button::new("mirroring-wireless-control")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/phone-desktop-24-regular.svg")))
+                .label("无线控制")
+                .tooltip("启动所选 iPhone 的无线触控")
+                .ghost()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.apple_driver_status = match selected_device.clone() {
+                        Some(udid) => match crate::apple_touch::start(udid) {
+                            Ok(()) => "Wi-Fi 触控正在连接".to_owned(),
+                            Err(error) => format!("Wi-Fi 触控启动失败：{error}"),
+                        },
+                        None => "请先到设备列表选择已配对的 iPhone".to_owned(),
+                    };
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("mirroring-usb-control")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/usb-plug-24-regular.svg")))
+                .label("USB 控制")
+                .tooltip("当前投屏链路不需要 USB 数据线")
+                .ghost()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.apple_driver_status = "无线投屏与蓝牙控制不需要连接 USB 数据线".to_owned();
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("mirroring-bluetooth-control")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/cursor-20-regular.svg")))
+                .label("蓝牙鼠标控制")
+                .tooltip("启动 iPhoneMirror BLE HID 控制")
+                .ghost()
+                .on_click(|_, _, _| start_ble()),
+        )
+        .child(div().w_full().h(px(1.)).my_1().bg(gpui_kit::rgb(0xE5E7EB)))
+        .child(
+            Button::new("mirroring-media-output")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/video-recording-20-regular.svg")))
+                .label("媒体输出")
+                .tooltip("媒体输出设置")
+                .ghost()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.external_receiver_status = "媒体输出设置正在迁移".to_owned();
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("mirroring-image-settings")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/image-edit-20-regular.svg")))
+                .label("图像设置")
+                .tooltip("调整投屏画面")
+                .ghost()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_settings = true;
+                    this.active_navigation = 3;
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("mirroring-separate-window")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/window-new-20-regular.svg")))
+                .label("独立预览窗口")
+                .tooltip("在独立窗口显示投屏")
+                .ghost()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.preview_status = "独立预览窗口功能正在迁移".to_owned();
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("mirroring-screenshot")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/screenshot-20-regular.svg")))
+                .label("截图")
+                .tooltip("保存当前投屏画面")
+                .ghost()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.preview_status = "截图功能正在迁移".to_owned();
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("mirroring-copy-screen-text")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/copy-20-regular.svg")))
+                .label("复制屏幕文字")
+                .tooltip("识别并复制屏幕文字")
+                .ghost()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.preview_status = "屏幕文字识别功能正在迁移".to_owned();
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("mirroring-refresh-preview")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/arrow-clockwise-20-regular.svg")))
+                .label("刷新设备")
+                .tooltip("刷新已识别的设备")
+                .ghost()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    match crate::apple_driver::scan_devices() {
+                        Ok(devices) => {
+                            let previous = this.selected_apple_device.clone();
+                            this.apple_devices = devices;
+                            this.selected_apple_device = previous
+                                .filter(|id| this.apple_devices.iter().any(|device| &device.id == id))
+                                .or_else(|| this.apple_devices.first().map(|device| device.id.clone()));
+                            this.apple_driver_status = format!("已识别 {} 台设备", this.apple_devices.len());
+                        }
+                        Err(error) => this.apple_driver_status = error,
+                    }
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("mirroring-send-files")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/folder-open-20-regular.svg")))
+                .label("发送文件")
+                .tooltip("向 iPhone 发送文件")
+                .ghost()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.preview_status = "文件发送功能正在迁移".to_owned();
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("mirroring-fullscreen")
+                .icon(fluent_icon(include_bytes!("../assets/fluent/full-screen-maximize-20-regular.svg")))
+                .label("全屏预览")
+                .tooltip("全屏预览")
+                .ghost()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.preview_status = "全屏预览功能正在迁移".to_owned();
+                    cx.notify();
+                })),
+        )
+        .child(div().flex_1())
+        .child(Label::new(if app.ble_connection_status.is_empty() {
+            "蓝牙 HID：未启动"
+        } else {
+            app.ble_connection_status.as_str()
+        }))
+}
+
 fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
+    if app.active_navigation == 0 {
+        return render_mirroring_actions_panel(app, cx);
+    }
+
     let mut rail = div()
         .flex()
         .flex_col()
