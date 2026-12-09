@@ -1,12 +1,22 @@
 [CmdletBinding()]
 param(
-    [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\target\debug'),
-    [string]$BuildDirectory = (Join-Path $PSScriptRoot '..\target\iphonemirror-cmake')
+    [string]$OutputDirectory = '',
+    [string]$BuildDirectory = ''
 )
 
 $ErrorActionPreference = 'Stop'
+$ScriptDirectory = Split-Path -Parent $MyInvocation.MyCommand.Path
+if ([string]::IsNullOrWhiteSpace($ScriptDirectory)) {
+    throw 'Unable to resolve the build script directory from its invocation path.'
+}
+if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
+    $OutputDirectory = Join-Path $ScriptDirectory '..\target\debug'
+}
+if ([string]::IsNullOrWhiteSpace($BuildDirectory)) {
+    $BuildDirectory = Join-Path $ScriptDirectory '..\target\iphonemirror-cmake'
+}
 $ExpectedRevision = '6ad13174f6929eee828040ce3d5825bde5976780'
-$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$RepoRoot = (Resolve-Path (Join-Path $ScriptDirectory '..')).Path
 $SourceRoot = Join-Path $RepoRoot 'vendor\iPhoneMirror'
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 $BuildDirectory = [IO.Path]::GetFullPath($BuildDirectory)
