@@ -838,47 +838,132 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
 #[cfg(windows)]
 fn render_iphonemirror_controls(
     app: &PhoneControlApp,
-    cx: &Context<PhoneControlApp>,
+    _cx: &Context<PhoneControlApp>,
 ) -> impl IntoElement {
+    let device = app.iphonemirror_devices.iter()
+        .find(|device| {
+            let status = device.status.to_ascii_lowercase();
+            status.contains("connected") || device.status.contains("已连接")
+        })
+        .or_else(|| app.iphonemirror_devices.first());
+
+    let device_name = device
+        .map(|device| if device.name.trim().is_empty() { "iPhone" } else { device.name.as_str() })
+        .unwrap_or("iPhone");
+    let product = device.map(|device| iphone_model_name(&device.product_type))
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "型号暂不可获取".to_owned());
+    let os_version = device.map(|device| device.os_version.as_str())
+        .filter(|value| !value.is_empty())
+        .map(|value| format!("iOS {value}"))
+        .unwrap_or_else(|| "iOS 版本暂不可获取".to_owned());
+    let device_detail = format!("{product} · {os_version}");
+
+    let metric_line = app.iphonemirror_status.lines().nth(2).unwrap_or("");
+    let parts: Vec<&str> = metric_line.split(" · ").collect();
+    let resolution = parts.first()
+        .and_then(|value| value.strip_prefix("投屏："))
+        .unwrap_or("—");
+    let fps = parts.get(1).copied().unwrap_or("— FPS");
+    let latency = parts.get(2).copied().unwrap_or("— ms");
+    let video_frames = parts.iter()
+        .find_map(|value| value.strip_prefix("视频帧 "))
+        .unwrap_or("0");
+    let audio_packets = parts.iter()
+        .find_map(|value| value.strip_prefix("音频包 "))
+        .unwrap_or("0");
+    let sample_rate = parts.iter()
+        .find(|value| value.ends_with(" Hz"))
+        .copied()
+        .unwrap_or("— Hz");
+    let channels = parts.iter()
+        .find(|value| value.ends_with(" 声道"))
+        .copied()
+        .unwrap_or("— 声道");
+
+    let connected = app.iphonemirror_active;
+    let detail_row = |label: &'static str, value: String| {
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .child(Label::new(label).text_color(gpui_kit::rgb(0x6B7280)))
+            .child(Label::new(value).text_color(gpui_kit::rgb(0x111827)))
+    };
+
     div()
         .flex()
         .flex_col()
         .w_full()
-        .gap_2()
+        .gap_3()
         .child(
             div()
                 .flex()
                 .flex_col()
-                .w_full()
                 .gap_2()
-                .child(Label::new(app.iphonemirror_status.clone()))
-                .children(app.iphonemirror_devices.iter().map(|device| {
-                    let device_id = device.id.clone();
-                    let device_name = if device.name.is_empty() { "iPhone（未提供名称）".to_owned() } else { device.name.clone() };
-                    let product_type = if device.product_type.is_empty() {
-                        "型号：暂不可获取".to_owned()
-                    } else {
-                        format!("型号：{}", iphone_model_name(&device.product_type))
-                    };
-                    let os_version = if device.os_version.is_empty() { "iOS：暂不可获取".to_owned() } else { format!("iOS：{}", device.os_version) };
-                    let connection_type = if device.connection_type.is_empty() { "连接方式：AirPlay".to_owned() } else { format!("连接方式：{}", device.connection_type) };
-                    let device_status = if device.status.is_empty() { "状态：已发现".to_owned() } else { format!("状态：{}", device.status) };
-                    let selected_product_type = product_type.clone();
-                    let selected_os_version = os_version.clone();
-                    let selected_connection_type = connection_type.clone();
-                    let selected_device_status = device_status.clone();
-                    div().flex().flex_col().gap_1().p_2().rounded_lg()
-                        .bg(gpui_kit::rgb(0xFFFFFF))
-                        .border_1().border_color(gpui_kit::rgb(0xE5E7EB))
-                        .child(Label::new(product_type))
-                        .child(Label::new(os_version))
-                        .child(Label::new(connection_type))
-                        .child(Label::new(device_status))
-                })),
+                .p_3()
+                .rounded_lg()
+                .bg(gpui_kit::rgb(0xEFF6FF))
+                .border_1()
+                .border_color(gpui_kit::rgb(0xBFDBFE))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(Icon::new(fluent_icon(include_bytes!("../assets/fluent/phone-20-regular.svg"))))
+                                .child(Label::new(device_name.to_owned())
+                                    .text_color(gpui_kit::rgb(0x111827))),
+                        )
+                        .child(
+                            div()
+                                .px_2()
+                                .py_1()
+                                .rounded_full()
+                                .bg(gpui_kit::rgb(if connected { 0xDCFCE7 } else { 0xF3F4F6 }))
+                                .child(Label::new(if connected { "● AirPlay" } else { "○ AirPlay" })
+                                    .text_color(gpui_kit::rgb(if connected { 0x15803D } else { 0x6B7280 }))),
+                        ),
+                )
+                .child(Label::new(device_detail)
+                    .text_color(gpui_kit::rgb(0x4B5563))),
         )
-
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .p_3()
+                .rounded_lg()
+                .bg(gpui_kit::rgb(0xF9FAFB))
+                .border_1()
+                .border_color(gpui_kit::rgb(0xE5E7EB))
+                .child(detail_row(
+                    "连接状态",
+                    if connected { "✓ Connected via AirPlay".to_owned() } else { "等待 AirPlay 连接".to_owned() },
+                ))
+                .child(detail_row(
+                    "画面规格",
+                    if resolution == "—" { "—".to_owned() } else { format!("{resolution} · {fps}") },
+                ))
+                .child(detail_row("传输延迟", latency.to_owned()))
+                .child(detail_row(
+                    "音频采样",
+                    if sample_rate == "— Hz" { "等待音频数据".to_owned() } else { format!("{sample_rate} · {channels}") },
+                ))
+                .child(div().w_full().h(px(1.)).bg(gpui_kit::rgb(0xE5E7EB)))
+                .child(
+                    Label::new(format!("数据统计: 视频帧 {video_frames} · 音频包 {audio_packets}"))
+                        .text_color(gpui_kit::rgb(0x9CA3AF)),
+                ),
+        )
 }
-
 #[cfg(not(windows))]
 fn render_iphonemirror_controls(
     _: &PhoneControlApp,
@@ -970,10 +1055,15 @@ fn render_mirroring_actions_panel(
     app: &PhoneControlApp,
     cx: &Context<PhoneControlApp>,
 ) -> AnyElement {
+    let source_count = if app.iphonemirror_active {
+        app.iphonemirror_devices.len().max(1)
+    } else {
+        app.iphonemirror_devices.len()
+    };
     div()
         .flex()
         .flex_col()
-        .w(px(228.))
+        .w(px(280.))
         .h_full()
         .min_h(px(0.))
         .gap_3()
@@ -987,25 +1077,18 @@ fn render_mirroring_actions_panel(
                 .items_center()
                 .justify_between()
                 .h(px(32.))
-                .child(Label::new("投屏来源"))
-                .child(Label::new(format!("{} 个来源", app.iphonemirror_devices.len()))),
+                .child(Label::new("投屏来源").text_color(gpui_kit::rgb(0x111827)))
+                .child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .rounded_full()
+                        .bg(gpui_kit::rgb(0xF3F4F6))
+                        .child(Label::new(format!("{source_count} 个来源"))
+                            .text_color(gpui_kit::rgb(0x6B7280))),
+                ),
         )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.))
-                .gap_2()
-                .child(Label::new(if app.iphonemirror_devices.is_empty() {
-                    "当前设备".to_owned()
-                } else {
-                    "可用设备".to_owned()
-                }))
-                .child(render_iphonemirror_controls(app, cx)),
-        )
-        .child(div().flex_1())
-        .child(Label::new("连接后请保持 Apple 设备解锁"))
+        .child(render_iphonemirror_controls(app, cx))
         .into_any_element()
 }
 
@@ -1036,7 +1119,7 @@ fn iphone_model_name(product_type: &str) -> String {
         "iPhone18,2" => "iPhone 17 Pro Max",
         _ => return product_type.to_owned(),
     };
-    format!("{marketing_name}（{product_type}）")
+    format!("{marketing_name} ({product_type})")
 }
 
 fn render_iphonemirror_status_bar(app: &PhoneControlApp) -> impl IntoElement {
