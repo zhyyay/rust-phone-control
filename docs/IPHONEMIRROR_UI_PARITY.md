@@ -12,7 +12,7 @@ Primary source: `src/App/MainWindow.xaml`, with toolbar behavior in
 `src/App/Controls/AdaptiveToolbar.cs` and
 `src/App/MainWindow.PreviewToolbar.cs`.
 
-- Main window baseline: 1540 x 900, minimum 480 x 700, centered.
+- Main window baseline: 1540 x 900, centered (minimum-size enforcement remains to be added).
 - Windows 11 Mica / rounded window presentation.
 - Left navigation: Fluent NavigationView, compact width 48, expanded width
   208, minimal pane by default.
@@ -79,8 +79,12 @@ do not substitute emoji, arbitrary Unicode glyphs, or a different icon family.
 ## Progress
 
 - The main header branding in `src/app.rs` now says iPhoneMirror.
-- The device panel width and neutral stage surface have been moved toward the
-  upstream proportions and Fluent surface palette.
+- The device panel is 300px, the settings panel is 362px, and the default
+  window is 1540 x 900. Neutral stage surfaces follow the Fluent palette.
+- The mirroring navigation item now switches the left panel to a dedicated
+  mirroring-actions list; the devices item switches back to the device list.
+  Wi-Fi touch and BLE HID actions are wired; USB is explicitly non-required for
+  wireless operation.
 - The full navigation rail, exact Fluent icon assets, adaptive preview toolbar,
   device/settings reveal panels, and upstream button interactions remain to
   be ported. Do not claim UI parity until these are implemented and visually
