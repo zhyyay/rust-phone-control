@@ -397,23 +397,26 @@ impl Render for PhoneControlApp {
                             crate::airplay::register_zenlink_video_view(Arc::clone(
                                 &self.zenlink_video_view,
                             ));
-                            if let Ok(mut preview) = self.iphonemirror_preview_window.lock() {
-                                if preview.is_none() {
-                                    match crate::video_renderer::IPhoneMirrorPreviewWindow::new_unsubclassed(hwnd) {
-                                        Ok(window) => {
-                                            *preview = Some(window);
-                                            tracing::info!("Staged hidden iPhoneMirror preview child HWND without taking BLE input ownership");
-                                        }
-                                        Err(error) => tracing::warn!(
-                                            error = %format!("{error:#}"),
-                                            "Could not stage iPhoneMirror native preview child"
-                                        ),
-                                    }
-                                }
-                            }
                         }
                         Err(error) => {
                             tracing::error!(error = %error, "Could not create ZenLink VideoView; native video preview is unavailable")
+                        }
+                    }
+                    // Stage the Core-owned child independently of ZenLink renderer
+                    // creation. The Core path must still work if the legacy view
+                    // cannot initialize on this graphics driver.
+                    if let Ok(mut preview) = self.iphonemirror_preview_window.lock() {
+                        if preview.is_none() {
+                            match crate::video_renderer::IPhoneMirrorPreviewWindow::new_unsubclassed(hwnd) {
+                                Ok(window) => {
+                                    *preview = Some(window);
+                                    tracing::info!("Staged hidden iPhoneMirror preview child HWND without taking BLE input ownership");
+                                }
+                                Err(error) => tracing::warn!(
+                                    error = %format!("{error:#}"),
+                                    "Could not stage iPhoneMirror native preview child"
+                                ),
+                            }
                         }
                     }
                 }
