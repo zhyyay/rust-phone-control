@@ -1702,6 +1702,9 @@ fn render_iphonemirror_controls(
                             this.iphonemirror_busy = true;
                             this.iphonemirror_status = format!("正在连接 {device_name}…");
                             let selected_id = device_id.clone();
+                            // The GPUI listener is Fn and may be invoked repeatedly.
+                            // Clone per invocation before moving the name into the task.
+                            let selected_name = device_name.clone();
                             let task = cx.spawn(async move |this, cx| {
                                 let result = cx.background_executor().spawn(async move {
                                     crate::airplay::select_iphonemirror_device(&selected_id)?;
@@ -1731,7 +1734,7 @@ fn render_iphonemirror_controls(
                                                     this.iphonemirror_active = true;
                                                     this.preview_has_presented_frame = false;
                                                     this.preview_status = "iPhoneMirror 等待视频帧".to_owned();
-                                                    this.iphonemirror_status = format!("{device_name} 已连接，正在等待视频帧");
+                                                    this.iphonemirror_status = format!("{selected_name} 已连接，正在等待视频帧");
                                                 }
                                                 Err(error) => {
                                                     this.iphonemirror_status = format!("预览输入切换失败：{error:#}");
@@ -1765,7 +1768,7 @@ fn render_iphonemirror_controls(
                                             }
                                             this.iphonemirror_status = format!(
                                                 "{} · {}x{} · {:.1} FPS · {:.1} ms · 视频帧 {}",
-                                                device_name,
+                                                selected_name,
                                                 status.width,
                                                 status.height,
                                                 status.fps,
