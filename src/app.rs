@@ -1732,7 +1732,7 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
         .justify_center()
         .w_full()
         .h_full()
-        .bg(gpui_kit::rgb(0xF7F8FC))
+        .bg(gpui_kit::rgb(0xFFFFFF))
         .child(
             div()
                 .flex()
