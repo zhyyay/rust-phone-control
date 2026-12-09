@@ -439,6 +439,16 @@ fn iphonemirror_runtime_slot(
     RUNTIME.get_or_init(|| Mutex::new(None))
 }
 
+/// Returns (receiver capability width/height/fps, local session render cap width/height/fps).
+#[cfg(windows)]
+fn iphonemirror_quality_profile() -> (u32, u32, u32, u32, u32, u32) {
+    match rtsp::mirroring_quality() {
+        2 => (5120, 2880, 60, 2560, 1440, 60),
+        1 => (1920, 1080, 60, 1920, 1080, 60),
+        _ => (1280, 720, 30, 1280, 720, 30),
+    }
+}
+
 /// Start iPhoneMirror as the exclusive AirPlay receiver backend.
 /// The legacy receiver is stopped first; the two backends are never run together.
 #[cfg(windows)]
@@ -454,9 +464,11 @@ pub fn start_iphonemirror() -> anyhow::Result<()> {
 
     let runtime = iphonemirror::IPhoneMirrorRuntime::new()
         .map_err(|error| anyhow::anyhow!("create iPhoneMirror runtime worker: {error:#}"))?;
-    // The Core currently accepts only explicit native capability profiles.
-    // Start conservatively at 720p30 until profile negotiation is wired to UI.
-    let (width, height, fps) = (1280, 720, 30);
+    // Keep the native AirPlay receiver capability aligned with the selected
+    // quality. The Core's supported high-resolution receiver profile is
+    // 5120x2880@60; the per-session render cap below limits preview output to
+    // the selected 1440p tier.
+    let (width, height, fps, _, _, _) = iphonemirror_quality_profile();
     tracing::info!(receiver_name = "Rust Phone Control", width, height, fps, raop_port = 7000, "Starting iPhoneMirror Core receiver");
     runtime.start("Rust Phone Control", width, height, fps, 7000)
         .map_err(|error| {
@@ -498,11 +510,12 @@ pub fn iphonemirror_wireless_devices() -> anyhow::Result<Vec<iphonemirror::Wirel
 /// Create a wireless mirroring session for the exact discovered Core device ID.
 #[cfg(windows)]
 pub fn select_iphonemirror_device(device_id: &str) -> anyhow::Result<u64> {
+    let (_, _, _, width, height, fps) = iphonemirror_quality_profile();
     tracing::info!(
         device_id,
-        width = 1280,
-        height = 720,
-        fps = 30,
+        width,
+        height,
+        fps,
         play_audio = true,
         audio_volume = 1.0f32,
         "Starting iPhoneMirror wireless session"
@@ -512,7 +525,7 @@ pub fn select_iphonemirror_device(device_id: &str) -> anyhow::Result<u64> {
         .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
     slot.as_ref()
         .ok_or_else(|| anyhow::anyhow!("iPhoneMirror receiver is not running"))?
-        .select_device(device_id, 1280, 720, 30, true, 1.0)
+        .select_device(device_id, width, height, fps, true, 1.0)
 }
 
 /// Read live state for the currently selected iPhoneMirror session.
