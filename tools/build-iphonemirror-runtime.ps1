@@ -1,0 +1,72 @@
+[CmdletBinding()]
+param(
+    [string]$OutputDirectory = (Join-Path $PSScriptRoot '..\target\debug'),
+    [string]$BuildDirectory = (Join-Path $PSScriptRoot '..\target\iphonemirror-cmake')
+)
+
+$ErrorActionPreference = 'Stop'
+$ExpectedRevision = '6ad13174f6929eee828040ce3d5825bde5976780'
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$SourceRoot = Join-Path $RepoRoot 'vendor\iPhoneMirror'
+$OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
+$BuildDirectory = [IO.Path]::GetFullPath($BuildDirectory)
+
+if (-not (Test-Path (Join-Path $SourceRoot 'CMakeLists.txt'))) {
+    throw "iPhoneMirror submodule is missing. Run: git submodule update --init vendor/iPhoneMirror"
+}
+$actualRevision = (& git -C $SourceRoot rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0 -or $actualRevision -ne $ExpectedRevision) {
+    throw "Unexpected iPhoneMirror revision. Expected $ExpectedRevision, found $actualRevision"
+}
+if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+    throw 'CMake 3.25 or newer is required and must be available on PATH.'
+}
+
+New-Item -ItemType Directory -Force -Path $OutputDirectory, $BuildDirectory | Out-Null
+Write-Host "Building pinned iPhoneMirror $ExpectedRevision (Windows x64, Release)..."
+& cmake -S $SourceRoot -B $BuildDirectory -A x64 -DIPHONEMIRROR_BUILD_TESTS=OFF
+if ($LASTEXITCODE -ne 0) { throw "iPhoneMirror CMake configure failed: $LASTEXITCODE" }
+& cmake --build $BuildDirectory --config Release --target iPhoneMirror.Core iPhoneMirror.WirelessHost
+if ($LASTEXITCODE -ne 0) { throw "iPhoneMirror native build failed: $LASTEXITCODE" }
+
+$coreMatches = @(Get-ChildItem -LiteralPath $BuildDirectory -Filter 'iPhoneMirror.Core.dll' -File -Recurse)
+$hostMatches = @(Get-ChildItem -LiteralPath $BuildDirectory -Filter 'iPhoneMirror.WirelessHost.exe' -File -Recurse)
+if ($coreMatches.Count -ne 1) { throw "Expected one iPhoneMirror.Core.dll, found $($coreMatches.Count)." }
+if ($hostMatches.Count -ne 1) { throw "Expected one iPhoneMirror.WirelessHost.exe, found $($hostMatches.Count)." }
+
+$wirelessOutput = Join-Path $OutputDirectory 'Wireless'
+New-Item -ItemType Directory -Force -Path $wirelessOutput | Out-Null
+Copy-Item -LiteralPath $coreMatches[0].FullName -Destination $OutputDirectory -Force
+Get-ChildItem -LiteralPath $coreMatches[0].DirectoryName -Filter '*.dll' -File |
+    Where-Object { $_.Name -ne 'iPhoneMirror.Core.dll' } |
+    Copy-Item -Destination $OutputDirectory -Force
+Copy-Item -LiteralPath $hostMatches[0].FullName -Destination $wirelessOutput -Force
+Get-ChildItem -LiteralPath $hostMatches[0].DirectoryName -Filter '*.dll' -File |
+    Copy-Item -Destination $wirelessOutput -Force
+
+$coreWireless = Join-Path $coreMatches[0].DirectoryName 'Wireless'
+if (Test-Path -LiteralPath $coreWireless -PathType Container) {
+    Get-ChildItem -LiteralPath $coreWireless -File |
+        Copy-Item -Destination $wirelessOutput -Force
+}
+
+foreach ($file in @('LICENSE', 'COPYING', 'THIRD_PARTY_NOTICES.md')) {
+    $sourceFile = Join-Path $SourceRoot $file
+    if (Test-Path -LiteralPath $sourceFile -PathType Leaf) {
+        Copy-Item -LiteralPath $sourceFile -Destination $OutputDirectory -Force
+    }
+}
+$licenseDirectory = Join-Path $SourceRoot 'licenses'
+if (Test-Path -LiteralPath $licenseDirectory -PathType Container) {
+    Copy-Item -LiteralPath $licenseDirectory -Destination $OutputDirectory -Recurse -Force
+}
+
+$coreDll = Join-Path $OutputDirectory 'iPhoneMirror.Core.dll'
+$hostExe = Join-Path $wirelessOutput 'iPhoneMirror.WirelessHost.exe'
+if (-not (Test-Path -LiteralPath $coreDll) -or -not (Test-Path -LiteralPath $hostExe)) {
+    throw 'iPhoneMirror runtime staging is incomplete.'
+}
+Write-Host "iPhoneMirror runtime staged:"
+Write-Host "  Core: $coreDll"
+Write-Host "  WirelessHost: $hostExe"
+Write-Host 'Run cargo check --all-targets after staging the runtime.'
