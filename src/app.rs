@@ -246,6 +246,8 @@ pub struct PhoneControlApp {
     show_settings: bool,
     /// Selected item in the iPhoneMirror Fluent navigation rail.
     active_navigation: u8,
+    /// Selected subsection in the settings workspace.
+    active_settings_section: u8,
     #[cfg(windows)]
     pending_airplay_controller: Option<String>,
     #[cfg(windows)]
@@ -2298,18 +2300,215 @@ fn render_preview_toolbar(
 }
 
 fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
+    let navigation = div()
+        .flex()
+        .flex_col()
+        .w(px(208.))
+        .min_w(px(208.))
+        .gap_1()
+        .p_2()
+        .rounded_xl()
+        .bg(gpui_kit::rgb(0xFFFFFF))
+        .border_1()
+        .border_color(gpui_kit::rgb(0xE5E7EB))
+        .child(Label::new("偏好设置"))
+        .child(
+            Button::new("settings-nav-mirroring")
+                .label(if app.active_settings_section == 0 { "●  投屏与画质" } else { "投屏与画质" })
+                .ghost()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.active_settings_section = 0;
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("settings-nav-receiver")
+                .label(if app.active_settings_section == 1 { "●  接收器" } else { "接收器" })
+                .ghost()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.active_settings_section = 1;
+                    cx.notify();
+                })),
+        )
+        .child(
+            Button::new("settings-nav-diagnostics")
+                .label(if app.active_settings_section == 2 { "●  诊断" } else { "诊断" })
+                .ghost()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.active_settings_section = 2;
+                    cx.notify();
+                })),
+        );
+
+    let section = match app.active_settings_section {
+        1 => div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.))
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(Label::new("接收器"))
+                    .child(Label::new("管理用于兼容性排查的外部 AirPlay 接收器。日常投屏仍使用内置接收器。")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .p_4()
+                    .rounded_xl()
+                    .bg(gpui_kit::rgb(0xFFFFFF))
+                    .border_1()
+                    .border_color(gpui_kit::rgb(0xE5E7EB))
+                    .child(Label::new("外部接收器"))
+                    .child(if let Some(input) = app.external_receiver_executable.as_ref() {
+                        div().child(Input::new(input).w_full())
+                    } else {
+                        div().child(Label::new("外部接收器路径输入未初始化"))
+                    })
+                    .child(if let Some(input) = app.external_receiver_args.as_ref() {
+                        div().child(Input::new(input).w_full())
+                    } else {
+                        div().child(Label::new("外部接收器参数输入未初始化"))
+                    })
+                    .child(
+                        Button::new("settings-start-external-receiver")
+                            .primary()
+                            .label("启动外部接收器")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let executable = this.external_receiver_executable.as_ref()
+                                    .map(|input| input.read(cx).value().to_string())
+                                    .unwrap_or_default();
+                                let args = this.external_receiver_args.as_ref()
+                                    .map(|input| input.read(cx).value().to_string())
+                                    .unwrap_or_default();
+                                this.external_receiver_status = start_external_receiver_status(executable, args);
+                                cx.notify();
+                            })),
+                    )
+                    .child(Label::new(if app.external_receiver_status.is_empty() {
+                        "外部接收器尚未启动"
+                    } else {
+                        app.external_receiver_status.as_str()
+                    })),
+            )
+            .into_any_element(),
+        2 => div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.))
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(Label::new("诊断"))
+                    .child(Label::new("查看无线接收、视频解码与预览渲染状态。")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .p_4()
+                    .rounded_xl()
+                    .bg(gpui_kit::rgb(0xFFFFFF))
+                    .border_1()
+                    .border_color(gpui_kit::rgb(0xE5E7EB))
+                    .child(Label::new("传输诊断"))
+                    .child(Label::new("详细传输指标显示在投屏工作区右侧。"))
+                    .child(
+                        Button::new("settings-toggle-diagnostics")
+                            .primary()
+                            .label(if app.show_debug_details { "收起传输诊断" } else { "显示传输诊断" })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_debug_details = !this.show_debug_details;
+                                this.show_settings = false;
+                                this.active_navigation = 0;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .into_any_element(),
+        _ => div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.))
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(Label::new("投屏与画质"))
+                    .child(Label::new("调整 iPhone 无线镜像的接收画质。设置将在下一次连接时生效。")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .p_4()
+                    .rounded_xl()
+                    .bg(gpui_kit::rgb(0xFFFFFF))
+                    .border_1()
+                    .border_color(gpui_kit::rgb(0xE5E7EB))
+                    .child(Label::new("接收画质"))
+                    .child(Label::new("选择接收端能力档位"))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                Button::new("settings-quality-smooth")
+                                    .primary()
+                                    .label(if app.mirroring_quality == 0 { "✓ 流畅 720p" } else { "流畅 720p" })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.mirroring_quality = 0;
+                                        crate::airplay::set_mirroring_quality(0);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("settings-quality-standard")
+                                    .primary()
+                                    .label(if app.mirroring_quality == 1 { "✓ 标准 1080p" } else { "标准 1080p" })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.mirroring_quality = 1;
+                                        crate::airplay::set_mirroring_quality(1);
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                Button::new("settings-quality-high")
+                                    .primary()
+                                    .label(if app.mirroring_quality == 2 { "✓ 高清 1440p" } else { "高清 1440p" })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.mirroring_quality = 2;
+                                        crate::airplay::set_mirroring_quality(2);
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            )
+            .into_any_element(),
+    };
+
     div()
         .flex()
         .flex_col()
         .flex_1()
+        .min_w(px(0.))
         .min_h(px(0.))
-        .overflow_y_scrollbar()
         .gap_3()
-        .p_4()
-        .rounded_xl()
-        .bg(cx.theme().sidebar)
-        .border_1()
-        .border_color(cx.theme().border)
         .child(
             div()
                 .flex()
@@ -2321,13 +2520,14 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         .flex_col()
                         .gap_1()
                         .child(Label::new("设置"))
-                        .child(Label::new("调整投屏画质、预览尺寸和接收器")),
+                        .child(Label::new("配置 Rust Phone Control")),
                 )
                 .child(
                     Button::new("close-settings")
                         .label("返回投屏")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.show_settings = false;
+                            this.active_navigation = 0;
                             cx.notify();
                         })),
                 ),
@@ -2335,143 +2535,13 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
         .child(
             div()
                 .flex()
-                .flex_col()
-                .gap_2()
-                .p_4()
-                .rounded_lg()
-                .bg(cx.theme().background)
-                .border_1()
-                .border_color(cx.theme().border)
-                .child(Label::new("投屏画质"))
-                .child(Label::new("选择接收端能力档位；更改后对下一次连接生效"))
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            Button::new("settings-quality-smooth")
-                                .primary()
-                                .label(if app.mirroring_quality == 0 {
-                                    "✓ 流畅 720p"
-                                } else {
-                                    "流畅 720p"
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.mirroring_quality = 0;
-                                    crate::airplay::set_mirroring_quality(0);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("settings-quality-standard")
-                                .primary()
-                                .label(if app.mirroring_quality == 1 {
-                                    "✓ 标准 1080p"
-                                } else {
-                                    "标准 1080p"
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.mirroring_quality = 1;
-                                    crate::airplay::set_mirroring_quality(1);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            Button::new("settings-quality-high")
-                                .primary()
-                                .label(if app.mirroring_quality == 2 {
-                                    "✓ 高清 1440p"
-                                } else {
-                                    "高清 1440p"
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.mirroring_quality = 2;
-                                    crate::airplay::set_mirroring_quality(2);
-                                    cx.notify();
-                                })),
-                        ),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .p_4()
-                .rounded_lg()
-                .bg(cx.theme().background)
-                .border_1()
-                .border_color(cx.theme().border)
-                .child(Label::new("外部接收器"))
-                .child(Label::new("用于兼容性排查；日常无线投屏仍使用内置接收器"))
-                .child(
-                    if let Some(input) = app.external_receiver_executable.as_ref() {
-                        div().child(Input::new(input).w_full())
-                    } else {
-                        div().child(Label::new("外部接收器路径输入未初始化"))
-                    },
-                )
-                .child(if let Some(input) = app.external_receiver_args.as_ref() {
-                    div().child(Input::new(input).w_full())
-                } else {
-                    div().child(Label::new("外部接收器参数输入未初始化"))
-                })
-                .child(
-                    Button::new("settings-start-external-receiver")
-                        .primary()
-                        .label("启动外部接收器")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let executable = this
-                                .external_receiver_executable
-                                .as_ref()
-                                .map(|input| input.read(cx).value().to_string())
-                                .unwrap_or_default();
-                            let args = this
-                                .external_receiver_args
-                                .as_ref()
-                                .map(|input| input.read(cx).value().to_string())
-                                .unwrap_or_default();
-                            this.external_receiver_status =
-                                start_external_receiver_status(executable, args);
-                            cx.notify();
-                        })),
-                )
-                .child(Label::new(if app.external_receiver_status.is_empty() {
-                    "外部接收器尚未启动"
-                } else {
-                    app.external_receiver_status.as_str()
-                })),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .p_4()
-                .rounded_lg()
-                .bg(cx.theme().background)
-                .border_1()
-                .border_color(cx.theme().border)
-                .child(Label::new("诊断"))
-                .child(Label::new(
-                    "可展开主界面右侧的传输诊断，查看视频接收、解码和渲染状态",
-                ))
-                .child(
-                    Button::new("settings-toggle-diagnostics")
-                        .label(if app.show_debug_details {
-                            "收起传输诊断"
-                        } else {
-                            "显示传输诊断"
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.show_debug_details = !this.show_debug_details;
-                            this.show_settings = false;
-                            cx.notify();
-                        })),
-                ),
+                .flex_1()
+                .min_h(px(0.))
+                .gap_3()
+                .child(navigation)
+                .child(section),
         )
 }
-
 fn pending_airplay_approval_panel(
     app: &PhoneControlApp,
     cx: &Context<PhoneControlApp>,
