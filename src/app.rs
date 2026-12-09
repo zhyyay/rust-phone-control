@@ -1772,62 +1772,6 @@ fn render_iphonemirror_controls(
                     cx.notify();
                 })),
         )
-        .child(
-            Button::new("iphonemirror-core-start")
-                 .label(if app.iphonemirror_busy { "Core 启动中…" } else if app.iphonemirror_active { "iPhoneMirror 已连接" } else { "启动 iPhoneMirror Core" })
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if this.iphonemirror_busy || this.iphonemirror_active {
-                        return;
-                    }
-                    this.iphonemirror_busy = true;
-                    this.iphonemirror_status = "正在启动 iPhoneMirror Core…".to_owned();
-                    this.iphonemirror_devices.clear();
-                    let task = cx.spawn(async move |this, cx| {
-                        let result = cx.background_executor().spawn(async move {
-                            crate::airplay::start_iphonemirror()?;
-                            crate::airplay::iphonemirror_wireless_devices()
-                        }).await;
-                        let _ = this.update(cx, |this, cx| {
-                            this.iphonemirror_busy = false;
-                            match result {
-                                Ok(devices) => {
-                                    this.iphonemirror_status = format!("Core 接收器已启动，发现 {} 台设备", devices.len());
-                                    this.iphonemirror_devices = devices;
-                                }
-                                Err(error) => {
-                                    this.iphonemirror_status = format!("Core 启动失败：{error:#}");
-                                    tracing::error!(error = %error, "iPhoneMirror Core receiver start failed");
-                                }
-                            }
-                            cx.notify();
-                        });
-                        // AirPlay discovery can complete after the receiver is ready.
-                        // Refresh briefly so the iPhone appears after the user selects it
-                        // from Control Center, without blocking the GPUI thread.
-                        for _ in 0..60 {
-                            cx.background_executor().timer(Duration::from_secs(1)).await;
-                            let devices = cx.background_executor().spawn(async move {
-                                crate::airplay::iphonemirror_wireless_devices()
-                            }).await;
-                            let Ok(devices) = devices else {
-                                break;
-                            };
-                            let _ = this.update(cx, |this, cx| {
-                                this.iphonemirror_devices = devices;
-                                if !this.iphonemirror_active {
-                                    this.iphonemirror_status = format!(
-                                        "Core 接收器运行中，发现 {} 台设备；请在 iPhone 控制中心打开屏幕镜像",
-                                        this.iphonemirror_devices.len()
-                                    );
-                                }
-                                cx.notify();
-                            });
-                        }
-                    });
-                    this.iphonemirror_task = Some(task);
-                    cx.notify();
-                })),
-        )
 }
 
 #[cfg(not(windows))]
@@ -3087,12 +3031,26 @@ fn start_airplay_status() -> String {
 
 #[cfg(windows)]
 fn start_legacy_airplay_from_ui(app: &mut PhoneControlApp) -> String {
-    if app.iphonemirror_preview_claimed {
-        return "iPhoneMirror 已接管原生预览输入；切回旧后端请重启应用".to_owned();
-    }
     app.iphonemirror_devices.clear();
-    app.iphonemirror_status.clear();
-    start_airplay_status()
+    app.iphonemirror_status = "正在启动 iPhoneMirror 接收服务…".to_owned();
+    let status = start_airplay_status();
+    if status.starts_with("iPhoneMirror 接收服务运行中") {
+        match crate::airplay::iphonemirror_wireless_devices() {
+            Ok(devices) => {
+                app.iphonemirror_status = format!(
+                    "iPhoneMirror 接收服务运行中，发现 {} 台设备；请在 iPhone 控制中心打开屏幕镜像",
+                    devices.len()
+                );
+                app.iphonemirror_devices = devices;
+            }
+            Err(error) => {
+                app.iphonemirror_status = format!("接收服务已启动，设备刷新失败：{error:#}");
+            }
+        }
+    } else {
+        app.iphonemirror_status = status.clone();
+    }
+    status
 }
 
 #[cfg(not(windows))]
