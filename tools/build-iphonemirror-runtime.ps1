@@ -29,20 +29,23 @@ if ($LASTEXITCODE -ne 0) { throw "iPhoneMirror CMake configure failed: $LASTEXIT
 & cmake --build $BuildDirectory --config Release --target iPhoneMirror.Core iPhoneMirror.WirelessHost
 if ($LASTEXITCODE -ne 0) { throw "iPhoneMirror native build failed: $LASTEXITCODE" }
 
-$coreMatches = @(Get-ChildItem -LiteralPath $BuildDirectory -Filter 'iPhoneMirror.Core.dll' -File -Recurse)
-$hostMatches = @(Get-ChildItem -LiteralPath $BuildDirectory -Filter 'iPhoneMirror.WirelessHost.exe' -File -Recurse)
+$coreMatches = @(Get-ChildItem -LiteralPath $BuildDirectory -Filter 'iPhoneMirror.Core.dll' -File -Recurse | Where-Object { $_.Directory.Name -eq 'Release' })
+$hostMatches = @(Get-ChildItem -LiteralPath $BuildDirectory -Filter 'iPhoneMirror.WirelessHost.exe' -File -Recurse | Where-Object { $_.Directory.Name -eq 'Release' })
 if ($coreMatches.Count -ne 1) { throw "Expected one iPhoneMirror.Core.dll, found $($coreMatches.Count)." }
 if ($hostMatches.Count -ne 1) { throw "Expected one iPhoneMirror.WirelessHost.exe, found $($hostMatches.Count)." }
 
 $wirelessOutput = Join-Path $OutputDirectory 'Wireless'
 New-Item -ItemType Directory -Force -Path $wirelessOutput | Out-Null
 Copy-Item -LiteralPath $coreMatches[0].FullName -Destination $OutputDirectory -Force
-Get-ChildItem -LiteralPath $coreMatches[0].DirectoryName -Filter '*.dll' -File |
-    Where-Object { $_.Name -ne 'iPhoneMirror.Core.dll' } |
-    Copy-Item -Destination $OutputDirectory -Force
+foreach ($dll in (Get-ChildItem -LiteralPath $coreMatches[0].DirectoryName -Filter '*.dll' -File)) {
+    if ($dll.Name -ne 'iPhoneMirror.Core.dll') {
+        Copy-Item -LiteralPath $dll.FullName -Destination $OutputDirectory -Force
+    }
+}
 Copy-Item -LiteralPath $hostMatches[0].FullName -Destination $wirelessOutput -Force
-Get-ChildItem -LiteralPath $hostMatches[0].DirectoryName -Filter '*.dll' -File |
-    Copy-Item -Destination $wirelessOutput -Force
+foreach ($dll in (Get-ChildItem -LiteralPath $hostMatches[0].DirectoryName -Filter '*.dll' -File)) {
+    Copy-Item -LiteralPath $dll.FullName -Destination $wirelessOutput -Force
+}
 
 $coreWireless = Join-Path $coreMatches[0].DirectoryName 'Wireless'
 if (Test-Path -LiteralPath $coreWireless -PathType Container) {

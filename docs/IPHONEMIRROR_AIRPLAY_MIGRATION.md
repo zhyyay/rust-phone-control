@@ -49,6 +49,22 @@ adding latency. The existing ZenLink VideoView HWND must not be reused while
 its renderer is alive; introduce a backend-neutral child-window owner or
 explicitly destroy the ZenLink view before attaching iPhoneMirror.
 
+## Native runtime build
+
+On Windows x64, initialize the pinned submodule and stage the native runtime
+beside the debug executable:
+
+```powershell
+git submodule update --init vendor/iPhoneMirror
+.\tools\build-iphonemirror-runtime.ps1
+cargo check --all-targets
+```
+
+The staging script verifies the exact pinned revision, builds the Core DLL and
+WirelessHost from source, and copies their runtime DLLs and license notices to
+`target/debug`. It does not switch the application backend or claim a working
+preview until the Rust/UI integration is complete.
+
 ## Rust integration boundary
 
 Implementation progress (commit `261cd796`): `src/airplay/iphonemirror.rs`
