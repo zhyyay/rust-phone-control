@@ -486,9 +486,9 @@ enum RuntimeCommand {
         height: u32,
         fps: u32,
         raop_port: u32,
-        reply: std::sync::mpsc::Sender<Result<(), String>>,
+        reply: std::sync::mpsc::Sender<std::result::Result<(), String>>,
     },
-    Devices(std::sync::mpsc::Sender<Result<Vec<WirelessDevice>, String>>),
+    Devices(std::sync::mpsc::Sender<std::result::Result<Vec<WirelessDevice>, String>>),
     Select {
         device_id: String,
         width: u32,
@@ -496,14 +496,14 @@ enum RuntimeCommand {
         fps: u32,
         play_audio: bool,
         volume: f32,
-        reply: std::sync::mpsc::Sender<Result<u64, String>>,
+        reply: std::sync::mpsc::Sender<std::result::Result<u64, String>>,
     },
     AttachPreview {
         hwnd: usize,
-        reply: std::sync::mpsc::Sender<Result<(), String>>,
+        reply: std::sync::mpsc::Sender<std::result::Result<(), String>>,
     },
-    SessionStatus(std::sync::mpsc::Sender<Result<WirelessSessionStatus, String>>),
-    StopSession(std::sync::mpsc::Sender<Result<(), String>>),
+    SessionStatus(std::sync::mpsc::Sender<std::result::Result<WirelessSessionStatus, String>>),
+    StopSession(std::sync::mpsc::Sender<std::result::Result<(), String>>),
     Shutdown,
 }
 
@@ -596,14 +596,14 @@ impl IPhoneMirrorRuntime {
 
     fn receive<T>(
         &self,
-        build: impl FnOnce(std::sync::mpsc::Sender<Result<T, String>>) -> RuntimeCommand,
+        build: impl FnOnce(std::sync::mpsc::Sender<std::result::Result<T, String>>) -> RuntimeCommand,
     ) -> Result<T> {
         let (reply, response) = std::sync::mpsc::channel();
         self.commands.send(build(reply))
             .map_err(|_| anyhow!("iPhoneMirror runtime worker has stopped"))?;
         response.recv()
             .map_err(|_| anyhow!("iPhoneMirror runtime worker dropped its response"))?
-            .map_err(anyhow)
+            .map_err(|error| anyhow!("{error}"))
     }
 
     pub fn start(
