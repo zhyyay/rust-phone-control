@@ -833,8 +833,10 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                 button
                     .icon(button_icon)
                     .label(button_label)
-                    .disabled(app.iphonemirror_busy)
                     .on_click(cx.listener(|this, _, _, cx| {
+                        if this.iphonemirror_busy {
+                            return;
+                        }
                         let receiver_running = this.airplay_status.contains("运行中")
                             || this.iphonemirror_active
                             || this.iphonemirror_busy;
