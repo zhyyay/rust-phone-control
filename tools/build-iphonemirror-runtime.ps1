@@ -94,7 +94,7 @@ void dns_sd_diagnostic(std::format_string<Args...> format, Args&&... args) noexc
 }
 '@
     $helper = $helper.Trim()
-    $helper = $helper.Replace([char]10, [string]$newline)
+    $helper = [regex]::Replace($helper, "\r\n|\n|\r", [string]$newline)
 
     $updated = $source
     $updated = Replace-ExactOnce $updated 'namespace {' ('namespace {' + $newline + $marker + $newline + $helper + $newline) 'anonymous namespace opening'
