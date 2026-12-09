@@ -1554,6 +1554,17 @@ pub(crate) struct IPhoneMirrorPreviewWindow {
 
 impl IPhoneMirrorPreviewWindow {
     pub(crate) fn new(parent_hwnd: isize) -> anyhow::Result<Self> {
+        Self::create(parent_hwnd, true)
+    }
+
+    /// Create the Core-owned child without claiming the single-threaded BLE
+    /// preview subclass. This allows staging it while the legacy backend is
+    /// still active; activate_input must be called only after that owner exits.
+    pub(crate) fn new_unsubclassed(parent_hwnd: isize) -> anyhow::Result<Self> {
+        Self::create(parent_hwnd, false)
+    }
+
+    fn create(parent_hwnd: isize, install_input: bool) -> anyhow::Result<Self> {
         if parent_hwnd == 0 {
             bail!("GPUI parent HWND is null");
         }
@@ -1581,9 +1592,11 @@ impl IPhoneMirrorPreviewWindow {
         }
         .context("CreateWindowExW failed for the iPhoneMirror preview child")?;
 
-        if let Err(error) = install_native_preview_input(created) {
-            unsafe { DestroyWindow(created) };
-            return Err(error).context("install BLE input forwarding on iPhoneMirror preview");
+        if install_input {
+            if let Err(error) = install_native_preview_input(created) {
+                unsafe { DestroyWindow(created) };
+                return Err(error).context("install BLE input forwarding on iPhoneMirror preview");
+            }
         }
 
         let hwnd = created.0 as isize;
@@ -1597,6 +1610,15 @@ impl IPhoneMirrorPreviewWindow {
 
     pub(crate) fn hwnd(&self) -> *mut c_void {
         self.hwnd as *mut c_void
+    }
+
+    /// Claim the preview's BLE input subclass on the current UI thread.
+    /// The previous preview owner must already have been destroyed.
+    pub(crate) fn activate_input(&self) -> anyhow::Result<()> {
+        if self.hwnd == 0 {
+            bail!("iPhoneMirror preview HWND has already been destroyed");
+        }
+        install_native_preview_input(HWND(self.hwnd as *mut c_void))
     }
 
     pub(crate) fn set_bounds(
