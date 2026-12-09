@@ -525,6 +525,7 @@ impl Render for PhoneControlApp {
                                                     }
                                                     Ok::<(), anyhow::Error>(())
                                                 }).await;
+                                                let session_started = result.is_ok();
                                                 let _ = this.update(cx, |app, cx| {
                                                     app.iphonemirror_busy = false;
                                                     match result {
@@ -555,7 +556,7 @@ impl Render for PhoneControlApp {
                                                     cx.notify();
                                                 });
 
-                                                if result.is_ok() {
+                                                if session_started {
                                                     for _ in 0..240 {
                                                         cx.background_executor().timer(Duration::from_millis(500)).await;
                                                         let status = cx.background_executor().spawn(async move {
