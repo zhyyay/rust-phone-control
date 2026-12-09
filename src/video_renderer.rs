@@ -2977,7 +2977,7 @@ impl D3d11Device {
         // confined to the current GPUI thread.
         unsafe {
             self.immediate_context
-                .ClearRenderTargetView(target, &[0.035, 0.045, 0.065, 1.0]);
+                .ClearRenderTargetView(target, &[1.0, 1.0, 1.0, 1.0]);
             swap_chain.Present(1, DXGI_PRESENT(0)).ok()
         }
         .context("IDXGISwapChain::Present failed during renderer bootstrap")?;
@@ -3262,7 +3262,7 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         // context is confined to the GPUI thread that created the device.
         unsafe {
             self.immediate_context
-                .ClearRenderTargetView(target, &[0.0, 0.0, 0.0, 1.0]);
+                .ClearRenderTargetView(target, &[1.0, 1.0, 1.0, 1.0]);
             self.immediate_context.OMSetRenderTargets(
                 Some(&targets),
                 None::<&windows_062::Win32::Graphics::Direct3D11::ID3D11DepthStencilView>,
@@ -3322,7 +3322,7 @@ float4 PSMain(VertexOutput input) : SV_Target {{
             .ok_or_else(|| anyhow!("video texture dimensions are not initialized"))?;
 
         // Fit the source frame inside the preview surface without stretching.
-        // The unused area is cleared to black (letterbox or pillarbox).
+        // The unused area is cleared to white (letterbox or pillarbox).
         let [viewport_x, viewport_y, viewport_width, viewport_height] =
             fit_video_viewport(width, height, frame_width, frame_height)
                 .ok_or_else(|| anyhow!("cannot fit a zero-sized video frame or preview surface"))?;
@@ -3346,7 +3346,7 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         let present_started = Instant::now();
         unsafe {
             self.immediate_context
-                .ClearRenderTargetView(target, &[0.0, 0.0, 0.0, 1.0]);
+                .ClearRenderTargetView(target, &[1.0, 1.0, 1.0, 1.0]);
             self.immediate_context.OMSetRenderTargets(
                 Some(&targets),
                 None::<&windows_062::Win32::Graphics::Direct3D11::ID3D11DepthStencilView>,
