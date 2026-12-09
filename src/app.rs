@@ -828,7 +828,7 @@ fn render_iphonemirror_controls(
                                                 this.preview_status = "iPhoneMirror 等待视频帧".to_owned();
                                             }
                                             this.iphonemirror_status = format!(
-                                                "{}\n{} · {} · {} · {}\n投屏：{}x{} · {:.1} FPS · {:.1} ms · 视频帧 {}",
+                                                "{}\n{} · {} · {} · {}\n投屏：{}x{} · {:.1} FPS · {:.1} ms · 视频帧 {} · 音频包 {} · {} Hz · {} 声道",
                                                 selected_name,
                                                 selected_product_type,
                                                 selected_os_version,
@@ -838,7 +838,10 @@ fn render_iphonemirror_controls(
                                                 status.height,
                                                 status.fps,
                                                 status.latency_ms,
-                                                status.video_frames
+                                                status.video_frames,
+                                                status.audio_packets,
+                                                status.audio_sample_rate,
+                                                status.audio_channels
                                             );
                                             cx.notify();
                                         }
@@ -1065,7 +1068,9 @@ fn render_iphonemirror_status_bar(app: &PhoneControlApp) -> impl IntoElement {
         .unwrap_or("—");
     let fps = metric_parts.get(1).copied().unwrap_or("— FPS");
     let latency = metric_parts.get(2).copied().unwrap_or("— ms");
-    let audio = "等待音频数据";
+    let audio = metric_parts.iter().position(|part| part.starts_with("音频包 "))
+        .map(|index| metric_parts[index..].join(" · "))
+        .unwrap_or_else(|| "等待音频数据".to_owned());
 
     let metric = |id: &'static str, title: &'static str, value: String, hint: &'static str| {
         div()
@@ -1097,7 +1102,7 @@ fn render_iphonemirror_status_bar(app: &PhoneControlApp) -> impl IntoElement {
         .child(div().w(px(1.)).h(px(48.)).bg(gpui_kit::rgb(0xE5E7EB)))
         .child(metric("status-latency", "延迟", latency.to_owned(), "接收端统计"))
         .child(div().w(px(1.)).h(px(48.)).bg(gpui_kit::rgb(0xE5E7EB)))
-        .child(metric("status-audio", "音频", audio.to_owned(), "音频状态由接收端提供"))
+        .child(metric("status-audio", "音频", audio, "接收端音频包统计"))
         .child(div().flex().w(px(1.)).h(px(48.)).bg(gpui_kit::rgb(0xE5E7EB)))
         .child(
             div().flex().flex_col().flex_1().min_w(px(0.)).gap_1().px_3().py_2()
