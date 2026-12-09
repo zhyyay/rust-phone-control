@@ -145,6 +145,53 @@ struct PreviewSurfaceBounds {
     height: i32,
 }
 
+/// Match iPhoneMirror's independent-preview sizing behavior: preserve the
+/// actual source aspect ratio, center the phone image, and keep it bounded
+/// instead of stretching it across the entire workspace.
+#[cfg(windows)]
+fn fit_phone_preview_bounds(
+    stage: PreviewSurfaceBounds,
+    frame_width: u32,
+    frame_height: u32,
+    scale_factor: f32,
+) -> PreviewSurfaceBounds {
+    const MAX_WIDTH_DIP: f32 = 420.0;
+    const MAX_HEIGHT_DIP: f32 = 820.0;
+
+    let source_width = frame_width.max(1) as f32;
+    let source_height = frame_height.max(1) as f32;
+    let available_width = (stage.width.max(1) as f32)
+        .min(MAX_WIDTH_DIP * scale_factor.max(1.0));
+    let available_height = (stage.height.max(1) as f32)
+        .min(MAX_HEIGHT_DIP * scale_factor.max(1.0));
+    let fit_scale = (available_width / source_width)
+        .min(available_height / source_height);
+    let width = (source_width * fit_scale).round().max(1.0) as i32;
+    let height = (source_height * fit_scale).round().max(1.0) as i32;
+
+    PreviewSurfaceBounds {
+        x: stage.x + (stage.width - width).max(0) / 2,
+        y: stage.y + (stage.height - height).max(0) / 2,
+        width: width.min(stage.width.max(1)),
+        height: height.min(stage.height.max(1)),
+    }
+}
+
+/// Read the real decoded frame dimensions from the status line. Before the
+/// first frame arrives, use a modern iPhone portrait ratio as a placeholder.
+#[cfg(windows)]
+fn preview_frame_dimensions(status: &str) -> (u32, u32) {
+    status
+        .lines()
+        .nth(2)
+        .and_then(|line| line.split(" · ").next())
+        .and_then(|value| value.strip_prefix("投屏："))
+        .and_then(|value| value.split_once('x'))
+        .and_then(|(width, height)| Some((width.trim().parse().ok()?, height.trim().parse().ok()?)))
+        .filter(|(width, height)| *width > 0 && *height > 0)
+        .unwrap_or((1170, 2532))
+}
+
 /// A completed CPU fallback may be shown only while its frame is still the
 /// newest observed frame and its stream generation remains active.
 fn fallback_result_is_eligible(
@@ -1757,6 +1804,7 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
     let preview_surface_bounds = Arc::clone(&app.preview_surface_bounds);
     let preview_window = Arc::clone(&app.iphonemirror_preview_window);
     let visible = app.iphonemirror_active;
+    let (frame_width, frame_height) = preview_frame_dimensions(&app.iphonemirror_status);
     div()
         .flex()
         .items_center()
@@ -1785,18 +1833,21 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
                 width: (bounds.size.width.as_f32() * scale).round() as i32,
                 height: (bounds.size.height.as_f32() * scale).round() as i32,
             });
+            let phone_bounds = stage.map(|stage| {
+                fit_phone_preview_bounds(stage, frame_width, frame_height, scale)
+            });
             if let Ok(mut current) = preview_surface_bounds.lock() {
-                *current = stage;
+                *current = phone_bounds;
             }
             if let Ok(preview) = preview_window.lock() {
                 if let Some(preview) = preview.as_ref() {
-                    if let Some(stage) = stage {
-                        let inset = (6.0 * scale).round() as i32;
+                    if let Some(phone) = phone_bounds {
+                        let inset = (4.0 * scale).round() as i32;
                         let _ = preview.set_bounds(
-                            stage.x + inset,
-                            stage.y + inset,
-                            (stage.width - inset * 2).max(1),
-                            (stage.height - inset * 2).max(1),
+                            phone.x + inset,
+                            phone.y + inset,
+                            (phone.width - inset * 2).max(1),
+                            (phone.height - inset * 2).max(1),
                             visible,
                         );
                     } else {
