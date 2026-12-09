@@ -41,6 +41,11 @@ pub fn set_mirroring_quality(profile: u8) {
     MIRRORING_QUALITY.store(profile.min(2), Ordering::Release);
 }
 
+/// Current UI-selected profile, shared with the iPhoneMirror Core backend.
+pub fn mirroring_quality() -> u8 {
+    MIRRORING_QUALITY.load(Ordering::Acquire)
+}
+
 fn mirroring_display_profile() -> (i64, i64, f64) {
     match MIRRORING_QUALITY.load(Ordering::Acquire) {
         0 => (1280, 720, 60.0),
