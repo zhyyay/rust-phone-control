@@ -1,7 +1,7 @@
 //! Adapter from ZenLink AirPlay access units to ZenLink's shared VideoSource API.
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -38,7 +38,6 @@ static RECEIVER_STATE: AtomicU8 = AtomicU8::new(0);
 static CONFIG_COUNT: AtomicU64 = AtomicU64::new(0);
 static FRAME_COUNT: AtomicU64 = AtomicU64::new(0);
 static KEYFRAME_COUNT: AtomicU64 = AtomicU64::new(0);
-static DROPPED_FRAME_COUNT: AtomicU64 = AtomicU64::new(0);
 static VIDEO_RECORD_COUNT: AtomicU64 = AtomicU64::new(0);
 static VIDEO_RECORD_KEYFRAME_COUNT: AtomicU64 = AtomicU64::new(0);
 static FRAME_QUEUE_WAIT_TOTAL_US: AtomicU64 = AtomicU64::new(0);
@@ -71,13 +70,15 @@ pub(super) fn source() -> Box<dyn VideoSource> {
     CONFIG_COUNT.store(0, Ordering::Release);
     FRAME_COUNT.store(0, Ordering::Release);
     KEYFRAME_COUNT.store(0, Ordering::Release);
-    DROPPED_FRAME_COUNT.store(0, Ordering::Release);
     VIDEO_RECORD_COUNT.store(0, Ordering::Release);
     VIDEO_RECORD_KEYFRAME_COUNT.store(0, Ordering::Release);
     FRAME_QUEUE_WAIT_TOTAL_US.store(0, Ordering::Release);
     FRAME_QUEUE_WAIT_SAMPLES.store(0, Ordering::Release);
     FRAME_QUEUE_WAIT_MAX_US.store(0, Ordering::Release);
-    let (tx, rx) = mpsc::sync_channel(6);
+    // Keep compressed access units in decode order. A tiny bounded FIFO limits
+    // latency; blocking the producer applies TCP backpressure instead of
+    // dropping arbitrary reference P-frames and corrupting the H.264 chain.
+    let (tx, rx) = mpsc::sync_channel(2);
     let channel = Channel {
         tx,
         rx: Arc::new(Mutex::new(rx)),
@@ -94,56 +95,13 @@ pub(super) fn source() -> Box<dyn VideoSource> {
     })
 }
 
-/// Remove stale pictures while preserving codec changes and session boundaries.
-fn discard_queued_frames(channel: &Channel) {
-    let Ok(rx) = channel.rx.try_lock() else {
-        return;
-    };
-    let mut retained_events = Vec::new();
-    let mut dropped_frames = 0usize;
-    let mut retained_keyframes = 0usize;
-    while let Ok(event) = rx.try_recv() {
-        match event {
-            frame @ Event::Frame { key: true, .. } => {
-                retained_keyframes += 1;
-                retained_events.push(frame);
-            }
-            Event::Frame { key: false, .. } => dropped_frames += 1,
-            control => retained_events.push(control),
-        }
-    }
-    drop(rx);
-
-    // A keyframe is decoder reference state, not a disposable stale picture.
-    // Keep IDRs and codec/session control events while evicting queued
-    // non-keyframes to make room for the newest access unit.
-    for event in retained_events {
-        if channel.tx.try_send(event).is_err() {
-            break;
-        }
-    }
-    if dropped_frames > 0 || retained_keyframes > 0 {
-        tracing::debug!(
-            dropped_frames,
-            retained_keyframes,
-            "Compacted ZenLink video queue while preserving decoder keyframes"
-        );
-    }
-}
-
 pub(super) fn end_session() {
     let Some(channel) = current_channel() else {
         return;
     };
-    match channel.tx.try_send(Event::End) {
-        Ok(()) | Err(TrySendError::Disconnected(_)) => {}
-        Err(TrySendError::Full(event)) => {
-            discard_queued_frames(&channel);
-            if let Err(TrySendError::Full(event)) = channel.tx.try_send(event) {
-                let _ = channel.tx.send(event);
-            }
-        }
-    }
+    // Preserve ordering: the decoder must consume all queued access units
+    // before it sees the session boundary.
+    let _ = channel.tx.send(Event::End);
 }
 
 pub(super) fn send_config(description: Vec<u8>, hevc: bool, width: u32, height: u32) {
@@ -215,27 +173,19 @@ pub(super) fn send_frame(data: Vec<u8>, hevc: bool) {
             "AirPlay video access unit received"
         );
     }
-    match channel.tx.try_send(Event::Frame {
-        data,
-        key,
-        enqueued_at: Instant::now(),
-    }) {
-        Ok(()) => {}
-        Err(TrySendError::Full(event)) => {
-            discard_queued_frames(&channel);
-            if let Err(TrySendError::Full(_)) = channel.tx.try_send(event) {
-                let dropped = DROPPED_FRAME_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
-                if dropped == 1 || dropped % 120 == 0 {
-                    tracing::warn!(
-                        dropped,
-                        "ZenLink video source queue is full; dropping frames"
-                    );
-                }
-            }
-        }
-        Err(TrySendError::Disconnected(_)) => {
-            tracing::warn!("ZenLink VideoSource decoder has stopped; dropping incoming frame");
-        }
+    // Never evict arbitrary compressed P-frames: later pictures may
+    // reference them. The bounded FIFO applies backpressure to the RTSP
+    // reader and preserves the complete access-unit sequence.
+    if channel
+        .tx
+        .send(Event::Frame {
+            data,
+            key,
+            enqueued_at: Instant::now(),
+        })
+        .is_err()
+    {
+        tracing::warn!("ZenLink VideoSource decoder has stopped; dropping incoming frame");
     }
 }
 
@@ -313,8 +263,8 @@ struct AirPlayVideoSource {
 impl VideoSource for AirPlayVideoSource {
     fn open(&mut self) -> Option<(CodecInfo, Box<dyn RecordStream>)> {
         loop {
-            // Never hold the receiver mutex across an unbounded blocking recv:
-            // producers need to acquire it briefly to evict stale queued frames.
+            // Never hold the receiver mutex across a blocking recv: producers
+            // may be applying bounded-channel backpressure.
             let received = {
                 let rx = self.rx.lock().ok()?;
                 rx.recv_timeout(Duration::from_millis(40))
@@ -366,9 +316,9 @@ struct AirPlayRecordStream {
 impl RecordStream for AirPlayRecordStream {
     fn next_record(&mut self) -> Option<Record> {
         loop {
-            // A short timeout releases the mutex periodically so send_frame()
-            // can drain stale pictures when the bounded channel is full.
-            // Replay frames received before the codec Config. In particular,
+            // A short timeout releases the receiver mutex periodically while the
+            // bounded producer queue applies backpressure. Replay frames
+            // received before the codec Config. In particular,
             // preserve the first IDR so the decoder can start.
             let received = if let Some(event) = self.pending.pop_front() {
                 Ok(event)
@@ -455,7 +405,6 @@ impl RecordStream for AirPlayRecordStream {
 #[cfg(test)]
 mod tests {
     use super::contains_keyframe;
-    use std::time::Instant;
 
     #[test]
     fn describes_h264_access_unit_nal_types_and_lengths() {
@@ -479,89 +428,6 @@ mod tests {
         assert!(!contains_keyframe(&[0, 0, 0, 2, 0x41, 1], false));
         assert!(!contains_keyframe(&[0, 0, 0, 9, 0x65, 1], false));
         assert!(!contains_keyframe(&[0, 0, 0, 0], false));
-    }
-
-    #[test]
-    fn queue_compaction_preserves_keyframes_and_control_events() {
-        use super::{Channel, Event, discard_queued_frames};
-        use std::sync::{Arc, Mutex, mpsc};
-
-        let (tx, rx) = mpsc::sync_channel(6);
-        let channel = Channel {
-            tx,
-            rx: Arc::new(Mutex::new(rx)),
-            last_config: Arc::new(Mutex::new(None)),
-        };
-        assert!(
-            channel
-                .tx
-                .send(Event::Frame {
-                    data: vec![1],
-                    key: false,
-                    enqueued_at: Instant::now(),
-                })
-                .is_ok()
-        );
-        assert!(
-            channel
-                .tx
-                .send(Event::Frame {
-                    data: vec![2],
-                    key: true,
-                    enqueued_at: Instant::now(),
-                })
-                .is_ok()
-        );
-        assert!(
-            channel
-                .tx
-                .send(Event::Frame {
-                    data: vec![3],
-                    key: false,
-                    enqueued_at: Instant::now(),
-                })
-                .is_ok()
-        );
-        assert!(
-            channel
-                .tx
-                .send(Event::Frame {
-                    data: vec![4],
-                    key: false,
-                    enqueued_at: Instant::now(),
-                })
-                .is_ok()
-        );
-        assert!(
-            channel
-                .tx
-                .send(Event::Frame {
-                    data: vec![5],
-                    key: false,
-                    enqueued_at: Instant::now(),
-                })
-                .is_ok()
-        );
-        assert!(
-            channel
-                .tx
-                .send(Event::Frame {
-                    data: vec![6],
-                    key: false,
-                    enqueued_at: Instant::now(),
-                })
-                .is_ok()
-        );
-
-        discard_queued_frames(&channel);
-
-        let rx = channel.rx.lock().unwrap();
-        let remaining = std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();
-        assert_eq!(remaining.len(), 1);
-        assert!(matches!(
-            &remaining[0],
-            Event::Frame { data, key: true, .. } if data == &vec![2]
-        ));
     }
 
     #[test]
