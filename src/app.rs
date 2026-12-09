@@ -1721,9 +1721,10 @@ fn render_mirroring_actions_panel(
         }));
     crate::logging::startup_checkpoint("sidebar: header button configured");
 
-    let header_button = header_button.into_any_element();
-    crate::logging::startup_checkpoint("sidebar: header button erased");
+    crate::logging::startup_checkpoint("sidebar: header button ready for composition");
 
+    // Keep the concrete GPUI Button type until it is inserted into the header.
+    // Avoid eagerly erasing the element type during the first render.
     let header = div()
         .flex()
         .items_center()
