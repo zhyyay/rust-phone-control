@@ -435,7 +435,9 @@ pub fn start_iphonemirror() -> anyhow::Result<()> {
     let mut slot = iphonemirror_runtime_slot()
         .lock()
         .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
-    ensure!(slot.is_none(), "iPhoneMirror receiver is already running");
+    if slot.is_some() {
+        return Err(anyhow::anyhow!("iPhoneMirror receiver is already running"));
+    }
     zenlink_backend::stop()
         .map_err(|error| anyhow::anyhow!("stop ZenLink before switching receiver: {error:#}"))?;
 
@@ -469,8 +471,19 @@ pub fn iphonemirror_wireless_devices() -> anyhow::Result<Vec<iphonemirror::Wirel
         .lock()
         .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
     slot.as_ref()
-        .context("iPhoneMirror receiver is not running")?
+        .ok_or_else(|| anyhow::anyhow!("iPhoneMirror receiver is not running"))?
         .wireless_devices()
+}
+
+/// Create a wireless mirroring session for the exact discovered Core device ID.
+#[cfg(windows)]
+pub fn select_iphonemirror_device(device_id: &str) -> anyhow::Result<u64> {
+    let slot = iphonemirror_runtime_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
+    slot.as_ref()
+        .ok_or_else(|| anyhow::anyhow!("iPhoneMirror receiver is not running"))?
+        .select_device(device_id, 1280, 720, 30, true, 1.0)
 }
 
 /// Attach the active iPhoneMirror session to its dedicated native preview HWND.
@@ -480,7 +493,7 @@ pub fn attach_iphonemirror_preview(hwnd: *mut std::ffi::c_void) -> anyhow::Resul
         .lock()
         .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
     slot.as_ref()
-        .context("iPhoneMirror receiver is not running")?
+        .ok_or_else(|| anyhow::anyhow!("iPhoneMirror receiver is not running"))?
         .attach_preview(hwnd)
 }
 
@@ -1063,8 +1076,11 @@ pub fn video_frame_mailbox_stats() -> anyhow::Result<Option<LatestFrameMailboxSt
 
 #[cfg(windows)]
 pub fn stop() -> anyhow::Result<()> {
-    zenlink_backend::stop()?;
-    stop_iphonemirror()?;
+    // Always release both backends even if one reports a shutdown error.
+    let zenlink_result = zenlink_backend::stop();
+    let iphonemirror_result = stop_iphonemirror();
+    zenlink_result?;
+    iphonemirror_result?;
     let _lifecycle = receiver_lifecycle()
         .lock()
         .map_err(|_| anyhow::anyhow!("AirPlay lifecycle lock is poisoned"))?;
