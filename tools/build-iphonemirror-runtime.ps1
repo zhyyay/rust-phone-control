@@ -136,10 +136,13 @@ void dns_sd_diagnostic(std::format_string<Args...> format, Args&&... args) noexc
     if ($callCount -ne 7) { throw "Expected 6 DNS-SD diagnostic call sites plus the helper; found $($callCount - 1). No source changes were written." }
 
     $tempPath = $sourcePath + '.dnssd-diagnostics.tmp'
+    $backupPath = $sourcePath + '.dnssd-diagnostics.replace-backup'
     if (Test-Path -LiteralPath $tempPath) { Remove-Item -LiteralPath $tempPath -Force }
+    if (Test-Path -LiteralPath $backupPath) { Remove-Item -LiteralPath $backupPath -Force }
     try {
         [IO.File]::WriteAllText($tempPath, $updated, [Text.UTF8Encoding]::new($false))
-        [IO.File]::Replace($tempPath, $sourcePath, $null)
+        [IO.File]::Replace($tempPath, $sourcePath, $backupPath)
+        Remove-Item -LiteralPath $backupPath -Force
     }
     finally {
         if (Test-Path -LiteralPath $tempPath) { Remove-Item -LiteralPath $tempPath -Force }
