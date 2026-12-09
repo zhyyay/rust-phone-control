@@ -1620,7 +1620,14 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
 }
 
 fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
-    let stage = div()
+    crate::logging::startup_checkpoint("workspace: before left sidebar");
+    let sidebar = render_left_sidebar(app, cx).into_any_element();
+    crate::logging::startup_checkpoint("workspace: left sidebar built");
+
+    let preview = render_preview_column(app, cx).into_any_element();
+    crate::logging::startup_checkpoint("workspace: preview column built");
+
+    let mut stage = div()
         .flex()
         .flex_1()
         .min_w(px(0.))
@@ -1631,16 +1638,17 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
         .bg(gpui_kit::rgb(0xF5F6F8))
         .border_1()
         .border_color(gpui_kit::rgb(0xE3E5E8))
-        .child(render_left_sidebar(app, cx))
-        .child(render_preview_column(app, cx))
-        .when(app.show_settings, |layout| {
-            layout.child(
-                div()
-                    .w(px(362.))
-                    .h_full()
-                    .child(render_settings_panel(app, cx)),
-            )
-        });
+        .child(sidebar)
+        .child(preview);
+    if app.show_settings {
+        crate::logging::startup_checkpoint("workspace: before settings panel");
+        let settings = render_settings_panel(app, cx).into_any_element();
+        crate::logging::startup_checkpoint("workspace: settings panel built");
+        stage = stage.child(div().w(px(362.)).h_full().child(settings));
+    }
+    let stage = stage.into_any_element();
+    crate::logging::startup_checkpoint("workspace: stage built");
+
     let dock = div()
         .flex()
         .items_center()
@@ -1662,7 +1670,10 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
                 .child(Label::new(
                     "移动鼠标指向 App，单击打开；拖动和滚轮可继续操作",
                 )),
-        );
+        )
+        .into_any_element();
+    crate::logging::startup_checkpoint("workspace: dock built");
+
     let mut workspace = div()
         .flex()
         .flex_col()
@@ -1673,9 +1684,11 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
         .child(stage)
         .child(dock);
     if app.pending_airplay_controller.is_some() || !app.airplay_approval_status.is_empty() {
-        workspace = workspace.child(pending_airplay_approval_panel(app, cx));
+        let approval = pending_airplay_approval_panel(app, cx).into_any_element();
+        workspace = workspace.child(approval);
     }
-    workspace
+    crate::logging::startup_checkpoint("workspace: complete");
+    workspace.into_any_element()
 }
 
 fn render_mirroring_actions_panel(
