@@ -278,6 +278,10 @@ pub struct PhoneControlApp {
     /// ZenLink owns AirPlay decoding and D3D11 presentation; GPUI only positions its child HWND.
     #[cfg(windows)]
     zenlink_video_view: Arc<Mutex<Option<zenlink_video::VideoView>>>,
+    /// Staged iPhoneMirror child HWND. It remains hidden and does not claim
+    /// BLE input ownership until the active backend is switched deliberately.
+    #[cfg(windows)]
+    iphonemirror_preview_window: Arc<Mutex<Option<crate::video_renderer::IPhoneMirrorPreviewWindow>>>,
     /// Last pointer location while a left-button drag is active in the preview.
     #[cfg(windows)]
     preview_pointer_position: Option<(f32, f32)>,
@@ -382,6 +386,20 @@ impl Render for PhoneControlApp {
                             crate::airplay::register_zenlink_video_view(Arc::clone(
                                 &self.zenlink_video_view,
                             ));
+                            if let Ok(mut preview) = self.iphonemirror_preview_window.lock() {
+                                if preview.is_none() {
+                                    match crate::video_renderer::IPhoneMirrorPreviewWindow::new_unsubclassed(hwnd) {
+                                        Ok(window) => {
+                                            *preview = Some(window);
+                                            tracing::info!("Staged hidden iPhoneMirror preview child HWND without taking BLE input ownership");
+                                        }
+                                        Err(error) => tracing::warn!(
+                                            error = %format!("{error:#}"),
+                                            "Could not stage iPhoneMirror native preview child"
+                                        ),
+                                    }
+                                }
+                            }
                         }
                         Err(error) => {
                             tracing::error!(error = %error, "Could not create ZenLink VideoView; native video preview is unavailable")
@@ -421,6 +439,11 @@ impl Render for PhoneControlApp {
                 let _ = crate::airplay::stop();
                 if let Ok(mut view) = this.zenlink_video_view.lock() {
                     view.take();
+                }
+                // Destroy the staged Core child on the GPUI/UI thread, after
+                // stopping the receiver and before the parent window is cleared.
+                if let Ok(mut preview) = this.iphonemirror_preview_window.lock() {
+                    preview.take();
                 }
 
                 // GPUI invokes quit observers before clearing its window map,
@@ -2754,6 +2777,7 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
         show_zenlink_video_view,
         Arc::clone(&app.preview_surface_bounds),
         Arc::clone(&app.zenlink_video_view),
+        Arc::clone(&app.iphonemirror_preview_window),
     )
 }
 
@@ -2768,6 +2792,7 @@ fn preview_panel(
     has_presented_frame: bool,
     preview_surface_bounds: Arc<Mutex<Option<PreviewSurfaceBounds>>>,
     zenlink_video_view: Arc<Mutex<Option<zenlink_video::VideoView>>>,
+    iphonemirror_preview_window: Arc<Mutex<Option<crate::video_renderer::IPhoneMirrorPreviewWindow>>>,
 ) -> impl IntoElement {
     // ZenLink-style stage: the workspace owns the surface; the phone picture
     // is fitted to its source aspect ratio and leaves the stage visible around it.
@@ -2808,6 +2833,7 @@ fn preview_panel(
 
     let preview_surface_bounds_for_layout = Arc::clone(&preview_surface_bounds);
     let zenlink_video_view_for_layout = Arc::clone(&zenlink_video_view);
+    let iphonemirror_preview_for_layout = Arc::clone(&iphonemirror_preview_window);
     screen.on_children_prepainted(move |children, window, _cx| {
         let scale = window.scale_factor();
         let stage = children.first().map(|bounds| PreviewSurfaceBounds {
@@ -2828,6 +2854,26 @@ fn preview_panel(
                         height = bounds.height,
                         "Measured ZenLink-style central video stage"
                     );
+                }
+            }
+        }
+
+        // Keep the iPhoneMirror surface aligned with the same GPUI stage,
+        // but hidden until the Core session is attached and the backend switch
+        // has explicitly transferred BLE input ownership from ZenLink.
+        if let Ok(preview) = iphonemirror_preview_for_layout.lock() {
+            if let Some(preview) = preview.as_ref() {
+                if let Some(stage) = stage {
+                    let inset = (6.0 * scale).round() as i32;
+                    let _ = preview.set_bounds(
+                        stage.x + inset,
+                        stage.y + inset,
+                        (stage.width - inset * 2).max(1),
+                        (stage.height - inset * 2).max(1),
+                        false,
+                    );
+                } else {
+                    let _ = preview.set_bounds(0, 0, 1, 1, false);
                 }
             }
         }
