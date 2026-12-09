@@ -225,7 +225,9 @@ impl BleHidService {
                         .unwrap_or_else(|p| p.into_inner());
                     let count = clients.Size().unwrap_or(0);
                     let device_id = if count == 1 {
-                        clients.GetAt(0).ok()
+                        clients
+                            .GetAt(0)
+                            .ok()
                             .and_then(|client| client.Session().ok())
                             .and_then(|session| session.DeviceId().ok())
                             .and_then(|device_id| device_id.Id().ok())
@@ -492,8 +494,14 @@ impl BleHidService {
     pub fn connection_state(&self) -> BleConnectionState {
         let mouse_count = self.mouse_subscribers.load(Ordering::Acquire);
         let keyboard_count = self.keyboard_subscribers.load(Ordering::Acquire);
-        let mouse_id = self.mouse_connected_device_id.lock().unwrap_or_else(|p| p.into_inner());
-        let keyboard_id = self.keyboard_connected_device_id.lock().unwrap_or_else(|p| p.into_inner());
+        let mouse_id = self
+            .mouse_connected_device_id
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let keyboard_id = self
+            .keyboard_connected_device_id
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
 
         if self.stopped.load(Ordering::Acquire) || (mouse_count == 0 && keyboard_count == 0) {
             return BleConnectionState::Disconnected;
@@ -520,7 +528,10 @@ impl BleHidService {
         if self.connection_state() != BleConnectionState::Ready {
             return None;
         }
-        self.mouse_connected_device_id.lock().unwrap_or_else(|p| p.into_inner()).clone()
+        self.mouse_connected_device_id
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
     }
 
     /// Resolves the active BLE host's friendly Windows device name.
@@ -562,8 +573,14 @@ impl BleHidService {
         );
         self.mouse_subscribers.store(0, Ordering::Release);
         self.keyboard_subscribers.store(0, Ordering::Release);
-        *self.mouse_connected_device_id.lock().unwrap_or_else(|p| p.into_inner()) = None;
-        *self.keyboard_connected_device_id.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        *self
+            .mouse_connected_device_id
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = None;
+        *self
+            .keyboard_connected_device_id
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = None;
 
         let mut first_error = None;
         for provider in &self.providers {
