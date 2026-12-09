@@ -181,7 +181,18 @@ impl IPhoneMirrorRuntimePaths {
 
     pub fn staged_for_current_executable() -> Result<Self> {
         let executable = std::env::current_exe().context("resolve current application executable")?;
-        Self::beside_executable(executable)
+        tracing::info!(
+            executable = %executable.display(),
+            working_directory = %std::env::current_dir().unwrap_or_default().display(),
+            "Resolving iPhoneMirror runtime files"
+        );
+        let paths = Self::beside_executable(&executable)?;
+        tracing::info!(
+            core_dll = %paths.core_dll.display(),
+            wireless_host = %paths.wireless_host_exe.display(),
+            "iPhoneMirror runtime files found"
+        );
+        Ok(paths)
     }
 }
 
@@ -200,8 +211,10 @@ impl IPhoneMirrorCore {
     /// `core_dll` is normally the packaged `iPhoneMirror.Core.dll`.
     pub fn load(core_dll: impl AsRef<Path>) -> Result<Self> {
         let path = core_dll.as_ref();
+        tracing::info!(core_dll = %path.display(), "Loading iPhoneMirror Core DLL");
         let library = unsafe { Library::new(path) }
             .with_context(|| format!("load iPhoneMirror Core DLL '{}'", path.display()))?;
+        tracing::info!("iPhoneMirror Core DLL loaded; resolving C ABI exports");
 
         unsafe fn symbol<T: Copy>(library: &Library, name: &[u8]) -> Result<T> {
             // The library is retained in IPhoneMirrorCore for at least as long
@@ -231,6 +244,7 @@ impl IPhoneMirrorCore {
         };
 
         let actual_version = unsafe { (api.api_version)() };
+        tracing::info!(expected_api_version = API_VERSION, actual_api_version = actual_version, "iPhoneMirror Core API version detected");
         ensure!(
             actual_version == API_VERSION,
             "iPhoneMirror Core API version mismatch: expected {}, found {}",
@@ -238,6 +252,7 @@ impl IPhoneMirrorCore {
             actual_version
         );
 
+        tracing::info!("Calling iPhoneMirror Core initialization");
         let result = unsafe { (api.initialize)() };
         if result != 0 {
             let message = unsafe { last_error_text(api.last_error) };
@@ -281,6 +296,15 @@ impl IPhoneMirrorCore {
         );
 
         let host_path = wireless_host_exe.as_ref();
+        tracing::info!(
+            receiver_name,
+            wireless_host = %host_path.display(),
+            width,
+            height,
+            fps,
+            raop_port,
+            "Preparing iPhoneMirror wireless receiver"
+        );
         ensure!(host_path.is_file(), "iPhoneMirror WirelessHost executable does not exist: {}", host_path.display());
         let name = wide_null(receiver_name);
         let host = wide_null_os(host_path.as_os_str());
@@ -307,6 +331,7 @@ impl IPhoneMirrorCore {
         let deadline = Instant::now() + timeout;
         loop {
             let (running, ready) = self.receiver_status()?;
+            tracing::debug!(running, ready, "iPhoneMirror receiver readiness poll");
             if ready {
                 tracing::info!(running, "iPhoneMirror AirPlay receiver is ready");
                 return Ok(());
@@ -334,8 +359,10 @@ impl IPhoneMirrorCore {
     pub fn wireless_devices(&self) -> Result<Vec<WirelessDevice>> {
         ensure!(self.receiver_started, "wireless receiver is not started");
         let mut count = 0u32;
+        tracing::debug!("Refreshing iPhoneMirror wireless device list");
         let result = unsafe { (self.api.refresh_devices)(ptr::null_mut(), &mut count) };
         self.check(result, "query wireless device count")?;
+        tracing::info!(device_count = count, "iPhoneMirror wireless device count received");
         ensure!(count <= 64, "iPhoneMirror returned an unreasonable device count: {count}");
 
         let mut devices = vec![DeviceInfo::default(); count as usize];
@@ -523,6 +550,7 @@ impl IPhoneMirrorRuntime {
         let worker = std::thread::Builder::new()
             .name("iphonemirror-core-runtime".to_owned())
             .spawn(move || {
+                tracing::info!("iPhoneMirror Core runtime worker started");
                 let mut core: Option<IPhoneMirrorCore> = None;
                 while let Ok(command) = receiver.recv() {
                     match command {
@@ -540,6 +568,9 @@ impl IPhoneMirrorRuntime {
                                 core = Some(loaded);
                                 Ok(())
                             })().map_err(|error| format!("{error:#}"));
+                            if let Err(error) = &result {
+                                tracing::error!(error = %error, "iPhoneMirror runtime start command failed");
+                            }
                             let _ = reply.send(result);
                         }
                         RuntimeCommand::Devices(reply) => {
@@ -547,6 +578,10 @@ impl IPhoneMirrorRuntime {
                                 .context("iPhoneMirror runtime is not started")
                                 .and_then(IPhoneMirrorCore::wireless_devices)
                                 .map_err(|error| format!("{error:#}"));
+                            match &result {
+                                Ok(devices) => tracing::info!(device_count = devices.len(), "iPhoneMirror device refresh completed"),
+                                Err(error) => tracing::error!(error = %error, "iPhoneMirror device refresh failed"),
+                            }
                             let _ = reply.send(result);
                         }
                         RuntimeCommand::Select {
