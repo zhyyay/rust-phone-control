@@ -917,7 +917,7 @@ fn render_iphonemirror_controls(
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(div().text_color(gpui_kit::rgb(0x2563EB)).child(Label::new("▯")))
+                                .child(fluent_icon(include_bytes!("../assets/fluent/phone-desktop-24-regular.svg")) )
                                 .child(div().text_color(gpui_kit::rgb(0x111827)).child(Label::new(device_name.to_owned()))),
                         )
                         .child(
@@ -930,7 +930,7 @@ fn render_iphonemirror_controls(
                                     .child(Label::new(if connected { "● AirPlay" } else { "○ AirPlay" }))),
                         ),
                 )
-                .child(div().text_color(gpui_kit::rgb(0x4B5563)).child(Label::new(device_detail))),
+                .child(div().text_color(gpui_kit::rgb(0x4B5563)).text_size(px(12.)).child(Label::new(device_detail))),
         )
         .child(
             div()
@@ -958,7 +958,7 @@ fn render_iphonemirror_controls(
                 .child(div().w_full().h(px(1.)).bg(gpui_kit::rgb(0xE5E7EB)))
                 .child(
                     div().text_color(gpui_kit::rgb(0x9CA3AF))
-                        .child(Label::new(format!("数据统计: 视频帧 {video_frames} · 音频包 {audio_packets}"))),
+                        .child(div().text_size(px(11.)).child(Label::new(format!("数据统计: 视频帧 {video_frames} · 音频包 {audio_packets}")))),
                 ),
         )
 }
@@ -1076,6 +1076,8 @@ fn render_mirroring_actions_panel(
                 .justify_between()
                 .h(px(32.))
                 .child(div().text_color(gpui_kit::rgb(0x111827)).child(Label::new("投屏来源")))
+                .text_size(px(14.))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(
                     div()
                         .px_2()
