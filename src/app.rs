@@ -952,31 +952,6 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
         .gap_2()
         .child(content);
 
-    if !app.show_settings {
-        let dock = div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .h(px(34.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap_2()
-                    .px_4()
-                    .h(px(30.))
-                    .rounded_lg()
-                    .bg(gpui_kit::rgb(0xFFFFFF))
-                    .border_1()
-                    .border_color(gpui_kit::rgb(0xE2E8F0))
-                    .child(Label::new("蓝牙 HID 连接后可操作手机"))
-                    .child(Label::new("鼠标点击、拖动与滚轮通过蓝牙 HID 传输")),
-            )
-            .into_any_element();
-        workspace = workspace.child(dock);
-    }
-
     if app.pending_airplay_controller.is_some() || !app.airplay_approval_status.is_empty() {
         workspace = workspace.child(pending_airplay_approval_panel(app, cx).into_any_element());
     }
