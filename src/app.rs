@@ -2014,11 +2014,11 @@ fn render_mirroring_actions_panel(
 fn render_iphonemirror_status_bar(app: &PhoneControlApp) -> impl IntoElement {
     let lines: Vec<&str> = app.iphonemirror_status.lines().collect();
     let device_name = if app.iphonemirror_active {
-        lines.first().copied().unwrap_or("iPhone 已连接")
+        lines.first().copied().unwrap_or("iPhone 已连接").to_owned()
     } else {
         crate::airplay::connected_device_name()
-            .as_deref()
-            .unwrap_or("等待设备连接")
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| "等待设备连接".to_owned())
     };
     let metric_line = lines.get(2).copied().unwrap_or("");
     let metric_parts: Vec<&str> = metric_line.split(" · ").collect();
@@ -2064,7 +2064,7 @@ fn render_iphonemirror_status_bar(app: &PhoneControlApp) -> impl IntoElement {
         .child(
             div().flex().flex_col().flex_1().min_w(px(0.)).gap_1().px_3().py_2()
                 .child(Label::new("当前设备"))
-                .child(Label::new(device_name.to_owned()))
+                .child(Label::new(device_name))
                 .child(Label::new(if app.iphonemirror_active { "无线 AirPlay · 已连接" } else { "无线 AirPlay · 等待连接" })),
         )
 }
