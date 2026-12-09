@@ -1741,22 +1741,25 @@ fn render_mirroring_actions_panel(
     crate::logging::startup_checkpoint("sidebar: header built");
 
     crate::logging::startup_checkpoint("sidebar: before wireless button");
-    let wireless_button = Button::new("mirroring-wireless-control")
-        .icon(fluent_icon(include_bytes!("../assets/fluent/phone-desktop-24-regular.svg")))
+    let wireless_icon_data: &'static [u8] =
+        include_bytes!("../assets/fluent/phone-desktop-24-regular.svg");
+    crate::logging::startup_checkpoint("sidebar: wireless icon bytes ready");
+
+    let wireless_icon = fluent_icon(wireless_icon_data);
+    crate::logging::startup_checkpoint("sidebar: wireless icon parsed");
+
+    let wireless_button = Button::new("mirroring-wireless-control");
+    crate::logging::startup_checkpoint("sidebar: wireless button created");
+
+    let wireless_button = wireless_button
+        .icon(wireless_icon)
         .label("无线控制")
         .tooltip("启动所选 iPhone 的无线触控")
-        .ghost()
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.apple_driver_status = match selected_device.clone() {
-                Some(udid) => match crate::apple_touch::start(udid) {
-                    Ok(()) => "Wi-Fi 触控正在连接".to_owned(),
-                    Err(error) => format!("Wi-Fi 触控启动失败：{error}"),
-                },
-                None => "请先到设备列表选择已配对的 iPhone".to_owned(),
-            };
-            cx.notify();
-        }))
-        .into_any_element();
+        .ghost();
+    crate::logging::startup_checkpoint("sidebar: wireless button configured");
+
+    // Temporarily omit the cx.listener callback to isolate listener construction.
+    let wireless_button = wireless_button.into_any_element();
     crate::logging::startup_checkpoint("sidebar: wireless button built");
 
     let usb_button = Button::new("mirroring-usb-control")
