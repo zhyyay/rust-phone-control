@@ -1981,6 +1981,8 @@ fn render_mirroring_actions_panel(
     } else {
         app.ble_connection_status.as_str()
     };
+    let connected_device_name = crate::airplay::connected_device_name()
+        .unwrap_or_else(|| "等待 iPhone 连接".to_owned());
 
     div()
         .flex()
@@ -2009,6 +2011,20 @@ fn render_mirroring_actions_panel(
                 .border_color(gpui_kit::rgb(0xE2E8F0))
                 .child(Label::new("蓝牙状态"))
                 .child(Label::new(bluetooth_status)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_3()
+                .rounded_lg()
+                .bg(gpui_kit::rgb(0xEFF6FF))
+                .border_1()
+                .border_color(gpui_kit::rgb(0xBFDBFE))
+                .child(Label::new("当前投屏手机"))
+                .child(Label::new(connected_device_name))
+                .child(Label::new("型号与 iOS 版本：当前 AirPlay 后端未提供")),
         )
         .child(div().flex_1())
         .child(
