@@ -1891,8 +1891,8 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
                     .bg(gpui_kit::rgb(0xFFFFFF))
                     .border_1()
                     .border_color(gpui_kit::rgb(0xE2E8F0))
-                    .child(Label::new("电脑鼠标可直接操作手机"))
-                    .child(Label::new("点击、拖动和滚轮操作需先连接蓝牙 HID")),
+                    .child(Label::new("蓝牙 HID 连接后可操作手机"))
+                    .child(Label::new("鼠标点击、拖动与滚轮通过蓝牙 HID 传输")),
             )
             .into_any_element();
         workspace = workspace.child(dock);
@@ -2170,7 +2170,7 @@ fn render_devices_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                 .items_center()
                 .h(px(32.))
                 .px_2()
-                .child(Label::new("主页")),
+                .child(Label::new("设备管理")),
         )
         .child(
             div()
@@ -2277,53 +2277,6 @@ fn render_devices_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                     })),
             ),
     );
-
-    rail = rail.child(
-        Button::new("connect-device")
-            .label(if app.show_connect_panel {
-                "收起连接设备"
-            } else {
-                "＋ 连接设备"
-            })
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.show_connect_panel = !this.show_connect_panel;
-                cx.notify();
-            })),
-    );
-
-    rail = rail.child(
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .pt_2()
-            .child(Label::new("蓝牙鼠标控制"))
-            .child(Label::new(
-                "蓝牙 HID 同时只接受一台手机连接；投屏设备切换不会主动停止蓝牙",
-            ))
-            .child(Label::new(if app.ble_connection_status.is_empty() {
-                "蓝牙控制尚未启动"
-            } else {
-                app.ble_connection_status.as_str()
-            }))
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(
-                        Button::new("ble-start")
-                            .primary()
-                            .label("启动蓝牙")
-                            .on_click(|_, _, _| start_ble()),
-                    )
-                    .child(
-                        Button::new("ble-stop")
-                            .label("停止蓝牙")
-                            .on_click(|_, _, _| stop_ble()),
-                    ),
-            ),
-    );
-
 
     rail
 }
