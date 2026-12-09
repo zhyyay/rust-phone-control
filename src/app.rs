@@ -291,6 +291,10 @@ pub struct PhoneControlApp {
     iphonemirror_busy: bool,
     #[cfg(windows)]
     iphonemirror_active: bool,
+    /// Once the Core HWND owns BLE input, switching back requires recreating
+    /// the legacy preview surface on a fresh application window.
+    #[cfg(windows)]
+    iphonemirror_preview_claimed: bool,
     #[cfg(windows)]
     iphonemirror_task: Option<Task<()>>,
     /// Last pointer location while a left-button drag is active in the preview.
@@ -1628,7 +1632,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                         .icon(fluent_icon(include_bytes!("../assets/fluent/video-recording-20-regular.svg")))
                         .label("开始")
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.airplay_status = start_airplay_status();
+                            this.airplay_status = start_legacy_airplay_from_ui(this);
                             cx.notify();
                         })),
                 )
@@ -1706,6 +1710,7 @@ fn render_iphonemirror_controls(
                                             if let Ok(mut legacy) = this.zenlink_video_view.lock() {
                                                 drop(legacy.take());
                                             }
+                                            this.iphonemirror_preview_claimed = true;
                                             let activated = match this.iphonemirror_preview_window.lock() {
                                                 Ok(slot) => match slot.as_ref() {
                                                     Some(preview) => preview.activate_input(),
@@ -3410,6 +3415,21 @@ fn start_airplay_status() -> String {
 #[cfg(not(windows))]
 fn start_airplay_status() -> String {
     "Unavailable · Windows only".to_owned()
+}
+
+#[cfg(windows)]
+fn start_legacy_airplay_from_ui(app: &mut PhoneControlApp) -> String {
+    if app.iphonemirror_preview_claimed {
+        return "iPhoneMirror 已接管原生预览输入；切回旧后端请重启应用".to_owned();
+    }
+    app.iphonemirror_devices.clear();
+    app.iphonemirror_status.clear();
+    start_airplay_status()
+}
+
+#[cfg(not(windows))]
+fn start_legacy_airplay_from_ui(_: &mut PhoneControlApp) -> String {
+    start_airplay_status()
 }
 
 #[cfg(windows)]
