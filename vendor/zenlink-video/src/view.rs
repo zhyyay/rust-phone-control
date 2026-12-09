@@ -487,8 +487,12 @@ impl VideoView {
         let moved = last.map(|l| (l.0, l.1) != (x, y)).unwrap_or(true);
         *last = Some(key);
         let holes = self.holes.lock().unwrap().clone();
+        let hwnd = HWND(self.inner.hwnd as _);
+        // The GPUI parent may already have destroyed this child during teardown.
+        if !unsafe { IsWindow(hwnd) }.as_bool() {
+            return;
+        }
         unsafe {
-            let hwnd = HWND(self.inner.hwnd as _);
             if size_changed || (moved && !holes.is_empty()) {
                 apply_region(hwnd, key, &holes);
             }
@@ -527,7 +531,10 @@ impl VideoView {
         let holes = h.clone();
         drop(h);
         if let Some(key) = *self.bounds.lock().unwrap() {
-            unsafe { apply_region(HWND(self.inner.hwnd as _), key, &holes) };
+            let hwnd = HWND(self.inner.hwnd as _);
+            if unsafe { IsWindow(hwnd) }.as_bool() {
+                unsafe { apply_region(hwnd, key, &holes) };
+            }
         }
     }
 
@@ -654,15 +661,22 @@ impl Drop for VideoView {
     fn drop(&mut self) {
         self.stop();
         self.inner.stop_render.store(true, Relaxed);
+        self.inner.ring.lock().unwrap().arrived.notify_all();
         if let Some(h) = self.render.take() {
             let _ = h.join();
         }
         unsafe {
             let hwnd = HWND(self.inner.hwnd as _);
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
-            let _ = DestroyWindow(hwnd);
+            // A closing GPUI parent may already have destroyed the child HWND.
+            if IsWindow(hwnd).as_bool() {
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                let _ = DestroyWindow(hwnd);
+            }
             if self.inner.capture_hwnd != 0 {
-                let _ = DestroyWindow(HWND(self.inner.capture_hwnd as _));
+                let capture = HWND(self.inner.capture_hwnd as _);
+                if IsWindow(capture).as_bool() {
+                    let _ = DestroyWindow(capture);
+                }
             }
         }
     }
@@ -966,12 +980,22 @@ unsafe fn read_back(
 fn render_loop(inner: &Inner) -> Result<()> {
     // A failed swap chain / processor step used to end this thread, which
     // froze the picture (seen after changing fit or rotation). Start over
-    // instead, a few times a second at most.
+    // instead, a few times a second at most. If GPUI destroys the parent,
+    // Windows destroys this child too; HWND loss is a terminal condition.
+    let hwnd = HWND(inner.hwnd as _);
     let mut errors = 0u32;
     while !inner.stop_render.load(Relaxed) {
+        if !unsafe { IsWindow(hwnd) }.as_bool() {
+            log::debug!("render: preview HWND was destroyed; stopping render thread");
+            return Ok(());
+        }
         match render_session(inner) {
             Ok(()) => return Ok(()),
             Err(e) => {
+                if !unsafe { IsWindow(hwnd) }.as_bool() {
+                    log::debug!("render: preview HWND was destroyed during rendering; stopping render thread");
+                    return Ok(());
+                }
                 errors += 1;
                 if errors <= 20 || errors.is_multiple_of(100) {
                     log::warn!("render: {e}; starting the swap chain again ({errors})");
@@ -1028,8 +1052,14 @@ fn render_session(inner: &Inner) -> Result<()> {
         let mut capture: Option<Capture> = None;
 
         while !inner.stop_render.load(Relaxed) {
+            if !IsWindow(hwnd).as_bool() {
+                return Ok(());
+            }
             let t_wait = std::time::Instant::now();
             WaitForSingleObjectEx(waitable, 100, true);
+            if !IsWindow(hwnd).as_bool() {
+                return Ok(());
+            }
             if on_arrival {
                 // The swap chain has room for one present. Present the next
                 // frame the moment it is decoded rather than at the next
