@@ -498,6 +498,15 @@ pub fn iphonemirror_wireless_devices() -> anyhow::Result<Vec<iphonemirror::Wirel
 /// Create a wireless mirroring session for the exact discovered Core device ID.
 #[cfg(windows)]
 pub fn select_iphonemirror_device(device_id: &str) -> anyhow::Result<u64> {
+    tracing::info!(
+        device_id,
+        width = 1280,
+        height = 720,
+        fps = 30,
+        play_audio = true,
+        audio_volume = 1.0f32,
+        "Starting iPhoneMirror wireless session"
+    );
     let slot = iphonemirror_runtime_slot()
         .lock()
         .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
