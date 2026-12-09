@@ -1098,8 +1098,8 @@ fn iphone_model_name(product_type: &str) -> String {
         "iPhone17,2" => "iPhone 16 Pro Max",
         "iPhone17,3" => "iPhone 16",
         "iPhone17,4" => "iPhone 16 Plus",
-        "iPhone18,1" => "iPhone 16 Pro",
-        "iPhone18,2" => "iPhone 16 Pro Max",
+        "iPhone18,1" => "iPhone 17 Pro",
+        "iPhone18,2" => "iPhone 17 Pro Max",
         _ => return product_type.to_owned(),
     };
     format!("{marketing_name}（{product_type}）")
