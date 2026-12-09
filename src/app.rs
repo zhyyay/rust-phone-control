@@ -1386,10 +1386,16 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                         .h(px(32.))
                         .rounded_lg()
                         .bg(gpui_kit::rgb(0x2563EB))
-                        .child(Label::new("Z")),
+                        .child(Label::new("i")),
                 )
-                .child(Label::new("ZenLink"))
-                .child(Label::new("无线投屏控制中心")),
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_0()
+                        .child(Label::new("iPhoneMirror"))
+                        .child(Label::new("无线设备连接与屏幕镜像")),
+                ),
         )
         .child(
             div()
@@ -1462,9 +1468,9 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
         .gap_2()
         .p_2()
         .rounded_xl()
-        .bg(gpui_kit::rgb(0xF7F9FC))
+        .bg(gpui_kit::rgb(0xF5F6F8))
         .border_1()
-        .border_color(gpui_kit::rgb(0xE8EDF4))
+        .border_color(gpui_kit::rgb(0xE3E5E8))
         .child(render_left_sidebar(app, cx))
         .child(render_preview_column(app, cx))
         .when(app.show_settings, |layout| {
@@ -1517,7 +1523,7 @@ fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> 
         .flex()
         .flex_col()
         .id("device-sidebar")
-        .w(px(196.))
+        .w(px(264.))
         .h_full()
         .min_h(px(0.))
         .overflow_y_scrollbar()
@@ -1760,9 +1766,9 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
             .min_w(px(0.))
             .min_h(px(0.))
             .rounded_xl()
-            .bg(gpui_kit::rgb(0xF7F8FC))
+            .bg(gpui_kit::rgb(0xF4F5F7))
             .border_1()
-            .border_color(gpui_kit::rgb(0xE5E9F0))
+            .border_color(gpui_kit::rgb(0xE1E3E6))
             .child(preview_panel_for_app(app))
             .on_mouse_down(
                 MouseButton::Left,
