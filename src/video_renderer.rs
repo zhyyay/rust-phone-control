@@ -17,7 +17,7 @@ use std::{
 };
 use windows_062::Win32::Graphics::Direct3D::ID3DBlob;
 use windows_062::Win32::{
-    Foundation::{COLORREF, HMODULE, HWND, RECT},
+    Foundation::{COLORREF, HMODULE, HWND, POINT, RECT},
     Graphics::{
         Direct3D::{
             D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL,
@@ -1114,7 +1114,8 @@ pub(crate) fn update_native_preview_hover_dot() {
     let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
     if child_raw == 0 || overlay_raw == 0 { return; }
     let child = HWND(child_raw as *mut c_void);
-    let mut point = match unsafe { GetCursorPos() } { Ok(point) => point, Err(_) => return };
+    let mut point = POINT::default();
+    if unsafe { GetCursorPos(&mut point) }.is_err() { return; }
     if unsafe { windows_062::Win32::UI::WindowsAndMessaging::ScreenToClient(child, &mut point) }.is_err() { return; }
     let mut rect = RECT::default();
     if unsafe { GetClientRect(child, &mut rect) }.is_err() { return; }
