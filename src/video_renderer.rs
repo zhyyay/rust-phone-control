@@ -1278,7 +1278,8 @@ unsafe extern "system" fn native_preview_overlay_wndproc(
             let width = rect.right - rect.left;
             let height = rect.bottom - rect.top;
             if width > 0 && height > 0 {
-                const CORNER_RADIUS: i32 = 18;
+                // Match the large-radius phone preview used by iPhoneMirror.
+                const CORNER_RADIUS: i32 = 44;
                 let full = unsafe { CreateRectRgn(0, 0, width, height) };
                 let rounded = unsafe {
                     CreateRoundRectRgn(0, 0, width + 1, height + 1,
@@ -1294,7 +1295,9 @@ unsafe extern "system" fn native_preview_overlay_wndproc(
                             windows_062::Win32::Graphics::Gdi::RGN_DIFF,
                         )
                     };
-                    let corner_brush = unsafe { CreateSolidBrush(COLORREF(0x00f5f6fa)) };
+                    // Match the D3D swap-chain clear color to avoid a visible
+                    // dark/gray rim around the rounded preview corners.
+                    let corner_brush = unsafe { CreateSolidBrush(COLORREF(0x00ffffff)) };
                     let _ = unsafe { FillRgn(hdc, outside, corner_brush) };
                     let _ = unsafe { DeleteObject(corner_brush.into()) };
                 }
@@ -1500,8 +1503,8 @@ unsafe extern "system" fn native_preview_wndproc(
                     "Native preview mouse-move messages received"
                 );
             }
-            // Only forward pointer movement while a mouse button is held.
-            // Plain hover is represented by the visual-only overlay dot above.
+            // BLE HID mouse movement is forwarded during hover as well as drag.
+            // Hover only moves the iOS pointer; button state remains independent.
             let held = NATIVE_PREVIEW_HELD_BUTTONS.with(Cell::get);
             if mouse_capture_state_lost(held, wparam.0 as u32) {
                 // A captured move that no longer reports every locally held button
@@ -3377,6 +3380,9 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         ({5} * y + {1} * cb + {2} * cr) / 255.0,
         ({5} * y + {3} * cb) / 255.0
     );
+    float2 q = abs(input.uv - 0.5) - float2(0.42, 0.42);
+    float outside = length(max(q, 0.0)) - 0.08;
+    if (outside > 0.0) return float4(1.0, 1.0, 1.0, 1.0);
     return float4(saturate(rgb), 1.0);
 }}
 "#,
@@ -3987,6 +3993,11 @@ VertexOutput VSMain(uint vertex_id : SV_VertexID) {
 Texture2D<float4> video_frame : register(t0);
 SamplerState video_sampler : register(s0);
 float4 PSMain(VertexOutput input) : SV_Target {
+    // Portrait iPhone frame: a 0.08-height corner radius (about 90 px
+    // on a 1170 px frame) removes the square black corners in the source.
+    float2 q = abs(input.uv - 0.5) - float2(0.42, 0.42);
+    float outside = length(max(q, 0.0)) - 0.08;
+    if (outside > 0.0) return float4(1.0, 1.0, 1.0, 1.0);
     return video_frame.Sample(video_sampler, input.uv);
 }
 "#;
