@@ -285,6 +285,11 @@ fn spawn_worker() -> Result<WorkerSenders> {
                 // Commands tagged by an earlier HID subscription must never leak into a
                 // newly connected phone.
                 publish_connection_state(&controller);
+                // A queued event can outlive a UI unbind action. Re-check the
+                // explicitly bound peer on the worker immediately before dispatch.
+                if !matches!(&command, Command::Start | Command::Stop) && !input_ready() {
+                    continue;
+                }
                 let result: Result<()> = runtime.block_on(async {
                     match command {
                         Command::Start => {
