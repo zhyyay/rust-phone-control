@@ -1330,14 +1330,10 @@ unsafe extern "system" fn native_preview_wndproc(
 
     match message {
         WM_SETCURSOR if (lparam.0 as u32 & 0xffff) == HTCLIENT as u32 => {
-            // Show the same high-contrast touch marker used by iPhoneMirror
-            // while the pointer is over the native phone preview. This is a
-            // local visual indicator; BLE movement continues through the
-            // existing native preview input path.
-            if let Some(cursor) = native_preview_touch_cursor() {
-                unsafe { SetCursor(Some(cursor)) };
-                return windows_062::Win32::Foundation::LRESULT(1);
-            }
+            // The independent overlay paints the pointer inside the video
+            // surface, so hide the OS cursor to avoid showing two markers.
+            unsafe { SetCursor(None) };
+            return windows_062::Win32::Foundation::LRESULT(1);
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK | WM_RBUTTONDOWN
         | WM_RBUTTONDBLCLK | WM_XBUTTONDOWN | WM_XBUTTONDBLCLK => {
@@ -1394,18 +1390,10 @@ unsafe extern "system" fn native_preview_wndproc(
                     NATIVE_PREVIEW_TRACKING_MOUSE.with(|tracking| tracking.set(true));
                 }
             }
-            // WM_SETCURSOR is not reliably delivered to every native child
-            // surface after the renderer changes focus/capture. Re-apply the
-            // preview marker on every move so the visible pointer cannot fall
-            // back to the standard Windows arrow while inside the phone view.
-            let touch_cursor = native_preview_touch_cursor();
-            if let Some(cursor) = touch_cursor {
-                unsafe { SetCursor(Some(cursor)) };
-            }
+            // The preview overlay owns the visible dot. Keep the OS cursor
+            // hidden while the pointer is inside the video surface.
+            unsafe { SetCursor(None) };
             let move_count = NATIVE_PREVIEW_MOUSE_MOVE_MESSAGES.fetch_add(1, Ordering::Relaxed) + 1;
-            if touch_cursor.is_none() && move_count == 1 {
-                tracing::warn!("Could not create the native preview touch cursor");
-            }
             if move_count == 1 || move_count % 120 == 0 {
                 tracing::info!(
                     move_count,
