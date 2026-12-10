@@ -1279,7 +1279,6 @@ unsafe extern "system" fn native_preview_overlay_wndproc(
             let height = rect.bottom - rect.top;
             if width > 0 && height > 0 {
                 const CORNER_RADIUS: i32 = 18;
-                const RGN_DIFF: i32 = 4;
                 let full = unsafe { CreateRectRgn(0, 0, width, height) };
                 let rounded = unsafe {
                     CreateRoundRectRgn(0, 0, width + 1, height + 1,
@@ -1287,7 +1286,14 @@ unsafe extern "system" fn native_preview_overlay_wndproc(
                 };
                 let outside = unsafe { CreateRectRgn(0, 0, 1, 1) };
                 if !full.is_invalid() && !rounded.is_invalid() && !outside.is_invalid() {
-                    let _ = unsafe { CombineRgn(outside, full, rounded, RGN_DIFF) };
+                    let _ = unsafe {
+                        CombineRgn(
+                            Some(outside),
+                            Some(full),
+                            Some(rounded),
+                            windows_062::Win32::Graphics::Gdi::RGN_DIFF,
+                        )
+                    };
                     let corner_brush = unsafe { CreateSolidBrush(COLORREF(0x00f5f6fa)) };
                     let _ = unsafe { FillRgn(hdc, outside, corner_brush) };
                     let _ = unsafe { DeleteObject(corner_brush.into()) };
