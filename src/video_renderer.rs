@@ -1526,7 +1526,7 @@ unsafe extern "system" fn native_preview_wndproc(
                     if held.contains(MouseButtons::LEFT) {
                         let _ = dispatch_native_touch(true, x, y);
                     }
-                } else if !held.is_empty() {
+                } else if held != MouseButtons::NONE {
                     if let Some((previous_x, previous_y)) = previous {
                         let dx = x.saturating_sub(previous_x);
                         let dy = y.saturating_sub(previous_y);
