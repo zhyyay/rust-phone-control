@@ -17,7 +17,7 @@ use std::{
 };
 use windows_062::Win32::Graphics::Direct3D::ID3DBlob;
 use windows_062::Win32::{
-    Foundation::{HMODULE, HWND},
+    Foundation::{COLORREF, HMODULE, HWND, RECT},
     Graphics::{
         Direct3D::{
             D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL,
@@ -45,19 +45,19 @@ use windows_062::Win32::{
         Gdi::{
             BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CreateBitmap, CreateDIBSection,
             CreateSolidBrush, DeleteObject, DIB_RGB_COLORS, Ellipse, EndPaint, FillRect,
-            GetClientRect, InvalidateRect, PAINTSTRUCT, RECT, SelectObject,
+            InvalidateRect, PAINTSTRUCT, SelectObject,
         },
     },
     UI::{
         Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture, SetFocus},
         WindowsAndMessaging::{
-            CallWindowProcW, CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyCursor,
+            CallWindowProcW, CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyCursor, GetClientRect,
             DestroyWindow, GWLP_WNDPROC, HCURSOR, HTCLIENT, HTTRANSPARENT, ICONINFO, IsWindow,
             LWA_COLORKEY, LoadCursorW, SetLayeredWindowAttributes, SW_HIDE, SW_SHOW, SWP_NOACTIVATE,
             SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOZORDER, SetCursor, SetWindowLongPtrW,
             SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_ERASEBKGND,
             WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN,
-            WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSELEAVE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+            WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
             WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
             WM_RBUTTONUP, WM_SETCURSOR, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN, WM_XBUTTONUP,
             WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_LAYERED, IDC_ARROW,
@@ -66,6 +66,9 @@ use windows_062::Win32::{
     },
 };
 use windows_062::core::{BOOL, Interface, PCSTR, PCWSTR};
+
+// WM_MOUSELEAVE is not exported by windows 0.62.2's generated bindings.
+const WM_MOUSELEAVE: u32 = 0x02A3;
 
 static PRESENTED_FRAMES: AtomicU64 = AtomicU64::new(0);
 static UPLOADED_FRAMES: AtomicU64 = AtomicU64::new(0);
@@ -1207,7 +1210,7 @@ unsafe extern "system" fn native_preview_overlay_wndproc(
             let hdc = unsafe { BeginPaint(hwnd, &mut paint) };
             let mut rect = RECT::default();
             let _ = unsafe { GetClientRect(hwnd, &mut rect) };
-            let key = unsafe { CreateSolidBrush(windows_062::Win32::Graphics::Gdi::COLORREF(0x00ff00ff)) };
+            let key = unsafe { CreateSolidBrush(COLORREF(0x00ff00ff)) };
             let _ = unsafe { FillRect(hdc, &rect, key) };
             let _ = unsafe { DeleteObject(key.into()) };
 
