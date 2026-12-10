@@ -1459,12 +1459,26 @@ unsafe extern "system" fn native_preview_wndproc(
                 let _ = SetFocus(Some(hwnd));
                 SetCapture(hwnd)
             };
-            let touch_handled = button == MouseButtons::LEFT && dispatch_native_touch(true, x, y);
-            if !touch_handled {
-                if let Err(error) = crate::input::ble::desktop::dispatch_event(
-                    InputEvent::PointerButtons(next_buttons),
-                ) {
-                    tracing::warn!(error = %error, "Could not dispatch native preview mouse-down");
+            // Prefer the paired BLE HID mouse, matching iPhoneMirror's native
+            // pointer behavior. Use absolute touch only when BLE HID is not ready.
+            let ble_mouse_ready = crate::input::ble::desktop::connection_state()
+                == crate::input::ble::BleConnectionState::Ready;
+            let touch_handled = !ble_mouse_ready
+                && button == MouseButtons::LEFT
+                && dispatch_native_touch(true, x, y);
+            if ble_mouse_ready || !touch_handled {
+                if ble_mouse_ready {
+                    if let Err(error) = crate::input::ble::desktop::dispatch_event(
+                        InputEvent::PointerButtons(next_buttons),
+                    ) {
+                        tracing::warn!(error = %error, "Could not dispatch native preview BLE mouse-down");
+                    }
+                } else if !touch_handled {
+                    if let Err(error) = crate::input::ble::desktop::dispatch_event(
+                        InputEvent::PointerButtons(next_buttons),
+                    ) {
+                        tracing::warn!(error = %error, "Could not dispatch native preview mouse-down");
+                    }
                 }
             }
         }
@@ -1525,11 +1539,7 @@ unsafe extern "system" fn native_preview_wndproc(
                 }
             } else {
                 let previous = NATIVE_PREVIEW_LAST_POINTER.with(|last| last.replace(Some((x, y))));
-                if crate::apple_touch::is_connected() {
-                    if held.contains(MouseButtons::LEFT) {
-                        let _ = dispatch_native_touch(true, x, y);
-                    }
-                } else if crate::input::ble::desktop::connection_state()
+                if crate::input::ble::desktop::connection_state()
                     == crate::input::ble::BleConnectionState::Ready
                 {
                     // BLE HID pointer movement is independent from touch:
@@ -1549,6 +1559,11 @@ unsafe extern "system" fn native_preview_wndproc(
                             }
                         }
                     }
+                } else if crate::apple_touch::is_connected()
+                    && held.contains(MouseButtons::LEFT)
+                {
+                    // Absolute-touch fallback is used only when BLE HID is unavailable.
+                    let _ = dispatch_native_touch(true, x, y);
                 }
             }
 
@@ -1619,8 +1634,12 @@ unsafe extern "system" fn native_preview_wndproc(
                 NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
                 let _ = unsafe { ReleaseCapture() };
             }
-            let touch_handled = button == MouseButtons::LEFT && dispatch_native_touch(false, x, y);
-            if !touch_handled {
+            let ble_mouse_ready = crate::input::ble::desktop::connection_state()
+                == crate::input::ble::BleConnectionState::Ready;
+            let touch_handled = !ble_mouse_ready
+                && button == MouseButtons::LEFT
+                && dispatch_native_touch(false, x, y);
+            if ble_mouse_ready || !touch_handled {
                 if let Err(error) = crate::input::ble::desktop::dispatch_event(
                     InputEvent::PointerButtons(next_buttons),
                 ) {
