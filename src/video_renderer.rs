@@ -2061,7 +2061,54 @@ pub(crate) fn configure_dwm_window_corners(hwnd: isize) -> anyhow::Result<()> {
         );
     }
 
-    tracing::info!("DWM rounded top-level window corners enabled; default border tint disabled");
+    // DWM corner preference is advisory and is ignored on older Windows
+    // builds and some custom window surfaces. Apply a real HRGN as a fallback
+    // so the four outer corners are clipped by USER/GDI itself.
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn CreateRoundRectRgn(
+            left: i32, top: i32, right: i32, bottom: i32,
+            ellipse_width: i32, ellipse_height: i32,
+        ) -> *mut std::ffi::c_void;
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn SetWindowRgn(hwnd: HWND, region: *mut std::ffi::c_void, redraw: i32) -> i32;
+        fn GetDpiForWindow(hwnd: HWND) -> u32;
+    }
+
+    let mut window_rect = windows_062::Win32::Foundation::RECT::default();
+    unsafe {
+        windows_062::Win32::UI::WindowsAndMessaging::GetWindowRect(
+            native_hwnd, &mut window_rect
+        )
+    }.map_err(|error| anyhow::anyhow!("GetWindowRect failed: {error}"))?;
+    let width = window_rect.right - window_rect.left;
+    let height = window_rect.bottom - window_rect.top;
+    if width <= 0 || height <= 0 {
+        anyhow::bail!("top-level window has invalid bounds: {width}x{height}");
+    }
+    let dpi = unsafe { GetDpiForWindow(native_hwnd) }.max(96);
+    let radius = ((42u32 * dpi + 48) / 96).min((width.min(height) / 2) as u32) as i32;
+    let region = unsafe {
+        CreateRoundRectRgn(0, 0, width + 1, height + 1, radius * 2, radius * 2)
+    };
+    if region.is_null() {
+        anyhow::bail!("CreateRoundRectRgn failed for {width}x{height} window");
+    }
+    let applied = unsafe { SetWindowRgn(native_hwnd, region, 1) };
+    if applied == 0 {
+        // USER32 does not take ownership when SetWindowRgn fails.
+        unsafe { windows_062::Win32::Graphics::Gdi::DeleteObject(
+            windows_062::Win32::Graphics::Gdi::HRGN(region)
+        ) };
+        anyhow::bail!("SetWindowRgn failed for top-level window");
+    }
+
+    tracing::info!(
+        width, height, dpi, corner_radius_px = radius,
+        "Applied native rounded Window Region to top-level window"
+    );
     Ok(())
 }
 
