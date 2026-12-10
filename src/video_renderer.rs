@@ -1216,10 +1216,26 @@ fn native_preview_touch_cursor() -> Option<HCURSOR> {
         return Some(cursor);
     }
 
-    // A fully transparent OS cursor is used over the preview. The visible
-    // pointer is painted independently by the layered overlay below.
-    const SIZE: i32 = 16;
-    let pixels = vec![0u32; (SIZE * SIZE) as usize];
+    // Use a real alpha cursor for the pointer marker. Unlike a layered
+    // child HWND, the system cursor is always composited above a D3D swap chain
+    // and follows WM_MOUSEMOVE without a separate paint/message pump.
+    const SIZE: i32 = 18;
+    let mut pixels = vec![0u32; (SIZE * SIZE) as usize];
+    let center = (SIZE / 2) as f32;
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let dx = x as f32 + 0.5 - center;
+            let dy = y as f32 + 0.5 - center;
+            let radius = (dx * dx + dy * dy).sqrt();
+            let index = (y * SIZE + x) as usize;
+            if radius <= 6.0 {
+                pixels[index] = 0xFFFFFFFF; // opaque white outline
+            }
+            if radius <= 3.8 {
+                pixels[index] = 0xFF101820; // opaque dark center
+            }
+        }
+    }
     let mut info = BITMAPINFO::default();
     info.bmiHeader = BITMAPINFOHEADER {
         biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
