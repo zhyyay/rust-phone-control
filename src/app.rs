@@ -2026,12 +2026,14 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
             if let Ok(preview) = preview_window.lock() {
                 if let Some(preview) = preview.as_ref() {
                     if let Some(phone) = phone_bounds {
-                        let inset = (4.0 * scale).round() as i32;
+                        // Keep the native video surface flush with the
+                        // aspect-fitted phone bounds; an extra fixed inset
+                        // creates visible black strips around the image.
                         let _ = preview.set_bounds(
-                            phone.x + inset,
-                            phone.y + inset,
-                            (phone.width - inset * 2).max(1),
-                            (phone.height - inset * 2).max(1),
+                            phone.x,
+                            phone.y,
+                            phone.width.max(1),
+                            phone.height.max(1),
                             visible,
                         );
                     } else {
