@@ -65,12 +65,6 @@ mod timing;
 mod tlv8;
 #[allow(dead_code)]
 mod video;
-#[cfg(windows)]
-mod zenlink_audio;
-#[cfg(windows)]
-mod zenlink_backend;
-#[cfg(windows)]
-mod zenlink_video_source;
 pub use video::AvcColorMatrix;
 
 #[cfg(windows)]
@@ -94,20 +88,6 @@ pub struct ExternalReceiverStatus {
     pub restart_limit: u8,
     pub restart_pending: bool,
     pub restart_exhausted: bool,
-}
-
-/// Snapshot of observable receiver health for desktop status surfaces.
-/// These fields report local runtime facts, not inferred FairPlay authorization.
-#[cfg(windows)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AirPlayDiagnostics {
-    pub running: bool,
-    pub built_in_receiver: bool,
-    pub fairplay_provider_configured: bool,
-    pub media_foundation_available: bool,
-    pub pipeline_stage: u8,
-    pub pipeline_label: &'static str,
-    pub decoded_frame_sequence: u64,
 }
 
 #[cfg(windows)]
@@ -142,8 +122,6 @@ static RECEIVER: OnceLock<Mutex<Option<ReceiverRuntime>>> = OnceLock::new();
 #[cfg(windows)]
 static PIPELINE_STAGE: AtomicU8 = AtomicU8::new(0);
 #[cfg(windows)]
-static FAIRPLAY_PROVIDER_CONFIGURED: AtomicBool = AtomicBool::new(false);
-#[cfg(windows)]
 static PIPELINE_FRAME_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 #[cfg(windows)]
 static VIDEO_PREVIEW_CLEAR_EVENTS: AtomicU64 = AtomicU64::new(0);
@@ -155,54 +133,16 @@ pub fn video_preview_clear_events() -> u64 {
 }
 
 /// Current observed RTSP pipeline stage; this reports protocol events, not inferred readiness.
-/// Return one coherent-enough, lock-protected snapshot for the desktop UI.
-#[cfg(windows)]
-pub fn airplay_diagnostics() -> anyhow::Result<AirPlayDiagnostics> {
-    let zenlink_running = zenlink_backend::is_running();
-    let zenlink_fairplay_loaded = zenlink_backend::fairplay_loaded();
-    let slot = receiver_slot()
-        .lock()
-        .map_err(|_| anyhow::anyhow!("AirPlay runtime lock is poisoned"))?;
-    let runtime = slot.as_ref();
-    let stage = PIPELINE_STAGE.load(Ordering::Acquire);
-    let media_foundation_available = runtime
-        .is_some_and(|runtime| runtime._media_foundation.is_some())
-        || (zenlink_running && zenlink_video::media_foundation_present());
-    Ok(AirPlayDiagnostics {
-        running: runtime.is_some() || zenlink_running,
-        built_in_receiver: runtime.is_some_and(|runtime| runtime.server.is_some())
-            || zenlink_running,
-        fairplay_provider_configured: FAIRPLAY_PROVIDER_CONFIGURED.load(Ordering::Acquire)
-            || zenlink_fairplay_loaded,
-        media_foundation_available,
-        pipeline_stage: stage,
-        pipeline_label: pipeline_status_label(),
-        decoded_frame_sequence: PIPELINE_FRAME_SEQUENCE.load(Ordering::Acquire),
-    })
-}
-
-#[cfg(windows)]
-/// Return the sender name reported by the active ZenLink AirPlay session.
-#[cfg(windows)]
-pub fn connected_device_name() -> Option<String> {
-    zenlink_backend::connected_device_name()
-}
-
-#[cfg(not(windows))]
-pub fn connected_device_name() -> Option<String> {
-    None
-}
-
 pub fn pipeline_status_label() -> &'static str {
     match PIPELINE_STAGE.load(Ordering::Acquire) {
-        0 => "ZenLink AirPlay：未启动",
-        1 => "ZenLink AirPlay：等待 iPhone 连接",
-        2 => "ZenLink AirPlay：iPhone 已连接，等待视频配置",
-        3..=9 => "ZenLink AirPlay：正在协商镜像会话",
-        10 => "ZenLink AirPlay：正在接收视频数据",
-        11 => "ZenLink 视频：首帧已解码",
-        12 => "ZenLink 视频：首帧已呈现",
-        _ => "ZenLink AirPlay：状态未知",
+        0 => "AirPlay：未启动",
+        1 => "AirPlay：等待 iPhone 连接",
+        2 => "AirPlay：iPhone 已连接，等待视频配置",
+        3..=9 => "AirPlay：正在协商镜像会话",
+        10 => "AirPlay：正在接收视频数据",
+        11 => "视频：首帧已解码",
+        12 => "视频：首帧已呈现",
+        _ => "AirPlay：状态未知",
     }
 }
 
@@ -420,16 +360,6 @@ pub fn setup_code() -> String {
     PAIRING_CODE
         .get_or_init(pairing::generate_setup_code)
         .clone()
-}
-
-#[cfg(windows)]
-pub fn register_zenlink_video_view(view: Arc<Mutex<Option<zenlink_video::VideoView>>>) {
-    zenlink_backend::register_video_view(view);
-}
-
-#[cfg(windows)]
-pub fn zenlink_receiver_state() -> u8 {
-    zenlink_video_source::receiver_state()
 }
 
 #[cfg(windows)]
@@ -917,7 +847,6 @@ fn start_inner(
     let mut runtime = receiver_slot()
         .lock()
         .map_err(|_| anyhow::anyhow!("AirPlay runtime lock is poisoned"))?;
-    FAIRPLAY_PROVIDER_CONFIGURED.store(fairplay_provider_configured, Ordering::Release);
     PIPELINE_STAGE.store(1, Ordering::Release);
     *runtime = Some(ReceiverRuntime {
         server,
@@ -1159,7 +1088,6 @@ pub fn stop() -> anyhow::Result<()> {
     };
 
     PIPELINE_STAGE.store(0, Ordering::Release);
-    FAIRPLAY_PROVIDER_CONFIGURED.store(false, Ordering::Release);
     PIPELINE_FRAME_SEQUENCE.store(0, Ordering::Release);
     let Some(runtime) = runtime else {
         tracing::debug!("AirPlay stop requested while receiver is already stopped");
