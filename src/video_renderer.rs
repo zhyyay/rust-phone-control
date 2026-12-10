@@ -1460,9 +1460,8 @@ unsafe extern "system" fn native_preview_wndproc(
                     "Native preview mouse-move messages received"
                 );
             }
-            // Forward ordinary hover movement as well as dragging. Without this,
-            // the phone receives clicks but the pointer cannot reach an app icon
-            // unless the user holds the mouse button while moving.
+            // Only forward pointer movement while a mouse button is held.
+            // Plain hover is represented by the visual-only overlay dot above.
             let held = NATIVE_PREVIEW_HELD_BUTTONS.with(Cell::get);
             if mouse_capture_state_lost(held, wparam.0 as u32) {
                 // A captured move that no longer reports every locally held button
@@ -1505,11 +1504,7 @@ unsafe extern "system" fn native_preview_wndproc(
                 }
             }
 
-            // The STATIC control's default WndProc resets the class cursor to
-            // the standard arrow when it receives WM_MOUSEMOVE. We have already
-            // updated the visible preview cursor above and forwarded the pointer
-            // movement, so consume this message instead of letting the original
-            // procedure overwrite the touch-dot cursor.
+            // Consume movement after updating the overlay and any active drag input.
             return windows_062::Win32::Foundation::LRESULT(0);
         }
         WM_MOUSELEAVE => {
