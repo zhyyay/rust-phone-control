@@ -4159,7 +4159,10 @@ mod viewport_tests {
         let source = std::str::from_utf8(super::VIDEO_VERTEX_PIXEL_SHADER_SOURCE).unwrap();
         assert!(source.contains("float2 position = float2((vertex_id == 2) ? 3.0 : -1.0,"));
         assert!(source.contains("(vertex_id == 1) ? 3.0 : -1.0);"));
-        assert!(source.contains("video_frame.Sample(video_sampler, input.uv)"));
+        assert!(source.contains(
+            "float2 sample_uv = lerp(source_inset, 1.0 - source_inset, input.uv);"
+        ));
+        assert!(source.contains("video_frame.Sample(video_sampler, sample_uv)"));
     }
 
     #[test]
