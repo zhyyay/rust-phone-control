@@ -3546,7 +3546,7 @@ float4 PSMain(VertexOutput input) : SV_Target {{
     // in pixels instead of becoming a wide ellipse in normalized UV space.
     float2 frame_position = (input.uv - 0.5) * float2(0.46, 1.0);
     float2 half_size = float2(0.23, 0.5);
-    const float corner_radius = 0.075;
+    const float corner_radius = 0.080;
     float2 q = abs(frame_position) - (half_size - corner_radius);
     float outside = length(max(q, 0.0))
         + min(max(q.x, q.y), 0.0) - corner_radius;
@@ -4184,7 +4184,7 @@ float4 PSMain(VertexOutput input) : SV_Target {
     // in pixels instead of becoming a wide ellipse in normalized UV space.
     float2 frame_position = (input.uv - 0.5) * float2(0.46, 1.0);
     float2 half_size = float2(0.23, 0.5);
-    const float corner_radius = 0.075;
+    const float corner_radius = 0.080;
     float2 q = abs(frame_position) - (half_size - corner_radius);
     float outside = length(max(q, 0.0))
         + min(max(q.x, q.y), 0.0) - corner_radius;
