@@ -1487,10 +1487,11 @@ unsafe extern "system" fn native_preview_wndproc(
 
     match message {
         WM_SETCURSOR if (lparam.0 as u32 & 0xffff) == HTCLIENT as u32 => {
-            // Use a visible compact pointer over the phone preview. Never call
-            // ShowCursor(FALSE): its display counter is shared with the rest
-            // of the UI thread and can make unrelated controls lose the cursor.
-            unsafe { SetCursor(native_preview_touch_cursor()) };
+            // Hide only this HWND's desktop cursor. The separate transparent
+            // overlay paints the black touch marker at the same pointer position.
+            // Unlike ShowCursor(FALSE), SetCursor(None) does not alter the
+            // process-wide cursor display counter.
+            unsafe { SetCursor(None) };
             return windows_062::Win32::Foundation::LRESULT(1);
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK | WM_RBUTTONDOWN
@@ -1551,7 +1552,9 @@ unsafe extern "system" fn native_preview_wndproc(
             resize_native_preview_overlay(hwnd);
         }
         WM_MOUSEMOVE => {
-            unsafe { SetCursor(native_preview_touch_cursor()) };
+            // Keep the OS arrow hidden while the independent overlay follows
+            // the pointer and paints the on-screen touch dot.
+            unsafe { SetCursor(None) };
             NATIVE_PREVIEW_OVERLAY_POINT.with(|point| point.set(Some((x as i32, y as i32))));
             let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
             if overlay_raw != 0 {
@@ -1781,16 +1784,6 @@ unsafe extern "system" fn native_preview_wndproc(
             let had_held_input = take_native_preview_held_input();
             if message == WM_NCDESTROY {
                 NATIVE_PREVIEW_WHEEL_REMAINDER.with(|remainder| remainder.set(0));
-                if let Some(cursor_raw) = NATIVE_PREVIEW_TOUCH_CURSOR.with(|slot| {
-                    let raw = slot.replace(0);
-                    (raw != 0).then_some(raw)
-                }) {
-                    // Release the custom cursor after the child HWND is being destroyed.
-                    unsafe {
-                        SetCursor(None);
-                        let _ = DestroyCursor(HCURSOR(cursor_raw as *mut c_void));
-                    }
-                }
                 NATIVE_PREVIEW_PAN_REMAINDER.with(|remainder| remainder.set(0));
                 // Clear only the subclass state belonging to this HWND.
                 // A stale WM_NCDESTROY must never reset a newer window's procedure.
