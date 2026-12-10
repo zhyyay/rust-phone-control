@@ -1193,6 +1193,31 @@ fn native_preview_touch_cursor() -> Option<HCURSOR> {
     Some(cursor)
 }
 
+fn resize_native_preview_overlay(parent: HWND) {
+    let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
+    if overlay_raw == 0 {
+        return;
+    }
+    let mut rect = RECT::default();
+    if unsafe { GetClientRect(parent, &mut rect) }.is_err() {
+        return;
+    }
+    let width = (rect.right - rect.left).max(1);
+    let height = (rect.bottom - rect.top).max(1);
+    let overlay = HWND(overlay_raw as *mut c_void);
+    let _ = unsafe {
+        SetWindowPos(
+            overlay,
+            None,
+            0,
+            0,
+            width,
+            height,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+    };
+}
+
 /// Paint a small high-contrast dot in a transparent, click-through child window.
 unsafe extern "system" fn native_preview_overlay_wndproc(
     hwnd: HWND,
@@ -1374,6 +1399,12 @@ unsafe extern "system" fn native_preview_wndproc(
                     tracing::warn!(error = %error, "Could not dispatch native preview mouse-down");
                 }
             }
+        }
+        0x0005 => {
+            // WM_SIZE: keep the transparent drawing surface exactly aligned
+            // with the preview client area; a 1x1 overlay clips every pointer
+            // position except the top-left corner.
+            resize_native_preview_overlay(hwnd);
         }
         WM_MOUSEMOVE => {
             NATIVE_PREVIEW_OVERLAY_POINT.with(|point| point.set(Some((x as i32, y as i32))));
