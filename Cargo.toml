@@ -36,6 +36,8 @@ crypto-bigint = { version = "0.7.11", default-features = false, features = ["zer
 plist = "1.7"
 # ZenLink Apple Driver: iOS device discovery, USB trust pairing and RemotePairing Wi-Fi.
 zenlink-apple = { path = "vendor/zenlink/ZenshiroDev/crates/zenlink-apple" }
+# Shared device-coordinate transforms used by the Wi-Fi touchscreen HID path.
+zenlink-core = { path = "vendor/zenlink/ZenshiroDev/crates/zenlink-core" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
