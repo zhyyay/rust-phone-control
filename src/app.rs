@@ -1614,12 +1614,20 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                             let device_id = rust_phone_control::input::ble::desktop::connected_device_id();
                             let device_name = rust_phone_control::input::ble::desktop::connected_device_name();
                             if let Some(device_id) = device_id {
+                                let previous_id = this.app_settings.bound_ble_device_id.clone();
+                                let previous_name = this.app_settings.bound_ble_device_name.clone();
                                 this.app_settings.bound_ble_device_id = Some(device_id.clone());
                                 this.app_settings.bound_ble_device_name = device_name;
-                                rust_phone_control::input::ble::desktop::set_bound_device_id(Some(device_id));
                                 match this.app_settings.save() {
-                                    Ok(()) => this.ble_connection_status = "iPhone 已绑定，蓝牙输入已授权".to_owned(),
-                                    Err(error) => this.ble_connection_status = format!("绑定未保存：{error}"),
+                                    Ok(()) => {
+                                        rust_phone_control::input::ble::desktop::set_bound_device_id(Some(device_id));
+                                        this.ble_connection_status = "iPhone 已绑定，蓝牙输入已授权".to_owned();
+                                    }
+                                    Err(error) => {
+                                        this.app_settings.bound_ble_device_id = previous_id;
+                                        this.app_settings.bound_ble_device_name = previous_name;
+                                        this.ble_connection_status = format!("绑定未保存，输入未授权：{error}");
+                                    }
                                 }
                             } else {
                                 this.ble_connection_status = "尚未检测到完整的 HID 订阅，请先在 iPhone 上连接电脑".to_owned();
@@ -1628,12 +1636,16 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         })))
                     .child(Button::new("settings-unbind-ble").label("解除绑定")
                         .on_click(cx.listener(|this, _, _, cx| {
+                            let previous_id = this.app_settings.bound_ble_device_id.clone();
+                            let previous_name = this.app_settings.bound_ble_device_name.clone();
                             this.app_settings.bound_ble_device_id = None;
                             this.app_settings.bound_ble_device_name = None;
-                            rust_phone_control::input::ble::desktop::set_bound_device_id(None);
                             if let Err(error) = this.app_settings.save() {
-                                this.ble_connection_status = format!("解除绑定后保存失败：{error}");
+                                this.app_settings.bound_ble_device_id = previous_id;
+                                this.app_settings.bound_ble_device_name = previous_name;
+                                this.ble_connection_status = format!("解除绑定未保存：{error}");
                             } else {
+                                rust_phone_control::input::ble::desktop::set_bound_device_id(None);
                                 this.ble_connection_status = "蓝牙设备已解除绑定".to_owned();
                             }
                             cx.notify();
