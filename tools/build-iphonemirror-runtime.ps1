@@ -37,9 +37,9 @@ function Replace-ExactOnce {
     )
 
     $first = $Text.IndexOf($Anchor, [StringComparison]::Ordinal)
-    if ($first -lt 0) { throw "DNS-SD diagnostic anchor not found: $Description" }
+    if ($first -lt 0) { throw "Source patch anchor not found: $Description" }
     $second = $Text.IndexOf($Anchor, $first + $Anchor.Length, [StringComparison]::Ordinal)
-    if ($second -ge 0) { throw "DNS-SD diagnostic anchor is not unique: $Description" }
+    if ($second -ge 0) { throw "Source patch anchor is not unique: $Description" }
     return $Text.Substring(0, $first) + $Replacement + $Text.Substring($first + $Anchor.Length)
 }
 
@@ -198,7 +198,8 @@ float2 rotateUv(float2 uv) {
     uv.y = lerp(0.004, 0.996, uv.y);
     return rotateBy(uv, rotationQuarterTurns);
 }
-'@.TrimStart()
+'@
+    $replacement = $replacement.TrimStart()
     if ($source.Contains($marker)) {
         if (-not $source.Contains('uv.y = lerp(0.004, 0.996, uv.y);')) {
             throw 'Preview edge-crop marker exists but its shader patch is incomplete.'
