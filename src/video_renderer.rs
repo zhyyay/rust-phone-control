@@ -1487,19 +1487,10 @@ unsafe extern "system" fn native_preview_wndproc(
 
     match message {
         WM_SETCURSOR if (lparam.0 as u32 & 0xffff) == HTCLIENT as u32 => {
-            // The iPhone's AssistiveTouch/HID pointer is rendered in the video.
-            // Hide the Windows arrow while the pointer is over the preview so
-            // users see only the phone-side pointer, not two competing cursors.
-            NATIVE_PREVIEW_CURSOR_HIDE_CALLS.with(|calls| {
-                if calls.get() == 0 {
-                    let mut hidden = 0;
-                    while unsafe { ShowCursor(false) } >= 0 {
-                        hidden += 1;
-                    }
-                    calls.set(hidden.max(1));
-                }
-            });
-            unsafe { SetCursor(None) };
+            // Use a visible compact pointer over the phone preview. Never call
+            // ShowCursor(FALSE): its display counter is shared with the rest
+            // of the UI thread and can make unrelated controls lose the cursor.
+            unsafe { SetCursor(native_preview_touch_cursor()) };
             return windows_062::Win32::Foundation::LRESULT(1);
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK | WM_RBUTTONDOWN
@@ -1560,16 +1551,7 @@ unsafe extern "system" fn native_preview_wndproc(
             resize_native_preview_overlay(hwnd);
         }
         WM_MOUSEMOVE => {
-            NATIVE_PREVIEW_CURSOR_HIDE_CALLS.with(|calls| {
-                if calls.get() == 0 {
-                    let mut hidden = 0;
-                    while unsafe { ShowCursor(false) } >= 0 {
-                        hidden += 1;
-                    }
-                    calls.set(hidden.max(1));
-                }
-            });
-            unsafe { SetCursor(None) };
+            unsafe { SetCursor(native_preview_touch_cursor()) };
             NATIVE_PREVIEW_OVERLAY_POINT.with(|point| point.set(Some((x as i32, y as i32))));
             let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
             if overlay_raw != 0 {
@@ -1652,12 +1634,7 @@ unsafe extern "system" fn native_preview_wndproc(
             return windows_062::Win32::Foundation::LRESULT(0);
         }
         WM_MOUSELEAVE => {
-            NATIVE_PREVIEW_CURSOR_HIDE_CALLS.with(|calls| {
-                let count = calls.replace(0);
-                for _ in 0..count {
-                    unsafe { let _ = ShowCursor(true); }
-                }
-            });
+            unsafe { SetCursor(LoadCursorW(None, IDC_ARROW).ok()) };
             NATIVE_PREVIEW_TRACKING_MOUSE.with(|tracking| tracking.set(false));
             NATIVE_PREVIEW_OVERLAY_POINT.with(|point| point.set(None));
             let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
@@ -1803,12 +1780,6 @@ unsafe extern "system" fn native_preview_wndproc(
         WM_CAPTURECHANGED | WM_NCDESTROY => {
             let had_held_input = take_native_preview_held_input();
             if message == WM_NCDESTROY {
-                NATIVE_PREVIEW_CURSOR_HIDE_CALLS.with(|calls| {
-                    let count = calls.replace(0);
-                    for _ in 0..count {
-                        unsafe { let _ = ShowCursor(true); }
-                    }
-                });
                 NATIVE_PREVIEW_WHEEL_REMAINDER.with(|remainder| remainder.set(0));
                 if let Some(cursor_raw) = NATIVE_PREVIEW_TOUCH_CURSOR.with(|slot| {
                     let raw = slot.replace(0);
