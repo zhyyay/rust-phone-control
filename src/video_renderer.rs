@@ -1526,7 +1526,12 @@ unsafe extern "system" fn native_preview_wndproc(
                     if held.contains(MouseButtons::LEFT) {
                         let _ = dispatch_native_touch(true, x, y);
                     }
-                } else if held != MouseButtons::NONE {
+                } else if crate::input::ble::desktop::connection_state()
+                    == crate::input::ble::BleConnectionState::Ready
+                {
+                    // BLE HID pointer movement is independent from touch:
+                    // hovering moves the iOS pointer but never synthesizes a tap.
+                    // The held-button state is sent separately by button messages.
                     if let Some((previous_x, previous_y)) = previous {
                         let dx = x.saturating_sub(previous_x);
                         let dy = y.saturating_sub(previous_y);
@@ -1536,7 +1541,7 @@ unsafe extern "system" fn native_preview_wndproc(
                                 if let Err(error) = crate::input::ble::desktop::dispatch_event(
                                     InputEvent::PointerMove { dx, dy },
                                 ) {
-                                    tracing::warn!(error = %error, "Could not dispatch native preview pointer movement");
+                                    tracing::warn!(error = %error, "Could not dispatch native preview BLE pointer movement");
                                 }
                             }
                         }
