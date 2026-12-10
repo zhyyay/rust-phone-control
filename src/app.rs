@@ -1331,7 +1331,13 @@ fn render_iphonemirror_status_bar(app: &PhoneControlApp) -> impl IntoElement {
     let device_name = if app.iphonemirror_active {
         lines.first().copied().unwrap_or("iPhone 已连接").to_owned()
     } else {
-        crate::airplay::connected_device_name()
+        app.iphonemirror_devices
+            .iter()
+            .find(|device| {
+                let status = device.status.to_ascii_lowercase();
+                status.contains("connected") || status.contains("已连接")
+            })
+            .map(|device| device.name.clone())
             .filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| "等待设备连接".to_owned())
     };
