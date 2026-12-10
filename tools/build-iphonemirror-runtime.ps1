@@ -179,7 +179,51 @@ void dns_sd_diagnostic(std::format_string<Args...> format, Args&&... args) noexc
     Write-Host 'Installed iPhoneMirror DNS-SD diagnostics using verified unique source anchors.'
 }
 
+
+function Install-IPhoneMirrorPreviewEdgeCrop {
+    $sourcePath = Join-Path $SourceRoot 'src\Core\src\Renderer\D3D11PreviewRenderer.cpp'
+    if (-not (Test-Path -LiteralPath $sourcePath -PathType Leaf)) {
+        throw "iPhoneMirror preview renderer source is missing: $sourcePath"
+    }
+
+    $source = [IO.File]::ReadAllText($sourcePath)
+    $marker = '// IPHONE_MIRROR_PREVIEW_EDGE_CROP_V1'
+    $old = 'float2 rotateUv(float2 uv) { return rotateBy(uv, rotationQuarterTurns); }'
+    $replacement = @'
+ // IPHONE_MIRROR_PREVIEW_EDGE_CROP_V1
+float2 rotateUv(float2 uv) {
+    // Remove only the residual 0.4% black edge rows reported by the
+    // receiver preview. Crop before rotation so the correction follows
+    // the encoded portrait-frame vertical axis.
+    uv.y = lerp(0.004, 0.996, uv.y);
+    return rotateBy(uv, rotationQuarterTurns);
+}
+'@.TrimStart()
+    if ($source.Contains($marker)) {
+        if (-not $source.Contains('uv.y = lerp(0.004, 0.996, uv.y);')) {
+            throw 'Preview edge-crop marker exists but its shader patch is incomplete.'
+        }
+        Write-Host 'iPhoneMirror preview edge crop is already installed.'
+        return
+    }
+    $updated = Replace-ExactOnce $source $old $replacement 'D3D11 preview UV transform'
+    $tempPath = $sourcePath + '.preview-edge-crop.tmp'
+    $backupPath = $sourcePath + '.preview-edge-crop.replace-backup'
+    if (Test-Path -LiteralPath $tempPath) { Remove-Item -LiteralPath $tempPath -Force }
+    if (Test-Path -LiteralPath $backupPath) { Remove-Item -LiteralPath $backupPath -Force }
+    try {
+        [IO.File]::WriteAllText($tempPath, $updated, [Text.UTF8Encoding]::new($false))
+        [IO.File]::Replace($tempPath, $sourcePath, $backupPath)
+        Remove-Item -LiteralPath $backupPath -Force
+    }
+    finally {
+        if (Test-Path -LiteralPath $tempPath) { Remove-Item -LiteralPath $tempPath -Force }
+    }
+    Write-Host 'Installed the iPhoneMirror preview edge crop.'
+}
+
 Install-IPhoneMirrorDnsSdDiagnostics
+Install-IPhoneMirrorPreviewEdgeCrop
 if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
     throw 'CMake 3.25 or newer is required and must be available on PATH.'
 }
