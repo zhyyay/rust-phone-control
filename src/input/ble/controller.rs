@@ -593,6 +593,11 @@ impl BleInputController {
         self.service.subscription_generation()
     }
 
+    /// Returns the Windows device ID of the active HID host when both reports are ready.
+    pub fn connected_device_id(&self) -> Option<String> {
+        self.service.connected_device_id()
+    }
+
     /// Returns the current HID report subscription state.
     pub fn connection_state(&self) -> super::service::BleConnectionState {
         self.service.connection_state()
