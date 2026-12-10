@@ -1396,7 +1396,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
         .min_w(px(0.))
         .min_h(px(0.))
         .gap_0()
-        .child(render_preview_toolbar(cx))
+        .child(render_preview_toolbar(app, cx))
         .child(
             div()
                 .flex()
@@ -1468,8 +1468,18 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
 }
 
 fn render_preview_toolbar(
+    app: &PhoneControlApp,
     cx: &Context<PhoneControlApp>,
 ) -> impl IntoElement {
+    let bluetooth_ready = app.ble_connection_status.contains("输入就绪")
+        || app.ble_connection_status.contains("连接成功")
+        || app.ble_connection_status.contains("蓝牙已连接");
+    let bluetooth_label = if bluetooth_ready { "停止蓝牙" } else { "蓝牙控制" };
+    let bluetooth_tooltip = if bluetooth_ready {
+        "断开蓝牙 HID 鼠标与键盘控制"
+    } else {
+        "启动蓝牙 HID；请先在 Windows 蓝牙设置中与 iPhone 完成配对"
+    };
     div()
         .flex()
         .items_center()
@@ -1503,6 +1513,26 @@ fn render_preview_toolbar(
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.show_settings = true;
                             this.active_navigation = 3;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("preview-bluetooth-control")
+                        .icon(fluent_icon(include_bytes!("../assets/fluent/cursor-20-regular.svg")))
+                        .label(bluetooth_label)
+                        .tooltip(bluetooth_tooltip)
+                        .when(bluetooth_ready, |button| button.primary())
+                        .when(!bluetooth_ready, |button| button.ghost())
+                        .compact()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let ready = this.ble_connection_status.contains("输入就绪")
+                                || this.ble_connection_status.contains("连接成功")
+                                || this.ble_connection_status.contains("蓝牙已连接");
+                            if ready {
+                                stop_ble();
+                            } else {
+                                start_ble();
+                            }
                             cx.notify();
                         })),
                 )
