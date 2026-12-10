@@ -1269,13 +1269,14 @@ unsafe extern "system" fn native_preview_wndproc(
             // surface after the renderer changes focus/capture. Re-apply the
             // preview marker on every move so the visible pointer cannot fall
             // back to the standard Windows arrow while inside the phone view.
-            match native_preview_touch_cursor() {
-                Some(cursor) => unsafe { SetCursor(Some(cursor)) },
-                None => {
-                    tracing::warn_once!("Could not create the native preview touch cursor");
-                }
+            let touch_cursor = native_preview_touch_cursor();
+            if let Some(cursor) = touch_cursor {
+                unsafe { SetCursor(Some(cursor)) };
             }
             let move_count = NATIVE_PREVIEW_MOUSE_MOVE_MESSAGES.fetch_add(1, Ordering::Relaxed) + 1;
+            if touch_cursor.is_none() && move_count == 1 {
+                tracing::warn!("Could not create the native preview touch cursor");
+            }
             if move_count == 1 || move_count % 120 == 0 {
                 tracing::info!(
                     move_count,
