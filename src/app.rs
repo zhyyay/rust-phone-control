@@ -1546,8 +1546,20 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .bg(gpui_kit::rgb(0xF5F6FA))
                 // CursorStyle has no Hidden variant in this GPUI version.
                 .child(preview_panel_for_app(app))
-
-
+                // GPUI owns pointer hit-testing over this embedded native surface.
+                // Keep these handlers visual-only: BLE input remains exclusively
+                // in the native preview WndProc, avoiding duplicate HID movement.
+                .on_mouse_move(cx.listener(|_, _: &MouseMoveEvent, _, _| {
+                    if crate::video_renderer::update_native_preview_hover_dot() {
+                        crate::video_renderer::hide_gpui_preview_system_cursor();
+                    } else {
+                        crate::video_renderer::restore_gpui_preview_system_cursor();
+                    }
+                }))
+                .on_mouse_exit(cx.listener(|_, _: &MouseExitEvent, _, _| {
+                    crate::video_renderer::hide_native_preview_hover_dot();
+                    crate::video_renderer::restore_gpui_preview_system_cursor();
+                }))
         )
 
 }
