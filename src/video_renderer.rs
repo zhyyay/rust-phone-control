@@ -55,7 +55,7 @@ use windows_062::Win32::{
             DestroyWindow, GWLP_WNDPROC, HCURSOR, HTCLIENT, HTTRANSPARENT, ICONINFO, IsWindow,
             LWA_COLORKEY, LoadCursorW, SetLayeredWindowAttributes, SW_HIDE, SW_SHOW, SWP_NOACTIVATE,
             SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOZORDER, SetCursor, SetWindowLongPtrW,
-            SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_ERASEBKGND,
+            SetWindowPos, ShowCursor, ShowWindow, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_ERASEBKGND,
             WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN,
             WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
             WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
@@ -1121,6 +1121,8 @@ thread_local! {
     static NATIVE_PREVIEW_OVERLAY_ORIGINAL_WNDPROC: Cell<isize> = const { Cell::new(0) };
     static NATIVE_PREVIEW_OVERLAY_POINT: Cell<Option<(i32, i32)>> = const { Cell::new(None) };
     static NATIVE_PREVIEW_TRACKING_MOUSE: Cell<bool> = const { Cell::new(false) };
+    /// Whether this thread has hidden the desktop cursor while hovering the preview.
+    static NATIVE_PREVIEW_SYSTEM_CURSOR_HIDDEN: Cell<bool> = const { Cell::new(false) };
     /// D3D11 immediate contexts remain on the GPUI thread that first initializes them.
     static THREAD_RENDERER: RefCell<Option<D3d11Device>> = const { RefCell::new(None) };
     /// Borrowed GPUI parent HWND; never destroyed or re-parented by this module.
@@ -1522,6 +1524,15 @@ unsafe extern "system" fn native_preview_wndproc(
             resize_native_preview_overlay(hwnd);
         }
         WM_MOUSEMOVE => {
+            NATIVE_PREVIEW_SYSTEM_CURSOR_HIDDEN.with(|hidden| {
+                if !hidden.replace(true) {
+                    // Hide the actual Windows cursor for the entire hover interval.
+                    // SetCursor(None) alone is insufficient when the STATIC class
+                    // cursor is reapplied by Windows on subsequent mouse messages.
+                    unsafe { let _ = ShowCursor(false); }
+                }
+            });
+            unsafe { SetCursor(None) };
             NATIVE_PREVIEW_OVERLAY_POINT.with(|point| point.set(Some((x as i32, y as i32))));
             let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
             if overlay_raw != 0 {
@@ -1604,6 +1615,11 @@ unsafe extern "system" fn native_preview_wndproc(
             return windows_062::Win32::Foundation::LRESULT(0);
         }
         WM_MOUSELEAVE => {
+            NATIVE_PREVIEW_SYSTEM_CURSOR_HIDDEN.with(|hidden| {
+                if hidden.replace(false) {
+                    unsafe { let _ = ShowCursor(true); }
+                }
+            });
             NATIVE_PREVIEW_TRACKING_MOUSE.with(|tracking| tracking.set(false));
             NATIVE_PREVIEW_OVERLAY_POINT.with(|point| point.set(None));
             let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
@@ -1749,6 +1765,11 @@ unsafe extern "system" fn native_preview_wndproc(
         WM_CAPTURECHANGED | WM_NCDESTROY => {
             let had_held_input = take_native_preview_held_input();
             if message == WM_NCDESTROY {
+                NATIVE_PREVIEW_SYSTEM_CURSOR_HIDDEN.with(|hidden| {
+                    if hidden.replace(false) {
+                        unsafe { let _ = ShowCursor(true); }
+                    }
+                });
                 NATIVE_PREVIEW_WHEEL_REMAINDER.with(|remainder| remainder.set(0));
                 if let Some(cursor_raw) = NATIVE_PREVIEW_TOUCH_CURSOR.with(|slot| {
                     let raw = slot.replace(0);
