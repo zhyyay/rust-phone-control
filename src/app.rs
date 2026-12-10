@@ -1551,6 +1551,9 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .min_w(px(0.))
                 .min_h(px(0.))
                 .bg(gpui_kit::rgb(0xF5F6FA))
+                // GPUI owns the parent-window cursor hitbox. Hiding only the
+                // native child HWND cursor does not hide the cursor GPUI reapplies.
+                .cursor(gpui::CursorStyle::Hidden)
                 .child(preview_panel_for_app(app))
             .on_mouse_down(
                 MouseButton::Left,
