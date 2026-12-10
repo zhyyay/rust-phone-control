@@ -1205,10 +1205,6 @@ fn refresh_native_preview_overlay(overlay_raw: isize) {
     let overlay = HWND(overlay_raw as *mut c_void);
     unsafe {
         let _ = InvalidateRect(Some(overlay), None, false);
-        // InvalidateRect only queues WM_PAINT. Force the tiny pointer layer to
-        // paint immediately so GPUI/native-child input routing cannot leave a
-        // stale marker visible after a BLE subscription or focus transition.
-        let _ = windows_062::Win32::UI::WindowsAndMessaging::UpdateWindow(overlay);
     }
 }
 
