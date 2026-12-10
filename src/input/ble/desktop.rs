@@ -63,6 +63,8 @@ const COMMAND_QUEUE_CAPACITY: usize = 256;
 const POINTER_MOVE_BATCH_LIMIT: i64 = 2_048;
 static CONNECTION_STATE: AtomicU8 = AtomicU8::new(0);
 static CONNECTED_DEVICE_NAME: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+static CONNECTED_DEVICE_ID: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+static BOUND_DEVICE_ID: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 static SUBSCRIPTION_GENERATION: AtomicU64 = AtomicU64::new(0);
 static WORKER_STATE: AtomicU8 = AtomicU8::new(0);
 static WORKER_EPOCH: AtomicU64 = AtomicU64::new(0);
@@ -97,10 +99,17 @@ fn input_is_ready(worker_state: u8, connection_state: u8) -> bool {
 }
 
 fn input_ready() -> bool {
-    input_is_ready(
+    if !input_is_ready(
         WORKER_STATE.load(Ordering::Acquire),
         CONNECTION_STATE.load(Ordering::Acquire),
-    )
+    ) {
+        return false;
+    }
+    let active = CONNECTED_DEVICE_ID.get_or_init(|| Mutex::new(None))
+        .lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let bound = BOUND_DEVICE_ID.get_or_init(|| Mutex::new(None))
+        .lock().unwrap_or_else(|p| p.into_inner()).clone();
+    active.is_some() && active == bound
 }
 
 fn shutdown_worker_state(release_succeeded: bool, stop_succeeded: bool) -> u8 {
@@ -122,6 +131,8 @@ fn worker_state_after_recovery(current_state: u8, release_succeeded: bool) -> u8
 fn reset_worker_observables_after_disconnect() {
     WORKER_EPOCH.fetch_add(1, Ordering::AcqRel);
     CONNECTION_STATE.store(0, Ordering::Release);
+    *CONNECTED_DEVICE_ID.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner()) = None;
+    *CONNECTED_DEVICE_NAME.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner()) = None;
     SUBSCRIPTION_GENERATION.store(0, Ordering::Release);
     WORKER_STATE.store(WORKER_ERROR, Ordering::Release);
 }
@@ -154,9 +165,33 @@ fn publish_connection_state(controller: &Option<BleInputController>) {
         crate::input::ble::BleConnectionState::Ready => 3,
     };
     CONNECTION_STATE.store(encoded, Ordering::Release);
+    let device_id = controller.as_ref().and_then(BleInputController::connected_device_id);
+    *CONNECTED_DEVICE_ID.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner()) = device_id;
 }
 
 /// Returns the friendly name of the connected BLE host, when available.
+pub fn connected_device_id() -> Option<String> {
+    CONNECTED_DEVICE_ID.get_or_init(|| Mutex::new(None))
+        .lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+/// Returns the explicitly bound Windows BLE host device ID, if any.
+pub fn bound_device_id() -> Option<String> {
+    BOUND_DEVICE_ID.get_or_init(|| Mutex::new(None))
+        .lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+/// Updates the trusted HID peer. Input remains blocked unless the active peer matches.
+pub fn set_bound_device_id(device_id: Option<String>) {
+    *BOUND_DEVICE_ID.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner()) = device_id;
+}
+
+/// Returns whether the currently connected HID host is the explicitly bound device.
+pub fn active_device_is_bound() -> bool {
+    let active = connected_device_id();
+    active.is_some() && active == bound_device_id()
+}
+
 pub fn connected_device_name() -> Option<String> {
     CONNECTED_DEVICE_NAME
         .get_or_init(|| Mutex::new(None))
@@ -293,6 +328,7 @@ fn spawn_worker() -> Result<WorkerSenders> {
                         }
                         Command::Stop => {
                             *CONNECTED_DEVICE_NAME.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner()) = None;
+                            *CONNECTED_DEVICE_ID.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner()) = None;
                             WORKER_STATE.store(WORKER_STOPPING, Ordering::Release);
                             if let Some(running) = controller.take() {
                                 let release_result = running
