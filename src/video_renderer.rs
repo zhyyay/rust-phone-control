@@ -45,7 +45,7 @@ use windows_062::Win32::{
         Gdi::{
             BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CreateBitmap, CreateDIBSection,
             CreateSolidBrush, DeleteObject, DIB_RGB_COLORS, Ellipse, EndPaint, FillRect,
-            GetClientRect, HBRUSH, HDC, PAINTSTRUCT, RECT, SelectObject,
+            GetClientRect, PAINTSTRUCT, RECT, SelectObject,
         },
     },
     UI::{
