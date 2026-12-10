@@ -17,7 +17,7 @@ use std::{
 };
 use windows_062::Win32::Graphics::Direct3D::ID3DBlob;
 use windows_062::Win32::{
-    Foundation::{COLORREF, HMODULE, HWND, POINT, RECT},
+    Foundation::{COLORREF, HMODULE, HWND, RECT},
     Graphics::{
         Direct3D::{
             D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL,
@@ -49,9 +49,9 @@ use windows_062::Win32::{
         },
     },
     UI::{
-        Input::KeyboardAndMouse::{GetCapture, GetCursorPos, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE},
+        Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE},
         WindowsAndMessaging::{
-            CallWindowProcW, CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyCursor, GetClientRect,
+            CallWindowProcW, CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyCursor, GetCursorPos, GetClientRect,
             DestroyWindow, GWLP_WNDPROC, HCURSOR, HTCLIENT, HTTRANSPARENT, ICONINFO, IsWindow,
             LWA_COLORKEY, LoadCursorW, SetLayeredWindowAttributes, SW_HIDE, SW_SHOW, SWP_NOACTIVATE,
             SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOZORDER, SetCursor, SetWindowLongPtrW,
@@ -1806,7 +1806,13 @@ impl IPhoneMirrorPreviewWindow {
         }
         .context("CreateWindowExW failed for the iPhoneMirror preview child")?;
 
-        let overlay_hwnd = create_native_preview_overlay(created)?;
+        let overlay_hwnd = match create_native_preview_overlay(created) {
+            Ok(hwnd) => hwnd,
+            Err(error) => {
+                unsafe { DestroyWindow(created) };
+                return Err(error);
+            }
+        };
         if install_input {
             if let Err(error) = install_native_preview_input(created) {
                 unsafe { DestroyWindow(HWND(overlay_hwnd as *mut c_void)) };
