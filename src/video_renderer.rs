@@ -1121,8 +1121,8 @@ thread_local! {
     static NATIVE_PREVIEW_OVERLAY_ORIGINAL_WNDPROC: Cell<isize> = const { Cell::new(0) };
     static NATIVE_PREVIEW_OVERLAY_POINT: Cell<Option<(i32, i32)>> = const { Cell::new(None) };
     static NATIVE_PREVIEW_TRACKING_MOUSE: Cell<bool> = const { Cell::new(false) };
-    /// Whether this thread has hidden the desktop cursor while hovering the preview.
-    static NATIVE_PREVIEW_SYSTEM_CURSOR_HIDDEN: Cell<bool> = const { Cell::new(false) };
+    /// Number of ShowCursor(FALSE) calls owned by this preview hover interval.
+    static NATIVE_PREVIEW_CURSOR_HIDE_CALLS: Cell<i32> = const { Cell::new(0) };
     /// D3D11 immediate contexts remain on the GPUI thread that first initializes them.
     static THREAD_RENDERER: RefCell<Option<D3d11Device>> = const { RefCell::new(None) };
     /// Borrowed GPUI parent HWND; never destroyed or re-parented by this module.
@@ -1463,6 +1463,15 @@ unsafe extern "system" fn native_preview_wndproc(
             // The iPhone's AssistiveTouch/HID pointer is rendered in the video.
             // Hide the Windows arrow while the pointer is over the preview so
             // users see only the phone-side pointer, not two competing cursors.
+            NATIVE_PREVIEW_CURSOR_HIDE_CALLS.with(|calls| {
+                if calls.get() == 0 {
+                    let mut hidden = 0;
+                    while unsafe { ShowCursor(false) } >= 0 {
+                        hidden += 1;
+                    }
+                    calls.set(hidden.max(1));
+                }
+            });
             unsafe { SetCursor(None) };
             return windows_062::Win32::Foundation::LRESULT(1);
         }
@@ -1524,12 +1533,13 @@ unsafe extern "system" fn native_preview_wndproc(
             resize_native_preview_overlay(hwnd);
         }
         WM_MOUSEMOVE => {
-            NATIVE_PREVIEW_SYSTEM_CURSOR_HIDDEN.with(|hidden| {
-                if !hidden.replace(true) {
-                    // Hide the actual Windows cursor for the entire hover interval.
-                    // SetCursor(None) alone is insufficient when the STATIC class
-                    // cursor is reapplied by Windows on subsequent mouse messages.
-                    unsafe { let _ = ShowCursor(false); }
+            NATIVE_PREVIEW_CURSOR_HIDE_CALLS.with(|calls| {
+                if calls.get() == 0 {
+                    let mut hidden = 0;
+                    while unsafe { ShowCursor(false) } >= 0 {
+                        hidden += 1;
+                    }
+                    calls.set(hidden.max(1));
                 }
             });
             unsafe { SetCursor(None) };
@@ -1615,8 +1625,9 @@ unsafe extern "system" fn native_preview_wndproc(
             return windows_062::Win32::Foundation::LRESULT(0);
         }
         WM_MOUSELEAVE => {
-            NATIVE_PREVIEW_SYSTEM_CURSOR_HIDDEN.with(|hidden| {
-                if hidden.replace(false) {
+            NATIVE_PREVIEW_CURSOR_HIDE_CALLS.with(|calls| {
+                let count = calls.replace(0);
+                for _ in 0..count {
                     unsafe { let _ = ShowCursor(true); }
                 }
             });
@@ -1765,8 +1776,9 @@ unsafe extern "system" fn native_preview_wndproc(
         WM_CAPTURECHANGED | WM_NCDESTROY => {
             let had_held_input = take_native_preview_held_input();
             if message == WM_NCDESTROY {
-                NATIVE_PREVIEW_SYSTEM_CURSOR_HIDDEN.with(|hidden| {
-                    if hidden.replace(false) {
+                NATIVE_PREVIEW_CURSOR_HIDE_CALLS.with(|calls| {
+                    let count = calls.replace(0);
+                    for _ in 0..count {
                         unsafe { let _ = ShowCursor(true); }
                     }
                 });
