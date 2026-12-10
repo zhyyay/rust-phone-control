@@ -43,20 +43,25 @@ use windows_062::Win32::{
             IDXGISwapChain1,
         },
         Gdi::{
-            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DeleteObject, DIB_RGB_COLORS,
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CreateBitmap, CreateDIBSection,
+            CreateSolidBrush, DeleteObject, DIB_RGB_COLORS, Ellipse, EndPaint, FillRect,
+            GetClientRect, HBRUSH, HDC, PAINTSTRUCT, RECT, SelectObject,
         },
     },
     UI::{
         Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture, SetFocus},
         WindowsAndMessaging::{
             CallWindowProcW, CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyCursor,
-            DestroyWindow, GWLP_WNDPROC, HCURSOR, HTCLIENT, ICONINFO, IsWindow, SW_HIDE, SW_SHOW,
-            SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOZORDER, SetCursor,
-            SetWindowLongPtrW, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_CAPTURECHANGED,
+            DestroyWindow, GWLP_WNDPROC, HCURSOR, HTCLIENT, HTTRANSPARENT, ICONINFO, IsWindow,
+            LWA_COLORKEY, SetLayeredWindowAttributes, SW_HIDE, SW_SHOW, SWP_NOACTIVATE,
+            SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOZORDER, SetCursor, SetWindowLongPtrW,
+            SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_ERASEBKGND,
             WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN,
-            WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY,
-            WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_XBUTTONDBLCLK,
-            WM_XBUTTONDOWN, WM_XBUTTONUP, WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
+            WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSELEAVE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+            WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
+            WM_RBUTTONUP, WM_SETCURSOR, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN, WM_XBUTTONUP,
+            WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_LAYERED,
+            WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
         },
     },
 };
@@ -1076,6 +1081,11 @@ thread_local! {
     static NATIVE_PREVIEW_SUBCLASS_HWND: Cell<isize> = const { Cell::new(0) };
     /// Small touch-dot cursor used only while the pointer is over the native phone preview.
     static NATIVE_PREVIEW_TOUCH_CURSOR: Cell<isize> = const { Cell::new(0) };
+    /// Transparent child window that paints the preview's independent hover indicator.
+    static NATIVE_PREVIEW_OVERLAY_HWND: Cell<isize> = const { Cell::new(0) };
+    static NATIVE_PREVIEW_OVERLAY_ORIGINAL_WNDPROC: Cell<isize> = const { Cell::new(0) };
+    static NATIVE_PREVIEW_OVERLAY_POINT: Cell<Option<(i32, i32)>> = const { Cell::new(None) };
+    static NATIVE_PREVIEW_TRACKING_MOUSE: Cell<bool> = const { Cell::new(false) };
     /// D3D11 immediate contexts remain on the GPUI thread that first initializes them.
     static THREAD_RENDERER: RefCell<Option<D3d11Device>> = const { RefCell::new(None) };
     /// Borrowed GPUI parent HWND; never destroyed or re-parented by this module.
@@ -1180,6 +1190,108 @@ fn native_preview_touch_cursor() -> Option<HCURSOR> {
     Some(cursor)
 }
 
+/// Paint a small high-contrast dot in a transparent, click-through child window.
+unsafe extern "system" fn native_preview_overlay_wndproc(
+    hwnd: HWND,
+    message: u32,
+    wparam: windows_062::Win32::Foundation::WPARAM,
+    lparam: windows_062::Win32::Foundation::LPARAM,
+) -> windows_062::Win32::Foundation::LRESULT {
+    use windows_062::Win32::Foundation::LRESULT;
+
+    match message {
+        WM_NCHITTEST => return LRESULT(HTTRANSPARENT as isize),
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_PAINT => {
+            let mut paint = PAINTSTRUCT::default();
+            let hdc = unsafe { BeginPaint(hwnd, &mut paint) };
+            let mut rect = RECT::default();
+            let _ = unsafe { GetClientRect(hwnd, &mut rect) };
+            let key = unsafe { CreateSolidBrush(windows_062::Win32::Graphics::Gdi::COLORREF(0x00ff00ff)) };
+            let _ = unsafe { FillRect(hdc, &rect, key) };
+            let _ = unsafe { DeleteObject(key.into()) };
+
+            if let Some((x, y)) = NATIVE_PREVIEW_OVERLAY_POINT.with(Cell::get) {
+                let draw = |left: i32, top: i32, right: i32, bottom: i32, color: u32| {
+                    let brush = unsafe {
+                        CreateSolidBrush(windows_062::Win32::Graphics::Gdi::COLORREF(color))
+                    };
+                    let previous = unsafe { SelectObject(hdc, brush.into()) };
+                    let _ = unsafe { Ellipse(hdc, left, top, right, bottom) };
+                    let _ = unsafe { SelectObject(hdc, previous) };
+                    let _ = unsafe { DeleteObject(brush.into()) };
+                };
+                draw(x - 13, y - 13, x + 13, y + 13, 0x00182010);
+                draw(x - 10, y - 10, x + 10, y + 10, 0x00ffe500);
+                draw(x - 4, y - 4, x + 4, y + 4, 0x0000ffff);
+            }
+            let _ = unsafe { EndPaint(hwnd, &paint) };
+            return LRESULT(0);
+        }
+        WM_NCDESTROY => {
+            NATIVE_PREVIEW_OVERLAY_HWND.with(|slot| {
+                if slot.get() == hwnd.0 as isize {
+                    slot.set(0);
+                    NATIVE_PREVIEW_OVERLAY_ORIGINAL_WNDPROC.with(|original| original.set(0));
+                }
+            });
+        }
+        _ => {}
+    }
+
+    let previous = NATIVE_PREVIEW_OVERLAY_ORIGINAL_WNDPROC.with(Cell::get);
+    if previous != 0 {
+        unsafe {
+            CallWindowProcW(
+                Some(std::mem::transmute::<isize, unsafe extern "system" fn(HWND, u32, windows_062::Win32::Foundation::WPARAM, windows_062::Win32::Foundation::LPARAM) -> windows_062::Win32::Foundation::LRESULT>(previous)),
+                hwnd,
+                message,
+                wparam,
+                lparam,
+            )
+        }
+    } else {
+        unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+    }
+}
+
+fn create_native_preview_overlay(parent: HWND) -> anyhow::Result<isize> {
+    const STATIC_CLASS: &[u16] = &[83, 84, 65, 84, 73, 67, 0];
+    const OVERLAY_NAME: &[u16] = &[80, 114, 101, 118, 105, 101, 119, 84, 111, 117, 99, 104, 68, 111, 116, 0];
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
+            PCWSTR(STATIC_CLASS.as_ptr()),
+            PCWSTR(OVERLAY_NAME.as_ptr()),
+            WS_CHILD | WS_CLIPSIBLINGS,
+            0, 0, 1, 1,
+            Some(parent), None, None, None,
+        )
+    }.context("CreateWindowExW failed for the preview touch-dot overlay")?;
+    if let Err(error) = unsafe {
+        SetLayeredWindowAttributes(
+            hwnd,
+            windows_062::Win32::Graphics::Gdi::COLORREF(0x00ff00ff),
+            0,
+            LWA_COLORKEY,
+        )
+    }.ok().context("SetLayeredWindowAttributes failed for preview overlay") {
+        unsafe { DestroyWindow(hwnd) };
+        return Err(error);
+    }
+    let previous = unsafe {
+        SetWindowLongPtrW(hwnd, GWLP_WNDPROC, native_preview_overlay_wndproc as *const () as isize)
+    };
+    if previous == 0 {
+        unsafe { DestroyWindow(hwnd) };
+        bail!("SetWindowLongPtrW failed for preview touch-dot overlay");
+    }
+    NATIVE_PREVIEW_OVERLAY_ORIGINAL_WNDPROC.with(|slot| slot.set(previous));
+    NATIVE_PREVIEW_OVERLAY_HWND.with(|slot| slot.set(hwnd.0 as isize));
+    unsafe { ShowWindow(hwnd, SW_SHOW) };
+    Ok(hwnd.0 as isize)
+}
+
 unsafe extern "system" fn native_preview_wndproc(
     hwnd: HWND,
     message: u32,
@@ -1265,6 +1377,23 @@ unsafe extern "system" fn native_preview_wndproc(
             }
         }
         WM_MOUSEMOVE => {
+            NATIVE_PREVIEW_OVERLAY_POINT.with(|point| point.set(Some((x as i32, y as i32))));
+            let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
+            if overlay_raw != 0 {
+                let overlay = HWND(overlay_raw as *mut c_void);
+                unsafe { let _ = windows_062::Win32::UI::WindowsAndMessaging::InvalidateRect(overlay, None, BOOL(0)); }
+            }
+            if !NATIVE_PREVIEW_TRACKING_MOUSE.with(Cell::get) {
+                let mut tracking = windows_062::Win32::UI::WindowsAndMessaging::TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<windows_062::Win32::UI::WindowsAndMessaging::TRACKMOUSEEVENT>() as u32,
+                    dwFlags: windows_062::Win32::UI::WindowsAndMessaging::TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                if unsafe { windows_062::Win32::UI::WindowsAndMessaging::TrackMouseEvent(&mut tracking) }.is_ok() {
+                    NATIVE_PREVIEW_TRACKING_MOUSE.with(|tracking| tracking.set(true));
+                }
+            }
             // WM_SETCURSOR is not reliably delivered to every native child
             // surface after the renderer changes focus/capture. Re-apply the
             // preview marker on every move so the visible pointer cannot fall
@@ -1335,6 +1464,16 @@ unsafe extern "system" fn native_preview_wndproc(
             // movement, so consume this message instead of letting the original
             // procedure overwrite the touch-dot cursor.
             return windows_062::Win32::Foundation::LRESULT(0);
+        }
+        WM_MOUSELEAVE => {
+            NATIVE_PREVIEW_TRACKING_MOUSE.with(|tracking| tracking.set(false));
+            NATIVE_PREVIEW_OVERLAY_POINT.with(|point| point.set(None));
+            let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
+            if overlay_raw != 0 {
+                let overlay = HWND(overlay_raw as *mut c_void);
+                unsafe { let _ = windows_062::Win32::UI::WindowsAndMessaging::InvalidateRect(overlay, None, BOOL(0)); }
+            }
+            NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
         }
         WM_MOUSEWHEEL => {
             let delta = ((wparam.0 >> 16) as u16 as i16) as i32;
@@ -1577,6 +1716,7 @@ fn gpui_parent_changed(previous_parent: isize, new_parent: isize) -> bool {
 /// HWND before this owner is dropped.
 pub(crate) struct IPhoneMirrorPreviewWindow {
     hwnd: isize,
+    overlay_hwnd: isize,
 }
 
 impl IPhoneMirrorPreviewWindow {
@@ -1619,8 +1759,16 @@ impl IPhoneMirrorPreviewWindow {
         }
         .context("CreateWindowExW failed for the iPhoneMirror preview child")?;
 
+        let overlay_hwnd = match create_native_preview_overlay(created) {
+            Ok(hwnd) => hwnd,
+            Err(error) => {
+                unsafe { DestroyWindow(created) };
+                return Err(error);
+            }
+        };
         if install_input {
             if let Err(error) = install_native_preview_input(created) {
+                unsafe { DestroyWindow(HWND(overlay_hwnd as *mut c_void)) };
                 unsafe { DestroyWindow(created) };
                 return Err(error).context("install BLE input forwarding on iPhoneMirror preview");
             }
@@ -1632,7 +1780,7 @@ impl IPhoneMirrorPreviewWindow {
             parent = format!("{parent_hwnd:#x}"),
             "Created iPhoneMirror native preview child HWND"
         );
-        Ok(Self { hwnd })
+        Ok(Self { hwnd, overlay_hwnd })
     }
 
     pub(crate) fn hwnd(&self) -> *mut c_void {
@@ -1675,6 +1823,20 @@ impl IPhoneMirrorPreviewWindow {
         }
         .context("SetWindowPos failed for the iPhoneMirror preview child")?;
 
+        let overlay = HWND(self.overlay_hwnd as *mut c_void);
+        unsafe {
+            SetWindowPos(
+                overlay,
+                None,
+                0,
+                0,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER,
+            )
+        }
+        .context("SetWindowPos failed for the preview touch-dot overlay")?;
+
         // Keep the native preview surface rectangular. A rounded Win32 region
         // makes the cut-out corner pixels reveal the GPUI parent HWND, whose
         // class background can be black; that is the source of the four dark
@@ -1687,6 +1849,11 @@ impl IPhoneMirrorPreviewWindow {
         if self.hwnd == 0 {
             return;
         }
+        let overlay = HWND(self.overlay_hwnd as *mut c_void);
+        if self.overlay_hwnd != 0 && unsafe { IsWindow(Some(overlay)) }.as_bool() {
+            unsafe { DestroyWindow(overlay) };
+        }
+        self.overlay_hwnd = 0;
         let hwnd = HWND(self.hwnd as *mut c_void);
         if unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             unsafe { DestroyWindow(hwnd) };
