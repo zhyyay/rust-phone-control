@@ -1540,7 +1540,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
         .min_w(px(0.))
         .min_h(px(0.))
         .gap_0()
-        .child(render_preview_toolbar(app, cx))
+        .child(render_preview_toolbar(cx))
         .child(
             div()
                 .flex()
@@ -1569,10 +1569,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
 
 }
 
-fn render_preview_toolbar(
-    app: &PhoneControlApp,
-    cx: &Context<PhoneControlApp>,
-) -> impl IntoElement {
+fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
     let bluetooth_connected = rust_phone_control::input::ble::desktop::connection_state()
         == rust_phone_control::input::ble::BleConnectionState::Ready;
     let bluetooth_bound = rust_phone_control::input::ble::desktop::active_device_is_bound();
