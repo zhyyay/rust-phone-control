@@ -1090,7 +1090,34 @@ pub(crate) fn preview_metrics() -> PreviewMetrics {
     }
 }
 
+/// Hide the Windows system cursor while GPUI routes pointer movement over the phone preview.
+/// This complements the native child-window WndProc because GPUI may own the hit-tested surface.
+pub fn hide_gpui_preview_system_cursor() {
+    GPUI_PREVIEW_CURSOR_HIDE_CALLS.with(|calls| {
+        if calls.get() == 0 {
+            let mut hidden = 0;
+            while unsafe { ShowCursor(false) } >= 0 {
+                hidden += 1;
+            }
+            calls.set(hidden.max(1));
+        }
+    });
+    unsafe { SetCursor(None) };
+}
+
+/// Restore only the ShowCursor(FALSE) calls acquired for GPUI preview hover.
+pub fn restore_gpui_preview_system_cursor() {
+    GPUI_PREVIEW_CURSOR_HIDE_CALLS.with(|calls| {
+        let count = calls.replace(0);
+        for _ in 0..count {
+            unsafe { let _ = ShowCursor(true); }
+        }
+    });
+}
+
 thread_local! {
+    /// ShowCursor calls owned by GPUI's preview hover region.
+    static GPUI_PREVIEW_CURSOR_HIDE_CALLS: Cell<i32> = const { Cell::new(0) };
     /// Buttons currently held by the native preview, including simultaneous left/right drags.
     static NATIVE_PREVIEW_HELD_BUTTONS: Cell<crate::input::MouseButtons> =
         const { Cell::new(crate::input::MouseButtons::NONE) };
