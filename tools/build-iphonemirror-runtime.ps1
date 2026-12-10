@@ -187,9 +187,28 @@ function Install-IPhoneMirrorPreviewEdgeCrop {
     }
 
     $source = [IO.File]::ReadAllText($sourcePath)
-    $marker = '// IPHONE_MIRROR_PREVIEW_EDGE_CROP_V1'
-    $old = 'float2 rotateUv(float2 uv) { return rotateBy(uv, rotationQuarterTurns); }'
-    $replacement = @'
+    $marker = '// IPHONE_MIRROR_PREVIEW_EDGE_CROP_V2'
+    $helper = @'
+float2 cropVideoEdges(float2 uv) {
+    // Crop a tiny amount from the final, rotated portrait sampling axis.
+    // Applying this after rotateUv is important: before rotation it can
+    // accidentally crop the left/right edges instead of top/bottom.
+    uv.y = lerp(0.004, 0.996, uv.y);
+    return uv;
+}
+'@
+    $helper = $helper.Trim()
+    if ($source.Contains($marker)) {
+        if (-not $source.Contains('cropVideoEdges(rotateUv(screenUv(uv)))')) {
+            throw 'Preview edge-crop V2 marker exists but shader call sites are incomplete.'
+        }
+        Write-Host 'iPhoneMirror preview edge crop V2 is already installed.'
+        return
+    }
+
+    # Upgrade the earlier V1 patch (which cropped before rotation) back to
+    # the pristine rotateUv helper before installing the correctly ordered V2.
+    $v1 = @'
  // IPHONE_MIRROR_PREVIEW_EDGE_CROP_V1
 float2 rotateUv(float2 uv) {
     // Remove only the residual 0.4% black edge rows reported by the
@@ -199,28 +218,34 @@ float2 rotateUv(float2 uv) {
     return rotateBy(uv, rotationQuarterTurns);
 }
 '@
-    $replacement = $replacement.TrimStart()
-    if ($source.Contains($marker)) {
-        if (-not $source.Contains('uv.y = lerp(0.004, 0.996, uv.y);')) {
-            throw 'Preview edge-crop marker exists but its shader patch is incomplete.'
-        }
-        Write-Host 'iPhoneMirror preview edge crop is already installed.'
-        return
+    $v1 = $v1.TrimStart()
+    $baseRotate = 'float2 rotateUv(float2 uv) { return rotateBy(uv, rotationQuarterTurns); }'
+    if ($source.Contains('// IPHONE_MIRROR_PREVIEW_EDGE_CROP_V1')) {
+        $source = Replace-ExactOnce $source $v1 $baseRotate 'previous preview edge-crop V1 helper'
     }
-    $updated = Replace-ExactOnce $source $old $replacement 'D3D11 preview UV transform'
+
+    $rotateAnchor = $baseRotate
+    $source = Replace-ExactOnce $source $rotateAnchor ($rotateAnchor + "`r`n`r`n" + $marker + "`r`n" + $helper) 'D3D11 preview UV helper'
+    $nv12Anchor = 'uv = rotateUv(screenUv(uv));'
+    $nv12Replacement = 'uv = cropVideoEdges(rotateUv(screenUv(uv)));'
+    $source = Replace-ExactOnce $source $nv12Anchor $nv12Replacement 'NV12 preview sampling'
+    $copyAnchor = 'image.Sample(linearSampler, rotateUv(screenUv(uv))).rgb'
+    $copyReplacement = 'image.Sample(linearSampler, cropVideoEdges(rotateUv(screenUv(uv)))).rgb'
+    $source = Replace-ExactOnce $source $copyAnchor $copyReplacement 'copy preview sampling'
+
     $tempPath = $sourcePath + '.preview-edge-crop.tmp'
     $backupPath = $sourcePath + '.preview-edge-crop.replace-backup'
     if (Test-Path -LiteralPath $tempPath) { Remove-Item -LiteralPath $tempPath -Force }
     if (Test-Path -LiteralPath $backupPath) { Remove-Item -LiteralPath $backupPath -Force }
     try {
-        [IO.File]::WriteAllText($tempPath, $updated, [Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($tempPath, $source, [Text.UTF8Encoding]::new($false))
         [IO.File]::Replace($tempPath, $sourcePath, $backupPath)
         Remove-Item -LiteralPath $backupPath -Force
     }
     finally {
         if (Test-Path -LiteralPath $tempPath) { Remove-Item -LiteralPath $tempPath -Force }
     }
-    Write-Host 'Installed the iPhoneMirror preview edge crop.'
+    Write-Host 'Installed the iPhoneMirror preview edge crop V2.'
 }
 
 Install-IPhoneMirrorDnsSdDiagnostics
