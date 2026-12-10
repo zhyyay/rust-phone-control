@@ -43,9 +43,9 @@ use windows_062::Win32::{
             IDXGISwapChain1,
         },
         Gdi::{
-            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CreateBitmap, CreateDIBSection,
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CombineRgn, CreateBitmap, CreateDIBSection, CreateRectRgn, CreateRoundRectRgn,
             CreateSolidBrush, DeleteObject, DIB_RGB_COLORS, Ellipse, EndPaint, FillRect,
-            InvalidateRect, PAINTSTRUCT, SelectObject,
+            FillRgn, InvalidateRect, PAINTSTRUCT, SelectObject,
         },
     },
     UI::{
@@ -1260,8 +1260,33 @@ unsafe extern "system" fn native_preview_overlay_wndproc(
             let hdc = unsafe { BeginPaint(hwnd, &mut paint) };
             let mut rect = RECT::default();
             let _ = unsafe { GetClientRect(hwnd, &mut rect) };
+            // The overlay is transparent except for the four corner masks.
+            // This gives the native video child a clean rounded phone silhouette
+            // without clipping the video HWND (which previously exposed black
+            // parent-window pixels at the corners).
             let key = unsafe { CreateSolidBrush(COLORREF(0x00ff00ff)) };
             let _ = unsafe { FillRect(hdc, &rect, key) };
+            let width = rect.right - rect.left;
+            let height = rect.bottom - rect.top;
+            if width > 0 && height > 0 {
+                const CORNER_RADIUS: i32 = 18;
+                const RGN_DIFF: i32 = 4;
+                let full = unsafe { CreateRectRgn(0, 0, width, height) };
+                let rounded = unsafe {
+                    CreateRoundRectRgn(0, 0, width + 1, height + 1,
+                        CORNER_RADIUS * 2, CORNER_RADIUS * 2)
+                };
+                let outside = unsafe { CreateRectRgn(0, 0, 1, 1) };
+                if !full.is_invalid() && !rounded.is_invalid() && !outside.is_invalid() {
+                    let _ = unsafe { CombineRgn(outside, full, rounded, RGN_DIFF) };
+                    let corner_brush = unsafe { CreateSolidBrush(COLORREF(0x00f5f6fa)) };
+                    let _ = unsafe { FillRgn(hdc, outside, corner_brush) };
+                    let _ = unsafe { DeleteObject(corner_brush.into()) };
+                }
+                if !full.is_invalid() { let _ = unsafe { DeleteObject(full.into()) }; }
+                if !rounded.is_invalid() { let _ = unsafe { DeleteObject(rounded.into()) }; }
+                if !outside.is_invalid() { let _ = unsafe { DeleteObject(outside.into()) }; }
+            }
             let _ = unsafe { DeleteObject(key.into()) };
 
             if let Some((x, y)) = NATIVE_PREVIEW_OVERLAY_POINT.with(Cell::get) {
