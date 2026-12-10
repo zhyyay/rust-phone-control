@@ -1110,6 +1110,22 @@ thread_local! {
 
 /// Create a high-contrast, full-color touch marker for both bright and dark phone content.
 /// The cyan outer ring and yellow center remain visible over black letterboxing and video.
+/// Apply the touch-dot cursor from GPUI hover events. The preview surface is a
+/// native child of the GPUI window, so ordinary hover can be routed through GPUI
+/// rather than the child subclass; both paths must set the same cursor.
+pub(crate) fn show_native_preview_hover_cursor() {
+    if let Some(cursor) = native_preview_touch_cursor() {
+        unsafe { SetCursor(Some(cursor)) };
+    }
+}
+
+/// Restore the normal desktop arrow when the pointer leaves the preview panel.
+pub(crate) fn restore_native_preview_hover_cursor() {
+    if let Ok(cursor) = unsafe { LoadCursorW(None, IDC_ARROW) } {
+        unsafe { SetCursor(Some(cursor)) };
+    }
+}
+
 fn native_preview_touch_cursor() -> Option<HCURSOR> {
     if let Some(cursor) = NATIVE_PREVIEW_TOUCH_CURSOR.with(|slot| {
         let raw = slot.get();
