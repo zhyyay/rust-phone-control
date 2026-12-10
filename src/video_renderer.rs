@@ -1193,20 +1193,29 @@ pub(crate) fn update_native_preview_hover_dot() -> bool {
         return false;
     }
     NATIVE_PREVIEW_OVERLAY_POINT.with(|slot| slot.set(Some((point.x, point.y))));
-    let overlay = HWND(overlay_raw as *mut c_void);
-    unsafe { let _ = InvalidateRect(Some(overlay), None, false); }
+    refresh_native_preview_overlay(overlay_raw);
     true
+}
+
+#[inline]
+fn refresh_native_preview_overlay(overlay_raw: isize) {
+    if overlay_raw == 0 {
+        return;
+    }
+    let overlay = HWND(overlay_raw as *mut c_void);
+    unsafe {
+        let _ = InvalidateRect(Some(overlay), None, false);
+        // InvalidateRect only queues WM_PAINT. Force the tiny pointer layer to
+        // paint immediately so GPUI/native-child input routing cannot leave a
+        // stale marker visible after a BLE subscription or focus transition.
+        let _ = windows_062::Win32::UI::WindowsAndMessaging::UpdateWindow(overlay);
+    }
 }
 
 pub(crate) fn hide_native_preview_hover_dot() {
     NATIVE_PREVIEW_OVERLAY_POINT.with(|slot| slot.set(None));
     let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
-    if overlay_raw != 0 {
-        let overlay = HWND(overlay_raw as *mut c_void);
-        unsafe {
-            let _ = InvalidateRect(Some(overlay), None, false);
-        }
-    }
+    refresh_native_preview_overlay(overlay_raw);
 }
 
 fn native_preview_touch_cursor() -> Option<HCURSOR> {
@@ -1538,12 +1547,7 @@ unsafe extern "system" fn native_preview_wndproc(
             unsafe { SetCursor(native_preview_touch_cursor()) };
             NATIVE_PREVIEW_OVERLAY_POINT.with(|point| point.set(Some((x as i32, y as i32))));
             let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
-            if overlay_raw != 0 {
-                let overlay = HWND(overlay_raw as *mut c_void);
-                unsafe {
-                    let _ = InvalidateRect(Some(overlay), None, false);
-                }
-            }
+            refresh_native_preview_overlay(overlay_raw);
             if !NATIVE_PREVIEW_TRACKING_MOUSE.with(Cell::get) {
                 let mut tracking = TRACKMOUSEEVENT {
                     cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -1624,10 +1628,7 @@ unsafe extern "system" fn native_preview_wndproc(
             NATIVE_PREVIEW_TRACKING_MOUSE.with(|tracking| tracking.set(false));
             NATIVE_PREVIEW_OVERLAY_POINT.with(|point| point.set(None));
             let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
-            if overlay_raw != 0 {
-                let overlay = HWND(overlay_raw as *mut c_void);
-                unsafe { let _ = InvalidateRect(Some(overlay), None, false); }
-            }
+            refresh_native_preview_overlay(overlay_raw);
             NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
         }
         WM_MOUSEWHEEL => {
