@@ -1217,7 +1217,7 @@ unsafe extern "system" fn native_preview_overlay_wndproc(
             if let Some((x, y)) = NATIVE_PREVIEW_OVERLAY_POINT.with(Cell::get) {
                 let draw = |left: i32, top: i32, right: i32, bottom: i32, color: u32| {
                     let brush = unsafe {
-                        CreateSolidBrush(windows_062::Win32::Graphics::Gdi::COLORREF(color))
+                        CreateSolidBrush(COLORREF(color))
                     };
                     let previous = unsafe { SelectObject(hdc, brush.into()) };
                     let _ = unsafe { Ellipse(hdc, left, top, right, bottom) };
@@ -1274,7 +1274,7 @@ fn create_native_preview_overlay(parent: HWND) -> anyhow::Result<isize> {
     if let Err(error) = unsafe {
         SetLayeredWindowAttributes(
             hwnd,
-            windows_062::Win32::Graphics::Gdi::COLORREF(0x00ff00ff),
+            COLORREF(0x00ff00ff),
             0,
             LWA_COLORKEY,
         )
