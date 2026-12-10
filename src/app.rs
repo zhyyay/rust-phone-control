@@ -1064,7 +1064,9 @@ fn render_bluetooth_panel(
     let saved_id = app.app_settings.bound_ble_device_id.as_deref().unwrap_or("尚未绑定");
     let status_text = if bound {
         "已连接 · 蓝牙输入已授权"
-    } else if app.app_settings.bound_ble_device_id.is_some() && !ready {
+    } else if app.app_settings.bound_ble_device_id.is_some() && ready {
+        "检测到其他设备 · 未授权，输入已阻止"
+    } else if app.app_settings.bound_ble_device_id.is_some() {
         "已绑定 · 等待 iPhone 重新连接"
     } else if ready {
         "检测到 iPhone · 等待确认绑定"
@@ -1106,8 +1108,9 @@ fn render_bluetooth_panel(
                 .bg(gpui_kit::rgb(0xF9FAFB))
                 .border_1().border_color(gpui_kit::rgb(0xE5E7EB))
                 .child(Label::new("设备信息"))
-                .child(Label::new(format!("设备名称：{}", active_name.as_deref().unwrap_or(saved_name))))
-                .child(Label::new(format!("连接状态：{}", if bound { "已连接" } else if ready { "未授权的设备" } else { "等待连接" })))
+                .child(Label::new(format!("已绑定设备：{saved_name}")))
+                .child(Label::new(format!("当前连接：{}", active_name.as_deref().unwrap_or("无"))))
+                .child(Label::new(format!("连接状态：{}", if bound { "已连接" } else if ready { "其他设备，已阻止输入" } else { "等待已绑定设备连接" })))
                 .child(Label::new(format!("设备标识：{}", active_id.as_deref().unwrap_or(saved_id))))
                 .child(Label::new(format!("输入能力：{}", if bound { "HID 鼠标 / 键盘已授权" } else { "未授权，不能发送输入" })))
                 .child(Button::new("right-panel-unbind-ble").label("解除绑定").ghost()
