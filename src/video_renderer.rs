@@ -3399,8 +3399,14 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         ({5} * y + {1} * cb + {2} * cr) / 255.0,
         ({5} * y + {3} * cb) / 255.0
     );
-    float2 q = abs(input.uv - 0.5) - float2(0.42, 0.42);
-    float outside = length(max(q, 0.0)) - 0.08;
+    // Measure the SDF in portrait-frame space so the radius stays circular
+    // in pixels instead of becoming a wide ellipse in normalized UV space.
+    float2 frame_position = (input.uv - 0.5) * float2(0.46, 1.0);
+    float2 half_size = float2(0.23, 0.5);
+    const float corner_radius = 0.075;
+    float2 q = abs(frame_position) - (half_size - corner_radius);
+    float outside = length(max(q, 0.0))
+        + min(max(q.x, q.y), 0.0) - corner_radius;
     if (outside > 0.0) return float4(1.0, 1.0, 1.0, 1.0);
     return float4(saturate(rgb), 1.0);
 }}
@@ -4014,8 +4020,14 @@ SamplerState video_sampler : register(s0);
 float4 PSMain(VertexOutput input) : SV_Target {
     // Portrait iPhone frame: a 0.08-height corner radius (about 90 px
     // on a 1170 px frame) removes the square black corners in the source.
-    float2 q = abs(input.uv - 0.5) - float2(0.42, 0.42);
-    float outside = length(max(q, 0.0)) - 0.08;
+    // Measure the SDF in portrait-frame space so the radius stays circular
+    // in pixels instead of becoming a wide ellipse in normalized UV space.
+    float2 frame_position = (input.uv - 0.5) * float2(0.46, 1.0);
+    float2 half_size = float2(0.23, 0.5);
+    const float corner_radius = 0.075;
+    float2 q = abs(frame_position) - (half_size - corner_radius);
+    float outside = length(max(q, 0.0))
+        + min(max(q.x, q.y), 0.0) - corner_radius;
     if (outside > 0.0) return float4(1.0, 1.0, 1.0, 1.0);
     return video_frame.Sample(video_sampler, input.uv);
 }
