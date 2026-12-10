@@ -1202,7 +1202,10 @@ pub(crate) fn hide_native_preview_hover_dot() {
     let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
     if overlay_raw != 0 {
         let overlay = HWND(overlay_raw as *mut c_void);
-        unsafe { let _ = InvalidateRect(Some(overlay), None, false); }
+        unsafe {
+            let _ = InvalidateRect(Some(overlay), None, false);
+            let _ = windows_062::Win32::UI::WindowsAndMessaging::UpdateWindow(overlay);
+        }
     }
 }
 
@@ -1214,30 +1217,10 @@ fn native_preview_touch_cursor() -> Option<HCURSOR> {
         return Some(cursor);
     }
 
-    // Keep this visually close to iPhoneMirror's small pointer dot: no cyan ring.
-    const SIZE: i32 = 12;
-    const CENTER: f32 = 5.5;
-    let mut pixels = vec![0u32; (SIZE * SIZE) as usize];
-
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let dx = x as f32 - CENTER;
-            let dy = y as f32 - CENTER;
-            let distance = (dx * dx + dy * dy).sqrt();
-            let pixel = if distance <= 4.5 {
-                // A compact dark outline with a warm, high-contrast center.
-                if distance >= 3.2 {
-                    0xff101820
-                } else {
-                    0xffffff00
-                }
-            } else {
-                0x00000000
-            };
-            pixels[(y * SIZE + x) as usize] = pixel;
-        }
-    }
-
+    // A fully transparent OS cursor is used over the preview. The visible
+    // pointer is painted independently by the layered overlay below.
+    const SIZE: i32 = 16;
+    let pixels = vec![0u32; (SIZE * SIZE) as usize];
     let mut info = BITMAPINFO::default();
     info.bmiHeader = BITMAPINFOHEADER {
         biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -1253,9 +1236,7 @@ fn native_preview_touch_cursor() -> Option<HCURSOR> {
     let color_bitmap =
         unsafe { CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0) }.ok()?;
     if bits.is_null() {
-        unsafe {
-            let _ = DeleteObject(color_bitmap.into());
-        }
+        unsafe { let _ = DeleteObject(color_bitmap.into()); }
         return None;
     }
     unsafe {
@@ -1264,12 +1245,9 @@ fn native_preview_touch_cursor() -> Option<HCURSOR> {
 
     let mask_bitmap = unsafe { CreateBitmap(SIZE, SIZE, 1, 1, None) };
     if mask_bitmap.0.is_null() {
-        unsafe {
-            let _ = DeleteObject(color_bitmap.into());
-        }
+        unsafe { let _ = DeleteObject(color_bitmap.into()); }
         return None;
     }
-
     let icon_info = ICONINFO {
         fIcon: BOOL(0),
         xHotspot: (SIZE / 2) as u32,
@@ -1487,11 +1465,9 @@ unsafe extern "system" fn native_preview_wndproc(
 
     match message {
         WM_SETCURSOR if (lparam.0 as u32 & 0xffff) == HTCLIENT as u32 => {
-            // Hide only this HWND's desktop cursor. The separate transparent
-            // overlay paints the black touch marker at the same pointer position.
-            // Unlike ShowCursor(FALSE), SetCursor(None) does not alter the
-            // process-wide cursor display counter.
-            unsafe { SetCursor(None) };
+            // Install an actual transparent cursor so Windows/GPUI cannot
+            // immediately restore the arrow after SetCursor(None).
+            unsafe { SetCursor(native_preview_touch_cursor()) };
             return windows_062::Win32::Foundation::LRESULT(1);
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK | WM_RBUTTONDOWN
@@ -1554,12 +1530,15 @@ unsafe extern "system" fn native_preview_wndproc(
         WM_MOUSEMOVE => {
             // Keep the OS arrow hidden while the independent overlay follows
             // the pointer and paints the on-screen touch dot.
-            unsafe { SetCursor(None) };
+            unsafe { SetCursor(native_preview_touch_cursor()) };
             NATIVE_PREVIEW_OVERLAY_POINT.with(|point| point.set(Some((x as i32, y as i32))));
             let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
             if overlay_raw != 0 {
                 let overlay = HWND(overlay_raw as *mut c_void);
-                unsafe { let _ = InvalidateRect(Some(overlay), None, false); }
+                unsafe {
+                    let _ = InvalidateRect(Some(overlay), None, false);
+                    let _ = windows_062::Win32::UI::WindowsAndMessaging::UpdateWindow(overlay);
+                }
             }
             if !NATIVE_PREVIEW_TRACKING_MOUSE.with(Cell::get) {
                 let mut tracking = TRACKMOUSEEVENT {
