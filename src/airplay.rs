@@ -133,19 +133,6 @@ pub fn video_preview_clear_events() -> u64 {
 }
 
 /// Current observed RTSP pipeline stage; this reports protocol events, not inferred readiness.
-pub fn pipeline_status_label() -> &'static str {
-    match PIPELINE_STAGE.load(Ordering::Acquire) {
-        0 => "AirPlay：未启动",
-        1 => "AirPlay：等待 iPhone 连接",
-        2 => "AirPlay：iPhone 已连接，等待视频配置",
-        3..=9 => "AirPlay：正在协商镜像会话",
-        10 => "AirPlay：正在接收视频数据",
-        11 => "视频：首帧已解码",
-        12 => "视频：首帧已呈现",
-        _ => "AirPlay：状态未知",
-    }
-}
-
 #[cfg(windows)]
 pub(super) fn set_pipeline_stage(stage: u8) {
     if stage <= 8 {
