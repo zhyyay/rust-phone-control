@@ -183,6 +183,11 @@ pub fn bound_device_id() -> Option<String> {
 
 /// Updates the trusted HID peer. Input remains blocked unless the active peer matches.
 pub fn set_bound_device_id(device_id: Option<String>) {
+    let previous = bound_device_id();
+    if previous.is_some() && previous != device_id {
+        // Queue neutral reports for the old peer before revoking its authorization.
+        let _ = release_all_inputs();
+    }
     *BOUND_DEVICE_ID.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner()) = device_id;
 }
 
@@ -287,7 +292,7 @@ fn spawn_worker() -> Result<WorkerSenders> {
                 publish_connection_state(&controller);
                 // A queued event can outlive a UI unbind action. Re-check the
                 // explicitly bound peer on the worker immediately before dispatch.
-                if !matches!(&command, Command::Start | Command::Stop) && !input_ready() {
+                if !matches!(&command, Command::Start | Command::Stop | Command::ReleaseAll(_, _)) && !input_ready() {
                     continue;
                 }
                 let result: Result<()> = runtime.block_on(async {
