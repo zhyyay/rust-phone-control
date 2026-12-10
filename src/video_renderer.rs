@@ -1358,10 +1358,13 @@ unsafe extern "system" fn native_preview_wndproc(
 
     match message {
         WM_SETCURSOR if (lparam.0 as u32 & 0xffff) == HTCLIENT as u32 => {
-            // The independent overlay paints the pointer inside the video
-            // surface, so hide the OS cursor to avoid showing two markers.
-            unsafe { SetCursor(None) };
-            return windows_062::Win32::Foundation::LRESULT(1);
+            // Use a native Windows cursor for the hover dot. Unlike a child
+            // overlay, the system cursor is positioned by Windows on every
+            // pointer update and is not clipped by the preview surface.
+            if let Some(cursor) = native_preview_touch_cursor() {
+                unsafe { SetCursor(Some(cursor)) };
+                return windows_062::Win32::Foundation::LRESULT(1);
+            }
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK | WM_RBUTTONDOWN
         | WM_RBUTTONDBLCLK | WM_XBUTTONDOWN | WM_XBUTTONDBLCLK => {
@@ -1424,9 +1427,11 @@ unsafe extern "system" fn native_preview_wndproc(
                     NATIVE_PREVIEW_TRACKING_MOUSE.with(|tracking| tracking.set(true));
                 }
             }
-            // The preview overlay owns the visible dot. Keep the OS cursor
-            // hidden while the pointer is inside the video surface.
-            unsafe { SetCursor(None) };
+            // Re-apply the native touch-dot cursor on every movement so
+            // controls that reset the class cursor cannot replace it.
+            if let Some(cursor) = native_preview_touch_cursor() {
+                unsafe { SetCursor(Some(cursor)) };
+            }
             let move_count = NATIVE_PREVIEW_MOUSE_MOVE_MESSAGES.fetch_add(1, Ordering::Relaxed) + 1;
             if move_count == 1 || move_count % 120 == 0 {
                 tracing::info!(
