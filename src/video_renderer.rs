@@ -1204,7 +1204,6 @@ pub(crate) fn hide_native_preview_hover_dot() {
         let overlay = HWND(overlay_raw as *mut c_void);
         unsafe {
             let _ = InvalidateRect(Some(overlay), None, false);
-            let _ = windows_062::Win32::UI::WindowsAndMessaging::UpdateWindow(overlay);
         }
     }
 }
@@ -1537,7 +1536,6 @@ unsafe extern "system" fn native_preview_wndproc(
                 let overlay = HWND(overlay_raw as *mut c_void);
                 unsafe {
                     let _ = InvalidateRect(Some(overlay), None, false);
-                    let _ = windows_062::Win32::UI::WindowsAndMessaging::UpdateWindow(overlay);
                 }
             }
             if !NATIVE_PREVIEW_TRACKING_MOUSE.with(Cell::get) {
