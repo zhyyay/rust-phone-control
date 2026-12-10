@@ -1,5 +1,3 @@
-#[cfg(windows)]
-use gpui::MouseButton;
 use gpui::{InteractiveElement, StatefulInteractiveElement};
 use gpui_kit::component::{
     ActiveTheme as _,
@@ -11,8 +9,6 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-#[cfg(windows)]
-use rust_phone_control::input::{InputEvent, MouseButtons};
 
 #[cfg(windows)]
 use std::{
@@ -341,9 +337,6 @@ pub struct PhoneControlApp {
     iphonemirror_preview_claimed: bool,
     #[cfg(windows)]
     iphonemirror_task: Option<Task<()>>,
-    /// Last pointer location while a left-button drag is active in the preview.
-    #[cfg(windows)]
-    preview_pointer_position: Option<(f32, f32)>,
     /// Receiver capability profile: 0=720p, 1=1080p, 2=1440p.
     #[cfg(windows)]
     mirroring_quality: u8,
@@ -1553,68 +1546,8 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .bg(gpui_kit::rgb(0xF5F6FA))
                 // CursorStyle has no Hidden variant in this GPUI version.
                 .child(preview_panel_for_app(app))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, _, _| {
-                    this.preview_pointer_position =
-                        Some((event.position.x.as_f32(), event.position.y.as_f32()));
-                    queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                        InputEvent::PointerButtons(MouseButtons::LEFT),
-                    ));
-                }),
-            )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
-                // GPUI receives ordinary hover over the native preview child.
-                // Set the marker here as well as in the child WndProc: relying
-                // only on WM_MOUSEMOVE misses this route until a button is held.
-                crate::video_renderer::update_native_preview_hover_dot();
-                crate::video_renderer::hide_gpui_preview_system_cursor();
-                let current = (event.position.x.as_f32(), event.position.y.as_f32());
-                // Hover moves the iPhone AssistiveTouch pointer without pressing
-                // a button. GPUI's native preview receives these events even
-                // when the child HWND does not, so do not gate movement on dragging.
-                if let Some(previous) = this.preview_pointer_position {
-                    let dx = (current.0 - previous.0)
-                        .round()
-                        .clamp(i16::MIN as f32, i16::MAX as f32)
-                        as i16;
-                    let dy = (current.1 - previous.1)
-                        .round()
-                        .clamp(i16::MIN as f32, i16::MAX as f32)
-                        as i16;
-                    if dx != 0 || dy != 0 {
-                        queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                            InputEvent::PointerMove { dx, dy },
-                        ));
-                    }
-                }
-                this.preview_pointer_position = Some(current);
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, _| {
-                    this.preview_pointer_position = None;
-                    queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                        InputEvent::PointerButtons(MouseButtons::NONE),
-                    ));
-                }),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, _: &gpui::MouseUpEvent, _, _| {
-                    this.preview_pointer_position = None;
-                    queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
-                        InputEvent::PointerButtons(MouseButtons::NONE),
-                    ));
-                }),
-            )
-            .on_mouse_exit(cx.listener(|this, _: &MouseExitEvent, _, _| {
-                crate::video_renderer::hide_native_preview_hover_dot();
-                crate::video_renderer::restore_gpui_preview_system_cursor();
-                // Leaving the preview ends hover tracking. Button release is
-                // handled by mouse-up/out, not by ordinary pointer exit.
-                this.preview_pointer_position = None;
-            })),
+
+
         )
 
 }
