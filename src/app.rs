@@ -420,6 +420,12 @@ impl Render for PhoneControlApp {
             self.renderer_init_attempted = true;
             match crate::video_renderer::resolve_gpui_window_hwnd(window) {
                 Ok(hwnd) => {
+                    if let Err(error) = crate::video_renderer::configure_dwm_window_corners(hwnd) {
+                        tracing::warn!(
+                            error = %format!("{error:#}"),
+                            "Could not configure native DWM window corners"
+                        );
+                    }
                     tracing::info!(
                         hwnd = format!("{hwnd:#x}"),
                         "GPUI native HWND resolved for iPhoneMirror preview"
