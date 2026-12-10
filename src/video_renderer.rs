@@ -1116,7 +1116,15 @@ pub(crate) fn update_native_preview_hover_dot() {
     let child = HWND(child_raw as *mut c_void);
     let mut point = POINT::default();
     if unsafe { GetCursorPos(&mut point) }.is_err() { return; }
-    if unsafe { windows_062::Win32::UI::WindowsAndMessaging::ScreenToClient(child, &mut point) }.is_err() { return; }
+    // ScreenToClient is not exposed by the pinned windows 0.62.2 feature set.
+    // The preview child is a borderless STATIC child window, so its screen origin
+    // can be subtracted directly to obtain client-relative hover coordinates.
+    let mut window_rect = RECT::default();
+    if unsafe { windows_062::Win32::UI::WindowsAndMessaging::GetWindowRect(child, &mut window_rect) }.is_err() {
+        return;
+    }
+    point.x -= window_rect.left;
+    point.y -= window_rect.top;
     let mut rect = RECT::default();
     if unsafe { GetClientRect(child, &mut rect) }.is_err() { return; }
     if point.x < rect.left || point.y < rect.top || point.x >= rect.right || point.y >= rect.bottom {
