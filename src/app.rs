@@ -699,7 +699,7 @@ impl Render for PhoneControlApp {
                     .size_full()
                     .min_w(px(0.))
                     .min_h(px(0.))
-                    .rounded(px(32.))
+                    .rounded(px(36.))
                     .overflow_hidden()
                     .bg(gpui_kit::rgb(0xFFFFFF))
                     .text_color(cx.theme().foreground)
