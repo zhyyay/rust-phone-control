@@ -45,7 +45,7 @@ use windows_062::Win32::{
         Gdi::{
             BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CreateBitmap, CreateDIBSection,
             CreateSolidBrush, DeleteObject, DIB_RGB_COLORS, Ellipse, EndPaint, FillRect,
-            GetClientRect, PAINTSTRUCT, RECT, SelectObject,
+            GetClientRect, InvalidateRect, PAINTSTRUCT, RECT, SelectObject,
         },
     },
     UI::{
@@ -1377,7 +1377,7 @@ unsafe extern "system" fn native_preview_wndproc(
             let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
             if overlay_raw != 0 {
                 let overlay = HWND(overlay_raw as *mut c_void);
-                unsafe { let _ = windows_062::Win32::UI::WindowsAndMessaging::InvalidateRect(overlay, None, BOOL(0)); }
+                unsafe { let _ = InvalidateRect(overlay, None, BOOL(0)); }
             }
             if !NATIVE_PREVIEW_TRACKING_MOUSE.with(Cell::get) {
                 let mut tracking = windows_062::Win32::UI::WindowsAndMessaging::TRACKMOUSEEVENT {
