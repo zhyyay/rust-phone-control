@@ -1462,7 +1462,7 @@ unsafe extern "system" fn native_preview_wndproc(
             let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
             if overlay_raw != 0 {
                 let overlay = HWND(overlay_raw as *mut c_void);
-                unsafe { let _ = windows_062::Win32::UI::WindowsAndMessaging::InvalidateRect(overlay, None, BOOL(0)); }
+                unsafe { let _ = InvalidateRect(overlay, None, BOOL(0)); }
             }
             NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
         }
