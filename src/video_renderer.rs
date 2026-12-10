@@ -17,7 +17,7 @@ use std::{
 };
 use windows_062::Win32::Graphics::Direct3D::ID3DBlob;
 use windows_062::Win32::{
-    Foundation::{COLORREF, HMODULE, HWND, RECT},
+    Foundation::{COLORREF, HMODULE, HWND, POINT, RECT},
     Graphics::{
         Direct3D::{
             D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL,
@@ -49,7 +49,7 @@ use windows_062::Win32::{
         },
     },
     UI::{
-        Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE},
+        Input::KeyboardAndMouse::{GetCapture, GetCursorPos, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE},
         WindowsAndMessaging::{
             CallWindowProcW, CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyCursor, GetClientRect,
             DestroyWindow, GWLP_WNDPROC, HCURSOR, HTCLIENT, HTTRANSPARENT, ICONINFO, IsWindow,
@@ -1108,20 +1108,31 @@ thread_local! {
     static DEVICE_RECOVERY_FAILURE_STREAK: Cell<u32> = const { Cell::new(0) };
 }
 
-/// Apply the small touch-dot cursor from GPUI hover events.
-/// Apply the touch-dot cursor from GPUI hover events. The preview surface is a
-/// native child of the GPUI window, so ordinary hover can be routed through GPUI
-/// rather than the child subclass; both paths must set the same cursor.
-pub(crate) fn show_native_preview_hover_cursor() {
-    if let Some(cursor) = native_preview_touch_cursor() {
-        unsafe { SetCursor(Some(cursor)) };
+/// Update the visual-only marker over the phone image from the real desktop cursor.
+pub(crate) fn update_native_preview_hover_dot() {
+    let child_raw = NATIVE_VIDEO_CHILD_HWND.with(Cell::get);
+    let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
+    if child_raw == 0 || overlay_raw == 0 { return; }
+    let child = HWND(child_raw as *mut c_void);
+    let mut point = match unsafe { GetCursorPos() } { Ok(point) => point, Err(_) => return };
+    if unsafe { windows_062::Win32::UI::WindowsAndMessaging::ScreenToClient(child, &mut point) }.is_err() { return; }
+    let mut rect = RECT::default();
+    if unsafe { GetClientRect(child, &mut rect) }.is_err() { return; }
+    if point.x < rect.left || point.y < rect.top || point.x >= rect.right || point.y >= rect.bottom {
+        hide_native_preview_hover_dot();
+        return;
     }
+    NATIVE_PREVIEW_OVERLAY_POINT.with(|slot| slot.set(Some((point.x, point.y))));
+    let overlay = HWND(overlay_raw as *mut c_void);
+    unsafe { let _ = InvalidateRect(Some(overlay), None, false); }
 }
 
-/// Restore the normal desktop arrow when the pointer leaves the preview panel.
-pub(crate) fn restore_native_preview_hover_cursor() {
-    if let Ok(cursor) = unsafe { LoadCursorW(None, IDC_ARROW) } {
-        unsafe { SetCursor(Some(cursor)) };
+pub(crate) fn hide_native_preview_hover_dot() {
+    NATIVE_PREVIEW_OVERLAY_POINT.with(|slot| slot.set(None));
+    let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
+    if overlay_raw != 0 {
+        let overlay = HWND(overlay_raw as *mut c_void);
+        unsafe { let _ = InvalidateRect(Some(overlay), None, false); }
     }
 }
 
@@ -1375,10 +1386,7 @@ unsafe extern "system" fn native_preview_wndproc(
             // Use a native Windows cursor for the hover dot. Unlike a child
             // overlay, the system cursor is positioned by Windows on every
             // pointer update and is not clipped by the preview surface.
-            if let Some(cursor) = native_preview_touch_cursor() {
-                unsafe { SetCursor(Some(cursor)) };
-                return windows_062::Win32::Foundation::LRESULT(1);
-            }
+            // The visual marker is drawn inside the video surface, not as the desktop cursor.
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK | WM_RBUTTONDOWN
         | WM_RBUTTONDBLCLK | WM_XBUTTONDOWN | WM_XBUTTONDBLCLK => {
@@ -1441,11 +1449,7 @@ unsafe extern "system" fn native_preview_wndproc(
                     NATIVE_PREVIEW_TRACKING_MOUSE.with(|tracking| tracking.set(true));
                 }
             }
-            // Re-apply the native touch-dot cursor on every movement so
-            // controls that reset the class cursor cannot replace it.
-            if let Some(cursor) = native_preview_touch_cursor() {
-                unsafe { SetCursor(Some(cursor)) };
-            }
+            // GPUI hover updates the overlay using screen-to-child coordinates.
             let move_count = NATIVE_PREVIEW_MOUSE_MOVE_MESSAGES.fetch_add(1, Ordering::Relaxed) + 1;
             if move_count == 1 || move_count % 120 == 0 {
                 tracing::info!(
@@ -1483,16 +1487,18 @@ unsafe extern "system" fn native_preview_wndproc(
                     if held.contains(MouseButtons::LEFT) {
                         let _ = dispatch_native_touch(true, x, y);
                     }
-                } else if let Some((previous_x, previous_y)) = previous {
-                    let dx = x.saturating_sub(previous_x);
-                    let dy = y.saturating_sub(previous_y);
-                    if dx != 0 || dy != 0 {
-                        let (dx, dy) = map_native_preview_delta(dx, dy);
+                } else if !held.is_empty() {
+                    if let Some((previous_x, previous_y)) = previous {
+                        let dx = x.saturating_sub(previous_x);
+                        let dy = y.saturating_sub(previous_y);
                         if dx != 0 || dy != 0 {
-                            if let Err(error) = crate::input::ble::desktop::dispatch_event(
-                                InputEvent::PointerMove { dx, dy },
-                            ) {
-                                tracing::warn!(error = %error, "Could not dispatch native preview pointer movement");
+                            let (dx, dy) = map_native_preview_delta(dx, dy);
+                            if dx != 0 || dy != 0 {
+                                if let Err(error) = crate::input::ble::desktop::dispatch_event(
+                                    InputEvent::PointerMove { dx, dy },
+                                ) {
+                                    tracing::warn!(error = %error, "Could not dispatch native preview pointer movement");
+                                }
                             }
                         }
                     }
@@ -1507,9 +1513,6 @@ unsafe extern "system" fn native_preview_wndproc(
             return windows_062::Win32::Foundation::LRESULT(0);
         }
         WM_MOUSELEAVE => {
-            if let Ok(cursor) = unsafe { LoadCursorW(None, IDC_ARROW) } {
-                unsafe { SetCursor(Some(cursor)) };
-            }
             NATIVE_PREVIEW_TRACKING_MOUSE.with(|tracking| tracking.set(false));
             NATIVE_PREVIEW_OVERLAY_POINT.with(|point| point.set(None));
             let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
@@ -1803,9 +1806,7 @@ impl IPhoneMirrorPreviewWindow {
         }
         .context("CreateWindowExW failed for the iPhoneMirror preview child")?;
 
-        // Hover feedback is rendered by the native cursor. Do not create a
-        // second overlay marker, which would appear as an extra blue circle.
-        let overlay_hwnd = 0isize;
+        let overlay_hwnd = create_native_preview_overlay(created)?;
         if install_input {
             if let Err(error) = install_native_preview_input(created) {
                 unsafe { DestroyWindow(HWND(overlay_hwnd as *mut c_void)) };
@@ -1863,7 +1864,11 @@ impl IPhoneMirrorPreviewWindow {
         }
         .context("SetWindowPos failed for the iPhoneMirror preview child")?;
 
-        // No overlay HWND is created; the small native cursor is the only hover marker.
+        let overlay = HWND(self.overlay_hwnd as *mut c_void);
+        unsafe {
+            SetWindowPos(overlay, None, 0, 0, width, height,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER)
+        }.context("SetWindowPos failed for the preview hover-dot overlay")?;
 
         // Keep the native preview surface rectangular. A rounded Win32 region
         // makes the cut-out corner pixels reveal the GPUI parent HWND, whose
@@ -1876,6 +1881,10 @@ impl IPhoneMirrorPreviewWindow {
     pub(crate) fn destroy(&mut self) {
         if self.hwnd == 0 {
             return;
+        }
+        let overlay = HWND(self.overlay_hwnd as *mut c_void);
+        if self.overlay_hwnd != 0 && unsafe { IsWindow(Some(overlay)) }.as_bool() {
+            unsafe { DestroyWindow(overlay) };
         }
         self.overlay_hwnd = 0;
         let hwnd = HWND(self.hwnd as *mut c_void);
