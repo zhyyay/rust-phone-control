@@ -927,8 +927,26 @@ fn map_preview_delta_to_device_points(
     let logical_height = frame_height as f32 / 3.0;
     let scale_x = logical_width / viewport[2];
     let scale_y = logical_height / viewport[3];
-    let mapped_x = (dx as f32 * scale_x).round();
-    let mapped_y = (dy as f32 * scale_y).round();
+    map_preview_delta_with_remainder(dx, dy, scale_x, scale_y, &mut (0.0, 0.0))
+}
+
+/// Convert relative motion while carrying fractional points across Windows mouse messages.
+fn map_preview_delta_with_remainder(
+    dx: i16,
+    dy: i16,
+    scale_x: f32,
+    scale_y: f32,
+    remainder: &mut (f32, f32),
+) -> Option<(i16, i16)> {
+    if !scale_x.is_finite() || !scale_y.is_finite() || scale_x <= 0.0 || scale_y <= 0.0 {
+        return None;
+    }
+    let total_x = dx as f32 * scale_x + remainder.0;
+    let total_y = dy as f32 * scale_y + remainder.1;
+    let mapped_x = total_x.trunc();
+    let mapped_y = total_y.trunc();
+    remainder.0 = total_x - mapped_x;
+    remainder.1 = total_y - mapped_y;
     Some((
         mapped_x.clamp(i16::MIN as f32, i16::MAX as f32) as i16,
         mapped_y.clamp(i16::MIN as f32, i16::MAX as f32) as i16,
@@ -954,15 +972,26 @@ fn map_native_preview_delta(dx: i16, dy: i16) -> (i16, i16) {
         let Some((frame_width, frame_height)) = frame_size else {
             return (dx, dy);
         };
-        map_preview_delta_to_device_points(
-            dx,
-            dy,
-            surface_width,
-            surface_height,
-            frame_width,
-            frame_height,
-        )
-        .unwrap_or((dx, dy))
+        let Some(viewport) =
+            fit_video_viewport(surface_width, surface_height, frame_width, frame_height)
+        else {
+            return (dx, dy);
+        };
+        let scale_x = (frame_width as f32 / 3.0) / viewport[2];
+        let scale_y = (frame_height as f32 / 3.0) / viewport[3];
+        NATIVE_PREVIEW_DELTA_REMAINDER.with(|cell| {
+            let mut remainder = cell.get();
+            let mapped = map_preview_delta_with_remainder(
+                dx,
+                dy,
+                scale_x,
+                scale_y,
+                &mut remainder,
+            )
+            .unwrap_or((dx, dy));
+            cell.set(remainder);
+            mapped
+        })
     })
 }
 
@@ -1070,8 +1099,11 @@ thread_local! {
         const { Cell::new(crate::input::KeyModifiers::NONE) };
     /// Non-modifier HID usages currently held by the native preview.
     static NATIVE_PREVIEW_HELD_KEYS: Cell<[u8; 6]> = const { Cell::new([0; 6]) };
-    /// Last client-space pointer coordinate while dragging.
+    /// Last client-space pointer coordinate while dragging or hovering.
     static NATIVE_PREVIEW_LAST_POINTER: Cell<Option<(i16, i16)>> = const { Cell::new(None) };
+    /// Preserve sub-point motion when preview pixels map to fractional iPhone points.
+    static NATIVE_PREVIEW_DELTA_REMAINDER: Cell<(f32, f32)> =
+        const { Cell::new((0.0, 0.0)) };
     /// Accumulated high-resolution wheel delta until a complete HID wheel step is available.
     static NATIVE_PREVIEW_WHEEL_REMAINDER: Cell<i32> = const { Cell::new(0) };
     /// Accumulated high-resolution horizontal wheel delta.
