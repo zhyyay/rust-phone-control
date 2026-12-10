@@ -1380,7 +1380,7 @@ unsafe extern "system" fn native_preview_wndproc(
             let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
             if overlay_raw != 0 {
                 let overlay = HWND(overlay_raw as *mut c_void);
-                unsafe { let _ = InvalidateRect(overlay, None, BOOL(0)); }
+                unsafe { let _ = InvalidateRect(Some(overlay), None, false); }
             }
             if !NATIVE_PREVIEW_TRACKING_MOUSE.with(Cell::get) {
                 let mut tracking = windows_062::Win32::UI::WindowsAndMessaging::TRACKMOUSEEVENT {
@@ -1465,7 +1465,7 @@ unsafe extern "system" fn native_preview_wndproc(
             let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
             if overlay_raw != 0 {
                 let overlay = HWND(overlay_raw as *mut c_void);
-                unsafe { let _ = InvalidateRect(overlay, None, BOOL(0)); }
+                unsafe { let _ = InvalidateRect(Some(overlay), None, false); }
             }
             NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
         }
