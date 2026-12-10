@@ -1568,6 +1568,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 // Set the marker here as well as in the child WndProc: relying
                 // only on WM_MOUSEMOVE misses this route until a button is held.
                 crate::video_renderer::update_native_preview_hover_dot();
+                crate::video_renderer::hide_gpui_preview_system_cursor();
                 let current = (event.position.x.as_f32(), event.position.y.as_f32());
                 // Hover moves the iPhone AssistiveTouch pointer without pressing
                 // a button. GPUI's native preview receives these events even
@@ -1609,6 +1610,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
             )
             .on_mouse_exit(cx.listener(|this, _: &MouseExitEvent, _, _| {
                 crate::video_renderer::hide_native_preview_hover_dot();
+                crate::video_renderer::restore_gpui_preview_system_cursor();
                 // Leaving the preview ends hover tracking. Button release is
                 // handled by mouse-up/out, not by ordinary pointer exit.
                 this.preview_pointer_position = None;
