@@ -3442,7 +3442,9 @@ float4 PSMain(VertexOutput input) : SV_Target {{
     if (outside > 0.0) return float4(1.0, 1.0, 1.0, 1.0);
     // Crop a few source pixels from every edge so encoder padding/black
     // boundary pixels do not leave a hairline around the displayed phone.
-    const float2 source_inset = float2(0.004, 0.004);
+    // AirPlay can include narrow letterbox bands inside the encoded portrait
+    // frame. Crop them vertically while retaining a tiny horizontal edge inset.
+    const float2 source_inset = float2(0.004, 0.025);
     float2 sample_uv = lerp(source_inset, 1.0 - source_inset, input.uv);
     float y_inner = luma_plane.Sample(video_sampler, sample_uv).r * 255.0;
     float2 chroma_inner = chroma_plane.Sample(video_sampler, sample_uv).rg * 255.0 - 128.0;
@@ -4076,7 +4078,9 @@ float4 PSMain(VertexOutput input) : SV_Target {
     if (outside > 0.0) return float4(1.0, 1.0, 1.0, 1.0);
     // Slightly crop the encoded frame boundary to remove the remaining
     // one-to-few-pixel black rim while preserving the full phone content.
-    const float2 source_inset = float2(0.004, 0.004);
+    // AirPlay can include narrow letterbox bands inside the encoded portrait
+    // frame. Crop them vertically while retaining a tiny horizontal edge inset.
+    const float2 source_inset = float2(0.004, 0.025);
     float2 sample_uv = lerp(source_inset, 1.0 - source_inset, input.uv);
     return video_frame.Sample(video_sampler, sample_uv);
 }
