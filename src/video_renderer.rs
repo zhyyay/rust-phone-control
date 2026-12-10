@@ -1170,31 +1170,32 @@ thread_local! {
 }
 
 /// Update the visual-only marker over the phone image from the real desktop cursor.
-pub(crate) fn update_native_preview_hover_dot() {
+pub(crate) fn update_native_preview_hover_dot() -> bool {
     let child_raw = NATIVE_VIDEO_CHILD_HWND.with(Cell::get);
     let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
-    if child_raw == 0 || overlay_raw == 0 { return; }
+    if child_raw == 0 || overlay_raw == 0 { return false; }
     let child = HWND(child_raw as *mut c_void);
     let mut point = POINT::default();
-    if unsafe { GetCursorPos(&mut point) }.is_err() { return; }
+    if unsafe { GetCursorPos(&mut point) }.is_err() { return false; }
     // ScreenToClient is not exposed by the pinned windows 0.62.2 feature set.
     // The preview child is a borderless STATIC child window, so its screen origin
     // can be subtracted directly to obtain client-relative hover coordinates.
     let mut window_rect = RECT::default();
     if unsafe { windows_062::Win32::UI::WindowsAndMessaging::GetWindowRect(child, &mut window_rect) }.is_err() {
-        return;
+        return false;
     }
     point.x -= window_rect.left;
     point.y -= window_rect.top;
     let mut rect = RECT::default();
-    if unsafe { GetClientRect(child, &mut rect) }.is_err() { return; }
+    if unsafe { GetClientRect(child, &mut rect) }.is_err() { return false; }
     if point.x < rect.left || point.y < rect.top || point.x >= rect.right || point.y >= rect.bottom {
         hide_native_preview_hover_dot();
-        return;
+        return false;
     }
     NATIVE_PREVIEW_OVERLAY_POINT.with(|slot| slot.set(Some((point.x, point.y))));
     let overlay = HWND(overlay_raw as *mut c_void);
     unsafe { let _ = InvalidateRect(Some(overlay), None, false); }
+    true
 }
 
 pub(crate) fn hide_native_preview_hover_dot() {
@@ -1216,26 +1217,10 @@ fn native_preview_touch_cursor() -> Option<HCURSOR> {
         return Some(cursor);
     }
 
-    // Use a real alpha cursor for the pointer marker. Unlike a layered
-    // child HWND, the system cursor is always composited above a D3D swap chain
-    // and follows WM_MOUSEMOVE without a separate paint/message pump.
-    const SIZE: i32 = 18;
-    let mut pixels = vec![0u32; (SIZE * SIZE) as usize];
-    let center = (SIZE / 2) as f32;
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let dx = x as f32 + 0.5 - center;
-            let dy = y as f32 + 0.5 - center;
-            let radius = (dx * dx + dy * dy).sqrt();
-            let index = (y * SIZE + x) as usize;
-            if radius <= 6.0 {
-                pixels[index] = 0xFFFFFFFF; // opaque white outline
-            }
-            if radius <= 3.8 {
-                pixels[index] = 0xFF101820; // opaque dark center
-            }
-        }
-    }
+    // The desktop arrow must be invisible over the phone image. The
+    // independently composited overlay paints the visible touch marker.
+    const SIZE: i32 = 16;
+    let pixels = vec![0u32; (SIZE * SIZE) as usize];
     let mut info = BITMAPINFO::default();
     info.bmiHeader = BITMAPINFOHEADER {
         biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
