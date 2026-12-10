@@ -1274,9 +1274,9 @@ unsafe extern "system" fn native_preview_overlay_wndproc(
                     let _ = unsafe { SelectObject(hdc, previous) };
                     let _ = unsafe { DeleteObject(brush.into()) };
                 };
-                draw(x - 13, y - 13, x + 13, y + 13, 0x00182010);
-                draw(x - 10, y - 10, x + 10, y + 10, 0x00ffe500);
-                draw(x - 4, y - 4, x + 4, y + 4, 0x0000ffff);
+                // Small neutral pointer dot, clearly separate from phone touch feedback.
+                draw(x - 5, y - 5, x + 5, y + 5, 0x00ffffff);
+                draw(x - 3, y - 3, x + 3, y + 3, 0x00101820);
             }
             let _ = unsafe { EndPaint(hwnd, &paint) };
             return LRESULT(0);
