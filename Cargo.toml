@@ -34,11 +34,8 @@ num-traits = "0.2"
 num-bigint = "0.4"
 crypto-bigint = { version = "0.7.11", default-features = false, features = ["zeroize"] }
 plist = "1.7"
-zenlink-airplay = { path = "vendor/zenlink-airplay" }
 # ZenLink Apple Driver: iOS device discovery, USB trust pairing and RemotePairing Wi-Fi.
 zenlink-apple = { path = "vendor/zenlink/ZenshiroDev/crates/zenlink-apple" }
-# Reuse ZenLink's native Media Foundation + D3D11 video pipeline (GPL-3.0-only).
-zenlink-core = { path = "vendor/zenlink/ZenshiroDev/crates/zenlink-core" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -55,9 +52,6 @@ lto = "thin"
 codegen-units = 1
 
 [target.'cfg(windows)'.dependencies]
-# Local instrumented copy of ZenLink's native Media Foundation + D3D11 video path.
-zenlink-video = { path = "vendor/zenlink-video" }
-zenlink-audio = { path = "vendor/zenlink/ZenshiroDev/crates/zenlink-audio" }
 libloading = "0.8"
 raw-window-handle = "0.6.2"
 windows_062 = { package = "windows", version = "0.62.2", features = ["Foundation", "Devices_Bluetooth", "Devices_Enumeration", "Devices_Bluetooth_GenericAttributeProfile", "Storage_Streams", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_NetworkManagement_Dns", "Win32_Graphics_Gdi", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D10", "Win32_Graphics_Direct3D_Fxc", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_LibraryLoader", "Win32_Security_Credentials"] }
