@@ -3742,6 +3742,120 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         Ok(present_started.elapsed())
     }
 
+    /// Create or resize the NV12 Y/UV textures and upload both planes.
+    fn upload_nv12(
+        &mut self,
+        width: u32,
+        height: u32,
+        y_stride: usize,
+        uv_stride: usize,
+        data: &[u8],
+        color_matrix: crate::airplay::AvcColorMatrix,
+    ) -> anyhow::Result<()> {
+        let layout = nv12_upload_layout(width, height, y_stride, uv_stride)?;
+        if data.len() < layout.required_bytes {
+            bail!(
+                "NV12 frame buffer is truncated: {} bytes available, {} required",
+                data.len(),
+                layout.required_bytes
+            );
+        }
+        let y_pitch = u32::try_from(y_stride).context("NV12 Y row pitch exceeds the D3D11 limit")?;
+        let uv_pitch = u32::try_from(uv_stride).context("NV12 UV row pitch exceeds the D3D11 limit")?;
+        let y_bytes = layout.y_bytes;
+
+        // D3D11 UpdateSubresource requires a complete row pitch for every
+        // row. The caller may omit padding after the final UV row, so stage
+        // that plane into a padded buffer when necessary.
+        let padded_uv;
+        let uv_data = if data.len() - y_bytes >= layout.uv_full_len {
+            &data[y_bytes..y_bytes + layout.uv_full_len]
+        } else {
+            let mut staging = vec![0u8; layout.uv_full_len];
+            staging[..layout.uv_required].copy_from_slice(&data[y_bytes..y_bytes + layout.uv_required]);
+            padded_uv = staging;
+            padded_uv.as_slice()
+        };
+
+        // Unbind shader resources before replacing textures and release the
+        // inactive BGRA path so only the current frame format stays resident.
+        unsafe { self.immediate_context.PSSetShaderResources(0, Some(&[None, None])); }
+        self.video_texture = None;
+        self._video_shader_view = None;
+        self.video_texture_size = None;
+
+        if self.nv12_texture_size != Some((width, height))
+            || self.nv12_y_texture.is_none()
+            || self.nv12_uv_texture.is_none()
+            || self._nv12_y_view.is_none()
+            || self._nv12_uv_view.is_none()
+        {
+            let allocation = (|| -> anyhow::Result<_> {
+                let make_desc = |texture_width, texture_height, format| D3D11_TEXTURE2D_DESC {
+                    Width: texture_width,
+                    Height: texture_height,
+                    MipLevels: 1,
+                    ArraySize: 1,
+                    Format: format,
+                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    Usage: D3D11_USAGE_DEFAULT,
+                    BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                    CPUAccessFlags: 0,
+                    MiscFlags: 0,
+                };
+                let mut y_texture = None;
+                unsafe { self.device.CreateTexture2D(&make_desc(width, height, DXGI_FORMAT_R8_UNORM), None, Some(&mut y_texture)) }
+                    .context("could not create the D3D11 NV12 Y texture")?;
+                let y_texture = y_texture.ok_or_else(|| anyhow!("D3D11 returned no NV12 Y texture"))?;
+                let mut uv_texture = None;
+                unsafe { self.device.CreateTexture2D(&make_desc(width / 2, height / 2, DXGI_FORMAT_R8G8_UNORM), None, Some(&mut uv_texture)) }
+                    .context("could not create the D3D11 NV12 UV texture")?;
+                let uv_texture = uv_texture.ok_or_else(|| anyhow!("D3D11 returned no NV12 UV texture"))?;
+                let mut y_view = None;
+                unsafe { self.device.CreateShaderResourceView(&y_texture, None, Some(&mut y_view)) }
+                    .context("could not create the D3D11 NV12 Y shader view")?;
+                let y_view = y_view.ok_or_else(|| anyhow!("D3D11 returned no NV12 Y shader view"))?;
+                let mut uv_view = None;
+                unsafe { self.device.CreateShaderResourceView(&uv_texture, None, Some(&mut uv_view)) }
+                    .context("could not create the D3D11 NV12 UV shader view")?;
+                let uv_view = uv_view.ok_or_else(|| anyhow!("D3D11 returned no NV12 UV shader view"))?;
+                Ok((y_texture, uv_texture, y_view, uv_view))
+            })();
+            match allocation {
+                Ok((y_texture, uv_texture, y_view, uv_view)) => {
+                    self.nv12_y_texture = Some(y_texture);
+                    self.nv12_uv_texture = Some(uv_texture);
+                    self._nv12_y_view = Some(y_view);
+                    self._nv12_uv_view = Some(uv_view);
+                    self.nv12_texture_size = Some((width, height));
+                }
+                Err(error) => {
+                    self.nv12_y_texture = None;
+                    self.nv12_uv_texture = None;
+                    self._nv12_y_view = None;
+                    self._nv12_uv_view = None;
+                    self.nv12_texture_size = None;
+                    return Err(error).context("NV12 texture allocation transaction failed");
+                }
+            }
+        }
+
+        let y_texture = self.nv12_y_texture.as_ref().ok_or_else(|| anyhow!("NV12 Y texture is unexpectedly absent"))?;
+        let uv_texture = self.nv12_uv_texture.as_ref().ok_or_else(|| anyhow!("NV12 UV texture is unexpectedly absent"))?;
+        unsafe {
+            self.immediate_context.UpdateSubresource(y_texture, 0, None, data.as_ptr().cast::<c_void>(), y_pitch, 0);
+            self.immediate_context.UpdateSubresource(uv_texture, 0, None, uv_data.as_ptr().cast::<c_void>(), uv_pitch, 0);
+        }
+        match color_matrix {
+            crate::airplay::AvcColorMatrix::Bt601 => { self.nv12_color_matrix_override = Some(false); self.nv12_full_range_override = false; }
+            crate::airplay::AvcColorMatrix::Bt709 => { self.nv12_color_matrix_override = Some(true); self.nv12_full_range_override = false; }
+            crate::airplay::AvcColorMatrix::Bt601Full => { self.nv12_color_matrix_override = Some(false); self.nv12_full_range_override = true; }
+            crate::airplay::AvcColorMatrix::Bt709Full => { self.nv12_color_matrix_override = Some(true); self.nv12_full_range_override = true; }
+            crate::airplay::AvcColorMatrix::Unspecified => { self.nv12_color_matrix_override = None; self.nv12_full_range_override = false; }
+            crate::airplay::AvcColorMatrix::UnspecifiedFull => { self.nv12_color_matrix_override = None; self.nv12_full_range_override = true; }
+        }
+        Ok(())
+    }
     /// Create or resize the BGRA texture and upload a frame into it.
     fn upload_bgra(
         &mut self,
