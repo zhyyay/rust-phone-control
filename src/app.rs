@@ -1563,6 +1563,10 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 }),
             )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
+                // GPUI receives ordinary hover over the native preview child.
+                // Set the marker here as well as in the child WndProc: relying
+                // only on WM_MOUSEMOVE misses this route until a button is held.
+                crate::video_renderer::show_native_preview_hover_cursor();
                 if !event.dragging() {
                     return;
                 }
@@ -1603,6 +1607,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 }),
             )
             .on_mouse_exit(cx.listener(|this, _: &MouseExitEvent, _, _| {
+                crate::video_renderer::restore_native_preview_hover_cursor();
                 if this.preview_pointer_position.take().is_some() {
                     queue_ble(rust_phone_control::input::ble::desktop::dispatch_event(
                         InputEvent::PointerButtons(MouseButtons::NONE),
