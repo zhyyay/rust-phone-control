@@ -53,14 +53,14 @@ use windows_062::Win32::{
         WindowsAndMessaging::{
             CallWindowProcW, CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyCursor,
             DestroyWindow, GWLP_WNDPROC, HCURSOR, HTCLIENT, HTTRANSPARENT, ICONINFO, IsWindow,
-            LWA_COLORKEY, SetLayeredWindowAttributes, SW_HIDE, SW_SHOW, SWP_NOACTIVATE,
+            LWA_COLORKEY, LoadCursorW, SetLayeredWindowAttributes, SW_HIDE, SW_SHOW, SWP_NOACTIVATE,
             SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOZORDER, SetCursor, SetWindowLongPtrW,
             SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_ERASEBKGND,
             WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN,
             WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSELEAVE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
             WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
             WM_RBUTTONUP, WM_SETCURSOR, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN, WM_XBUTTONUP,
-            WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_LAYERED,
+            WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_LAYERED, IDC_ARROW,
             WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
         },
     },
@@ -1454,6 +1454,9 @@ unsafe extern "system" fn native_preview_wndproc(
             return windows_062::Win32::Foundation::LRESULT(0);
         }
         WM_MOUSELEAVE => {
+            if let Ok(cursor) = unsafe { LoadCursorW(None, IDC_ARROW) } {
+                unsafe { SetCursor(Some(cursor)) };
+            }
             NATIVE_PREVIEW_TRACKING_MOUSE.with(|tracking| tracking.set(false));
             NATIVE_PREVIEW_OVERLAY_POINT.with(|point| point.set(None));
             let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
