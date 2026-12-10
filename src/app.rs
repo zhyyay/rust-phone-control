@@ -646,9 +646,16 @@ impl Render for PhoneControlApp {
                     };
                     let connected_name = rust_phone_control::input::ble::desktop::connected_device_name();
                     let ble_status = if ble_state == rust_phone_control::input::ble::BleConnectionState::Ready {
-                        match connected_name {
-                            Some(name) => format!("蓝牙连接成功：{name} · {ble_label}"),
-                            None => format!("蓝牙已连接 · {ble_label} · 正在读取设备名称"),
+                        if rust_phone_control::input::ble::desktop::active_device_is_bound() {
+                            match connected_name {
+                                Some(name) => format!("蓝牙已绑定：{name} · {ble_label}"),
+                                None => format!("蓝牙已绑定 · {ble_label}"),
+                            }
+                        } else {
+                            match connected_name {
+                                Some(name) => format!("检测到 iPhone：{name} · 等待确认绑定"),
+                                None => format!("检测到 HID 设备 · 等待确认绑定"),
+                            }
                         }
                     } else {
                         format!("{} · {}", rust_phone_control::input::ble::desktop::lifecycle_status(), ble_label)
@@ -1591,7 +1598,6 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                     .child(Label::new("先启动蓝牙 HID，在 iPhone 辅助触控中连接电脑。检测到 HID 订阅后，必须手动绑定当前 iPhone 才会开放输入。"))
                     .child(Label::new(format!("已绑定设备：{}", app.app_settings.bound_ble_device_name.as_deref().unwrap_or("未绑定"))))
                     .child(Button::new("settings-bind-current-ble").label("绑定当前连接的 iPhone")
-                        .when(rust_phone_control::input::ble::desktop::connection_state() != rust_phone_control::input::ble::BleConnectionState::Ready, |button| button.disabled(true))
                         .on_click(cx.listener(|this, _, _, cx| {
                             let device_id = rust_phone_control::input::ble::desktop::connected_device_id();
                             let device_name = rust_phone_control::input::ble::desktop::connected_device_name();
@@ -1609,7 +1615,6 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                             cx.notify();
                         })))
                     .child(Button::new("settings-unbind-ble").label("解除绑定")
-                        .when(app.app_settings.bound_ble_device_id.is_none(), |button| button.disabled(true))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.app_settings.bound_ble_device_id = None;
                             this.app_settings.bound_ble_device_name = None;
