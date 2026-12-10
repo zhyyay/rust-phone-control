@@ -2100,7 +2100,7 @@ pub(crate) fn configure_dwm_window_corners(hwnd: isize) -> anyhow::Result<()> {
     if applied == 0 {
         // USER32 does not take ownership when SetWindowRgn fails.
         unsafe { windows_062::Win32::Graphics::Gdi::DeleteObject(
-            windows_062::Win32::Graphics::Gdi::HRGN(region)
+            windows_062::Win32::Graphics::Gdi::HGDIOBJ(region)
         ) };
         anyhow::bail!("SetWindowRgn failed for top-level window");
     }
