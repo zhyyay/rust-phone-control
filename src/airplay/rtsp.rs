@@ -6594,13 +6594,14 @@ mod tests {
             .expect("displays");
         assert_eq!(displays.len(), 1);
         let display = displays[0].as_dictionary().expect("display dictionary");
+        let (expected_width, expected_height, _) = super::mirroring_display_profile();
         assert!(matches!(
             display.get("width"),
-            Some(Value::Integer(value)) if value.to_string() == "1920"
+            Some(Value::Integer(value)) if value.to_string() == expected_width.to_string()
         ));
         assert!(matches!(
             display.get("height"),
-            Some(Value::Integer(value)) if value.to_string() == "1080"
+            Some(Value::Integer(value)) if value.to_string() == expected_height.to_string()
         ));
     }
 
