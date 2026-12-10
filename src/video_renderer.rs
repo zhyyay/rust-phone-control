@@ -1108,8 +1108,7 @@ thread_local! {
     static DEVICE_RECOVERY_FAILURE_STREAK: Cell<u32> = const { Cell::new(0) };
 }
 
-/// Create a high-contrast, full-color touch marker for both bright and dark phone content.
-/// The cyan outer ring and yellow center remain visible over black letterboxing and video.
+/// Apply the small touch-dot cursor from GPUI hover events.
 /// Apply the touch-dot cursor from GPUI hover events. The preview surface is a
 /// native child of the GPUI window, so ordinary hover can be routed through GPUI
 /// rather than the child subclass; both paths must set the same cursor.
@@ -1134,8 +1133,9 @@ fn native_preview_touch_cursor() -> Option<HCURSOR> {
         return Some(cursor);
     }
 
-    const SIZE: i32 = 28;
-    const CENTER: f32 = 13.5;
+    // Keep this visually close to iPhoneMirror's small pointer dot: no cyan ring.
+    const SIZE: i32 = 12;
+    const CENTER: f32 = 5.5;
     let mut pixels = vec![0u32; (SIZE * SIZE) as usize];
 
     for y in 0..SIZE {
@@ -1143,14 +1143,12 @@ fn native_preview_touch_cursor() -> Option<HCURSOR> {
             let dx = x as f32 - CENTER;
             let dy = y as f32 - CENTER;
             let distance = (dx * dx + dy * dy).sqrt();
-            let pixel = if distance <= 12.5 {
-                // Thick near-black outline, bright cyan body, yellow center.
-                if distance >= 10.0 {
+            let pixel = if distance <= 4.5 {
+                // A compact dark outline with a warm, high-contrast center.
+                if distance >= 3.2 {
                     0xff101820
-                } else if distance <= 4.5 {
-                    0xffffff00
                 } else {
-                    0xff00e5ff
+                    0xffffff00
                 }
             } else {
                 0x00000000
@@ -1805,13 +1803,9 @@ impl IPhoneMirrorPreviewWindow {
         }
         .context("CreateWindowExW failed for the iPhoneMirror preview child")?;
 
-        let overlay_hwnd = match create_native_preview_overlay(created) {
-            Ok(hwnd) => hwnd,
-            Err(error) => {
-                unsafe { DestroyWindow(created) };
-                return Err(error);
-            }
-        };
+        // Hover feedback is rendered by the native cursor. Do not create a
+        // second overlay marker, which would appear as an extra blue circle.
+        let overlay_hwnd = 0isize;
         if install_input {
             if let Err(error) = install_native_preview_input(created) {
                 unsafe { DestroyWindow(HWND(overlay_hwnd as *mut c_void)) };
@@ -1869,19 +1863,7 @@ impl IPhoneMirrorPreviewWindow {
         }
         .context("SetWindowPos failed for the iPhoneMirror preview child")?;
 
-        let overlay = HWND(self.overlay_hwnd as *mut c_void);
-        unsafe {
-            SetWindowPos(
-                overlay,
-                None,
-                0,
-                0,
-                width,
-                height,
-                SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER,
-            )
-        }
-        .context("SetWindowPos failed for the preview touch-dot overlay")?;
+        // No overlay HWND is created; the small native cursor is the only hover marker.
 
         // Keep the native preview surface rectangular. A rounded Win32 region
         // makes the cut-out corner pixels reveal the GPUI parent HWND, whose
@@ -1894,10 +1876,6 @@ impl IPhoneMirrorPreviewWindow {
     pub(crate) fn destroy(&mut self) {
         if self.hwnd == 0 {
             return;
-        }
-        let overlay = HWND(self.overlay_hwnd as *mut c_void);
-        if self.overlay_hwnd != 0 && unsafe { IsWindow(Some(overlay)) }.as_bool() {
-            unsafe { DestroyWindow(overlay) };
         }
         self.overlay_hwnd = 0;
         let hwnd = HWND(self.hwnd as *mut c_void);
