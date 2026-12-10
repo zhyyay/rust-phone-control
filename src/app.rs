@@ -367,6 +367,9 @@ impl PhoneControlApp {
         {
             app.mirroring_quality = app.app_settings.mirroring_quality;
             app.show_debug_details = app.app_settings.show_debug_details;
+            rust_phone_control::input::ble::desktop::set_bound_device_id(
+                app.app_settings.bound_ble_device_id.clone(),
+            );
             crate::airplay::set_mirroring_quality(app.mirroring_quality);
         }
         app.keyboard_input = Some(cx.new(|cx| {
@@ -1585,7 +1588,39 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                     .bg(gpui_kit::rgb(0xFFFFFF)).border_1().border_color(gpui_kit::rgb(0xE5E7EB))
                     .child(Label::new("蓝牙 HID"))
                     .child(Label::new(bluetooth_status))
-                    .child(Label::new("请先在 Windows 蓝牙设置中完成 iPhone 配对。配对完成后，再到投屏页面启动蓝牙 HID；未就绪时不会发送鼠标或键盘输入。"))
+                    .child(Label::new("先启动蓝牙 HID，在 iPhone 辅助触控中连接电脑。检测到 HID 订阅后，必须手动绑定当前 iPhone 才会开放输入。"))
+                    .child(Label::new(format!("已绑定设备：{}", app.app_settings.bound_ble_device_name.as_deref().unwrap_or("未绑定"))))
+                    .child(Button::new("settings-bind-current-ble").label("绑定当前连接的 iPhone")
+                        .when(rust_phone_control::input::ble::desktop::connection_state() != rust_phone_control::input::ble::BleConnectionState::Ready, |button| button.disabled(true))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let device_id = rust_phone_control::input::ble::desktop::connected_device_id();
+                            let device_name = rust_phone_control::input::ble::desktop::connected_device_name();
+                            if let Some(device_id) = device_id {
+                                this.app_settings.bound_ble_device_id = Some(device_id.clone());
+                                this.app_settings.bound_ble_device_name = device_name;
+                                rust_phone_control::input::ble::desktop::set_bound_device_id(Some(device_id));
+                                match this.app_settings.save() {
+                                    Ok(()) => this.ble_connection_status = "iPhone 已绑定，蓝牙输入已授权".to_owned(),
+                                    Err(error) => this.ble_connection_status = format!("绑定未保存：{error}"),
+                                }
+                            } else {
+                                this.ble_connection_status = "尚未检测到完整的 HID 订阅，请先在 iPhone 上连接电脑".to_owned();
+                            }
+                            cx.notify();
+                        })))
+                    .child(Button::new("settings-unbind-ble").label("解除绑定")
+                        .when(app.app_settings.bound_ble_device_id.is_none(), |button| button.disabled(true))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.app_settings.bound_ble_device_id = None;
+                            this.app_settings.bound_ble_device_name = None;
+                            rust_phone_control::input::ble::desktop::set_bound_device_id(None);
+                            if let Err(error) = this.app_settings.save() {
+                                this.ble_connection_status = format!("解除绑定后保存失败：{error}");
+                            } else {
+                                this.ble_connection_status = "蓝牙设备已解除绑定".to_owned();
+                            }
+                            cx.notify();
+                        })))
                     .child(Button::new("settings-open-bluetooth").label("打开 Windows 蓝牙设置")
                         .on_click(|_, _, _| {
                             #[cfg(windows)]
