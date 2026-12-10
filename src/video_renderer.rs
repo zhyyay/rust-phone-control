@@ -1973,10 +1973,22 @@ impl IPhoneMirrorPreviewWindow {
         .context("SetWindowPos failed for the iPhoneMirror preview child")?;
 
         let overlay = HWND(self.overlay_hwnd as *mut c_void);
+        // The marker is a transparent child of the native video surface. Keep
+        // it at the top of that child window's z-order so D3D presentation and
+        // later preview layout updates cannot cover the independently painted
+        // pointer after BLE binding changes focus or input capture.
         unsafe {
-            SetWindowPos(overlay, None, 0, 0, width, height,
-                SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER)
-        }.context("SetWindowPos failed for the preview hover-dot overlay")?;
+            SetWindowPos(
+                overlay,
+                Some(HWND(std::ptr::null_mut())),
+                0,
+                0,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            )
+        }
+        .context("SetWindowPos failed for the topmost preview hover-dot overlay")?;
 
         // Keep the native preview surface rectangular. A rounded Win32 region
         // makes the cut-out corner pixels reveal the GPUI parent HWND, whose
