@@ -1481,14 +1481,22 @@ fn render_preview_toolbar(
     app: &PhoneControlApp,
     cx: &Context<PhoneControlApp>,
 ) -> impl IntoElement {
-    let bluetooth_ready = app.ble_connection_status.contains("输入就绪")
-        || app.ble_connection_status.contains("连接成功")
-        || app.ble_connection_status.contains("蓝牙已连接");
-    let bluetooth_label = if bluetooth_ready { "停止蓝牙" } else { "蓝牙控制" };
-    let bluetooth_tooltip = if bluetooth_ready {
-        "断开蓝牙 HID 鼠标与键盘控制"
+    let bluetooth_connected = rust_phone_control::input::ble::desktop::connection_state()
+        == rust_phone_control::input::ble::BleConnectionState::Ready;
+    let bluetooth_bound = rust_phone_control::input::ble::desktop::active_device_is_bound();
+    let bluetooth_label = if bluetooth_bound {
+        "停止蓝牙"
+    } else if bluetooth_connected {
+        "绑定 iPhone"
     } else {
-        "启动蓝牙 HID；请先在 Windows 蓝牙设置中与 iPhone 完成配对"
+        "蓝牙控制"
+    };
+    let bluetooth_tooltip = if bluetooth_bound {
+        "断开已绑定 iPhone 的蓝牙 HID 控制"
+    } else if bluetooth_connected {
+        "确认将当前连接的 iPhone 绑定为唯一控制设备"
+    } else {
+        "启动蓝牙 HID 广播，等待 iPhone 连接"
     };
     div()
         .flex()
@@ -1531,15 +1539,19 @@ fn render_preview_toolbar(
                         .icon(fluent_icon(include_bytes!("../assets/fluent/cursor-20-regular.svg")))
                         .label(bluetooth_label)
                         .tooltip(bluetooth_tooltip)
-                        .when(bluetooth_ready, |button| button.primary())
-                        .when(!bluetooth_ready, |button| button.ghost())
+                        .when(bluetooth_bound, |button| button.primary())
+                        .when(!bluetooth_bound, |button| button.ghost())
                         .compact()
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            let ready = this.ble_connection_status.contains("输入就绪")
-                                || this.ble_connection_status.contains("连接成功")
-                                || this.ble_connection_status.contains("蓝牙已连接");
-                            if ready {
+                            let connected = rust_phone_control::input::ble::desktop::connection_state()
+                                == rust_phone_control::input::ble::BleConnectionState::Ready;
+                            let bound = rust_phone_control::input::ble::desktop::active_device_is_bound();
+                            if bound {
                                 stop_ble();
+                            } else if connected {
+                                this.show_settings = true;
+                                this.active_navigation = 3;
+                                this.active_settings_section = 1;
                             } else {
                                 start_ble();
                             }
