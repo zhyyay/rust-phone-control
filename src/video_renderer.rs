@@ -1317,12 +1317,17 @@ unsafe extern "system" fn native_preview_overlay_wndproc(
             let width = rect.right - rect.left;
             let height = rect.bottom - rect.top;
             if width > 0 && height > 0 {
-                // Match the large-radius phone preview used by iPhoneMirror.
-                const CORNER_RADIUS: i32 = 44;
+                // Keep the native overlay mask in the same coordinate space
+                // as the video shader's 0.08 portrait-height corner radius.
+                // A fixed 44px mask left a dark crescent on larger previews and
+                // changed shape with Windows display scaling.
+                let corner_radius = ((height as f32) * 0.080)
+                    .round()
+                    .clamp(1.0, (width.min(height) / 2).max(1) as f32) as i32;
                 let full = unsafe { CreateRectRgn(0, 0, width, height) };
                 let rounded = unsafe {
                     CreateRoundRectRgn(0, 0, width + 1, height + 1,
-                        CORNER_RADIUS * 2, CORNER_RADIUS * 2)
+                        corner_radius * 2, corner_radius * 2)
                 };
                 let outside = unsafe { CreateRectRgn(0, 0, 1, 1) };
                 if !full.is_invalid() && !rounded.is_invalid() && !outside.is_invalid() {
