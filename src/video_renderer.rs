@@ -1098,6 +1098,13 @@ thread_local! {
 /// Create a high-contrast, full-color touch marker for both bright and dark phone content.
 /// The cyan outer ring and yellow center remain visible over black letterboxing and video.
 fn native_preview_touch_cursor() -> Option<HCURSOR> {
+    if let Some(cursor) = NATIVE_PREVIEW_TOUCH_CURSOR.with(|slot| {
+        let raw = slot.get();
+        (raw != 0).then_some(HCURSOR(raw as *mut c_void))
+    }) {
+        return Some(cursor);
+    }
+
     const SIZE: i32 = 28;
     const CENTER: f32 = 13.5;
     let mut pixels = vec![0u32; (SIZE * SIZE) as usize];
@@ -1211,11 +1218,14 @@ unsafe extern "system" fn native_preview_wndproc(
 
     match message {
         WM_SETCURSOR if (lparam.0 as u32 & 0xffff) == HTCLIENT as u32 => {
-            // The iPhone renders its own BLE mouse pointer inside the mirrored
-            // video frame. Keep the desktop HWND cursor hidden here so a second
-            // local touch marker is not drawn on top of the phone's pointer.
-            unsafe { SetCursor(None) };
-            return windows_062::Win32::Foundation::LRESULT(1);
+            // Show the same high-contrast touch marker used by iPhoneMirror
+            // while the pointer is over the native phone preview. This is a
+            // local visual indicator; BLE movement continues through the
+            // existing native preview input path.
+            if let Some(cursor) = native_preview_touch_cursor() {
+                unsafe { SetCursor(Some(cursor)) };
+                return windows_062::Win32::Foundation::LRESULT(1);
+            }
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK | WM_RBUTTONDOWN
         | WM_RBUTTONDBLCLK | WM_XBUTTONDOWN | WM_XBUTTONDBLCLK => {
