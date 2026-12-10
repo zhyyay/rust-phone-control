@@ -1328,6 +1328,13 @@ unsafe extern "system" fn native_preview_wndproc(
                     }
                 }
             }
+
+            // The STATIC control's default WndProc resets the class cursor to
+            // the standard arrow when it receives WM_MOUSEMOVE. We have already
+            // updated the visible preview cursor above and forwarded the pointer
+            // movement, so consume this message instead of letting the original
+            // procedure overwrite the touch-dot cursor.
+            return windows_062::Win32::Foundation::LRESULT(0);
         }
         WM_MOUSEWHEEL => {
             let delta = ((wparam.0 >> 16) as u16 as i16) as i32;
