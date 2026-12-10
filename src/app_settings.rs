@@ -9,6 +9,10 @@ pub struct AppSettings {
     pub mirroring_quality: u8,
     /// Whether expanded transport diagnostics are shown by default.
     pub show_debug_details: bool,
+    /// Windows BLE HID client explicitly bound by the user.
+    pub bound_ble_device_id: Option<String>,
+    /// Friendly name captured when the BLE HID client was bound.
+    pub bound_ble_device_name: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -16,6 +20,8 @@ impl Default for AppSettings {
         Self {
             mirroring_quality: 0,
             show_debug_details: false,
+            bound_ble_device_id: None,
+            bound_ble_device_name: None,
         }
     }
 }
@@ -66,6 +72,8 @@ mod tests {
         let settings = AppSettings {
             mirroring_quality: 255,
             show_debug_details: true,
+            bound_ble_device_id: None,
+            bound_ble_device_name: None,
         };
         assert_eq!(settings.mirroring_quality.min(2), 2);
     }
