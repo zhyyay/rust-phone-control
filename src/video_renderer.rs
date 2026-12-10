@@ -1458,10 +1458,11 @@ unsafe extern "system" fn native_preview_wndproc(
 
     match message {
         WM_SETCURSOR if (lparam.0 as u32 & 0xffff) == HTCLIENT as u32 => {
-            // Use a native Windows cursor for the hover dot. Unlike a child
-            // overlay, the system cursor is positioned by Windows on every
-            // pointer update and is not clipped by the preview surface.
-            // The visual marker is drawn inside the video surface, not as the desktop cursor.
+            // The iPhone's AssistiveTouch/HID pointer is rendered in the video.
+            // Hide the Windows arrow while the pointer is over the preview so
+            // users see only the phone-side pointer, not two competing cursors.
+            unsafe { SetCursor(None) };
+            return windows_062::Win32::Foundation::LRESULT(1);
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK | WM_RBUTTONDOWN
         | WM_RBUTTONDBLCLK | WM_XBUTTONDOWN | WM_XBUTTONDBLCLK => {
