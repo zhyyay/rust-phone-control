@@ -2004,6 +2004,67 @@ impl Drop for IPhoneMirrorPreviewWindow {
     }
 }
 
+/// Ask DWM to clip the actual top-level window to rounded corners and remove
+/// the default non-client border tint. GPUI's rounded child view cannot clip
+/// the native HWND itself, so styling only the GPUI tree leaves dark pixels at
+/// the four outer window corners on Windows.
+#[cfg(windows)]
+pub(crate) fn configure_dwm_window_corners(hwnd: isize) -> anyhow::Result<()> {
+    use windows_062::Win32::Foundation::HWND;
+
+    // DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2.
+    // DWMWA_BORDER_COLOR = 34, DWMWA_COLOR_NONE = 0xFFFF_FFFF.
+    // Keep the small ABI surface local so this works with the pinned windows
+    // crate without enabling its full DWM projection feature.
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: HWND,
+            attribute: u32,
+            value: *const std::ffi::c_void,
+            value_size: u32,
+        ) -> i32;
+    }
+
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWCP_ROUND: u32 = 2;
+    const DWMWA_COLOR_NONE: u32 = u32::MAX;
+
+    let native_hwnd = HWND(hwnd as *mut std::ffi::c_void);
+    let corner_preference = DWMWCP_ROUND;
+    let corner_result = unsafe {
+        DwmSetWindowAttribute(
+            native_hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&corner_preference as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        )
+    };
+    if corner_result < 0 {
+        anyhow::bail!("DwmSetWindowAttribute(DWMWA_WINDOW_CORNER_PREFERENCE) failed: 0x{:08X}", corner_result as u32);
+    }
+
+    let border_color = DWMWA_COLOR_NONE;
+    let border_result = unsafe {
+        DwmSetWindowAttribute(
+            native_hwnd,
+            DWMWA_BORDER_COLOR,
+            (&border_color as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        )
+    };
+    if border_result < 0 {
+        tracing::debug!(
+            hresult = format!("{border_result:#010x}"),
+            "DWM border-color override is unavailable on this Windows version"
+        );
+    }
+
+    tracing::info!("DWM rounded top-level window corners enabled; default border tint disabled");
+    Ok(())
+}
+
 /// Resolve the borrowed GPUI HWND without creating the legacy in-tree D3D11 presenter.
 pub(crate) fn resolve_gpui_window_hwnd(window: &gpui_kit::Window) -> anyhow::Result<isize> {
     let native_handle = HasWindowHandle::window_handle(window)
