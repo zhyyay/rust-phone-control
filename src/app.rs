@@ -683,15 +683,13 @@ impl Render for PhoneControlApp {
             .min_h(px(0.))
             .child(render_navigation_rail(self, cx))
             .child(workspace);
-        // Keep the native window's outer corners on a soft neutral surface,
-        // then clip the actual app canvas to a rounded white card. This avoids
-        // dark-looking corner bleed while keeping the header and workspace
-        // visually unified.
+        // Keep the entire GPUI client area on the same opaque white surface.
+        // A padded gray card creates a second visible edge inside the native
+        // window and cannot mask the Win32/DWM frame or native preview HWND.
         let root = div()
             .flex()
             .size_full()
-            .p_2()
-            .bg(gpui_kit::rgb(0xEEF2F7))
+            .bg(gpui_kit::rgb(0xFFFFFF))
             .child(
                 div()
                     .flex()
@@ -699,7 +697,7 @@ impl Render for PhoneControlApp {
                     .size_full()
                     .min_w(px(0.))
                     .min_h(px(0.))
-                    .rounded(px(102.))
+                    .rounded(px(42.))
                     .overflow_hidden()
                     .bg(gpui_kit::rgb(0xFFFFFF))
                     .text_color(cx.theme().foreground)
