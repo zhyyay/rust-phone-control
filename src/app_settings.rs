@@ -43,6 +43,8 @@ impl AppSettings {
         Self {
             mirroring_quality: settings.mirroring_quality.min(2),
             show_debug_details: settings.show_debug_details,
+            bound_ble_device_id: settings.bound_ble_device_id,
+            bound_ble_device_name: settings.bound_ble_device_name,
         }
     }
 
