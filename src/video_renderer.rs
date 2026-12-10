@@ -49,7 +49,7 @@ use windows_062::Win32::{
         },
     },
     UI::{
-        Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture, SetFocus},
+        Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TRACKMOUSEEVENT, TME_LEAVE},
         WindowsAndMessaging::{
             CallWindowProcW, CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyCursor, GetClientRect,
             DestroyWindow, GWLP_WNDPROC, HCURSOR, HTCLIENT, HTTRANSPARENT, ICONINFO, IsWindow,
@@ -1383,13 +1383,13 @@ unsafe extern "system" fn native_preview_wndproc(
                 unsafe { let _ = InvalidateRect(Some(overlay), None, false); }
             }
             if !NATIVE_PREVIEW_TRACKING_MOUSE.with(Cell::get) {
-                let mut tracking = windows_062::Win32::UI::WindowsAndMessaging::TRACKMOUSEEVENT {
-                    cbSize: std::mem::size_of::<windows_062::Win32::UI::WindowsAndMessaging::TRACKMOUSEEVENT>() as u32,
-                    dwFlags: windows_062::Win32::UI::WindowsAndMessaging::TME_LEAVE,
+                let mut tracking = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
                     hwndTrack: hwnd,
                     dwHoverTime: 0,
                 };
-                if unsafe { windows_062::Win32::UI::WindowsAndMessaging::TrackMouseEvent(&mut tracking) }.is_ok() {
+                if unsafe { TrackMouseEvent(&mut tracking) }.is_ok() {
                     NATIVE_PREVIEW_TRACKING_MOUSE.with(|tracking| tracking.set(true));
                 }
             }
