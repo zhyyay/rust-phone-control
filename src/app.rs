@@ -1286,7 +1286,7 @@ fn render_ocr_result_alert(
                                     div()
                                         .text_color(gpui_kit::rgb(0x6B7280))
                                         .text_size(px(12.))
-                                        .child(Label::new(status)),
+                                        .child(Label::new(status.clone())),
                                 ),
                         )
                         .child(
