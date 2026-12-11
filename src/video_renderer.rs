@@ -1432,11 +1432,8 @@ unsafe extern "system" fn native_preview_wndproc(
             return windows_062::Win32::Foundation::LRESULT(HTCLIENT as isize);
         }
         WM_SETCURSOR if (lparam.0 as u32 & 0xffff) == HTCLIENT as u32 => {
-            // Install an actual transparent cursor so Windows/GPUI cannot
-            // immediately restore the arrow after SetCursor(None).
-            // The iPhone's BLE HID pointer is rendered inside the mirrored
-            // frame. Hide the local Windows cursor to avoid two independently
-            // moving circles at different scales.
+            // The mirrored iPhone frame already contains its BLE HID pointer.
+            // Hide the local Windows cursor so only the phone pointer is visible.
             unsafe { SetCursor(None) };
             return windows_062::Win32::Foundation::LRESULT(1);
         }
@@ -1498,10 +1495,8 @@ unsafe extern "system" fn native_preview_wndproc(
             resize_native_preview_overlay(hwnd);
         }
         WM_MOUSEMOVE => {
-            // Replace the OS arrow with one native circular touch marker.
-            // The iPhone's BLE HID pointer is rendered inside the mirrored
-            // frame. Hide the local Windows cursor to avoid two independently
-            // moving circles at different scales.
+            // The mirrored iPhone frame already contains its BLE HID pointer.
+            // Hide the local Windows cursor to avoid a second moving marker.
             unsafe { SetCursor(None) };
             let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
             if !NATIVE_PREVIEW_TRACKING_MOUSE.with(Cell::get) {
