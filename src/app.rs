@@ -292,8 +292,10 @@ pub struct PhoneControlApp {
     /// Status and text returned by the latest local OCR operation.
     ocr_status: String,
     ocr_text: String,
-    /// Show the OCR result in a dedicated alert-style modal.
+    /// Show the OCR result in a compact modal over the current window.
     show_ocr_result: bool,
+    /// Wall-clock time from starting OCR to receiving its result, in milliseconds.
+    ocr_elapsed_ms: Option<u128>,
     ocr_task: Option<Task<()>>,
     #[cfg(windows)]
     pending_airplay_controller: Option<String>,
@@ -1190,8 +1192,13 @@ fn render_ocr_result_alert(
     let result_text = app.ocr_text.clone();
     let copy_text = result_text.clone();
     let status = app.ocr_status.clone();
+    let elapsed = app.ocr_elapsed_ms
+        .map(|value| format!("耗时 {:.2} 秒", value as f64 / 1000.0))
+        .unwrap_or_else(|| "耗时 —".to_owned());
     let has_text = !result_text.trim().is_empty();
 
+    // A transparent full-window layer positions the compact alert without
+    // replacing or hiding the current workspace behind it.
     div()
         .absolute()
         .top_0()
@@ -1201,13 +1208,12 @@ fn render_ocr_result_alert(
         .flex()
         .items_center()
         .justify_center()
-        .bg(gpui_kit::rgb(0xE5E7EB))
         .child(
             div()
                 .flex()
                 .flex_col()
-                .w(px(560.))
-                .max_h(px(680.))
+                .w(px(480.))
+                .max_h(px(560.))
                 .gap_3()
                 .p_4()
                 .rounded(px(12.))
@@ -1267,9 +1273,18 @@ fn render_ocr_result_alert(
                 .child(
                     div()
                         .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_size(px(12.))
+                        .text_color(gpui_kit::rgb(0x6B7280))
+                        .child(Label::new(elapsed)),
+                )
+                .child(
+                    div()
+                        .flex()
                         .flex_col()
                         .min_h(px(120.))
-                        .max_h(px(520.))
+                        .max_h(px(420.))
                         .overflow_y_scrollbar()
                         .p_3()
                         .rounded(px(8.))
@@ -1807,7 +1822,9 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                         .unwrap_or("图片");
                                     this.ocr_status = format!("正在识别：{display_name}");
                                     this.ocr_text.clear();
+                                    this.ocr_elapsed_ms = None;
                                     this.show_ocr_result = false;
+                                    let started_at = std::time::Instant::now();
                                     let task = cx.spawn(async move |this, cx| {
                                         let result = cx.background_executor().spawn(async move {
                                             let mut engine = rust_phone_control::ocr::OcrEngine::new_auto()?;
@@ -1815,7 +1832,9 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                             let text = engine.recognize_path(&path)?;
                                             Ok::<_, anyhow::Error>((backend, text))
                                         }).await;
+                                        let elapsed_ms = started_at.elapsed().as_millis();
                                         let _ = this.update(cx, |app, cx| {
+                                            app.ocr_elapsed_ms = Some(elapsed_ms);
                                             match result {
                                                 Ok((backend, text)) => {
                                                     app.ocr_status = if text.trim().is_empty() {
