@@ -289,6 +289,10 @@ pub struct PhoneControlApp {
     /// Selected subsection in the settings workspace.
     active_settings_section: u8,
     app_settings: crate::app_settings::AppSettings,
+    /// Current image-to-text recognition status and output shown in the operation console.
+    ocr_status: String,
+    ocr_text: String,
+    ocr_task: Option<Task<()>>,
     #[cfg(windows)]
     pending_airplay_controller: Option<String>,
     #[cfg(windows)]
@@ -1173,14 +1177,22 @@ fn render_bluetooth_panel(
     panel
 }
 
-fn render_operation_console() -> impl IntoElement {
-    let log_text = std::fs::read_to_string(std::path::Path::new("logs").join("app.log"))
+fn render_operation_console(app: &PhoneControlApp) -> impl IntoElement {
+    let mut log_text = std::fs::read_to_string(std::path::Path::new("logs").join("app.log"))
         .map(|contents| {
             let lines: Vec<&str> = contents.lines().collect();
             let start = lines.len().saturating_sub(100);
             lines[start..].join("\n")
         })
         .unwrap_or_else(|_| "等待日志写入 logs/app.log…".to_owned());
+    if !app.ocr_status.is_empty() {
+        log_text.push_str("\n\n[图片文字识别]\n");
+        log_text.push_str(&app.ocr_status);
+        if !app.ocr_text.is_empty() {
+            log_text.push_str("\n");
+            log_text.push_str(&app.ocr_text);
+        }
+    }
 
     div()
         .flex()
@@ -1233,7 +1245,7 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
             .gap_0()
             .child(sidebar)
             .child(preview)
-            .child(render_operation_console())
+            .child(render_operation_console(app))
             .into_any_element()
     };
 
@@ -1678,6 +1690,67 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 Ok(Some(path)) => tracing::info!(path = %path.display(), "Screenshot saved successfully"),
                                 Ok(None) => tracing::info!("Screenshot save cancelled by user"),
                                 Err(error) => tracing::warn!(error = %format!("{error:#}"), "Screenshot request failed"),
+                            }
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("preview-ocr-recognize")
+                        .icon(fluent_icon(include_bytes!("../assets/fluent/text-recognition-20-regular.svg")))
+                        .label("识别文字")
+                        .tooltip("选择图片并使用 PP-OCRv6 Tiny 提取文字")
+                        .ghost()
+                        .compact()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            match crate::ocr::select_image_file() {
+                                Ok(Some(path)) => {
+                                    let display_name = path.file_name()
+                                        .and_then(|name| name.to_str())
+                                        .unwrap_or("图片");
+                                    this.ocr_status = format!("正在识别：{display_name}");
+                                    this.ocr_text.clear();
+                                    let task = cx.spawn(async move |this, cx| {
+                                        let result = cx.background_executor().spawn(async move {
+                                            let mut engine = crate::ocr::OcrEngine::new_auto()?;
+                                            let backend = engine.backend_name().to_owned();
+                                            let text = engine.recognize_path(&path)?;
+                                            Ok::<_, anyhow::Error>((backend, text))
+                                        }).await;
+                                        let _ = this.update(cx, |app, cx| {
+                                            app.ocr_task = None;
+                                            match result {
+                                                Ok((backend, text)) => {
+                                                    app.ocr_status = if text.trim().is_empty() {
+                                                        format!("识别完成 · {backend} · 未检测到文字")
+                                                    } else {
+                                                        format!("识别完成 · {backend}")
+                                                    };
+                                                    app.ocr_text = text;
+                                                    tracing::info!(
+                                                        backend,
+                                                        text_chars = app.ocr_text.chars().count(),
+                                                        "Image OCR completed"
+                                                    );
+                                                }
+                                                Err(error) => {
+                                                    app.ocr_status = format!("识别失败：{error:#}");
+                                                    app.ocr_text.clear();
+                                                    tracing::warn!(
+                                                        error = %format!("{error:#}"),
+                                                        "Image OCR failed"
+                                                    );
+                                                }
+                                            }
+                                            cx.notify();
+                                        });
+                                    });
+                                    this.ocr_task = Some(task);
+                                }
+                                Ok(None) => tracing::info!("Image OCR file selection cancelled"),
+                                Err(error) => {
+                                    this.ocr_status = format!("打开图片失败：{error:#}");
+                                    tracing::warn!(error = %format!("{error:#}"), "Image OCR file picker failed");
+                                }
                             }
                             cx.notify();
                         })),
