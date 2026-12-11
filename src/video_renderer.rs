@@ -90,6 +90,9 @@ static NATIVE_PREVIEW_MOUSE_MOVE_MESSAGES: AtomicU64 = AtomicU64::new(0);
 static NATIVE_PREVIEW_OVERLAY_PAINT_MESSAGES: AtomicU64 = AtomicU64::new(0);
 /// Emits one diagnostic when the staged preview first becomes visible.
 static NATIVE_PREVIEW_VISIBLE_BOUNDS_LOGGED: AtomicU64 = AtomicU64::new(0);
+/// Rate-limited hit-test diagnostics for the native preview and its click-through overlay.
+static NATIVE_PREVIEW_HIT_TEST_MESSAGES: AtomicU64 = AtomicU64::new(0);
+static NATIVE_PREVIEW_OVERLAY_HIT_TEST_MESSAGES: AtomicU64 = AtomicU64::new(0);
 /// Generation-tagged recovery phase. Packing both values into one atomic
 /// prevents an older frame from clearing the state of a newer recovery.
 static DEVICE_RECOVERY_STATE: AtomicU64 =
@@ -1331,7 +1334,18 @@ unsafe extern "system" fn native_preview_overlay_wndproc(
     use windows_062::Win32::Foundation::LRESULT;
 
     match message {
-        WM_NCHITTEST => return LRESULT(HTTRANSPARENT as isize),
+        WM_NCHITTEST => {
+            let count = NATIVE_PREVIEW_OVERLAY_HIT_TEST_MESSAGES.fetch_add(1, Ordering::Relaxed) + 1;
+            if count == 1 || count % 120 == 0 {
+                tracing::info!(
+                    hit_test_count = count,
+                    overlay_hwnd = format!("{:#x}", hwnd.0 as isize),
+                    parent_hwnd = ?unsafe { windows_062::Win32::UI::WindowsAndMessaging::GetParent(hwnd) }.map(|parent| parent.0 as isize),
+                    "Native preview overlay received WM_NCHITTEST"
+                );
+            }
+            return LRESULT(HTTRANSPARENT as isize);
+        },
         WM_ERASEBKGND => return LRESULT(1),
         WM_PAINT => {
             let mut paint = PAINTSTRUCT::default();
@@ -1515,6 +1529,17 @@ unsafe extern "system" fn native_preview_wndproc(
     let y = ((lparam.0 as u32 >> 16) as u16) as i16;
 
     match message {
+        WM_NCHITTEST => {
+            let count = NATIVE_PREVIEW_HIT_TEST_MESSAGES.fetch_add(1, Ordering::Relaxed) + 1;
+            if count == 1 || count % 120 == 0 {
+                tracing::info!(
+                    hit_test_count = count,
+                    preview_hwnd = format!("{hwnd_raw:#x}"),
+                    overlay_hwnd = format!("{:#x}", NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get)),
+                    "Native preview child received WM_NCHITTEST"
+                );
+            }
+        }
         WM_SETCURSOR if (lparam.0 as u32 & 0xffff) == HTCLIENT as u32 => {
             // Install an actual transparent cursor so Windows/GPUI cannot
             // immediately restore the arrow after SetCursor(None).
