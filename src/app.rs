@@ -881,6 +881,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                 .gap_1()
                 .child({
                     let button = Button::new("transport-airplay")
+                        .icon(fluent_icon(include_bytes!("../assets/fluent/phone-desktop-24-regular.svg")))
                         .label("AirPlay")
                         .compact();
                     let button = if app.transport_mode == 0 { button.primary() } else { button.ghost() };
@@ -894,6 +895,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                 })
                 .child({
                     let button = Button::new("transport-usb")
+                        .icon(fluent_icon(include_bytes!("../assets/fluent/usb-plug-24-regular.svg")))
                         .label("USB")
                         .compact();
                     let button = if app.transport_mode == 1 { button.primary() } else { button.ghost() };
