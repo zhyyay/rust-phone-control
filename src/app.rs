@@ -1794,18 +1794,22 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                         Ok((backend, text, performance, capture_ms)) => {
                                             app.ocr_status = if text.trim().is_empty() {
                                                 format!(
-                                                    "识别完成 · {backend} · 未检测到文字 · 截图 {} ms · 初始化 {} ms · 解码 {} ms · 推理 {} ms",
+                                                    "识别完成 · {backend} · 未检测到文字 · 截图 {} ms · 初始化 {} ms · 解码 {} ms · 检测 {} ms · 识别 {} ms · 推理合计 {} ms",
                                                     capture_ms,
                                                     performance.model_init_ms,
                                                     performance.image_decode_ms,
+                                                    performance.det_inference_ms,
+                                                    performance.rec_inference_ms,
                                                     performance.inference_ms
                                                 )
                                             } else {
                                                 format!(
-                                                    "识别完成 · {backend} · 截图 {} ms · 初始化 {} ms · 解码 {} ms · 推理 {} ms",
+                                                    "识别完成 · {backend} · 截图 {} ms · 初始化 {} ms · 解码 {} ms · 检测 {} ms · 识别 {} ms · 推理合计 {} ms",
                                                     capture_ms,
                                                     performance.model_init_ms,
                                                     performance.image_decode_ms,
+                                                    performance.det_inference_ms,
+                                                    performance.rec_inference_ms,
                                                     performance.inference_ms
                                                 )
                                             };
