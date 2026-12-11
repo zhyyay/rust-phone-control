@@ -1974,6 +1974,64 @@ impl IPhoneMirrorPreviewWindow {
         Ok(())
     }
 
+    /// Capture the currently displayed iPhoneMirror child surface to a temporary PNG for OCR.
+    /// This deliberately skips the Save As dialog and does not persist a user-facing screenshot.
+    pub(crate) fn capture_for_ocr(&self) -> anyhow::Result<std::path::PathBuf> {
+        use std::process::Command;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        if self.hwnd == 0 {
+            bail!("iPhone 预览窗口尚未创建");
+        }
+        let hwnd = HWND(self.hwnd as *mut c_void);
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+            bail!("iPhone 预览窗口已经关闭");
+        }
+
+        let mut rect = RECT::default();
+        unsafe {
+            windows_062::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rect)
+        }.context("读取 iPhone 预览窗口位置失败")?;
+        let width = rect.right - rect.left;
+        let height = rect.bottom - rect.top;
+        if width < 16 || height < 16 {
+            bail!("当前没有可识别的 iPhone 画面，请先连接并开始投屏");
+        }
+
+        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)
+            .context("读取系统时间失败")?.as_millis();
+        let path = std::env::temp_dir().join(format!("rust-phone-control-ocr-{timestamp}.png"));
+        let escaped_path = path.to_string_lossy().replace('\'', "''");
+        let script = format!(
+            r#"$ErrorActionPreference='Stop'
+Add-Type -AssemblyName System.Drawing
+$bitmap = New-Object System.Drawing.Bitmap({width}, {height})
+$graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+try {{
+    $graphics.CopyFromScreen({left}, {top}, 0, 0, $bitmap.Size)
+    $bitmap.Save('{escaped_path}', [System.Drawing.Imaging.ImageFormat]::Png)
+}} finally {{
+    $graphics.Dispose()
+    $bitmap.Dispose()
+}}"#,
+            left = rect.left,
+            top = rect.top,
+        );
+        let output = Command::new("powershell.exe")
+            .args(["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", &script])
+            .output()
+            .context("启动投屏画面截图失败")?;
+        if !output.status.success() {
+            let _ = std::fs::remove_file(&path);
+            bail!("抓取投屏画面失败：{}", String::from_utf8_lossy(&output.stderr).trim());
+        }
+        if !path.is_file() {
+            bail!("投屏画面截图未生成");
+        }
+        tracing::info!(path = %path.display(), width, height, "Captured iPhone preview frame for OCR");
+        Ok(path)
+    }
+
     /// Save the currently visible iPhoneMirror preview surface as a PNG screenshot.
     /// Capture the on-screen child rectangle so the Core-owned D3D swap chain is
     /// captured as presented, rather than trying to read back a foreign device.

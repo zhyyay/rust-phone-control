@@ -1811,72 +1811,79 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     Button::new("preview-ocr-recognize")
                         .icon(fluent_icon(include_bytes!("../assets/fluent/text-recognition-20-regular.svg")))
                         .label("识别文字")
-                        .tooltip("选择图片并使用 PP-OCRv6 Tiny 提取文字")
+                        .tooltip("抓取当前 iPhone 投屏画面并使用 RapidOCR 识别文字")
                         .ghost()
                         .compact()
                         .on_click(cx.listener(|this, _, _, cx| {
-                            match rust_phone_control::ocr::select_image_file() {
-                                Ok(Some(path)) => {
-                                    let display_name = path.file_name()
-                                        .and_then(|name| name.to_str())
-                                        .unwrap_or("图片");
-                                    this.ocr_status = format!("正在识别：{display_name}");
-                                    this.ocr_text.clear();
-                                    this.ocr_elapsed_ms = None;
-                                    this.show_ocr_result = false;
-                                    let started_at = std::time::Instant::now();
-                                    let task = cx.spawn(async move |this, cx| {
-                                        let result = cx.background_executor().spawn(async move {
-                                            rust_phone_control::ocr::recognize_path_cached(&path)
-                                        }).await;
-                                        let elapsed_ms = started_at.elapsed().as_millis();
-                                        let _ = this.update(cx, |app, cx| {
-                                            app.ocr_elapsed_ms = Some(elapsed_ms);
-                                            match result {
-                                                Ok((backend, text, performance)) => {
-                                                    app.ocr_status = if text.trim().is_empty() {
-                                                        format!(
-                                                            "识别完成 · {backend} · 未检测到文字 · 初始化 {} ms · 解码 {} ms · 推理 {} ms",
-                                                            performance.model_init_ms,
-                                                            performance.image_decode_ms,
-                                                            performance.inference_ms
-                                                        )
-                                                    } else {
-                                                        format!(
-                                                            "识别完成 · {backend} · 初始化 {} ms · 解码 {} ms · 推理 {} ms",
-                                                            performance.model_init_ms,
-                                                            performance.image_decode_ms,
-                                                            performance.inference_ms
-                                                        )
-                                                    };
-                                                    app.ocr_text = text;
-                                                    app.show_ocr_result = true;
-                                                    tracing::info!(
-                                                        backend,
-                                                        text_chars = app.ocr_text.chars().count(),
-                                                        "Image OCR completed"
-                                                    );
-                                                }
-                                                Err(error) => {
-                                                    app.ocr_status = format!("识别失败：{error:#}");
-                                                    app.ocr_text.clear();
-                                                    tracing::warn!(
-                                                        error = %format!("{error:#}"),
-                                                        "Image OCR failed"
-                                                    );
-                                                }
-                                            }
-                                            cx.notify();
-                                        });
-                                    });
-                                    this.ocr_task = Some(task);
-                                }
-                                Ok(None) => tracing::info!("Image OCR file selection cancelled"),
-                                Err(error) => {
-                                    this.ocr_status = format!("打开图片失败：{error:#}");
-                                    tracing::warn!(error = %format!("{error:#}"), "Image OCR file picker failed");
-                                }
+                            if !this.iphonemirror_active {
+                                this.ocr_status = "请先连接 iPhone 并开始投屏".to_owned();
+                                this.ocr_text.clear();
+                                this.show_ocr_result = true;
+                                cx.notify();
+                                return;
                             }
+                            this.ocr_status = "正在抓取投屏画面并识别文字…".to_owned();
+                            this.ocr_text.clear();
+                            this.ocr_elapsed_ms = None;
+                            this.show_ocr_result = false;
+                            let preview_window = Arc::clone(&this.iphonemirror_preview_window);
+                            let started_at = std::time::Instant::now();
+                            let task = cx.spawn(async move |this, cx| {
+                                let result = cx.background_executor().spawn(async move {
+                                    let path = {
+                                        let preview = preview_window.lock()
+                                            .map_err(|_| anyhow::anyhow!("iPhone 预览窗口状态暂时不可用"))?;
+                                        let preview = preview.as_ref()
+                                            .ok_or_else(|| anyhow::anyhow!("iPhone 预览窗口尚未准备好"))?;
+                                        preview.capture_for_ocr()?
+                                    };
+                                    let recognized = rust_phone_control::ocr::recognize_path_cached(&path);
+                                    let _ = std::fs::remove_file(&path);
+                                    recognized
+                                }).await;
+                                let elapsed_ms = started_at.elapsed().as_millis();
+                                let _ = this.update(cx, |app, cx| {
+                                    app.ocr_elapsed_ms = Some(elapsed_ms);
+                                    match result {
+                                        Ok((backend, text, performance)) => {
+                                            app.ocr_status = if text.trim().is_empty() {
+                                                format!(
+                                                    "识别完成 · {backend} · 未检测到文字 · 初始化 {} ms · 解码 {} ms · 推理 {} ms",
+                                                    performance.model_init_ms,
+                                                    performance.image_decode_ms,
+                                                    performance.inference_ms
+                                                )
+                                            } else {
+                                                format!(
+                                                    "识别完成 · {backend} · 初始化 {} ms · 解码 {} ms · 推理 {} ms",
+                                                    performance.model_init_ms,
+                                                    performance.image_decode_ms,
+                                                    performance.inference_ms
+                                                )
+                                            };
+                                            app.ocr_text = text;
+                                            app.show_ocr_result = true;
+                                            tracing::info!(
+                                                backend,
+                                                text_chars = app.ocr_text.chars().count(),
+                                                elapsed_ms,
+                                                "Live iPhone preview OCR completed"
+                                            );
+                                        }
+                                        Err(error) => {
+                                            app.ocr_status = format!("识别失败：{error:#}");
+                                            app.ocr_text.clear();
+                                            app.show_ocr_result = true;
+                                            tracing::warn!(
+                                                error = %format!("{error:#}"),
+                                                "Live iPhone preview OCR failed"
+                                            );
+                                        }
+                                    }
+                                    cx.notify();
+                                });
+                            });
+                            this.ocr_task = Some(task);
                             cx.notify();
                         })),
                 )
