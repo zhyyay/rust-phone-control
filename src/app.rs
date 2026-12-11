@@ -1827,20 +1827,27 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                     let started_at = std::time::Instant::now();
                                     let task = cx.spawn(async move |this, cx| {
                                         let result = cx.background_executor().spawn(async move {
-                                            let mut engine = rust_phone_control::ocr::OcrEngine::new_auto()?;
-                                            let backend = engine.backend_name().to_owned();
-                                            let text = engine.recognize_path(&path)?;
-                                            Ok::<_, anyhow::Error>((backend, text))
+                                            rust_phone_control::ocr::recognize_path_cached(&path)
                                         }).await;
                                         let elapsed_ms = started_at.elapsed().as_millis();
                                         let _ = this.update(cx, |app, cx| {
                                             app.ocr_elapsed_ms = Some(elapsed_ms);
                                             match result {
-                                                Ok((backend, text)) => {
+                                                Ok((backend, text, performance)) => {
                                                     app.ocr_status = if text.trim().is_empty() {
-                                                        format!("识别完成 · {backend} · 未检测到文字")
+                                                        format!(
+                                                            "识别完成 · {backend} · 未检测到文字 · 初始化 {} ms · 解码 {} ms · 推理 {} ms",
+                                                            performance.model_init_ms,
+                                                            performance.image_decode_ms,
+                                                            performance.inference_ms
+                                                        )
                                                     } else {
-                                                        format!("识别完成 · {backend}")
+                                                        format!(
+                                                            "识别完成 · {backend} · 初始化 {} ms · 解码 {} ms · 推理 {} ms",
+                                                            performance.model_init_ms,
+                                                            performance.image_decode_ms,
+                                                            performance.inference_ms
+                                                        )
                                                     };
                                                     app.ocr_text = text;
                                                     app.show_ocr_result = true;
