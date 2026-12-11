@@ -1148,7 +1148,7 @@ fn render_bluetooth_panel(
                                     Ok(()) => {
                                         ble::desktop::set_bound_device_id(Some(device_id));
                                         this.ble_connection_status = "iPhone 已绑定，蓝牙输入已授权".to_owned();
-                                        tracing::info!(device = %device_name.as_deref().unwrap_or("iPhone"), "Bluetooth HID device bound and authorized");
+                                        tracing::info!(device = %this.app_settings.bound_ble_device_name.as_deref().unwrap_or("iPhone"), "Bluetooth HID device bound and authorized");
                                     }
                                     Err(error) => {
                                         this.app_settings.bound_ble_device_id = previous_id;
