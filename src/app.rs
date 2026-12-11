@@ -1780,25 +1780,30 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                             .ok_or_else(|| anyhow::anyhow!("iPhone 预览窗口尚未准备好"))?;
                                         preview.capture_for_ocr()?
                                     };
+                                    let (path, capture_ms) = path;
                                     let recognized = rust_phone_control::ocr::recognize_path_cached(&path);
                                     let _ = std::fs::remove_file(&path);
-                                    recognized
+                                    recognized.map(|(backend, text, performance)| {
+                                        (backend, text, performance, capture_ms)
+                                    })
                                 }).await;
                                 let elapsed_ms = started_at.elapsed().as_millis();
                                 let _ = this.update(cx, |app, cx| {
                                     app.ocr_elapsed_ms = Some(elapsed_ms);
                                     match result {
-                                        Ok((backend, text, performance)) => {
+                                        Ok((backend, text, performance, capture_ms)) => {
                                             app.ocr_status = if text.trim().is_empty() {
                                                 format!(
-                                                    "识别完成 · {backend} · 未检测到文字 · 初始化 {} ms · 解码 {} ms · 推理 {} ms",
+                                                    "识别完成 · {backend} · 未检测到文字 · 截图 {} ms · 初始化 {} ms · 解码 {} ms · 推理 {} ms",
+                                                    capture_ms,
                                                     performance.model_init_ms,
                                                     performance.image_decode_ms,
                                                     performance.inference_ms
                                                 )
                                             } else {
                                                 format!(
-                                                    "识别完成 · {backend} · 初始化 {} ms · 解码 {} ms · 推理 {} ms",
+                                                    "识别完成 · {backend} · 截图 {} ms · 初始化 {} ms · 解码 {} ms · 推理 {} ms",
+                                                    capture_ms,
                                                     performance.model_init_ms,
                                                     performance.image_decode_ms,
                                                     performance.inference_ms
