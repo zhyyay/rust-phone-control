@@ -910,10 +910,47 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                         if receiver_running {
                             this.airplay_status = stop_airplay_status();
                             reset_iphonemirror_ui_state(this);
-                        } else {
-                            this.airplay_status = start_legacy_airplay_from_ui(this);
+                            cx.notify();
+                            return;
                         }
+
+                        // Do not initialize the native iPhoneMirror runtime on the GPUI
+                        // event thread. Mark the button busy immediately, then start the
+                        // receiver on the background executor so the UI stays responsive.
+                        this.iphonemirror_busy = true;
+                        this.airplay_status = "正在启动 iPhoneMirror 接收服务…".to_owned();
+                        this.iphonemirror_status = "正在启动 iPhoneMirror 接收服务…".to_owned();
+                        this.iphonemirror_devices.clear();
                         cx.notify();
+
+                        let task = cx.spawn(async move |this, cx| {
+                            let result = cx.background_executor().spawn(async move {
+                                crate::airplay::start()?;
+                                crate::airplay::iphonemirror_wireless_devices()
+                            }).await;
+                            let _ = this.update(cx, |app, cx| {
+                                app.iphonemirror_busy = false;
+                                match result {
+                                    Ok(devices) => {
+                                        app.airplay_status = "iPhoneMirror 接收服务运行中".to_owned();
+                                        app.iphonemirror_status = format!(
+                                            "iPhoneMirror 接收服务运行中，发现 {} 台设备；请在 iPhone 控制中心打开屏幕镜像",
+                                            devices.len()
+                                        );
+                                        app.iphonemirror_devices = devices;
+                                        tracing::info!("AirPlay receiver startup completed from background task");
+                                    }
+                                    Err(error) => {
+                                        let message = format!("{error:#}");
+                                        app.airplay_status = format!("启动失败：{message}");
+                                        app.iphonemirror_status = format!("接收服务启动失败：{message}");
+                                        tracing::error!(error = %message, "Background AirPlay receiver startup failed");
+                                    }
+                                }
+                                cx.notify();
+                            });
+                        });
+                        this.iphonemirror_task = Some(task);
                     }))
             }
         )
