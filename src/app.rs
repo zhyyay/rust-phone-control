@@ -1717,7 +1717,6 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                             Ok::<_, anyhow::Error>((backend, text))
                                         }).await;
                                         let _ = this.update(cx, |app, cx| {
-                                            app.ocr_task = None;
                                             match result {
                                                 Ok((backend, text)) => {
                                                     app.ocr_status = if text.trim().is_empty() {
