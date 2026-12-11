@@ -1661,6 +1661,7 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                 .gap_1()
                 .child(
                     Button::new("preview-screenshot")
+                        .icon(fluent_icon(include_bytes!("../assets/fluent/camera-20-regular.svg")))
                         .label("截图")
                         .tooltip("截取当前 iPhone 画面并保存为 PNG")
                         .ghost()
