@@ -1073,30 +1073,29 @@ fn render_bluetooth_panel(
         .w_full()
         .min_w(px(0.))
         .gap_2()
-        .p_3()
-        .bg(gpui_kit::rgb(0xF9FAFB))
-        .border_1()
-        .border_color(gpui_kit::rgb(0xE5E7EB))
         .child(
-            div().flex().items_center().justify_between()
-                .h(px(32.))
-                .child(div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("蓝牙控制")))
-                .child(div().text_color(gpui_kit::rgb(status_color)).child(Label::new(if bound { "● 已绑定" } else { "○ 未绑定" }))),
+            div().flex().items_center().justify_between().h(px(32.))
+                .child(
+                    div().text_color(gpui_kit::rgb(0x111827)).text_size(px(14.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(Label::new("蓝牙控制")),
+                )
+                .child(
+                    div().text_color(gpui_kit::rgb(status_color)).text_size(px(12.))
+                        .child(Label::new(if bound { "● 已绑定" } else { "○ 未绑定" })),
+                ),
         )
         .child(
-            div().flex().flex_col().gap_2().p_3()
-                .bg(gpui_kit::rgb(if bound { 0xF0FDF4 } else { 0xEFF6FF }))
-                .border_1()
-                .border_color(gpui_kit::rgb(if bound { 0xBBF7D0 } else { 0xBFDBFE }))
+            div().flex().flex_col().gap_1()
                 .child(Label::new(if bound { saved_name.to_owned() } else { "连接 iPhone".to_owned() }))
-                .child(div().text_color(gpui_kit::rgb(status_color)).child(Label::new(status_text))),
+                .child(div().text_color(gpui_kit::rgb(status_color)).text_size(px(12.))
+                    .child(Label::new(status_text))),
         );
 
     if bound || app.app_settings.bound_ble_device_id.is_some() {
         panel = panel.child(
-            div().flex().flex_col().gap_2().p_3()
-                .bg(gpui_kit::rgb(0xF9FAFB))
-                .border_1().border_color(gpui_kit::rgb(0xE5E7EB))
+            div().flex().flex_col().gap_1()
+                .pt_1()
                 .child(Label::new("设备信息"))
                 .child(Label::new(format!("已绑定设备：{saved_name}")))
                 .child(Label::new(format!("当前连接：{}", active_name.as_deref().unwrap_or("无"))))
@@ -1123,9 +1122,7 @@ fn render_bluetooth_panel(
         );
     } else {
         panel = panel.child(
-            div().flex().flex_col().gap_2().p_3()
-                .bg(gpui_kit::rgb(0xF9FAFB))
-                .border_1().border_color(gpui_kit::rgb(0xE5E7EB))
+            div().flex().flex_col().gap_1().pt_1()
                 .child(Label::new("在 iPhone 上完成连接"))
                 .child(Label::new("1. 打开「设置」→「辅助功能」"))
                 .child(Label::new("2. 进入「触控」→「辅助触控」"))
