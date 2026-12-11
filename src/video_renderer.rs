@@ -1536,9 +1536,15 @@ unsafe extern "system" fn native_preview_wndproc(
                     hit_test_count = count,
                     preview_hwnd = format!("{hwnd_raw:#x}"),
                     overlay_hwnd = format!("{:#x}", NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get)),
-                    "Native preview child received WM_NCHITTEST"
+                    "Native preview child received WM_NCHITTEST; forcing HTCLIENT"
                 );
             }
+            // The video backend's original WndProc may report a transparent or
+            // non-client hit result. In that case Windows keeps asking for hit
+            // tests but routes subsequent mouse movement to another window.
+            // This preview child owns the full interactive phone surface, so
+            // explicitly claim its client area and receive WM_MOUSEMOVE.
+            return windows_062::Win32::Foundation::LRESULT(HTCLIENT as isize);
         }
         WM_SETCURSOR if (lparam.0 as u32 & 0xffff) == HTCLIENT as u32 => {
             // Install an actual transparent cursor so Windows/GPUI cannot
