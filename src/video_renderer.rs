@@ -86,6 +86,8 @@ static DEVICE_REMOVAL_HRESULT: std::sync::atomic::AtomicU32 = std::sync::atomic:
 static DEVICE_RECOVERY_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
 /// Rate-limited native preview mouse-move diagnostics.
 static NATIVE_PREVIEW_MOUSE_MOVE_MESSAGES: AtomicU64 = AtomicU64::new(0);
+/// Rate-limited diagnostics proving that the independent pointer overlay paints.
+static NATIVE_PREVIEW_OVERLAY_PAINT_MESSAGES: AtomicU64 = AtomicU64::new(0);
 /// Generation-tagged recovery phase. Packing both values into one atomic
 /// prevents an older frame from clearing the state of a newer recovery.
 static DEVICE_RECOVERY_STATE: AtomicU64 =
@@ -1391,6 +1393,17 @@ unsafe extern "system" fn native_preview_overlay_wndproc(
                 draw(x - 5, y - 5, x + 5, y + 5, 0x00ffffff);
                 draw(x - 3, y - 3, x + 3, y + 3, 0x00101820);
             }
+            let paint_count = NATIVE_PREVIEW_OVERLAY_PAINT_MESSAGES.fetch_add(1, Ordering::Relaxed) + 1;
+            if paint_count == 1 || paint_count % 120 == 0 {
+                tracing::info!(
+                    paint_count,
+                    overlay_hwnd = format!("{:#x}", hwnd.0 as isize),
+                    client_width = width,
+                    client_height = height,
+                    pointer = ?NATIVE_PREVIEW_OVERLAY_POINT.with(Cell::get),
+                    "Native preview pointer overlay WM_PAINT completed"
+                );
+            }
             let _ = unsafe { EndPaint(hwnd, &paint) };
             return LRESULT(0);
         }
@@ -1455,6 +1468,11 @@ fn create_native_preview_overlay(parent: HWND) -> anyhow::Result<isize> {
     NATIVE_PREVIEW_OVERLAY_ORIGINAL_WNDPROC.with(|slot| slot.set(previous));
     NATIVE_PREVIEW_OVERLAY_HWND.with(|slot| slot.set(hwnd.0 as isize));
     unsafe { ShowWindow(hwnd, SW_SHOW) };
+    tracing::info!(
+        parent_hwnd = format!("{:#x}", parent.0 as isize),
+        overlay_hwnd = format!("{:#x}", hwnd.0 as isize),
+        "Native preview pointer overlay created"
+    );
     Ok(hwnd.0 as isize)
 }
 
@@ -1582,6 +1600,10 @@ unsafe extern "system" fn native_preview_wndproc(
                 tracing::info!(
                     move_count,
                     hwnd = format!("{hwnd_raw:#x}"),
+                    overlay_hwnd = format!("{:#x}", overlay_raw),
+                    pointer_x = x,
+                    pointer_y = y,
+                    cursor_handle = ?native_preview_touch_cursor().map(|cursor| cursor.0 as isize),
                     generation,
                     ble_state = ?crate::input::ble::desktop::connection_state(),
                     "Native preview mouse-move messages received"
