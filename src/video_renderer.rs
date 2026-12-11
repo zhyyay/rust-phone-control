@@ -1229,31 +1229,11 @@ fn native_preview_touch_cursor() -> Option<HCURSOR> {
         return Some(cursor);
     }
 
-    // The desktop arrow must be invisible over the phone image. The
-    // independently composited overlay paints the visible touch marker.
+    // The overlay is the single source of the visible touch marker. Keep the
+    // OS cursor fully transparent here; drawing a second dot in the cursor
+    // caused two concentric circles while the overlay was active.
     const SIZE: i32 = 20;
-    // A visible black touch point with a crisp white outline. The previous
-    // all-zero DIB produced a fully transparent cursor, so if the independent
-    // overlay repaint was delayed or clipped there was no pointer feedback.
-    let mut pixels = vec![0u32; (SIZE * SIZE) as usize];
-    let center = (SIZE - 1) as f32 / 2.0;
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let dx = x as f32 - center;
-            let dy = y as f32 - center;
-            let distance = (dx * dx + dy * dy).sqrt();
-            let pixel = if distance <= 5.5 {
-                Some(0xFF101820)
-            } else if distance <= 8.0 {
-                Some(0xFFFFFFFF)
-            } else {
-                None
-            };
-            if let Some(color) = pixel {
-                pixels[(y * SIZE + x) as usize] = color;
-            }
-        }
-    }
+    let pixels = vec![0u32; (SIZE * SIZE) as usize];
     let mut info = BITMAPINFO::default();
     info.bmiHeader = BITMAPINFOHEADER {
         biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -1352,47 +1332,12 @@ unsafe extern "system" fn native_preview_overlay_wndproc(
             let hdc = unsafe { BeginPaint(hwnd, &mut paint) };
             let mut rect = RECT::default();
             let _ = unsafe { GetClientRect(hwnd, &mut rect) };
-            // The overlay is transparent except for the four corner masks.
-            // This gives the native video child a clean rounded phone silhouette
-            // without clipping the video HWND (which previously exposed black
-            // parent-window pixels at the corners).
+            // The video shader already renders the rounded phone silhouette.
+            // Keep this overlay transparent apart from the pointer marker;
+            // repainting opaque corner masks on every mouse move caused
+            // visible flashes at all four corners.
             let key = unsafe { CreateSolidBrush(COLORREF(0x00ff00ff)) };
             let _ = unsafe { FillRect(hdc, &rect, key) };
-            let width = rect.right - rect.left;
-            let height = rect.bottom - rect.top;
-            if width > 0 && height > 0 {
-                // Keep the native overlay mask in the same coordinate space
-                // as the video shader's 0.08 portrait-height corner radius.
-                // A fixed 44px mask left a dark crescent on larger previews and
-                // changed shape with Windows display scaling.
-                let corner_radius = ((height as f32) * 0.080)
-                    .round()
-                    .clamp(1.0, (width.min(height) / 2).max(1) as f32) as i32;
-                let full = unsafe { CreateRectRgn(0, 0, width, height) };
-                let rounded = unsafe {
-                    CreateRoundRectRgn(0, 0, width + 1, height + 1,
-                        corner_radius * 2, corner_radius * 2)
-                };
-                let outside = unsafe { CreateRectRgn(0, 0, 1, 1) };
-                if !full.is_invalid() && !rounded.is_invalid() && !outside.is_invalid() {
-                    let _ = unsafe {
-                        CombineRgn(
-                            Some(outside),
-                            Some(full),
-                            Some(rounded),
-                            windows_062::Win32::Graphics::Gdi::RGN_DIFF,
-                        )
-                    };
-                    // Match the D3D swap-chain clear color to avoid a visible
-                    // dark/gray rim around the rounded preview corners.
-                    let corner_brush = unsafe { CreateSolidBrush(COLORREF(0x00ffffff)) };
-                    let _ = unsafe { FillRgn(hdc, outside, corner_brush) };
-                    let _ = unsafe { DeleteObject(corner_brush.into()) };
-                }
-                if !full.is_invalid() { let _ = unsafe { DeleteObject(full.into()) }; }
-                if !rounded.is_invalid() { let _ = unsafe { DeleteObject(rounded.into()) }; }
-                if !outside.is_invalid() { let _ = unsafe { DeleteObject(outside.into()) }; }
-            }
             let _ = unsafe { DeleteObject(key.into()) };
 
             if let Some((x, y)) = NATIVE_PREVIEW_OVERLAY_POINT.with(Cell::get) {
