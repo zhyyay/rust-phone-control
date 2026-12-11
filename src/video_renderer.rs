@@ -1203,17 +1203,6 @@ pub(crate) fn update_native_preview_hover_dot() -> bool {
     true
 }
 
-#[inline]
-fn refresh_native_preview_overlay(overlay_raw: isize) {
-    if overlay_raw == 0 {
-        return;
-    }
-    let overlay = HWND(overlay_raw as *mut c_void);
-    unsafe {
-        let _ = InvalidateRect(Some(overlay), None, false);
-    }
-}
-
 pub(crate) fn hide_native_preview_hover_dot() {
     NATIVE_PREVIEW_OVERLAY_POINT.with(|slot| slot.set(None));
 }
@@ -1354,8 +1343,6 @@ unsafe extern "system" fn native_preview_overlay_wndproc(
             let key = unsafe { CreateSolidBrush(COLORREF(0x00ff00ff)) };
             let _ = unsafe { FillRect(hdc, &rect, key) };
             let _ = unsafe { DeleteObject(key.into()) };
-            let width = rect.right - rect.left;
-            let height = rect.bottom - rect.top;
             if width > 0 && height > 0 {
                 let corner_radius = ((height as f32) * 0.080)
                     .round()
@@ -1584,8 +1571,7 @@ unsafe extern "system" fn native_preview_wndproc(
             resize_native_preview_overlay(hwnd);
         }
         WM_MOUSEMOVE => {
-            // Keep the OS arrow hidden while the independent overlay follows
-            // the pointer and paints the on-screen touch dot.
+            // Replace the OS arrow with one native circular touch marker.
             unsafe { SetCursor(native_preview_touch_cursor()) };
             let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
             if !NATIVE_PREVIEW_TRACKING_MOUSE.with(Cell::get) {
