@@ -11,6 +11,47 @@ use std::path::Path;
 
 pub use ppocr_rs::{TextBlock};
 
+/// Show a native Windows file picker for an image to recognize.
+pub fn select_image_file() -> Result<Option<std::path::PathBuf>> {
+    #[cfg(windows)]
+    {
+        use std::process::Command;
+
+        let script = r#"
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.OpenFileDialog
+$dialog.Title = '选择要识别的图片'
+$dialog.Filter = '图片文件|*.png;*.jpg;*.jpeg;*.bmp;*.webp|所有文件|*.*'
+$dialog.Multiselect = $false
+if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    Write-Output $dialog.FileName
+    exit 0
+}
+exit 2
+"#;
+        let output = Command::new("powershell")
+            .args(["-NoProfile", "-STA", "-Command", script])
+            .output()
+            .context("failed to launch Windows image picker")?;
+        if output.status.code() == Some(2) {
+            return Ok(None);
+        }
+        anyhow::ensure!(
+            output.status.success(),
+            "Windows image picker failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+        let path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        anyhow::ensure!(!path.is_empty(), "image picker returned an empty path");
+        Ok(Some(std::path::PathBuf::from(path)))
+    }
+    #[cfg(not(windows))]
+    {
+        anyhow::bail!("image file selection is currently supported on Windows only")
+    }
+}
+
 /// Local OCR engine backed by PP-OCRv6 Tiny.
 pub struct OcrEngine {
     engine: OcrLite,
@@ -223,4 +264,3 @@ fn directml_session_builder(
         .with_memory_pattern(false)?;
     Ok(builder.with_execution_providers([ort::ep::DirectML::default().build()])?)
 }
-\n
