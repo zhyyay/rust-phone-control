@@ -901,7 +901,14 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                     .icon(button_icon)
                     .label(button_label)
                     .on_click(cx.listener(|this, _, _, cx| {
+                        tracing::info!(
+                            busy = this.iphonemirror_busy,
+                            active = this.iphonemirror_active,
+                            airplay_status = %this.airplay_status,
+                            "AirPlay header toggle button click received"
+                        );
                         if this.iphonemirror_busy {
+                            tracing::warn!("Ignoring AirPlay toggle click because startup is already busy");
                             return;
                         }
                         let receiver_running = this.airplay_status.contains("运行中")
