@@ -278,6 +278,8 @@ mod fallback_result_tests {
 pub struct PhoneControlApp {
     /// 0 = AirPlay, 1 = USB. USB capture is wired in a later backend step.
     transport_mode: u8,
+    /// Show USB connection and driver preparation guidance.
+    show_usb_setup_prompt: bool,
     airplay_status: String,
     ble_connection_status: String,
     apple_driver_mode: bool,
@@ -714,11 +716,70 @@ impl Render for PhoneControlApp {
                     .bg(gpui_kit::rgb(0xFFFFFF))
                     .text_color(cx.theme().foreground)
                     .child(header)
+                    .when(self.show_usb_setup_prompt, |this| {
+                        this.child(render_usb_setup_prompt(cx))
+                    })
                     .child(body),
             );
         crate::logging::startup_checkpoint("render: element tree built");
         root
     }
+}
+
+fn render_usb_setup_prompt(cx: &Context<PhoneControlApp>) -> impl IntoElement {
+    div()
+        .mx_4()
+        .mt_3()
+        .mb_2()
+        .p_4()
+        .rounded(px(12.))
+        .border_1()
+        .border_color(gpui_kit::rgb(0xBFDBFE))
+        .bg(gpui_kit::rgb(0xEFF6FF))
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(fluent_icon(include_bytes!("../assets/fluent/usb-plug-24-regular.svg")))
+                .child(Label::new("USB 有线连接准备")),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(Label::new("1. 使用支持数据传输的 USB 线连接 iPhone 和电脑。"))
+                .child(Label::new("2. 解锁 iPhone；首次连接时，在手机上点击“信任此电脑”，并输入锁屏密码。"))
+                .child(Label::new("3. 在电脑的驱动管理器中安装或修复 Apple USB 支持及 USB 采集驱动。"))
+                .child(Label::new("4. 驱动准备完成后重新连接设备，并刷新设备列表。")),
+        )
+        .child(
+            div()
+                .p_3()
+                .rounded(px(8.))
+                .bg(gpui_kit::rgb(0xFFF7ED))
+                .border_1()
+                .border_color(gpui_kit::rgb(0xFED7AA))
+                .child(Label::new("注意：信任授权通常只需对这台电脑完成一次；更换电脑需要重新信任。当前版本尚未接入 USB 画面采集后端，选择 USB 仅显示连接准备说明，暂不能开始 USB 投屏。")),
+        )
+        .child(
+            div()
+                .flex()
+                .justify_end()
+                .child(
+                    Button::new("usb-setup-prompt-dismiss")
+                        .label("知道了")
+                        .primary()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_usb_setup_prompt = false;
+                            cx.notify();
+                        })),
+                ),
+        )
 }
 
 fn fluent_icon(data: &'static [u8]) -> Icon {
@@ -890,6 +951,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                             return;
                         }
                         this.transport_mode = 0;
+                        this.show_usb_setup_prompt = false;
                         cx.notify();
                     }))
                 })
@@ -904,6 +966,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                             return;
                         }
                         this.transport_mode = 1;
+                        this.show_usb_setup_prompt = true;
                         cx.notify();
                     }))
                 }),
