@@ -1200,7 +1200,6 @@ pub(crate) fn update_native_preview_hover_dot() -> bool {
         return false;
     }
     NATIVE_PREVIEW_OVERLAY_POINT.with(|slot| slot.set(Some((point.x, point.y))));
-    refresh_native_preview_overlay(overlay_raw);
     true
 }
 
@@ -1217,8 +1216,6 @@ fn refresh_native_preview_overlay(overlay_raw: isize) {
 
 pub(crate) fn hide_native_preview_hover_dot() {
     NATIVE_PREVIEW_OVERLAY_POINT.with(|slot| slot.set(None));
-    let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
-    refresh_native_preview_overlay(overlay_raw);
 }
 
 fn native_preview_touch_cursor() -> Option<HCURSOR> {
@@ -1229,11 +1226,28 @@ fn native_preview_touch_cursor() -> Option<HCURSOR> {
         return Some(cursor);
     }
 
-    // The overlay is the single source of the visible touch marker. Keep the
-    // OS cursor fully transparent here; drawing a second dot in the cursor
-    // caused two concentric circles while the overlay was active.
+    // Use the native cursor itself as the only moving touch marker. The
+    // layered child remains responsible only for the stationary corner mask.
     const SIZE: i32 = 20;
-    let pixels = vec![0u32; (SIZE * SIZE) as usize];
+    let mut pixels = vec![0u32; (SIZE * SIZE) as usize];
+    let center = (SIZE - 1) as f32 / 2.0;
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let dx = x as f32 - center;
+            let dy = y as f32 - center;
+            let distance = (dx * dx + dy * dy).sqrt();
+            let pixel = if distance <= 5.5 {
+                Some(0xFF101820)
+            } else if distance <= 8.0 {
+                Some(0xFFFFFFFF)
+            } else {
+                None
+            };
+            if let Some(pixel) = pixel {
+                pixels[(y * SIZE + x) as usize] = pixel;
+            }
+        }
+    }
     let mut info = BITMAPINFO::default();
     info.bmiHeader = BITMAPINFOHEADER {
         biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -1334,27 +1348,40 @@ unsafe extern "system" fn native_preview_overlay_wndproc(
             let _ = unsafe { GetClientRect(hwnd, &mut rect) };
             let width = rect.right - rect.left;
             let height = rect.bottom - rect.top;
-            // The video shader already renders the rounded phone silhouette.
-            // Keep this overlay transparent apart from the pointer marker;
-            // repainting opaque corner masks on every mouse move caused
-            // visible flashes at all four corners.
+            // The overlay is repainted only when its size changes. Its
+            // magenta color key keeps the center transparent; opaque white
+            // corner masks cover the square swap-chain corners.
             let key = unsafe { CreateSolidBrush(COLORREF(0x00ff00ff)) };
             let _ = unsafe { FillRect(hdc, &rect, key) };
             let _ = unsafe { DeleteObject(key.into()) };
-
-            if let Some((x, y)) = NATIVE_PREVIEW_OVERLAY_POINT.with(Cell::get) {
-                let draw = |left: i32, top: i32, right: i32, bottom: i32, color: u32| {
-                    let brush = unsafe {
-                        CreateSolidBrush(COLORREF(color))
-                    };
-                    let previous = unsafe { SelectObject(hdc, brush.into()) };
-                    let _ = unsafe { Ellipse(hdc, left, top, right, bottom) };
-                    let _ = unsafe { SelectObject(hdc, previous) };
-                    let _ = unsafe { DeleteObject(brush.into()) };
+            let width = rect.right - rect.left;
+            let height = rect.bottom - rect.top;
+            if width > 0 && height > 0 {
+                let corner_radius = ((height as f32) * 0.080)
+                    .round()
+                    .clamp(1.0, (width.min(height) / 2).max(1) as f32) as i32;
+                let full = unsafe { CreateRectRgn(0, 0, width, height) };
+                let rounded = unsafe {
+                    CreateRoundRectRgn(0, 0, width + 1, height + 1,
+                        corner_radius * 2, corner_radius * 2)
                 };
-                // Small neutral pointer dot, clearly separate from phone touch feedback.
-                draw(x - 5, y - 5, x + 5, y + 5, 0x00ffffff);
-                draw(x - 3, y - 3, x + 3, y + 3, 0x00101820);
+                let outside = unsafe { CreateRectRgn(0, 0, 1, 1) };
+                if !full.is_invalid() && !rounded.is_invalid() && !outside.is_invalid() {
+                    let _ = unsafe {
+                        CombineRgn(
+                            Some(outside),
+                            Some(full),
+                            Some(rounded),
+                            windows_062::Win32::Graphics::Gdi::RGN_DIFF,
+                        )
+                    };
+                    let corner_brush = unsafe { CreateSolidBrush(COLORREF(0x00ffffff)) };
+                    let _ = unsafe { FillRgn(hdc, outside, corner_brush) };
+                    let _ = unsafe { DeleteObject(corner_brush.into()) };
+                }
+                if !full.is_invalid() { let _ = unsafe { DeleteObject(full.into()) }; }
+                if !rounded.is_invalid() { let _ = unsafe { DeleteObject(rounded.into()) }; }
+                if !outside.is_invalid() { let _ = unsafe { DeleteObject(outside.into()) }; }
             }
             let paint_count = NATIVE_PREVIEW_OVERLAY_PAINT_MESSAGES.fetch_add(1, Ordering::Relaxed) + 1;
             if paint_count == 1 || paint_count % 120 == 0 {
@@ -1560,9 +1587,7 @@ unsafe extern "system" fn native_preview_wndproc(
             // Keep the OS arrow hidden while the independent overlay follows
             // the pointer and paints the on-screen touch dot.
             unsafe { SetCursor(native_preview_touch_cursor()) };
-            NATIVE_PREVIEW_OVERLAY_POINT.with(|point| point.set(Some((x as i32, y as i32))));
             let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
-            refresh_native_preview_overlay(overlay_raw);
             if !NATIVE_PREVIEW_TRACKING_MOUSE.with(Cell::get) {
                 let mut tracking = TRACKMOUSEEVENT {
                     cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -1645,9 +1670,7 @@ unsafe extern "system" fn native_preview_wndproc(
         WM_MOUSELEAVE => {
             unsafe { SetCursor(LoadCursorW(None, IDC_ARROW).ok()) };
             NATIVE_PREVIEW_TRACKING_MOUSE.with(|tracking| tracking.set(false));
-            NATIVE_PREVIEW_OVERLAY_POINT.with(|point| point.set(None));
             let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
-            refresh_native_preview_overlay(overlay_raw);
             NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
         }
         WM_MOUSEWHEEL => {
