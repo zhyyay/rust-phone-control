@@ -1149,7 +1149,6 @@ thread_local! {
     /// HWND currently associated with the thread-local subclass procedure.
     static NATIVE_PREVIEW_SUBCLASS_HWND: Cell<isize> = const { Cell::new(0) };
     /// Small touch-dot cursor used only while the pointer is over the native phone preview.
-    static NATIVE_PREVIEW_TOUCH_CURSOR: Cell<isize> = const { Cell::new(0) };
     /// Transparent child window that paints the preview's independent hover indicator.
     static NATIVE_PREVIEW_OVERLAY_HWND: Cell<isize> = const { Cell::new(0) };
     static NATIVE_PREVIEW_OVERLAY_ORIGINAL_WNDPROC: Cell<isize> = const { Cell::new(0) };
@@ -1205,81 +1204,6 @@ pub(crate) fn update_native_preview_hover_dot() -> bool {
 
 pub(crate) fn hide_native_preview_hover_dot() {
     NATIVE_PREVIEW_OVERLAY_POINT.with(|slot| slot.set(None));
-}
-
-fn native_preview_touch_cursor() -> Option<HCURSOR> {
-    if let Some(cursor) = NATIVE_PREVIEW_TOUCH_CURSOR.with(|slot| {
-        let raw = slot.get();
-        (raw != 0).then_some(HCURSOR(raw as *mut c_void))
-    }) {
-        return Some(cursor);
-    }
-
-    // Use the native cursor itself as the only moving touch marker. The
-    // layered child remains responsible only for the stationary corner mask.
-    const SIZE: i32 = 20;
-    let mut pixels = vec![0u32; (SIZE * SIZE) as usize];
-    let center = (SIZE - 1) as f32 / 2.0;
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let dx = x as f32 - center;
-            let dy = y as f32 - center;
-            let distance = (dx * dx + dy * dy).sqrt();
-            let pixel = if distance <= 5.5 {
-                Some(0xFF101820)
-            } else if distance <= 8.0 {
-                Some(0xFFFFFFFF)
-            } else {
-                None
-            };
-            if let Some(pixel) = pixel {
-                pixels[(y * SIZE + x) as usize] = pixel;
-            }
-        }
-    }
-    let mut info = BITMAPINFO::default();
-    info.bmiHeader = BITMAPINFOHEADER {
-        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-        biWidth: SIZE,
-        biHeight: -SIZE,
-        biPlanes: 1,
-        biBitCount: 32,
-        biCompression: BI_RGB.0,
-        ..Default::default()
-    };
-
-    let mut bits = std::ptr::null_mut();
-    let color_bitmap =
-        unsafe { CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0) }.ok()?;
-    if bits.is_null() {
-        unsafe { let _ = DeleteObject(color_bitmap.into()); }
-        return None;
-    }
-    unsafe {
-        std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits.cast::<u32>(), pixels.len());
-    }
-
-    let mask_bitmap = unsafe { CreateBitmap(SIZE, SIZE, 1, 1, None) };
-    if mask_bitmap.0.is_null() {
-        unsafe { let _ = DeleteObject(color_bitmap.into()); }
-        return None;
-    }
-    let icon_info = ICONINFO {
-        fIcon: BOOL(0),
-        xHotspot: (SIZE / 2) as u32,
-        yHotspot: (SIZE / 2) as u32,
-        hbmMask: mask_bitmap,
-        hbmColor: color_bitmap,
-    };
-    let icon = unsafe { CreateIconIndirect(&icon_info) };
-    unsafe {
-        let _ = DeleteObject(color_bitmap.into());
-        let _ = DeleteObject(mask_bitmap.into());
-    }
-    let icon = icon.ok()?;
-    let cursor = HCURSOR(icon.0);
-    NATIVE_PREVIEW_TOUCH_CURSOR.with(|slot| slot.set(cursor.0 as isize));
-    Some(cursor)
 }
 
 fn resize_native_preview_overlay(parent: HWND) {
@@ -1510,7 +1434,10 @@ unsafe extern "system" fn native_preview_wndproc(
         WM_SETCURSOR if (lparam.0 as u32 & 0xffff) == HTCLIENT as u32 => {
             // Install an actual transparent cursor so Windows/GPUI cannot
             // immediately restore the arrow after SetCursor(None).
-            unsafe { SetCursor(native_preview_touch_cursor()) };
+            // The iPhone's BLE HID pointer is rendered inside the mirrored
+            // frame. Hide the local Windows cursor to avoid two independently
+            // moving circles at different scales.
+            unsafe { SetCursor(None) };
             return windows_062::Win32::Foundation::LRESULT(1);
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONDBLCLK | WM_RBUTTONDOWN
@@ -1572,7 +1499,10 @@ unsafe extern "system" fn native_preview_wndproc(
         }
         WM_MOUSEMOVE => {
             // Replace the OS arrow with one native circular touch marker.
-            unsafe { SetCursor(native_preview_touch_cursor()) };
+            // The iPhone's BLE HID pointer is rendered inside the mirrored
+            // frame. Hide the local Windows cursor to avoid two independently
+            // moving circles at different scales.
+            unsafe { SetCursor(None) };
             let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
             if !NATIVE_PREVIEW_TRACKING_MOUSE.with(Cell::get) {
                 let mut tracking = TRACKMOUSEEVENT {
@@ -1594,7 +1524,6 @@ unsafe extern "system" fn native_preview_wndproc(
                     overlay_hwnd = format!("{:#x}", overlay_raw),
                     pointer_x = x,
                     pointer_y = y,
-                    cursor_handle = ?native_preview_touch_cursor().map(|cursor| cursor.0 as isize),
                     generation,
                     ble_state = ?crate::input::ble::desktop::connection_state(),
                     "Native preview mouse-move messages received"
