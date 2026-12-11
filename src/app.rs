@@ -1262,11 +1262,13 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
                                 .child(Label::new(app.ocr_copy_status.clone()))
                                 .child(Button::new("console-ocr-copy")
                                     .icon(fluent_icon(include_bytes!("../assets/fluent/copy-20-regular.svg")))
-                                    .tooltip("复制识别出的全部文字").ghost().compact().disabled(!has_text)
+                                    .tooltip("复制识别出的全部文字").ghost().compact()
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
-                                        this.ocr_copy_status = "已复制".to_owned();
-                                        cx.notify();
+                                        if !copy_text.trim().is_empty() {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                                            this.ocr_copy_status = "已复制".to_owned();
+                                            cx.notify();
+                                        }
                                     }))),
                         ),
                 )
