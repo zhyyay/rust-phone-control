@@ -1974,6 +1974,59 @@ impl IPhoneMirrorPreviewWindow {
         Ok(())
     }
 
+    /// Save the currently visible iPhoneMirror preview surface as a PNG screenshot.
+    /// Capture the on-screen child rectangle so the Core-owned D3D swap chain is
+    /// captured as presented, rather than trying to read back a foreign device.
+    pub(crate) fn save_screenshot(&self) -> anyhow::Result<std::path::PathBuf> {
+        use std::{process::Command, time::{SystemTime, UNIX_EPOCH}};
+
+        if self.hwnd == 0 {
+            bail!("iPhone 预览窗口尚未创建");
+        }
+        let hwnd = HWND(self.hwnd as *mut c_void);
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+            bail!("iPhone 预览窗口已经关闭");
+        }
+
+        let mut rect = RECT::default();
+        unsafe {
+            windows_062::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rect)
+        }.context("读取 iPhone 预览窗口位置失败")?;
+        let width = rect.right - rect.left;
+        let height = rect.bottom - rect.top;
+        if width < 16 || height < 16 {
+            bail!("当前没有可截图的 iPhone 画面，请先连接并开始投屏");
+        }
+
+        let pictures = std::env::var_os("USERPROFILE")
+            .map(std::path::PathBuf::from)
+            .unwrap_or(std::env::current_dir()?);
+        let directory = pictures.join("Pictures").join("Rust Phone Control").join("Screenshots");
+        std::fs::create_dir_all(&directory).context("创建截图目录失败")?;
+        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)
+            .context("读取系统时间失败")?.as_millis();
+        let path = directory.join(format!("iPhone-{timestamp}.png"));
+        let escaped_path = path.to_string_lossy().replace('\'', "''");
+
+        // Windows PowerShell's System.Drawing captures the visible D3D child
+        // from the desktop compositor and writes a standard PNG file.
+        let script = format!(
+            "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Drawing;              $bitmap=New-Object System.Drawing.Bitmap({width},{height});              $graphics=[System.Drawing.Graphics]::FromImage($bitmap);              try {{ $graphics.CopyFromScreen({left},{top},0,0,$bitmap.Size);              $bitmap.Save('{escaped_path}',[System.Drawing.Imaging.ImageFormat]::Png) }}              finally {{ $graphics.Dispose(); $bitmap.Dispose() }}",
+            left = rect.left,
+            top = rect.top,
+        );
+        let output = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script])
+            .output()
+            .context("启动 Windows 截图服务失败")?;
+        if !output.status.success() {
+            let message = String::from_utf8_lossy(&output.stderr);
+            bail!("截图失败：{}", message.trim());
+        }
+        tracing::info!(path = %path.display(), width, height, "iPhone preview screenshot saved");
+        Ok(path)
+    }
+
     pub(crate) fn destroy(&mut self) {
         if self.hwnd == 0 {
             return;
