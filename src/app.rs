@@ -276,6 +276,8 @@ mod fallback_result_tests {
 
 #[derive(Default)]
 pub struct PhoneControlApp {
+    /// 0 = AirPlay, 1 = USB. USB capture is wired in a later backend step.
+    transport_mode: u8,
     airplay_status: String,
     ble_connection_status: String,
     apple_driver_mode: bool,
@@ -873,6 +875,38 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
         )
         .child(div().flex_1())
         .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child({
+                    let button = Button::new("transport-airplay")
+                        .label("AirPlay")
+                        .compact();
+                    let button = if app.transport_mode == 0 { button.primary() } else { button.ghost() };
+                    button.on_click(cx.listener(|this, _, _, cx| {
+                        if this.iphonemirror_busy || this.iphonemirror_active || this.airplay_status.contains("运行中") {
+                            return;
+                        }
+                        this.transport_mode = 0;
+                        cx.notify();
+                    }))
+                })
+                .child({
+                    let button = Button::new("transport-usb")
+                        .label("USB")
+                        .compact();
+                    let button = if app.transport_mode == 1 { button.primary() } else { button.ghost() };
+                    button.on_click(cx.listener(|this, _, _, cx| {
+                        if this.iphonemirror_busy || this.iphonemirror_active || this.airplay_status.contains("运行中") {
+                            return;
+                        }
+                        this.transport_mode = 1;
+                        cx.notify();
+                    }))
+                }),
+        )
+        .child(
             {
                 let receiver_running = app.airplay_status.contains("运行中")
                     || app.iphonemirror_active
@@ -907,7 +941,13 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                             "AirPlay header toggle button click received"
                         );
                         if this.iphonemirror_busy {
-                            tracing::warn!("Ignoring AirPlay toggle click because startup is already busy");
+                            tracing::warn!("Ignoring projection toggle click because startup is already busy");
+                            return;
+                        }
+                        if this.transport_mode == 1 {
+                            this.airplay_status = "USB 有线投屏入口已添加，USB 采集后端尚未接入；当前不会错误启动 AirPlay。".to_owned();
+                            this.iphonemirror_status = this.airplay_status.clone();
+                            cx.notify();
                             return;
                         }
                         let receiver_running = this.airplay_status.contains("运行中")
