@@ -2327,7 +2327,10 @@ fn pending_airplay_approval_panel(
 fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
     let preview_surface_bounds = Arc::clone(&app.preview_surface_bounds);
     let preview_window = Arc::clone(&app.iphonemirror_preview_window);
-    let visible = app.iphonemirror_active;
+    // The native preview is a child HWND and is composited above GPUI. Hide it while
+    // the OCR modal is open so the GPUI modal can appear above the mirrored frame.
+    // It is automatically shown again when the modal closes.
+    let visible = app.iphonemirror_active && !app.show_ocr_result;
     let (frame_width, frame_height) = preview_frame_dimensions(&app.iphonemirror_status);
     div()
         .flex()
