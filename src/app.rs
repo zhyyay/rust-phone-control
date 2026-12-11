@@ -289,9 +289,11 @@ pub struct PhoneControlApp {
     /// Selected subsection in the settings workspace.
     active_settings_section: u8,
     app_settings: crate::app_settings::AppSettings,
-    /// Current image-to-text recognition status and output shown in the operation console.
+    /// Status and text returned by the latest local OCR operation.
     ocr_status: String,
     ocr_text: String,
+    /// Show the OCR result in a dedicated alert-style modal.
+    show_ocr_result: bool,
     ocr_task: Option<Task<()>>,
     #[cfg(windows)]
     pending_airplay_controller: Option<String>,
@@ -690,7 +692,7 @@ impl Render for PhoneControlApp {
         // Keep the entire GPUI client area on the same opaque white surface.
         // A padded gray card creates a second visible edge inside the native
         // window and cannot mask the Win32/DWM frame or native preview HWND.
-        let root = div()
+        let mut root = div()
             .flex()
             .size_full()
             .bg(gpui_kit::rgb(0xFFFFFF))
@@ -708,6 +710,9 @@ impl Render for PhoneControlApp {
                     .child(header)
                     .child(body),
             );
+        if self.show_ocr_result {
+            root = root.child(render_ocr_result_alert(self, cx));
+        }
         crate::logging::startup_checkpoint("render: element tree built");
         root
     }
@@ -1177,6 +1182,108 @@ fn render_bluetooth_panel(
     panel
 }
 
+
+fn render_ocr_result_alert(
+    app: &PhoneControlApp,
+    cx: &Context<PhoneControlApp>,
+) -> impl IntoElement {
+    let result_text = app.ocr_text.clone();
+    let copy_text = result_text.clone();
+    let status = app.ocr_status.clone();
+    let has_text = !result_text.trim().is_empty();
+
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(gpui_kit::rgb(0xE5E7EB))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .w(px(560.))
+                .max_h(px(680.))
+                .gap_3()
+                .p_4()
+                .rounded(px(12.))
+                .border_1()
+                .border_color(gpui_kit::rgb(0xD1D5DB))
+                .bg(gpui_kit::rgb(0xFFFFFF))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_color(gpui_kit::rgb(0x111827))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .child(Label::new("文字识别结果")),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(gpui_kit::rgb(0x6B7280))
+                                        .text_size(px(12.))
+                                        .child(Label::new(status)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    Button::new("ocr-copy-result")
+                                        .icon(fluent_icon(include_bytes!("../assets/fluent/copy-20-regular.svg")))
+                                        .label("复制")
+                                        .ghost()
+                                        .compact()
+                                        .on_click(cx.listener(move |_, _, _, cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                                        })),
+                                )
+                                .child(
+                                    Button::new("ocr-close-result")
+                                        .icon(fluent_icon(include_bytes!("../assets/fluent/dismiss-20-regular.svg")))
+                                        .ghost()
+                                        .compact()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.show_ocr_result = false;
+                                            cx.notify();
+                                        })),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_h(px(120.))
+                        .max_h(px(520.))
+                        .overflow_y_scrollbar()
+                        .p_3()
+                        .rounded(px(8.))
+                        .bg(gpui_kit::rgb(0xF9FAFB))
+                        .text_color(gpui_kit::rgb(0x1F2937))
+                        .child(Label::new(if has_text {
+                            result_text
+                        } else {
+                            "未检测到文字".to_owned()
+                        })),
+                ),
+        )
+}
+
 fn render_operation_console(app: &PhoneControlApp) -> impl IntoElement {
     let mut log_text = std::fs::read_to_string(std::path::Path::new("logs").join("app.log"))
         .map(|contents| {
@@ -1185,15 +1292,6 @@ fn render_operation_console(app: &PhoneControlApp) -> impl IntoElement {
             lines[start..].join("\n")
         })
         .unwrap_or_else(|_| "等待日志写入 logs/app.log…".to_owned());
-    if !app.ocr_status.is_empty() {
-        log_text.push_str("\n\n[图片文字识别]\n");
-        log_text.push_str(&app.ocr_status);
-        if !app.ocr_text.is_empty() {
-            log_text.push_str("\n");
-            log_text.push_str(&app.ocr_text);
-        }
-    }
-
     div()
         .flex()
         .flex_col()
@@ -1709,6 +1807,7 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                         .unwrap_or("图片");
                                     this.ocr_status = format!("正在识别：{display_name}");
                                     this.ocr_text.clear();
+                                    this.show_ocr_result = false;
                                     let task = cx.spawn(async move |this, cx| {
                                         let result = cx.background_executor().spawn(async move {
                                             let mut engine = rust_phone_control::ocr::OcrEngine::new_auto()?;
@@ -1725,6 +1824,7 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                         format!("识别完成 · {backend}")
                                                     };
                                                     app.ocr_text = text;
+                                                    app.show_ocr_result = true;
                                                     tracing::info!(
                                                         backend,
                                                         text_chars = app.ocr_text.chars().count(),
