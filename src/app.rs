@@ -1249,9 +1249,8 @@ fn render_ocr_result_alert(
         .left_0()
         .right_0()
         .bottom_0()
-        // Keep the OCR dialog above the native preview and every workspace
-        // section; otherwise it can appear to be part of the preview footer.
-        .z_index(1000)
+        // Rendered after the workspace in the root element tree, so the
+        // modal naturally overlays the preview without a z-index API.
         .flex()
         .items_center()
         .justify_center()
