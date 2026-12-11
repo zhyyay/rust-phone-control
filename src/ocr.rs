@@ -1,8 +1,7 @@
 //! Local PP-OCRv6 Tiny image-to-text recognition.
 //!
 //! Models are downloaded once into the PP-OCR model cache on first use.
-//! Windows prefers DirectML and automatically falls back to CPU if provider
-//! initialization or inference fails.
+//! The current ppocr-rs no-angle initializer uses the CPU execution provider.
 
 use anyhow::{Context, Result};
 use image::{DynamicImage, ImageReader};
