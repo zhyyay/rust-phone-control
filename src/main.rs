@@ -6,7 +6,7 @@ mod apple_driver;
 mod apple_touch;
 use rust_phone_control::input;
 mod logging;
-mod ocr;
+pub mod ocr;
 
 #[cfg(windows)]
 mod platform;
