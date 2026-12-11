@@ -1224,8 +1224,29 @@ fn native_preview_touch_cursor() -> Option<HCURSOR> {
 
     // The desktop arrow must be invisible over the phone image. The
     // independently composited overlay paints the visible touch marker.
-    const SIZE: i32 = 16;
-    let pixels = vec![0u32; (SIZE * SIZE) as usize];
+    const SIZE: i32 = 20;
+    // A visible black touch point with a crisp white outline. The previous
+    // all-zero DIB produced a fully transparent cursor, so if the independent
+    // overlay repaint was delayed or clipped there was no pointer feedback.
+    let mut pixels = vec![0u32; (SIZE * SIZE) as usize];
+    let center = (SIZE - 1) as f32 / 2.0;
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let dx = x as f32 - center;
+            let dy = y as f32 - center;
+            let distance = (dx * dx + dy * dy).sqrt();
+            let pixel = if distance <= 5.5 {
+                Some(0xFF101820)
+            } else if distance <= 8.0 {
+                Some(0xFFFFFFFF)
+            } else {
+                None
+            };
+            if let Some(color) = pixel {
+                pixels[(y * SIZE + x) as usize] = color;
+            }
+        }
+    }
     let mut info = BITMAPINFO::default();
     info.bmiHeader = BITMAPINFOHEADER {
         biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
