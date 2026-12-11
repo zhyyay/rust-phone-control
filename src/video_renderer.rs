@@ -1332,6 +1332,8 @@ unsafe extern "system" fn native_preview_overlay_wndproc(
             let hdc = unsafe { BeginPaint(hwnd, &mut paint) };
             let mut rect = RECT::default();
             let _ = unsafe { GetClientRect(hwnd, &mut rect) };
+            let width = rect.right - rect.left;
+            let height = rect.bottom - rect.top;
             // The video shader already renders the rounded phone silhouette.
             // Keep this overlay transparent apart from the pointer marker;
             // repainting opaque corner masks on every mouse move caused
