@@ -1249,6 +1249,9 @@ fn render_ocr_result_alert(
         .left_0()
         .right_0()
         .bottom_0()
+        // Keep the OCR dialog above the native preview and every workspace
+        // section; otherwise it can appear to be part of the preview footer.
+        .z_index(1000)
         .flex()
         .items_center()
         .justify_center()
@@ -1334,7 +1337,9 @@ fn render_ocr_result_alert(
                         .rounded(px(8.))
                         .bg(gpui_kit::rgb(0xF9FAFB))
                         .text_color(gpui_kit::rgb(0x1F2937))
-                        .child(Label::new(if has_text {
+                        .child(Label::new(if status.contains("正在") {
+                            "正在识别，请稍候…".to_owned()
+                        } else if has_text {
                             result_text
                         } else {
                             "未检测到文字".to_owned()
@@ -1869,7 +1874,9 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                             this.ocr_status = "正在抓取投屏画面并识别文字…".to_owned();
                             this.ocr_text.clear();
                             this.ocr_elapsed_ms = None;
-                            this.show_ocr_result = false;
+                            // Open the modal immediately and update it in place
+                            // when the background OCR task completes.
+                            this.show_ocr_result = true;
                             let preview_window = Arc::clone(&this.iphonemirror_preview_window);
                             let started_at = std::time::Instant::now();
                             let task = cx.spawn(async move |this, cx| {
