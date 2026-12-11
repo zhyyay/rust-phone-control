@@ -85,55 +85,17 @@ impl OcrEngine {
         Ok(engine)
     }
 
-    #[cfg(windows)]
-    fn build_directml_engine(
-        detection_model: &Path,
-        recognition_model: &Path,
-        dictionary: &Path,
-    ) -> Result<OcrLite> {
-        let mut engine = OcrLite::new();
-        engine.init_models_no_angle_with_builder(
-            &detection_model.to_string_lossy(),
-            &recognition_model.to_string_lossy(),
-            &dictionary.to_string_lossy(),
-            4,
-            directml_session_builder,
-        )?;
-        Ok(engine)
-    }
-
     fn from_paths(
         paths: (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf),
-        prefer_directml: bool,
+        _prefer_directml: bool,
     ) -> Result<Self> {
-        #[cfg(windows)]
-        if prefer_directml {
-            match Self::build_directml_engine(&paths.0, &paths.1, &paths.2) {
-                Ok(engine) => {
-                    tracing::info!("PP-OCRv6 Tiny initialized with DirectML");
-                    return Ok(Self {
-                        engine,
-                        detection_model: paths.0,
-                        recognition_model: paths.1,
-                        dictionary: paths.2,
-                        using_directml: true,
-                    });
-                }
-                Err(error) => {
-                    tracing::warn!(
-                        error = %format!("{error:#}"),
-                        "PP-OCRv6 DirectML initialization failed; falling back to CPU"
-                    );
-                }
-            }
-        }
-
-        #[cfg(not(windows))]
-        let _ = prefer_directml;
-
+        // ppocr-rs 0.8.5 exposes a custom execution-provider builder only for
+        // the three-model (det + angle + rec) path. PP-OCRv6 Tiny uses the
+        // no-angle path, for which this version only exposes CPU initialization.
+        // Use the supported API rather than reporting a false DirectML backend.
         let engine = Self::build_cpu_engine(&paths.0, &paths.1, &paths.2)
             .context("failed to initialize PP-OCRv6 Tiny CPU engine")?;
-        tracing::info!("PP-OCRv6 Tiny initialized with CPU");
+        tracing::info!("PP-OCRv6 Tiny initialized with CPU (no-angle API)");
         Ok(Self {
             engine,
             detection_model: paths.0,
@@ -143,7 +105,7 @@ impl OcrEngine {
         })
     }
 
-    /// Load PP-OCRv6 Tiny, preferring DirectML on Windows and otherwise using CPU.
+    /// Load PP-OCRv6 Tiny using the supported CPU no-angle API.
     pub fn new_auto() -> Result<Self> {
         Self::from_paths(Self::model_paths()?, true)
     }
@@ -151,20 +113,6 @@ impl OcrEngine {
     /// Load PP-OCRv6 Tiny with the CPU execution provider.
     pub fn new_cpu() -> Result<Self> {
         Self::from_paths(Self::model_paths()?, false)
-    }
-
-    /// Load PP-OCRv6 Tiny with DirectML. Returns an error if DirectML cannot initialize.
-    #[cfg(windows)]
-    pub fn new_directml() -> Result<Self> {
-        let paths = Self::model_paths()?;
-        let engine = Self::build_directml_engine(&paths.0, &paths.1, &paths.2)?;
-        Ok(Self {
-            engine,
-            detection_model: paths.0,
-            recognition_model: paths.1,
-            dictionary: paths.2,
-            using_directml: true,
-        })
     }
 
     /// Name of the currently active inference provider.
@@ -252,15 +200,4 @@ pub fn join_text_blocks(result: &OcrResult) -> String {
         .map(|block| block.text.as_str())
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-#[cfg(windows)]
-fn directml_session_builder(
-    builder: ort::session::builder::SessionBuilder,
-) -> std::result::Result<ort::session::builder::SessionBuilder, ort::Error> {
-    let builder = builder
-        .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Disable)?
-        .with_parallel_execution(false)?
-        .with_memory_pattern(false)?;
-    Ok(builder.with_execution_providers([ort::ep::DirectML::default().build()])?)
 }
