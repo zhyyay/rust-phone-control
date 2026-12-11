@@ -1190,24 +1190,24 @@ fn render_operation_console() -> impl IntoElement {
         .min_h(px(0.))
         .gap_2()
         .p_3()
-        .bg(gpui_kit::rgb(0x111827))
+        .bg(gpui_kit::rgb(0xFFFFFF))
         .border_l_1()
-        .border_color(gpui_kit::rgb(0x1F2937))
+        .border_color(gpui_kit::rgb(0xE5E7EB))
         .child(
             div().flex().items_center().justify_between()
                 .h(px(32.))
-                .child(div().text_color(gpui_kit::rgb(0xF9FAFB))
+                .child(div().text_color(gpui_kit::rgb(0x111827))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(Label::new("操作日志控制台")))
-                .child(div().text_color(gpui_kit::rgb(0x9CA3AF))
+                .child(div().text_color(gpui_kit::rgb(0x6B7280))
                     .child(Label::new("最近 100 条 · 实时刷新"))),
         )
         .child(
             div().flex().flex_1().min_h(px(0.)).overflow_y_scrollbar()
                 .p_2()
-                .bg(gpui_kit::rgb(0x0B1220))
+                .bg(gpui_kit::rgb(0xF9FAFB))
                 .child(
-                    div().text_color(gpui_kit::rgb(0xD1D5DB))
+                    div().text_color(gpui_kit::rgb(0x374151))
                         .text_size(px(11.))
                         .child(Label::new(log_text)),
                 ),
