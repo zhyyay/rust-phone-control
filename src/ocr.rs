@@ -6,7 +6,7 @@
 use anyhow::{Context, Result};
 use image::{DynamicImage, ImageReader};
 use ppocr_rs::{ModelHub, OcrLite, OcrOptions, OcrResult, PpOcrVersion};
-use std::path::Path;
+use std::{path::Path, sync::{Mutex, OnceLock}, time::Instant};
 
 pub use ppocr_rs::{TextBlock};
 
@@ -189,6 +189,67 @@ impl OcrEngine {
         let result = self.recognize_image_detailed(&image.to_rgb8())?;
         Ok(join_text_blocks(&result))
     }
+}
+
+
+/// Timings for one OCR request. Model initialization is zero after the first
+/// successful request because the engine remains resident for the app lifetime.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OcrPerformance {
+    pub model_init_ms: u128,
+    pub image_decode_ms: u128,
+    pub inference_ms: u128,
+    pub total_ms: u128,
+}
+
+/// Reuse one initialized OCR engine across requests. The mutex also guarantees
+/// that mutable ONNX sessions are never accessed concurrently.
+static SHARED_OCR_ENGINE: OnceLock<Mutex<Option<OcrEngine>>> = OnceLock::new();
+
+/// Recognize an image using the process-wide resident OCR engine.
+pub fn recognize_path_cached(path: impl AsRef<Path>) -> Result<(String, String, OcrPerformance)> {
+    let total_started = Instant::now();
+    let engine_cell = SHARED_OCR_ENGINE.get_or_init(|| Mutex::new(None));
+    let mut engine_guard = engine_cell
+        .lock()
+        .map_err(|_| anyhow::anyhow!("OCR engine lock was poisoned"))?;
+
+    let init_started = Instant::now();
+    let model_init_ms = if engine_guard.is_none() {
+        *engine_guard = Some(OcrEngine::new_auto()?);
+        init_started.elapsed().as_millis()
+    } else {
+        0
+    };
+
+    let engine = engine_guard
+        .as_mut()
+        .ok_or_else(|| anyhow::anyhow!("OCR engine initialization did not produce an engine"))?;
+    let backend = engine.backend_name().to_owned();
+
+    let decode_started = Instant::now();
+    let image = ImageReader::open(path.as_ref())
+        .with_context(|| format!("failed to open image {}", path.as_ref().display()))?
+        .decode()
+        .with_context(|| format!("failed to decode image {}", path.as_ref().display()))?
+        .to_rgb8();
+    let image_decode_ms = decode_started.elapsed().as_millis();
+
+    let inference_started = Instant::now();
+    let result = engine.recognize_image_detailed(&image)?;
+    let text = join_text_blocks(&result);
+    let inference_ms = inference_started.elapsed().as_millis();
+
+    Ok((
+        backend,
+        text,
+        OcrPerformance {
+            model_init_ms,
+            image_decode_ms,
+            inference_ms,
+            total_ms: total_started.elapsed().as_millis(),
+        },
+    ))
 }
 
 /// Convert PP-OCR's detected text blocks into copyable plain text.
