@@ -296,6 +296,8 @@ pub struct PhoneControlApp {
     ocr_elapsed_ms: Option<u128>,
     /// Brief confirmation shown beside the OCR copy action.
     ocr_copy_status: String,
+    /// Show the OCR console only after the user requests text recognition.
+    show_ocr_console: bool,
     ocr_task: Option<Task<()>>,
     #[cfg(windows)]
     pending_airplay_controller: Option<String>,
@@ -1237,7 +1239,17 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
         .child(
             div().flex().items_center().justify_between().h(px(32.))
                 .child(div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("文字识别控制台")))
-                .child(div().text_color(gpui_kit::rgb(0x6B7280)).child(Label::new("识别结果 · 点击图标复制"))),
+                .child(
+                    Button::new("console-ocr-close")
+                        .icon(fluent_icon(include_bytes!("../assets/fluent/dismiss-20-regular.svg")))
+                        .tooltip("隐藏文字识别控制台")
+                        .ghost()
+                        .compact()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_ocr_console = false;
+                            cx.notify();
+                        })),
+                ),
         )
         .child(
             div().flex().flex_col().gap_2().p_2().rounded(px(8.)).border_1()
@@ -1284,7 +1296,7 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
             .gap_0()
             .child(sidebar)
             .child(preview)
-            .child(render_operation_console(app, cx))
+            .when(app.show_ocr_console, |this| this.child(render_operation_console(app, cx)))
             .into_any_element()
     };
 
@@ -1741,6 +1753,7 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                         .ghost()
                         .compact()
                         .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_ocr_console = true;
                             if !this.iphonemirror_active {
                                 this.ocr_status = "请先连接 iPhone 并开始投屏".to_owned();
                                 this.ocr_text.clear();
