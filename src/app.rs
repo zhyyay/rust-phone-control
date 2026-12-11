@@ -1227,13 +1227,6 @@ fn render_bluetooth_panel(
 
 
 fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
-    let log_text = std::fs::read_to_string(std::path::Path::new("logs").join("app.log"))
-        .map(|contents| {
-            let lines: Vec<&str> = contents.lines().collect();
-            let start = lines.len().saturating_sub(100);
-            lines[start..].join("\n")
-        })
-        .unwrap_or_else(|_| "等待日志写入 logs/app.log…".to_owned());
     let ocr_text = app.ocr_text.clone();
     let copy_text = ocr_text.clone();
     let ocr_status = if app.ocr_status.is_empty() { "尚未开始识别".to_owned() } else { app.ocr_status.clone() };
@@ -1243,8 +1236,8 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
         .bg(gpui_kit::rgb(0xFFFFFF)).border_l_1().border_color(gpui_kit::rgb(0xE5E7EB))
         .child(
             div().flex().items_center().justify_between().h(px(32.))
-                .child(div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("操作日志控制台")))
-                .child(div().text_color(gpui_kit::rgb(0x6B7280)).child(Label::new("最近 100 条 · 实时刷新"))),
+                .child(div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("文字识别控制台")))
+                .child(div().text_color(gpui_kit::rgb(0x6B7280)).child(Label::new("识别结果 · 点击图标复制"))),
         )
         .child(
             div().flex().flex_col().gap_2().p_2().rounded(px(8.)).border_1()
@@ -1271,10 +1264,6 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
                         .bg(gpui_kit::rgb(0xF9FAFB)).text_color(gpui_kit::rgb(0x1F2937))
                         .child(Label::new(if has_text { ocr_text } else if ocr_status.contains("正在") || ocr_status.contains("抓取") { "正在识别，请稍候…".to_owned() } else if ocr_status.contains("失败") { "识别失败，请查看上方状态或操作日志。".to_owned() } else { "识别结果会显示在这里。".to_owned() })),
                 ),
-        )
-        .child(
-            div().flex().flex_1().min_h(px(0.)).overflow_y_scrollbar().p_2().bg(gpui_kit::rgb(0xF9FAFB))
-                .child(div().text_color(gpui_kit::rgb(0x374151)).text_size(px(11.)).child(Label::new(log_text))),
         )
 }
 #[cfg(not(windows))]
