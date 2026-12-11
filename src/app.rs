@@ -1070,14 +1070,12 @@ fn render_bluetooth_panel(
     let mut panel = div()
         .flex()
         .flex_col()
-        .w(px(264.))
-        .min_w(px(264.))
-        .h_full()
-        .min_h(px(0.))
-        .gap_3()
+        .w_full()
+        .min_w(px(0.))
+        .gap_2()
         .p_3()
-        .bg(gpui_kit::rgb(0xFFFFFF))
-        .border_l_1()
+        .bg(gpui_kit::rgb(0xF9FAFB))
+        .border_1()
         .border_color(gpui_kit::rgb(0xE5E7EB))
         .child(
             div().flex().items_center().justify_between()
@@ -1118,6 +1116,7 @@ fn render_bluetooth_panel(
                         } else {
                             ble::desktop::set_bound_device_id(None);
                             this.ble_connection_status = "蓝牙设备已解除绑定".to_owned();
+                            tracing::info!("Bluetooth HID device binding removed");
                         }
                         cx.notify();
                     }))),
@@ -1149,6 +1148,7 @@ fn render_bluetooth_panel(
                                     Ok(()) => {
                                         ble::desktop::set_bound_device_id(Some(device_id));
                                         this.ble_connection_status = "iPhone 已绑定，蓝牙输入已授权".to_owned();
+                                        tracing::info!(device = %device_name.as_deref().unwrap_or("iPhone"), "Bluetooth HID device bound and authorized");
                                     }
                                     Err(error) => {
                                         this.app_settings.bound_ble_device_id = previous_id;
@@ -1162,6 +1162,7 @@ fn render_bluetooth_panel(
                         } else {
                             start_ble();
                             this.ble_connection_status = "蓝牙 HID 正在启动，请按上方步骤在 iPhone 上连接".to_owned();
+                            tracing::info!("Bluetooth HID start requested from mirroring source panel");
                         }
                         cx.notify();
                     }))),
@@ -1169,6 +1170,48 @@ fn render_bluetooth_panel(
     }
 
     panel
+}
+
+fn render_operation_console() -> impl IntoElement {
+    let log_text = std::fs::read_to_string(std::path::Path::new("logs").join("app.log"))
+        .map(|contents| {
+            let lines: Vec<&str> = contents.lines().collect();
+            let start = lines.len().saturating_sub(100);
+            lines[start..].join("\n")
+        })
+        .unwrap_or_else(|_| "等待日志写入 logs/app.log…".to_owned());
+
+    div()
+        .flex()
+        .flex_col()
+        .w(px(360.))
+        .min_w(px(300.))
+        .h_full()
+        .min_h(px(0.))
+        .gap_2()
+        .p_3()
+        .bg(gpui_kit::rgb(0x111827))
+        .border_l_1()
+        .border_color(gpui_kit::rgb(0x1F2937))
+        .child(
+            div().flex().items_center().justify_between()
+                .h(px(32.))
+                .child(div().text_color(gpui_kit::rgb(0xF9FAFB))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(Label::new("操作日志控制台")))
+                .child(div().text_color(gpui_kit::rgb(0x9CA3AF))
+                    .child(Label::new("最近 100 条 · 实时刷新"))),
+        )
+        .child(
+            div().flex().flex_1().min_h(px(0.)).overflow_y_scrollbar()
+                .p_2()
+                .bg(gpui_kit::rgb(0x0B1220))
+                .child(
+                    div().text_color(gpui_kit::rgb(0xD1D5DB))
+                        .text_size(px(11.))
+                        .child(Label::new(log_text)),
+                ),
+        )
 }
 
 #[cfg(not(windows))]
@@ -1189,7 +1232,7 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
             .gap_0()
             .child(sidebar)
             .child(preview)
-            .child(render_bluetooth_panel(app, cx))
+            .child(render_operation_console())
             .into_any_element()
     };
 
@@ -1270,6 +1313,7 @@ fn render_mirroring_actions_panel(
         .w(px(280.))
         .h_full()
         .min_h(px(0.))
+        .overflow_y_scrollbar()
         .gap_3()
         .p_3()
         .bg(gpui_kit::rgb(0xFFFFFF))
@@ -1293,6 +1337,7 @@ fn render_mirroring_actions_panel(
                 ),
         )
         .child(render_iphonemirror_controls(app, cx))
+        .child(render_bluetooth_panel(app, cx))
         .into_any_element()
 }
 
