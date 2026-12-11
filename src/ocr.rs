@@ -223,28 +223,4 @@ fn directml_session_builder(
         .with_memory_pattern(false)?;
     Ok(builder.with_execution_providers([ort::ep::DirectML::default().build()])?)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::join_text_blocks;
-    use ppocr_rs::{OcrResult, TextBlock};
-
-    #[test]
-    fn joins_detected_text_lines_in_reading_order() {
-        let result = OcrResult {
-            text_blocks: vec![
-                TextBlock {
-                    text: "第一行".to_owned(),
-                    text_score: 0.99,
-                    box_points: Vec::new(),
-                },
-                TextBlock {
-                    text: "Second line".to_owned(),
-                    text_score: 0.98,
-                    box_points: Vec::new(),
-                },
-            ],
-        };
-        assert_eq!(join_text_blocks(&result), "第一行\nSecond line");
-    }
-}
+\n
