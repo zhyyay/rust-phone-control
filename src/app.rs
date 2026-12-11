@@ -1702,7 +1702,7 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                         .ghost()
                         .compact()
                         .on_click(cx.listener(|this, _, _, cx| {
-                            match crate::ocr::select_image_file() {
+                            match rust_phone_control::ocr::select_image_file() {
                                 Ok(Some(path)) => {
                                     let display_name = path.file_name()
                                         .and_then(|name| name.to_str())
@@ -1711,7 +1711,7 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                     this.ocr_text.clear();
                                     let task = cx.spawn(async move |this, cx| {
                                         let result = cx.background_executor().spawn(async move {
-                                            let mut engine = crate::ocr::OcrEngine::new_auto()?;
+                                            let mut engine = rust_phone_control::ocr::OcrEngine::new_auto()?;
                                             let backend = engine.backend_name().to_owned();
                                             let text = engine.recognize_path(&path)?;
                                             Ok::<_, anyhow::Error>((backend, text))
