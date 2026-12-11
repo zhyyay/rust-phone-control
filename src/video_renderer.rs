@@ -67,6 +67,66 @@ use windows_062::Win32::{
 };
 use windows_062::core::{BOOL, Interface, PCSTR, PCWSTR};
 
+/// Minimal Win32 GDI declarations used only by the OCR capture path.
+#[cfg(windows)]
+mod ocr_gdi {
+    use std::ffi::c_void;
+
+    pub type Hdc = *mut c_void;
+    pub type Hbitmap = *mut c_void;
+    pub type Hgdiobj = *mut c_void;
+    pub const SRCCOPY: u32 = 0x00CC_0020;
+    pub const CAPTUREBLT: u32 = 0x4000_0000;
+    pub const BI_RGB: u32 = 0;
+    pub const DIB_RGB_COLORS: u32 = 0;
+
+    #[repr(C)]
+    pub struct BitmapInfoHeader {
+        pub size: u32,
+        pub width: i32,
+        pub height: i32,
+        pub planes: u16,
+        pub bit_count: u16,
+        pub compression: u32,
+        pub size_image: u32,
+        pub x_pels_per_meter: i32,
+        pub y_pels_per_meter: i32,
+        pub clr_used: u32,
+        pub clr_important: u32,
+    }
+
+    #[repr(C)]
+    pub struct BitmapInfo {
+        pub header: BitmapInfoHeader,
+        pub colors: [u32; 1],
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        pub fn GetDC(hwnd: *mut c_void) -> Hdc;
+        pub fn ReleaseDC(hwnd: *mut c_void, hdc: Hdc) -> i32;
+    }
+
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        pub fn CreateCompatibleDC(hdc: Hdc) -> Hdc;
+        pub fn CreateCompatibleBitmap(hdc: Hdc, width: i32, height: i32) -> Hbitmap;
+        pub fn SelectObject(hdc: Hdc, object: Hgdiobj) -> Hgdiobj;
+        pub fn BitBlt(
+            destination: Hdc, x: i32, y: i32, width: i32, height: i32,
+            source: Hdc, source_x: i32, source_y: i32, operation: u32,
+        ) -> i32;
+        pub fn GetDIBits(
+            hdc: Hdc, bitmap: Hbitmap, start_scan: u32, scan_lines: u32,
+            bits: *mut c_void, info: *mut BitmapInfo, usage: u32,
+        ) -> i32;
+        pub fn DeleteObject(object: Hgdiobj) -> i32;
+        pub fn DeleteDC(hdc: Hdc) -> i32;
+    }
+}
+
+
+
 // WM_MOUSELEAVE is not exported by windows 0.62.2's generated bindings.
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
@@ -1974,11 +2034,10 @@ impl IPhoneMirrorPreviewWindow {
         Ok(())
     }
 
-    /// Capture the currently displayed iPhoneMirror child surface to a temporary PNG for OCR.
-    /// This deliberately skips the Save As dialog and does not persist a user-facing screenshot.
-    pub(crate) fn capture_for_ocr(&self) -> anyhow::Result<std::path::PathBuf> {
-        use std::process::Command;
-        use std::time::{SystemTime, UNIX_EPOCH};
+    /// Capture the composed iPhoneMirror preview directly with Win32 GDI.
+    /// This avoids launching PowerShell/System.Drawing for every OCR request.
+    pub(crate) fn capture_for_ocr(&self) -> anyhow::Result<(std::path::PathBuf, u128)> {
+        use std::{fs::File, io::Write, time::Instant};
 
         if self.hwnd == 0 {
             bail!("iPhone 预览窗口尚未创建");
@@ -1998,38 +2057,117 @@ impl IPhoneMirrorPreviewWindow {
             bail!("当前没有可识别的 iPhone 画面，请先连接并开始投屏");
         }
 
-        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)
-            .context("读取系统时间失败")?.as_millis();
-        let path = std::env::temp_dir().join(format!("rust-phone-control-ocr-{timestamp}.png"));
-        let escaped_path = path.to_string_lossy().replace('\'', "''");
-        let script = format!(
-            r#"$ErrorActionPreference='Stop'
-Add-Type -AssemblyName System.Drawing
-$bitmap = New-Object System.Drawing.Bitmap({width}, {height})
-$graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-try {{
-    $graphics.CopyFromScreen({left}, {top}, 0, 0, $bitmap.Size)
-    $bitmap.Save('{escaped_path}', [System.Drawing.Imaging.ImageFormat]::Png)
-}} finally {{
-    $graphics.Dispose()
-    $bitmap.Dispose()
-}}"#,
-            left = rect.left,
-            top = rect.top,
-        );
-        let output = Command::new("powershell.exe")
-            .args(["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", &script])
-            .output()
-            .context("启动投屏画面截图失败")?;
-        if !output.status.success() {
-            let _ = std::fs::remove_file(&path);
-            bail!("抓取投屏画面失败：{}", String::from_utf8_lossy(&output.stderr).trim());
+        let started = Instant::now();
+        let width_u = width as u32;
+        let height_u = height as u32;
+        let byte_len = (width_u as usize)
+            .checked_mul(height_u as usize)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .filter(|len| *len <= 512 * 1024 * 1024)
+            .ok_or_else(|| anyhow!("投屏画面尺寸过大，无法截图"))?;
+
+        let screen_dc = unsafe { ocr_gdi::GetDC(std::ptr::null_mut()) };
+        if screen_dc.is_null() {
+            bail!("获取桌面设备上下文失败");
         }
-        if !path.is_file() {
-            bail!("投屏画面截图未生成");
+        let memory_dc = unsafe { ocr_gdi::CreateCompatibleDC(screen_dc) };
+        if memory_dc.is_null() {
+            unsafe { ocr_gdi::ReleaseDC(std::ptr::null_mut(), screen_dc) };
+            bail!("创建截图设备上下文失败");
         }
-        tracing::info!(path = %path.display(), width, height, "Captured iPhone preview frame for OCR");
-        Ok(path)
+        let bitmap = unsafe { ocr_gdi::CreateCompatibleBitmap(screen_dc, width, height) };
+        if bitmap.is_null() {
+            unsafe {
+                ocr_gdi::DeleteDC(memory_dc);
+                ocr_gdi::ReleaseDC(std::ptr::null_mut(), screen_dc);
+            }
+            bail!("创建截图位图失败");
+        }
+        let previous = unsafe { ocr_gdi::SelectObject(memory_dc, bitmap) };
+        let copied = unsafe {
+            ocr_gdi::BitBlt(
+                memory_dc, 0, 0, width, height, screen_dc, rect.left, rect.top,
+                ocr_gdi::SRCCOPY | ocr_gdi::CAPTUREBLT,
+            )
+        };
+        if copied == 0 {
+            unsafe {
+                ocr_gdi::SelectObject(memory_dc, previous);
+                ocr_gdi::DeleteObject(bitmap);
+                ocr_gdi::DeleteDC(memory_dc);
+                ocr_gdi::ReleaseDC(std::ptr::null_mut(), screen_dc);
+            }
+            bail!("GDI 抓取投屏画面失败");
+        }
+
+        let mut pixels = vec![0u8; byte_len];
+        let mut info = ocr_gdi::BitmapInfo {
+            header: ocr_gdi::BitmapInfoHeader {
+                size: std::mem::size_of::<ocr_gdi::BitmapInfoHeader>() as u32,
+                width,
+                height: -height,
+                planes: 1,
+                bit_count: 32,
+                compression: ocr_gdi::BI_RGB,
+                size_image: byte_len as u32,
+                x_pels_per_meter: 0,
+                y_pels_per_meter: 0,
+                clr_used: 0,
+                clr_important: 0,
+            },
+            colors: [0],
+        };
+        unsafe {
+            ocr_gdi::SelectObject(memory_dc, previous);
+        }
+        let rows = unsafe {
+            ocr_gdi::GetDIBits(
+                screen_dc,
+                bitmap,
+                0,
+                height_u,
+                pixels.as_mut_ptr().cast(),
+                &mut info,
+                ocr_gdi::DIB_RGB_COLORS,
+            )
+        };
+        unsafe {
+            ocr_gdi::DeleteObject(bitmap);
+            ocr_gdi::DeleteDC(memory_dc);
+            ocr_gdi::ReleaseDC(std::ptr::null_mut(), screen_dc);
+        }
+        if rows != height {
+            bail!("读取截图像素失败：仅取得 {rows}/{height} 行");
+        }
+
+        // Write a simple 32-bit uncompressed BMP. RapidOCR decodes the file
+        // directly; no PNG encoder or external image utility is required.
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .context("读取系统时间失败")?
+            .as_millis();
+        let path = std::env::temp_dir().join(format!("rust-phone-control-ocr-{timestamp}.bmp"));
+        let file_size = 54u32.checked_add(byte_len as u32)
+            .ok_or_else(|| anyhow!("截图文件过大"))?;
+        let mut file = File::create(&path).context("创建 OCR 临时截图失败")?;
+        file.write_all(b"BM")?;
+        file.write_all(&file_size.to_le_bytes())?;
+        file.write_all(&[0u8; 4])?;
+        file.write_all(&54u32.to_le_bytes())?;
+        file.write_all(&40u32.to_le_bytes())?;
+        file.write_all(&width.to_le_bytes())?;
+        file.write_all(&(-height).to_le_bytes())?;
+        file.write_all(&1u16.to_le_bytes())?;
+        file.write_all(&32u16.to_le_bytes())?;
+        file.write_all(&0u32.to_le_bytes())?;
+        file.write_all(&(byte_len as u32).to_le_bytes())?;
+        file.write_all(&[0u8; 16])?;
+        file.write_all(&pixels)?;
+        file.flush()?;
+
+        let capture_ms = started.elapsed().as_millis();
+        tracing::info!(width, height, capture_ms, "Captured iPhone preview frame for OCR using native GDI");
+        Ok((path, capture_ms))
     }
 
     /// Save the currently visible iPhoneMirror preview surface as a PNG screenshot.
