@@ -1561,8 +1561,11 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         crate::video_renderer::restore_gpui_preview_system_cursor();
                     }
                 }))
+                // The native preview child owns WM_MOUSELEAVE and clears its
+                // hover marker there. GPUI can report mouse-exit when the pointer
+                // merely crosses from the parent panel into that child HWND; do
+                // not clear the marker at that boundary.
                 .on_mouse_exit(cx.listener(|_, _: &MouseExitEvent, _, _| {
-                    crate::video_renderer::hide_native_preview_hover_dot();
                     crate::video_renderer::restore_gpui_preview_system_cursor();
                 }))
         )
