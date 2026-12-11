@@ -88,6 +88,8 @@ static DEVICE_RECOVERY_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
 static NATIVE_PREVIEW_MOUSE_MOVE_MESSAGES: AtomicU64 = AtomicU64::new(0);
 /// Rate-limited diagnostics proving that the independent pointer overlay paints.
 static NATIVE_PREVIEW_OVERLAY_PAINT_MESSAGES: AtomicU64 = AtomicU64::new(0);
+/// Emits one diagnostic when the staged preview first becomes visible.
+static NATIVE_PREVIEW_VISIBLE_BOUNDS_LOGGED: AtomicU64 = AtomicU64::new(0);
 /// Generation-tagged recovery phase. Packing both values into one atomic
 /// prevents an older frame from clearing the state of a newer recovery.
 static DEVICE_RECOVERY_STATE: AtomicU64 =
@@ -1982,6 +1984,11 @@ impl IPhoneMirrorPreviewWindow {
         if self.hwnd == 0 {
             bail!("iPhoneMirror preview HWND has already been destroyed");
         }
+        tracing::info!(
+            preview_hwnd = format!("{:#x}", self.hwnd),
+            overlay_hwnd = format!("{:#x}", self.overlay_hwnd),
+            "Activating native preview mouse input and hover tracking"
+        );
         install_native_preview_input(HWND(self.hwnd as *mut c_void))
     }
 
@@ -1994,6 +2001,24 @@ impl IPhoneMirrorPreviewWindow {
         visible: bool,
     ) -> anyhow::Result<()> {
         let hwnd = HWND(self.hwnd as *mut c_void);
+        if visible {
+            if NATIVE_PREVIEW_VISIBLE_BOUNDS_LOGGED
+                .compare_exchange(0, 1, Ordering::Relaxed, Ordering::Relaxed)
+                .is_ok()
+            {
+                tracing::info!(
+                    preview_hwnd = format!("{:#x}", self.hwnd),
+                    overlay_hwnd = format!("{:#x}", self.overlay_hwnd),
+                    x,
+                    y,
+                    width,
+                    height,
+                    "Native preview surface became visible"
+                );
+            }
+        } else {
+            NATIVE_PREVIEW_VISIBLE_BOUNDS_LOGGED.store(0, Ordering::Relaxed);
+        }
         let (x, y, width, height) = if width <= 0 || height <= 0 {
             (0, 0, 1, 1)
         } else {
