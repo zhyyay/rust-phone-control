@@ -1674,7 +1674,8 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 Err(_) => Err(anyhow::anyhow!("iPhone 预览窗口状态暂时不可用")),
                             };
                             match result {
-                                Ok(path) => tracing::info!(path = %path.display(), "Screenshot saved successfully"),
+                                Ok(Some(path)) => tracing::info!(path = %path.display(), "Screenshot saved successfully"),
+                                Ok(None) => tracing::info!("Screenshot save cancelled by user"),
                                 Err(error) => tracing::warn!(error = %format!("{error:#}"), "Screenshot request failed"),
                             }
                             cx.notify();
