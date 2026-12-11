@@ -1977,7 +1977,8 @@ impl IPhoneMirrorPreviewWindow {
     /// Save the currently visible iPhoneMirror preview surface as a PNG screenshot.
     /// Capture the on-screen child rectangle so the Core-owned D3D swap chain is
     /// captured as presented, rather than trying to read back a foreign device.
-    pub(crate) fn save_screenshot(&self) -> anyhow::Result<std::path::PathBuf> {
+    /// Show a Windows Save As dialog, then capture the visible preview surface as PNG.
+    pub(crate) fn save_screenshot(&self) -> anyhow::Result<Option<std::path::PathBuf>> {
         use std::{process::Command, time::{SystemTime, UNIX_EPOCH}};
 
         if self.hwnd == 0 {
@@ -2002,29 +2003,68 @@ impl IPhoneMirrorPreviewWindow {
             .map(std::path::PathBuf::from)
             .unwrap_or(std::env::current_dir()?);
         let directory = pictures.join("Pictures").join("Rust Phone Control").join("Screenshots");
-        std::fs::create_dir_all(&directory).context("创建截图目录失败")?;
+        std::fs::create_dir_all(&directory).context("创建默认截图目录失败")?;
         let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)
             .context("读取系统时间失败")?.as_millis();
-        let path = directory.join(format!("iPhone-{timestamp}.png"));
-        let escaped_path = path.to_string_lossy().replace('\'', "''");
+        let suggested_path = directory.join(format!("iPhone-{timestamp}.png"));
+        let escaped_directory = directory.to_string_lossy().replace('\'', "''");
+        let suggested_name = suggested_path.file_name()
+            .and_then(|name| name.to_str()).unwrap_or("iPhone.png");
 
-        // Windows PowerShell's System.Drawing captures the visible D3D child
-        // from the desktop compositor and writes a standard PNG file.
+        // Use the native Windows Save As dialog so the user chooses the
+        // destination and filename. Capture only after the dialog is accepted.
         let script = format!(
-            "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Drawing;              $bitmap=New-Object System.Drawing.Bitmap({width},{height});              $graphics=[System.Drawing.Graphics]::FromImage($bitmap);              try {{ $graphics.CopyFromScreen({left},{top},0,0,$bitmap.Size);              $bitmap.Save('{escaped_path}',[System.Drawing.Imaging.ImageFormat]::Png) }}              finally {{ $graphics.Dispose(); $bitmap.Dispose() }}",
+            r#"$ErrorActionPreference='Stop'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$dialog = New-Object System.Windows.Forms.SaveFileDialog
+$dialog.Title = '保存 iPhone 截图'
+$dialog.Filter = 'PNG 图片 (*.png)|*.png'
+$dialog.DefaultExt = 'png'
+$dialog.AddExtension = $true
+$dialog.OverwritePrompt = $true
+$dialog.InitialDirectory = '{escaped_directory}'
+$dialog.FileName = '{suggested_name}'
+if ($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) {{
+    [Console]::WriteLine('CANCELLED')
+    exit 0
+}}
+$bitmap = New-Object System.Drawing.Bitmap({width}, {height})
+$graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+try {{
+    $graphics.CopyFromScreen({left}, {top}, 0, 0, $bitmap.Size)
+    $bitmap.Save($dialog.FileName, [System.Drawing.Imaging.ImageFormat]::Png)
+    [Console]::WriteLine('SAVED:' + $dialog.FileName)
+}} finally {{
+    $graphics.Dispose()
+    $bitmap.Dispose()
+    $dialog.Dispose()
+}}"#,
             left = rect.left,
             top = rect.top,
         );
         let output = Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script])
+            .args(["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", &script])
             .output()
-            .context("启动 Windows 截图服务失败")?;
+            .context("启动 Windows 截图与保存对话框失败")?;
         if !output.status.success() {
             let message = String::from_utf8_lossy(&output.stderr);
             bail!("截图失败：{}", message.trim());
         }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let output_line = stdout.trim();
+        if output_line == "CANCELLED" {
+            tracing::info!("User cancelled the screenshot save dialog");
+            return Ok(None);
+        }
+        let Some(saved_path) = output_line.strip_prefix("SAVED:") else {
+            let message = String::from_utf8_lossy(&output.stderr);
+            bail!("截图保存失败：{}", message.trim());
+        };
+        let path = std::path::PathBuf::from(saved_path.trim());
         tracing::info!(path = %path.display(), width, height, "iPhone preview screenshot saved");
-        Ok(path)
+        Ok(Some(path))
     }
 
     pub(crate) fn destroy(&mut self) {
