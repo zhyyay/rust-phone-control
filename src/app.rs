@@ -292,8 +292,6 @@ pub struct PhoneControlApp {
     /// Status and text returned by the latest local OCR operation.
     ocr_status: String,
     ocr_text: String,
-    /// Show the OCR result in a compact modal over the current window.
-    show_ocr_result: bool,
     /// Wall-clock time from starting OCR to receiving its result, in milliseconds.
     ocr_elapsed_ms: Option<u128>,
     /// Brief confirmation shown beside the OCR copy action.
@@ -1814,7 +1812,6 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                         Err(error) => {
                                             app.ocr_status = format!("识别失败：{error:#}");
                                             app.ocr_text.clear();
-                                            app.show_ocr_result = true;
                                             tracing::warn!(
                                                 error = %format!("{error:#}"),
                                                 "Live iPhone preview OCR failed"
