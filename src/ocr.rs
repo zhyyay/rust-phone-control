@@ -1,21 +1,26 @@
-//! Local PP-OCRv6 Tiny image-to-text recognition.
+//! Local PP-OCRv6 Tiny recognition powered by RapidOCR-rs.
 //!
-//! Models are downloaded once into the PP-OCR model cache on first use.
-//! The current ppocr-rs no-angle initializer uses the CPU execution provider.
+//! The ONNX sessions are initialized once and reused for every image. DirectML
+//! is preferred on Windows; CPU is used as a fallback when DirectML is unavailable.
 
 use anyhow::{Context, Result};
-use image::{DynamicImage, ImageReader};
-use ppocr_rs::{ModelHub, OcrLite, OcrOptions, OcrResult, PpOcrVersion};
-use std::{path::Path, sync::{Mutex, OnceLock}, time::Instant};
-
-pub use ppocr_rs::{TextBlock};
+use rapidocr_core::{
+    config::{ExecutionProvider, InferenceOptions, LimitType, PipelineConfig},
+    model::{model_set_by_name, ModelCache, ModelDownloadMode},
+    RapidOcr,
+};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::{Mutex, OnceLock},
+    time::Instant,
+};
 
 /// Show a native Windows file picker for an image to recognize.
-pub fn select_image_file() -> Result<Option<std::path::PathBuf>> {
+pub fn select_image_file() -> Result<Option<PathBuf>> {
     #[cfg(windows)]
     {
-        use std::process::Command;
-
         let script = r#"
 Add-Type -AssemblyName System.Windows.Forms
 $dialog = New-Object System.Windows.Forms.OpenFileDialog
@@ -43,7 +48,7 @@ exit 2
         );
         let path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
         anyhow::ensure!(!path.is_empty(), "image picker returned an empty path");
-        Ok(Some(std::path::PathBuf::from(path)))
+        Ok(Some(PathBuf::from(path)))
     }
     #[cfg(not(windows))]
     {
@@ -51,171 +56,154 @@ exit 2
     }
 }
 
-/// Local OCR engine backed by PP-OCRv6 Tiny.
+fn model_cache_root() -> Result<PathBuf> {
+    if let Some(path) = env::var_os("RUST_PHONE_CONTROL_OCR_MODEL_DIR") {
+        if !path.is_empty() {
+            return Ok(PathBuf::from(path));
+        }
+    }
+    if let Some(local_app_data) = env::var_os("LOCALAPPDATA") {
+        return Ok(PathBuf::from(local_app_data)
+            .join("RustPhoneControl")
+            .join("models"));
+    }
+    Ok(env::current_dir()?.join("models"))
+}
+
+fn build_engine(cache_root: &Path, provider: ExecutionProvider) -> Result<RapidOcr> {
+    let model_set = model_set_by_name("ppocrv6-tiny")
+        .context("RapidOCR model set ppocrv6-tiny is not registered")?;
+    let cache = ModelCache::new(cache_root);
+    let pipeline = PipelineConfig::without_cls();
+
+    cache
+        .ensure_model_set_for_pipeline(model_set, pipeline, ModelDownloadMode::Missing)
+        .context("failed to prepare PP-OCRv6 Tiny model files")?;
+
+    let mut config = cache.config_for(model_set);
+    config.pipeline = pipeline;
+    config.inference = InferenceOptions::new()
+        .with_intra_threads(1)
+        .with_inter_threads(1)
+        .with_parallel_execution(false)
+        .with_execution_provider(provider);
+
+    if let Some(det) = config.det.as_mut() {
+        det.limit_side_len = 1600;
+        det.limit_type = LimitType::Max;
+    }
+    if let Some(rec) = config.rec.as_mut() {
+        rec.batch_size = 24;
+    }
+
+    RapidOcr::new(config).context("failed to initialize RapidOCR PP-OCRv6 Tiny")
+}
+
+/// Process-local OCR engine. Model sessions remain resident after initialization.
 pub struct OcrEngine {
-    engine: OcrLite,
-    detection_model: std::path::PathBuf,
-    recognition_model: std::path::PathBuf,
-    dictionary: std::path::PathBuf,
+    engine: RapidOcr,
+    cache_root: PathBuf,
     using_directml: bool,
 }
 
 impl OcrEngine {
-    fn model_paths() -> Result<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf)> {
-        let hub = ModelHub::with_default_cache()?;
-        let models = hub
-            .ensure(PpOcrVersion::V6Tiny)
-            .context("failed to prepare PP-OCRv6 Tiny models")?;
-        Ok((models.det_onnx, models.rec_onnx, models.dict_txt))
-    }
+    pub fn new_auto() -> Result<Self> {
+        let cache_root = model_cache_root()?;
 
-    fn build_cpu_engine(
-        detection_model: &Path,
-        recognition_model: &Path,
-        dictionary: &Path,
-    ) -> Result<OcrLite> {
-        let mut engine = OcrLite::new();
-        engine.init_models_no_angle(
-            &detection_model.to_string_lossy(),
-            &recognition_model.to_string_lossy(),
-            &dictionary.to_string_lossy(),
-            4,
-        )?;
-        Ok(engine)
-    }
+        #[cfg(windows)]
+        {
+            match build_engine(&cache_root, ExecutionProvider::DirectMl) {
+                Ok(engine) => {
+                    tracing::info!(
+                        model = "PP-OCRv6 Tiny",
+                        backend = "DirectML",
+                        det_limit_side_len = 1600,
+                        det_limit_type = "Max",
+                        rec_batch_size = 24,
+                        "RapidOCR initialized"
+                    );
+                    return Ok(Self {
+                        engine,
+                        cache_root,
+                        using_directml: true,
+                    });
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        error = %format!("{error:#}"),
+                        "RapidOCR DirectML initialization failed; falling back to CPU"
+                    );
+                }
+            }
+        }
 
-    fn from_paths(
-        paths: (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf),
-        _prefer_directml: bool,
-    ) -> Result<Self> {
-        // ppocr-rs 0.8.5 exposes a custom execution-provider builder only for
-        // the three-model (det + angle + rec) path. PP-OCRv6 Tiny uses the
-        // no-angle path, for which this version only exposes CPU initialization.
-        // Use the supported API rather than reporting a false DirectML backend.
-        let engine = Self::build_cpu_engine(&paths.0, &paths.1, &paths.2)
-            .context("failed to initialize PP-OCRv6 Tiny CPU engine")?;
-        tracing::info!("PP-OCRv6 Tiny initialized with CPU (no-angle API)");
+        let engine = build_engine(&cache_root, ExecutionProvider::Cpu)
+            .context("RapidOCR CPU fallback initialization failed")?;
+        tracing::info!(
+            model = "PP-OCRv6 Tiny",
+            backend = "CPU",
+            det_limit_side_len = 1600,
+            det_limit_type = "Max",
+            rec_batch_size = 24,
+            "RapidOCR initialized"
+        );
         Ok(Self {
             engine,
-            detection_model: paths.0,
-            recognition_model: paths.1,
-            dictionary: paths.2,
+            cache_root,
             using_directml: false,
         })
     }
 
-    /// Load PP-OCRv6 Tiny using the supported CPU no-angle API.
-    pub fn new_auto() -> Result<Self> {
-        Self::from_paths(Self::model_paths()?, true)
-    }
-
-    /// Load PP-OCRv6 Tiny with the CPU execution provider.
-    pub fn new_cpu() -> Result<Self> {
-        Self::from_paths(Self::model_paths()?, false)
-    }
-
-    /// Name of the currently active inference provider.
     pub fn backend_name(&self) -> &'static str {
         if self.using_directml { "DirectML" } else { "CPU" }
     }
 
-    /// Recognize an image file and return the detailed PP-OCR result.
-    pub fn recognize_path_detailed(&mut self, path: impl AsRef<Path>) -> Result<OcrResult> {
-        let path = path.as_ref();
-        let image = ImageReader::open(path)
-            .with_context(|| format!("failed to open image {}", path.display()))?
-            .decode()
-            .with_context(|| format!("failed to decode image {}", path.display()))?
-            .to_rgb8();
-        self.recognize_image_detailed(&image)
-    }
-
-    /// Recognize an encoded PNG, JPEG, BMP, or WebP image buffer.
-    pub fn recognize_bytes(&mut self, bytes: &[u8]) -> Result<String> {
-        let image = image::load_from_memory(bytes).context("failed to decode image buffer")?;
-        self.recognize_image(&image)
-    }
-
-    /// Recognize a decoded image and return the detailed PP-OCR result.
-    pub fn recognize_image_detailed(&mut self, image: &image::RgbImage) -> Result<OcrResult> {
-        match self.recognize_image_detailed_strict(image) {
+    fn run_timed(&mut self, path: &Path) -> Result<rapidocr_core::types::TimedOcrOutput> {
+        match self.engine.run_path_timed(path) {
             Ok(result) => Ok(result),
-            Err(gpu_error) if self.using_directml => {
+            Err(error) if self.using_directml => {
                 tracing::warn!(
-                    error = %format!("{gpu_error:#}"),
-                    "PP-OCRv6 DirectML inference failed; retrying with CPU"
+                    error = %format!("{error:#}"),
+                    "RapidOCR DirectML inference failed; retrying this image with CPU"
                 );
-                self.engine = Self::build_cpu_engine(
-                    &self.detection_model,
-                    &self.recognition_model,
-                    &self.dictionary,
-                )
-                .context("DirectML inference failed and CPU initialization also failed")?;
+                self.engine = build_engine(&self.cache_root, ExecutionProvider::Cpu)
+                    .context("DirectML failed and RapidOCR CPU fallback initialization failed")?;
                 self.using_directml = false;
-                self.recognize_image_detailed_strict(image)
+                self.engine
+                    .run_path_timed(path)
+                    .context("RapidOCR CPU fallback inference failed")
             }
-            Err(error) => Err(error),
+            Err(error) => Err(error.into()),
         }
-    }
-
-    /// Run inference without provider fallback or retry.
-    pub fn recognize_image_detailed_strict(
-        &mut self,
-        image: &image::RgbImage,
-    ) -> Result<OcrResult> {
-        self.engine
-            .detect_with_options(
-                image,
-                10,
-                1280,
-                0.6,
-                0.3,
-                1.6,
-                false,
-                false,
-                OcrOptions::default(),
-            )
-            .map_err(Into::into)
-    }
-
-    /// Recognize a file and join detected text lines with newline separators.
-    pub fn recognize_path(&mut self, path: impl AsRef<Path>) -> Result<String> {
-        let result = self.recognize_path_detailed(path)?;
-        Ok(join_text_blocks(&result))
-    }
-
-    /// Recognize a decoded image and join detected text lines with newline separators.
-    pub fn recognize_image(&mut self, image: &DynamicImage) -> Result<String> {
-        let result = self.recognize_image_detailed(&image.to_rgb8())?;
-        Ok(join_text_blocks(&result))
     }
 }
 
-
-/// Timings for one OCR request. Model initialization is zero after the first
-/// successful request because the engine remains resident for the app lifetime.
+/// Timing information for one OCR request.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OcrPerformance {
     pub model_init_ms: u128,
     pub image_decode_ms: u128,
     pub inference_ms: u128,
     pub total_ms: u128,
+    pub det_inference_ms: u128,
+    pub rec_inference_ms: u128,
+    pub line_count: usize,
 }
 
-/// Reuse one initialized OCR engine across requests. The mutex also guarantees
-/// that mutable ONNX sessions are never accessed concurrently.
 static SHARED_OCR_ENGINE: OnceLock<Mutex<Option<OcrEngine>>> = OnceLock::new();
 
-/// Recognize an image using the process-wide resident OCR engine.
-pub fn recognize_path_cached(path: impl AsRef<Path>) -> Result<(String, String, OcrPerformance)> {
+/// Recognize an image using the process-wide resident RapidOCR engine.
+pub fn recognize_path_cached(
+    path: impl AsRef<Path>,
+) -> Result<(String, String, OcrPerformance)> {
     let total_started = Instant::now();
     let engine_cell = SHARED_OCR_ENGINE.get_or_init(|| Mutex::new(None));
     let mut engine_guard = engine_cell
         .lock()
         .map_err(|_| anyhow::anyhow!("OCR engine lock was poisoned"))?;
 
-    let init_started = Instant::now();
     let model_init_ms = if engine_guard.is_none() {
+        let init_started = Instant::now();
         *engine_guard = Some(OcrEngine::new_auto()?);
         init_started.elapsed().as_millis()
     } else {
@@ -224,40 +212,39 @@ pub fn recognize_path_cached(path: impl AsRef<Path>) -> Result<(String, String, 
 
     let engine = engine_guard
         .as_mut()
-        .ok_or_else(|| anyhow::anyhow!("OCR engine initialization did not produce an engine"))?;
+        .ok_or_else(|| anyhow::anyhow!("RapidOCR engine initialization did not produce an engine"))?;
     let backend = engine.backend_name().to_owned();
-
-    let decode_started = Instant::now();
-    let image = ImageReader::open(path.as_ref())
-        .with_context(|| format!("failed to open image {}", path.as_ref().display()))?
-        .decode()
-        .with_context(|| format!("failed to decode image {}", path.as_ref().display()))?
-        .to_rgb8();
-    let image_decode_ms = decode_started.elapsed().as_millis();
-
-    let inference_started = Instant::now();
-    let result = engine.recognize_image_detailed(&image)?;
-    let text = join_text_blocks(&result);
-    let inference_ms = inference_started.elapsed().as_millis();
-
-    Ok((
-        backend,
-        text,
-        OcrPerformance {
-            model_init_ms,
-            image_decode_ms,
-            inference_ms,
-            total_ms: total_started.elapsed().as_millis(),
-        },
-    ))
-}
-
-/// Convert PP-OCR's detected text blocks into copyable plain text.
-pub fn join_text_blocks(result: &OcrResult) -> String {
-    result
-        .text_blocks
+    let timed = engine.run_timed(path.as_ref())?;
+    let timings = timed.timings;
+    let line_count = timed.output.lines.len();
+    let text = timed
+        .output
+        .lines
         .iter()
-        .map(|block| block.text.as_str())
+        .map(|line| line.text.as_str())
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("\n");
+
+    let performance = OcrPerformance {
+        model_init_ms,
+        image_decode_ms: timings.image_load_ms.round() as u128,
+        inference_ms: (timings.total_ms - timings.image_load_ms).max(0.0).round() as u128,
+        total_ms: total_started.elapsed().as_millis(),
+        det_inference_ms: timings.det_inference_ms.round() as u128,
+        rec_inference_ms: timings.rec_inference_ms.round() as u128,
+        line_count,
+    };
+
+    tracing::info!(
+        backend,
+        model_init_ms = performance.model_init_ms,
+        image_decode_ms = performance.image_decode_ms,
+        inference_ms = performance.inference_ms,
+        det_inference_ms = performance.det_inference_ms,
+        rec_inference_ms = performance.rec_inference_ms,
+        line_count,
+        "RapidOCR image recognition completed"
+    );
+
+    Ok((backend, text, performance))
 }

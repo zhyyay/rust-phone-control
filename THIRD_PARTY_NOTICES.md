@@ -95,3 +95,19 @@ See `docs/FAIRPLAY_PROVIDER_INTEGRATION.md` and
 ## GPUI Kit bundled Lucide icons
 
 The application registers `gpui_kit::assets::Assets` in `src/main.rs`, so the default icon bundle from the locked `gpui-kit-assets 0.10.0` package is part of the application asset path. The crate's Rust package manifest declares Apache-2.0, but its bundled SVG icon artwork has separate upstream terms: Lucide icons are under ISC, and the Feather-derived subset identified in `LICENSES/GPUI-KIT-LUCIDE.txt` is under MIT. The upstream license notice is reproduced in that file from GPUI Kit tag `v0.10.0` (`crates/assets/LICENSE-LUCIDE`). Preserve it in distributions that include the bundled icons. This notice does not claim that every icon in the full catalog is embedded; GPUI Kit's default `Assets` source uses its default icon list.
+
+
+## OCR engine: RapidOCR-rs
+
+The OCR implementation uses [White-NX/rapidocr-rs](https://github.com/White-NX/rapidocr-rs),
+pinned to commit `5c734148f4d3521ef8cfcf6d67c2a05bdd82e6cd`. The
+`rapidocr-core` crate declares Apache-2.0, which is included in the repository's
+Cargo license allow-list. The application uses PP-OCRv6 Tiny with ONNX Runtime,
+preferring DirectML on Windows and falling back to CPU if DirectML initialization
+or inference fails.
+
+The ONNX model weights and recognition dictionary are downloaded on first use
+to `%LOCALAPPDATA%\\RustPhoneControl\\models` and verified against the
+upstream checksums registered by RapidOCR-rs. Model assets are separate from
+the Rust crate; retain their upstream notices and verify their redistribution
+terms before bundling or redistributing them.
