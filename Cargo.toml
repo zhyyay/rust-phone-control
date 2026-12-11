@@ -26,6 +26,8 @@ chacha20poly1305 = "0.10"
 hkdf = "0.12"
 # Runtime loading of an explicitly selected, authorized FairPlay SDK DLL.
 libloading = "0.8"
+# Window handle traits used by the native D3D11 preview surface.
+raw-window-handle = "0.6.2"
 ed25519-dalek = { version = "2", features = ["rand_core"] }
 x25519-dalek = { version = "2", features = ["static_secrets", "zeroize"] }
 subtle = "2"
