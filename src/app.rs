@@ -296,6 +296,8 @@ pub struct PhoneControlApp {
     show_ocr_result: bool,
     /// Wall-clock time from starting OCR to receiving its result, in milliseconds.
     ocr_elapsed_ms: Option<u128>,
+    /// Brief confirmation shown beside the OCR copy action.
+    ocr_copy_status: String,
     ocr_task: Option<Task<()>>,
     #[cfg(windows)]
     pending_airplay_controller: Option<String>,
@@ -712,9 +714,6 @@ impl Render for PhoneControlApp {
                     .child(header)
                     .child(body),
             );
-        if self.show_ocr_result {
-            root = root.child(render_ocr_result_alert(self, cx));
-        }
         crate::logging::startup_checkpoint("render: element tree built");
         root
     }
@@ -1229,165 +1228,57 @@ fn render_bluetooth_panel(
 }
 
 
-fn render_ocr_result_alert(
-    app: &PhoneControlApp,
-    cx: &Context<PhoneControlApp>,
-) -> impl IntoElement {
-    let result_text = app.ocr_text.clone();
-    let copy_text = result_text.clone();
-    let status = app.ocr_status.clone();
-    let elapsed = app.ocr_elapsed_ms
-        .map(|value| format!("耗时 {:.2} 秒", value as f64 / 1000.0))
-        .unwrap_or_else(|| "耗时 —".to_owned());
-    let has_text = !result_text.trim().is_empty();
-
-    // A transparent full-window layer positions the compact alert without
-    // replacing or hiding the current workspace behind it.
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .right_0()
-        .bottom_0()
-        // Rendered after the workspace in the root element tree, so the
-        // modal naturally overlays the preview without a z-index API.
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .w(px(480.))
-                .max_h(px(560.))
-                .gap_3()
-                .p_4()
-                .rounded(px(12.))
-                .border_1()
-                .border_color(gpui_kit::rgb(0xD1D5DB))
-                .bg(gpui_kit::rgb(0xFFFFFF))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .text_color(gpui_kit::rgb(0x111827))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .child(Label::new("文字识别结果")),
-                                )
-                                .child(
-                                    div()
-                                        .text_color(gpui_kit::rgb(0x6B7280))
-                                        .text_size(px(12.))
-                                        .child(Label::new(status.clone())),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .child(
-                                    Button::new("ocr-copy-result")
-                                        .icon(fluent_icon(include_bytes!("../assets/fluent/copy-20-regular.svg")))
-                                        .label("复制")
-                                        .ghost()
-                                        .compact()
-                                        .on_click(cx.listener(move |_, _, _, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
-                                        })),
-                                )
-                                .child(
-                                    Button::new("ocr-close-result")
-                                        .icon(fluent_icon(include_bytes!("../assets/fluent/dismiss-20-regular.svg")))
-                                        .ghost()
-                                        .compact()
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.show_ocr_result = false;
-                                            cx.notify();
-                                        })),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .text_size(px(12.))
-                        .text_color(gpui_kit::rgb(0x6B7280))
-                        .child(Label::new(elapsed)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .min_h(px(120.))
-                        .max_h(px(420.))
-                        .overflow_y_scrollbar()
-                        .p_3()
-                        .rounded(px(8.))
-                        .bg(gpui_kit::rgb(0xF9FAFB))
-                        .text_color(gpui_kit::rgb(0x1F2937))
-                        .child(Label::new(if status.contains("正在") {
-                            "正在识别，请稍候…".to_owned()
-                        } else if has_text {
-                            result_text
-                        } else {
-                            "未检测到文字".to_owned()
-                        })),
-                ),
-        )
-}
-
-fn render_operation_console(app: &PhoneControlApp) -> impl IntoElement {
-    let mut log_text = std::fs::read_to_string(std::path::Path::new("logs").join("app.log"))
+fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
+    let log_text = std::fs::read_to_string(std::path::Path::new("logs").join("app.log"))
         .map(|contents| {
             let lines: Vec<&str> = contents.lines().collect();
             let start = lines.len().saturating_sub(100);
             lines[start..].join("\n")
         })
         .unwrap_or_else(|_| "等待日志写入 logs/app.log…".to_owned());
-    div()
-        .flex()
-        .flex_col()
-        .w(px(360.))
-        .min_w(px(300.))
-        .h_full()
-        .min_h(px(0.))
-        .gap_2()
-        .p_3()
-        .bg(gpui_kit::rgb(0xFFFFFF))
-        .border_l_1()
-        .border_color(gpui_kit::rgb(0xE5E7EB))
+    let ocr_text = app.ocr_text.clone();
+    let copy_text = ocr_text.clone();
+    let ocr_status = if app.ocr_status.is_empty() { "尚未开始识别".to_owned() } else { app.ocr_status.clone() };
+    let elapsed = app.ocr_elapsed_ms.map(|value| format!("耗时 {:.2} 秒", value as f64 / 1000.0)).unwrap_or_else(|| "耗时 —".to_owned());
+    let has_text = !ocr_text.trim().is_empty();
+    div().flex().flex_col().w(px(360.)).min_w(px(300.)).h_full().min_h(px(0.)).gap_2().p_3()
+        .bg(gpui_kit::rgb(0xFFFFFF)).border_l_1().border_color(gpui_kit::rgb(0xE5E7EB))
         .child(
-            div().flex().items_center().justify_between()
-                .h(px(32.))
-                .child(div().text_color(gpui_kit::rgb(0x111827))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(Label::new("操作日志控制台")))
-                .child(div().text_color(gpui_kit::rgb(0x6B7280))
-                    .child(Label::new("最近 100 条 · 实时刷新"))),
+            div().flex().items_center().justify_between().h(px(32.))
+                .child(div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("操作日志控制台")))
+                .child(div().text_color(gpui_kit::rgb(0x6B7280)).child(Label::new("最近 100 条 · 实时刷新"))),
         )
         .child(
-            div().flex().flex_1().min_h(px(0.)).overflow_y_scrollbar()
-                .p_2()
-                .bg(gpui_kit::rgb(0xF9FAFB))
+            div().flex().flex_col().gap_2().p_2().rounded(px(8.)).border_1()
+                .border_color(gpui_kit::rgb(0xE5E7EB)).bg(gpui_kit::rgb(0xFFFFFF))
                 .child(
-                    div().text_color(gpui_kit::rgb(0x374151))
-                        .text_size(px(11.))
-                        .child(Label::new(log_text)),
+                    div().flex().items_center().justify_between()
+                        .child(div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("文字识别结果")))
+                        .child(
+                            div().flex().items_center().gap_1().text_color(gpui_kit::rgb(0x6B7280)).text_size(px(11.))
+                                .child(Label::new(app.ocr_copy_status.clone()))
+                                .child(Button::new("console-ocr-copy")
+                                    .icon(fluent_icon(include_bytes!("../assets/fluent/copy-20-regular.svg")))
+                                    .tooltip("复制识别出的全部文字").ghost().compact().disabled(!has_text)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                                        this.ocr_copy_status = "已复制".to_owned();
+                                        cx.notify();
+                                    }))),
+                        ),
+                )
+                .child(div().text_color(gpui_kit::rgb(0x6B7280)).text_size(px(11.)).child(Label::new(format!("{} · {}", ocr_status, elapsed))))
+                .child(
+                    div().min_h(px(72.)).max_h(px(180.)).overflow_y_scrollbar().p_2().rounded(px(6.))
+                        .bg(gpui_kit::rgb(0xF9FAFB)).text_color(gpui_kit::rgb(0x1F2937))
+                        .child(Label::new(if has_text { ocr_text } else if ocr_status.contains("正在") || ocr_status.contains("抓取") { "正在识别，请稍候…".to_owned() } else if ocr_status.contains("失败") { "识别失败，请查看上方状态或操作日志。".to_owned() } else { "识别结果会显示在这里。".to_owned() })),
                 ),
         )
+        .child(
+            div().flex().flex_1().min_h(px(0.)).overflow_y_scrollbar().p_2().bg(gpui_kit::rgb(0xF9FAFB))
+                .child(div().text_color(gpui_kit::rgb(0x374151)).text_size(px(11.)).child(Label::new(log_text))),
+        )
 }
-
 #[cfg(not(windows))]
 fn render_bluetooth_panel(_: &PhoneControlApp, _: &Context<PhoneControlApp>) -> impl IntoElement {
     div()
@@ -1406,7 +1297,7 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
             .gap_0()
             .child(sidebar)
             .child(preview)
-            .child(render_operation_console(app))
+            .child(render_operation_console(app, cx))
             .into_any_element()
     };
 
@@ -1866,16 +1757,16 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                             if !this.iphonemirror_active {
                                 this.ocr_status = "请先连接 iPhone 并开始投屏".to_owned();
                                 this.ocr_text.clear();
-                                this.show_ocr_result = true;
+                                this.ocr_elapsed_ms = None;
+                                this.ocr_copy_status.clear();
                                 cx.notify();
                                 return;
                             }
                             this.ocr_status = "正在抓取投屏画面并识别文字…".to_owned();
                             this.ocr_text.clear();
                             this.ocr_elapsed_ms = None;
-                            // Open the modal immediately and update it in place
-                            // when the background OCR task completes.
-                            this.show_ocr_result = true;
+                            // Publish progress and the final result in the right-side console.
+                            this.ocr_copy_status.clear();
                             let preview_window = Arc::clone(&this.iphonemirror_preview_window);
                             let started_at = std::time::Instant::now();
                             let task = cx.spawn(async move |this, cx| {
@@ -1912,7 +1803,7 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                 )
                                             };
                                             app.ocr_text = text;
-                                            app.show_ocr_result = true;
+                                            app.ocr_copy_status.clear();
                                             tracing::info!(
                                                 backend,
                                                 text_chars = app.ocr_text.chars().count(),
@@ -2330,7 +2221,7 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
     // The native preview is a child HWND and is composited above GPUI. Hide it while
     // the OCR modal is open so the GPUI modal can appear above the mirrored frame.
     // It is automatically shown again when the modal closes.
-    let visible = app.iphonemirror_active && !app.show_ocr_result;
+    let visible = app.iphonemirror_active;
     let (frame_width, frame_height) = preview_frame_dimensions(&app.iphonemirror_status);
     div()
         .flex()
