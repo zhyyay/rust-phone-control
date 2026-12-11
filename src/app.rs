@@ -1073,6 +1073,10 @@ fn render_bluetooth_panel(
         .w_full()
         .min_w(px(0.))
         .gap_2()
+        .p_3()
+        .bg(gpui_kit::rgb(0xEFF6FF))
+        .border_1()
+        .border_color(gpui_kit::rgb(0xBFDBFE))
         .child(
             div().flex().items_center().justify_between().h(px(32.))
                 .child(
