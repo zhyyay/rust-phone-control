@@ -65,4 +65,4 @@ windows_062 = { package = "windows", version = "0.62.2", features = ["Foundation
 # source already used by binance-tools, pinned to a known revision so builds
 # remain reproducible while satisfying the ^0.8.4 dependency above.
 [patch.crates-io]
-ppocr-rs = { git = "https://github.com/Even521/binance-tools", rev = "07070fbaa6f784be159d2747e7ade127f2977f0e", path = "crates/vendor/dariofinardi/df-ppocr-rs" }
+ppocr-rs = { git = "https://github.com/dariofinardi/df-ppocr-rs", rev = "b87550b775206655acf84d7fc421ca5bdf745fd3" }
