@@ -1660,6 +1660,27 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                 .items_center()
                 .gap_1()
                 .child(
+                    Button::new("preview-screenshot")
+                        .label("截图")
+                        .tooltip("截取当前 iPhone 画面并保存为 PNG")
+                        .ghost()
+                        .compact()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let result = match this.iphonemirror_preview_window.lock() {
+                                Ok(preview) => match preview.as_ref() {
+                                    Some(preview) => preview.save_screenshot(),
+                                    None => Err(anyhow::anyhow!("iPhone 预览窗口尚未准备好")),
+                                },
+                                Err(_) => Err(anyhow::anyhow!("iPhone 预览窗口状态暂时不可用")),
+                            };
+                            match result {
+                                Ok(path) => tracing::info!(path = %path.display(), "Screenshot saved successfully"),
+                                Err(error) => tracing::warn!(error = %format!("{error:#}"), "Screenshot request failed"),
+                            }
+                            cx.notify();
+                        })),
+                )
+                .child(
                     Button::new("preview-image-settings")
                         .icon(fluent_icon(include_bytes!("../assets/fluent/image-edit-20-regular.svg")))
                         .label("画质")
