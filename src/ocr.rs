@@ -243,7 +243,7 @@ pub fn recognize_path_cached_with_boxes(
         .iter()
         .map(|line| line.text.as_str())
         .collect::<Vec<_>>()
-        .join("\\n");
+        .join("\n");
 
     let performance = OcrPerformance {
         model_init_ms,
