@@ -2066,8 +2066,6 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                         return;
                     }
                     let preview_window = Arc::clone(&this.iphonemirror_preview_window);
-                    let status = this.iphonemirror_status.clone();
-                    let (frame_width, frame_height) = preview_frame_dimensions(&status);
                     this.task_panel.set_status("正在截图并识别「领时长」…");
                     this.task_panel.push_log("开始单次文字定位测试：目标「领时长」；只移动鼠标，不执行点击，也不会启动汽水音乐任务");
                     let task = cx.spawn(async move |this, cx| {
@@ -2079,6 +2077,20 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                     .ok_or_else(|| anyhow::anyhow!("iPhone 预览窗口尚未准备好"))?;
                                 preview.capture_for_ocr()?
                             };
+                            // Use the exact captured image dimensions. The status-bar
+                            // dimensions may describe the decoded stream rather than the
+                            // cropped/scaled preview screenshot used by OCR.
+                            let captured_image = opencv::imgcodecs::imread(
+                                path.to_string_lossy().as_ref(),
+                                opencv::imgcodecs::IMREAD_UNCHANGED,
+                            ).map_err(|error| anyhow::anyhow!("读取 OCR 截图尺寸失败：{error}"))?;
+                            if captured_image.empty() {
+                                let _ = std::fs::remove_file(&path);
+                                anyhow::bail!("OCR 截图为空，无法计算目标坐标");
+                            }
+                            let frame_width = captured_image.cols() as u32;
+                            let frame_height = captured_image.rows() as u32;
+                            drop(captured_image);
                             let recognized = rust_phone_control::ocr::recognize_path_cached_with_boxes(&path);
                             let _ = std::fs::remove_file(&path);
                             let (backend, text, performance, boxes) = recognized?;
@@ -2087,7 +2099,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 .max_by(|a, b| a.confidence.total_cmp(&b.confidence))
                                 .ok_or_else(|| anyhow::anyhow!("没有识别到「领时长」。本次识别结果：{}", if text.trim().is_empty() { "（无文字）".to_owned() } else { text.clone() }))?;
                             if frame_width == 0 || frame_height == 0 {
-                                anyhow::bail!("投屏画面尺寸无效：{}×{}", frame_width, frame_height);
+                                anyhow::bail!("OCR 截图尺寸无效：{}×{}", frame_width, frame_height);
                             }
                             let center_x = matched.left + matched.width / 2.0;
                             let center_y = matched.top + matched.height / 2.0;
@@ -2108,7 +2120,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                             match result {
                                 Ok((backend, text, confidence, px, py, nx, ny, fw, fh, capture_ms, inference_ms)) => {
                                     let message = format!(
-                                        "已定位「{}」：置信度 {:.1}% · 原图中心 ({:.1},{:.1}) / {}×{} · 归一化 ({:.4},{:.4}) · {} · 截图 {} ms · OCR 推理 {} ms；只移动，未点击",
+                                        "已定位「{}」：置信度 {:.1}% · OCR截图中心 ({:.1},{:.1}) / {}×{} · 归一化 ({:.4},{:.4}) · {} · 截图 {} ms · OCR 推理 {} ms；只移动，未点击",
                                         text, confidence * 100.0, px, py, fw, fh, nx, ny, backend, capture_ms, inference_ms
                                     );
                                     app.task_panel.set_status("文字目标已定位，鼠标移动命令已发送");
