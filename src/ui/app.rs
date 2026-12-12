@@ -297,6 +297,7 @@ pub struct PhoneControlApp {
     show_task_menu: bool,
     show_task_console: bool,
     task_panel: crate::automation::TaskPanelState,
+    task_config: crate::automation::TaskConfig,
     qishui_task: Option<Task<()>>,
     #[cfg(windows)]
     qishui_pause_flag: Option<Arc<AtomicBool>>,
@@ -1402,6 +1403,40 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
                             app.task_panel.failed_frames(),
                             app.task_panel.elapsed_ms() as f64 / 1000.0
                         ))))
+                    .child(div().flex().items_center().gap_2().flex_wrap()
+                        .child(Label::new("间隔"))
+                        .child(Button::new("task-interval-1").label(if app.task_config.interval_seconds == 1 { "1 秒 ✓" } else { "1 秒" }).compact()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.task_config.set_interval_seconds(1);
+                                this.task_panel.push_log("下次启动将每 1 秒识别一次");
+                                cx.notify();
+                            })))
+                        .child(Button::new("task-interval-3").label(if app.task_config.interval_seconds == 3 { "3 秒 ✓" } else { "3 秒" }).compact()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.task_config.set_interval_seconds(3);
+                                this.task_panel.push_log("下次启动将每 3 秒识别一次");
+                                cx.notify();
+                            })))
+                        .child(Button::new("task-interval-5").label(if app.task_config.interval_seconds == 5 { "5 秒 ✓" } else { "5 秒" }).compact()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.task_config.set_interval_seconds(5);
+                                this.task_panel.push_log("下次启动将每 5 秒识别一次");
+                                cx.notify();
+                            })))
+                        .child(Button::new("task-log-limit").label(if app.task_config.log_limit == 200 { "日志 200 条" } else { "日志 500 条" }).compact()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let limit = if this.task_config.log_limit == 200 { 500 } else { 200 };
+                                this.task_config.set_log_limit(limit);
+                                this.task_panel.set_log_limit(limit);
+                                this.task_panel.push_log(format!("日志保留上限：{limit} 条"));
+                                cx.notify();
+                            })))
+                        .child(Button::new("task-save-failures").label(if app.task_config.save_failed_screenshots { "保存失败截图：开" } else { "保存失败截图：关" }).compact()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.task_config.save_failed_screenshots = !this.task_config.save_failed_screenshots;
+                                this.task_panel.push_log(if this.task_config.save_failed_screenshots { "已开启失败截图留存" } else { "已关闭失败截图留存" });
+                                cx.notify();
+                            }))))
                     .child(div().flex().items_center().gap_2()
                         .when(app.task_panel.runtime_state() == phone_automation::RuntimeState::Running, |row| {
                             row.child(Button::new("task-monitor-pause").label("暂停监控").compact()
@@ -1888,9 +1923,11 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     cx.notify();
                     return;
                 }
-                this.task_panel.set_status("正在监控汽水音乐页面（每 3 秒识别一次）");
-                this.task_panel.push_log("已启动汽水音乐页面监控");
-                tracing::info!("Qishui Music task monitor started");
+                let task_config = this.task_config.clone();
+                this.task_panel.set_log_limit(task_config.log_limit);
+                this.task_panel.set_status(format!("正在监控页面（每 {} 秒识别一次）", task_config.interval_seconds));
+                this.task_panel.push_log(format!("已启动页面监控；间隔 {} 秒；失败截图留存 {}", task_config.interval_seconds, if task_config.save_failed_screenshots { "开启" } else { "关闭" }));
+                tracing::info!("OCR page monitor started");
                 let preview_window = Arc::clone(&this.iphonemirror_preview_window);
                 let pause_flag = Arc::new(AtomicBool::new(false));
                 this.qishui_pause_flag = Some(Arc::clone(&pause_flag));
@@ -1908,9 +1945,10 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 let window = slot.as_ref().ok_or_else(|| anyhow::anyhow!("预览窗口尚未准备好"))?;
                                 window.capture_for_ocr()?.0
                             };
-                            let recognized = crate::automation::recognize_capture(
+                            let recognized = crate::automation::recognize_capture_with_options(
                                 path,
                                 0,
+                                task_config.save_failed_screenshots,
                                 rust_phone_control::ocr::recognize_path_cached,
                             );
                             recognized.map(|(backend, text, performance)| (backend, text, performance.inference_ms))
@@ -1936,7 +1974,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 });
                             }
                         }
-                        cx.background_executor().timer(Duration::from_secs(3)).await;
+                        cx.background_executor().timer(Duration::from_secs(task_config.interval_seconds)).await;
                     }
                 });
                 this.qishui_task = Some(task); cx.notify();
