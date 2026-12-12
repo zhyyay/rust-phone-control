@@ -152,14 +152,14 @@ mod tests {
     #[test]
     fn detects_reward_confirmation() {
         let result = QishuiAnalyzer::new().analyze("今日奖励\n待领取\n金币");
-        assert_eq!(result.page, PageKind::RewardPopup);
+        assert_eq!(result.page, PageKind::RewardActionPopup);
         assert_eq!(result.task_status, TaskStatus::AwaitingUserConfirmation);
     }
 
     #[test]
     fn detects_completed_and_daily_limit_states() {
         let analyzer = QishuiAnalyzer::new();
-        assert_eq!(analyzer.analyze("领取成功，金币已到账").page, PageKind::RewardPopup);
+        assert_eq!(analyzer.analyze("领取成功，金币已到账").page, PageKind::RewardSuccessPopup);
         assert_eq!(analyzer.analyze("领取成功，金币已到账").task_status, TaskStatus::AwaitingUserConfirmation);
         assert_eq!(analyzer.analyze("今日任务已完成，明日再来").task_status, TaskStatus::DailyLimitReached);
     }
