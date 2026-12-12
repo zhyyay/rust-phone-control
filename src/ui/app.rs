@@ -1942,7 +1942,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                 let pause_flag = Arc::new(AtomicBool::new(false));
                 this.qishui_pause_flag = Some(Arc::clone(&pause_flag));
                 let task = cx.spawn(async move |this, cx| {
-                    let mut monitor = crate::automation::QishuiMonitor::new();
+                    let mut runner = crate::automation::TaskRunner::new();
                     loop {
                         if pause_flag.load(Ordering::Acquire) {
                             cx.background_executor().timer(Duration::from_millis(200)).await;
@@ -1955,17 +1955,19 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 let window = slot.as_ref().ok_or_else(|| anyhow::anyhow!("预览窗口尚未准备好"))?;
                                 window.capture_for_ocr()?.0
                             };
-                            let recognized = crate::automation::recognize_capture_with_options(
+                            runner.process_capture(
                                 path,
-                                0,
                                 save_failed_screenshots,
-                                |image_path| rust_phone_control::ocr::recognize_path_cached(image_path),
-                            );
-                            recognized.map(|(backend, text, performance)| (backend, text, performance.inference_ms))
+                                |image_path| {
+                                    rust_phone_control::ocr::recognize_path_cached(image_path)
+                                        .map(|(backend, text, performance)| {
+                                            (backend, text, performance.inference_ms)
+                                        })
+                                },
+                            )
                         }).await;
                         match result {
-                            Ok((backend, text, inference_ms)) => {
-                                let update = monitor.process_ocr(&backend, &text, inference_ms);
+                            Ok(update) => {
                                 let _ = this.update(cx, |app, cx| {
                                     app.task_panel.record_frame();
                                     app.task_panel.set_status(update.summary.clone());
