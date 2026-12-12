@@ -90,6 +90,29 @@ pub fn propose_qishui_entry_target(
     Ok(candidates.into_iter().max_by(|a, b| a.confidence.total_cmp(&b.confidence)))
 }
 
+/// Select the highest-priority Qishui OCR target for pointer positioning.
+/// A retention-dialog action takes priority over reward and entry controls.
+/// This only selects a label; it never sends mouse input or clicks.
+pub fn select_qishui_pointer_target(boxes: &[OcrTextBox]) -> Option<&'static str> {
+    let has_retention_dialog = boxes.iter().any(|item| item.text.contains("坚持退出"));
+    if has_retention_dialog {
+        if boxes.iter().any(|item| item.text.contains("继续观看")) {
+            return Some("继续观看");
+        }
+        if boxes.iter().any(|item| item.text.contains("领取奖励")) {
+            return Some("领取奖励");
+        }
+        return None;
+    }
+    if boxes.iter().any(|item| item.text.contains("领取奖励")) {
+        return Some("领取奖励");
+    }
+    if boxes.iter().any(|item| item.text.contains("领时长") || item.text.contains("领取时长") || item.text.contains("继续领")) {
+        return Some("领时长");
+    }
+    None
+}
+
 /// 绑定 OCR 候选、BLE 相对鼠标校准和一次性人工确认。
 /// approve 只会返回待执行的位移计划；调用方仍需在 BLE 连接有效时发送位移，
 /// 并在发送成功后调用 commit_move 更新位置。
@@ -160,6 +183,30 @@ mod tests {
     fn item(text: &str, confidence: f32, left: f32) -> OcrTextBox {
         OcrTextBox { text: text.into(), confidence, left, top: 100.0, width: 100.0, height: 40.0 }
     }
+    #[test]
+    fn retention_dialog_target_has_global_priority() {
+        let boxes = vec![item("领时长", 0.99, 20.0), item("坚持退出", 0.98, 150.0), item("继续观看", 0.91, 250.0), item("领取奖励", 0.95, 300.0)];
+        assert_eq!(select_qishui_pointer_target(&boxes), Some("继续观看"));
+    }
+
+    #[test]
+    fn retention_dialog_can_use_reward_button_as_fallback_target() {
+        let boxes = vec![item("坚持退出", 0.98, 150.0), item("领取奖励", 0.93, 250.0)];
+        assert_eq!(select_qishui_pointer_target(&boxes), Some("领取奖励"));
+    }
+
+    #[test]
+    fn reward_button_precedes_duration_entry_outside_retention_dialog() {
+        let boxes = vec![item("领时长", 0.99, 20.0), item("领取奖励", 0.90, 250.0)];
+        assert_eq!(select_qishui_pointer_target(&boxes), Some("领取奖励"));
+    }
+
+    #[test]
+    fn entry_aliases_are_selected_when_no_overlay_or_reward_is_present() {
+        let boxes = vec![item("继续领", 0.90, 20.0)];
+        assert_eq!(select_qishui_pointer_target(&boxes), Some("领时长"));
+    }
+
     #[test]
     fn chooses_highest_confidence_matching_box_and_computes_center() {
         let boxes = vec![item("设置", 0.8, 20.0), item("打开设置", 0.95, 200.0)];
