@@ -158,6 +158,22 @@ mod tests {
     }
 
     #[test]
+    fn follows_reference_watcher_page_states() {
+        let analyzer = QishuiAnalyzer::new();
+        assert_eq!(analyzer.analyze("领时长 继续领").page, PageKind::Idle);
+        assert_eq!(analyzer.analyze("广告播放中 还有 12 秒").page, PageKind::AdPlaying);
+        assert_eq!(analyzer.analyze("直播间 主播正在直播").page, PageKind::LiveRoom);
+        assert_eq!(analyzer.analyze("领取成功").page, PageKind::RewardPopup);
+    }
+
+    #[test]
+    fn reward_page_is_not_mistaken_for_whole_task_completion() {
+        let result = QishuiAnalyzer::new().analyze("领取成功，金币已到账");
+        assert_eq!(result.page, PageKind::RewardPopup);
+        assert_eq!(result.task_status, TaskStatus::AwaitingUserConfirmation);
+    }
+
+    #[test]
     fn extracts_balance_near_coin_label() {
         let analyzer = QishuiAnalyzer::new();
         assert_eq!(analyzer.analyze("金币余额：12345").coin_balance, Some(12345));
