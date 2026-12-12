@@ -13,7 +13,7 @@ mod task_history;
 mod pointer;
 
 pub use task_panel::{TaskFailureStage, TaskPanelState};
-pub use ocr_click::{ClickProposal, OcrClickConfirmation, propose_qishui_entry_target, propose_text_target};
+pub use ocr_click::{ClickProposal, OcrClickConfirmation, propose_qishui_entry_target, propose_text_target, select_qishui_pointer_target};
 pub use ocr_pointer::{plan_pointer_move_to_text, plan_pointer_move_to_text_left};
 #[cfg(windows)]
 pub use ocr_pointer::execute_pointer_move;
