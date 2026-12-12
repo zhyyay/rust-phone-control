@@ -118,7 +118,7 @@ pub fn sanitize_task_name(name: &str) -> String {
     let cleaned: String = name
         .trim()
         .chars()
-        .map(|ch| if ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\\\' | '|' | '?' | '*') { '_' } else { ch })
+        .map(|ch| if ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') { '_' } else { ch })
         .collect();
     let cleaned = cleaned.trim_matches([' ', '.']);
     if cleaned.is_empty() { "未命名任务".to_string() } else { cleaned.to_string() }
