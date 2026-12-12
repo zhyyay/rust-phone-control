@@ -451,9 +451,17 @@ fn spawn_worker() -> Result<WorkerSenders> {
                                 &Command::AbsolutePointerMove(x, y, expected_generation, expected_worker_epoch),
                                 WORKER_EPOCH.load(Ordering::Acquire),
                             ) && running.subscription_generation() == expected_generation {
+                                let started_at = Instant::now();
                                 running.move_mouse_absolute(x, y).await?;
+                                tracing::info!(
+                                    target_x = x,
+                                    target_y = y,
+                                    generation = expected_generation,
+                                    elapsed_ms = started_at.elapsed().as_millis() as u64,
+                                    "BLE absolute pointer command delivered"
+                                );
                             } else {
-                                tracing::debug!(
+                                tracing::warn!(
                                     expected_generation,
                                     actual_generation = running.subscription_generation(),
                                     expected_worker_epoch,
