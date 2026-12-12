@@ -69,6 +69,27 @@ pub fn propose_text_target(
 }
 
 
+/// Locate the Qishui duration-entry control across labels used by app versions.
+/// Matches aliases independently because "领时长" is not a contiguous substring of
+/// "领取时长". Returns a geometry-validated proposal and never sends input.
+pub fn propose_qishui_entry_target(
+    boxes: &[OcrTextBox],
+    image_width: u32,
+    image_height: u32,
+    minimum_confidence: f32,
+) -> Result<Option<ClickProposal>, &'static str> {
+    const LABELS: [&str; 3] = ["领时长", "领取时长", "继续领"];
+    let mut candidates = Vec::new();
+    for label in LABELS {
+        if let Some(proposal) = propose_text_target(
+            boxes, label, image_width, image_height, minimum_confidence, None,
+        )? {
+            candidates.push(proposal);
+        }
+    }
+    Ok(candidates.into_iter().max_by(|a, b| a.confidence.total_cmp(&b.confidence)))
+}
+
 /// 绑定 OCR 候选、BLE 相对鼠标校准和一次性人工确认。
 /// approve 只会返回待执行的位移计划；调用方仍需在 BLE 连接有效时发送位移，
 /// 并在发送成功后调用 commit_move 更新位置。
@@ -152,6 +173,26 @@ mod tests {
         let boxes = vec![item("目标", 0.2, 20.0), item("目标", 0.99, 380.0)];
         assert!(propose_text_target(&boxes, "目标", 400, 800, 0.7, None).unwrap().is_none());
     }
+    #[test]
+    fn qishui_entry_locator_supports_all_known_button_labels() {
+        let boxes = vec![
+            item("继续领", 0.82, 30.0),
+            item("领取时长", 0.94, 180.0),
+        ];
+        let proposal = propose_qishui_entry_target(&boxes, 400, 800, 0.70)
+            .unwrap().unwrap();
+        assert_eq!(proposal.text, "领取时长");
+        assert_eq!(proposal.confidence, 0.94);
+        assert_eq!((proposal.normalized_x, proposal.normalized_y), (0.575, 0.15));
+    }
+
+    #[test]
+    fn qishui_entry_locator_returns_none_when_no_alias_is_confident() {
+        let boxes = vec![item("领时长", 0.40, 30.0)];
+        assert!(propose_qishui_entry_target(&boxes, 400, 800, 0.70)
+            .unwrap().is_none());
+    }
+
     #[test]
     fn maps_source_center_to_preview_and_builds_confirmation_request() {
         let mapping = CoordinateTransform { source_width: 400, source_height: 800,
