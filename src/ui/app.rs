@@ -2000,43 +2000,18 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                         cx.notify();
                         return;
                     }
-                    if generation != this.pointer_calibration_generation
-                        || this.pointer_calibration.is_none()
-                    {
-                        let message = "蓝牙已连接并绑定；还需要点击设置中的「自动识别鼠标位置」完成鼠标定位校准";
-                        this.task_panel.set_status(message);
+                    let target_x = 313.0 / 366.0;
+                    let target_y = 317.0 / 790.0;
+                    if let Err(error) = ble_desktop::move_pointer_to_normalized(target_x, target_y) {
+                        let message = format!("启动失败：绝对坐标定位到领取时长按钮失败：{error}");
+                        this.task_panel.set_status(message.clone());
                         this.task_panel.push_log(message);
                         cx.notify();
                         return;
                     }
-                    let target_result = this.pointer_calibration.as_ref()
-                        .expect("calibration checked above")
-                        .plan_normalized_target(313.0 / 366.0, 317.0 / 790.0);
-                    match target_result {
-                        Ok(plan) => {
-                            let target = plan.to;
-                            if let Some(pointer) = this.pointer_calibration.as_mut() {
-                                if let Err(error) = crate::automation::execute_pointer_move(plan, pointer) {
-                                    let message = format!("启动失败：鼠标定位到领取时长按钮失败：{error}");
-                                    this.task_panel.set_status(message.clone());
-                                    this.task_panel.push_log(message);
-                                    cx.notify();
-                                    return;
-                                }
-                            }
-                            this.task_panel.push_log(format!(
-                                "启动前定位完成：领取时长参考坐标 (313,317)/366×790；当前屏幕目标 ({},{})",
-                                target.x, target.y
-                            ));
-                        }
-                        Err(error) => {
-                            let message = format!("启动失败：无法计算领取时长定位坐标：{error}");
-                            this.task_panel.set_status(message.clone());
-                            this.task_panel.push_log(message);
-                            cx.notify();
-                            return;
-                        }
-                    }
+                    this.task_panel.push_log(format!(
+                        "启动前绝对定位完成：领取时长参考坐标 (313,317)/366×790；归一化坐标 ({target_x:.4},{target_y:.4})"
+                    ));
                 }
                 if let Err(error) = this.task_panel.start() {
                     this.task_panel.set_status(format!("任务状态错误：{error}"));
