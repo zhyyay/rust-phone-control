@@ -1,9 +1,12 @@
 //! Windows AirPlay receiver orchestration.
 //!
-//! The normal desktop Start action uses the pinned ZenLink legacy receiver,
-//! bridges its decrypted H.264 access units into Media Foundation, and publishes
-//! decoded frames to the existing GPUI preview mailbox. The in-tree RTSP/SAP
-//! implementation remains available only through its explicit provider APIs.
+//! AirPlay orchestration.
+//!
+//! The normal desktop Start action starts the pinned iPhoneMirror Core runtime
+//! through `start_iphonemirror`. The in-tree RTSP/FairPlay implementation and
+//! external-receiver bridge below are legacy/experimental compatibility paths;
+//! they are not the default desktop mirroring pipeline. Keep them until their
+//! UI, tests, pairing dependencies and external integrations have been audited.
 
 mod audio;
 #[cfg(windows)]

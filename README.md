@@ -1,76 +1,68 @@
 # Rust Phone Control
 
-A Windows-first Rust desktop application for wireless iPhone screen mirroring and BLE HID control. The desktop UI remains GPUI Kit; the default AirPlay/video runtime is based on the pinned ZenLink project.
+Windows-first Rust desktop application for iPhone screen mirroring and control. The desktop interface is built with GPUI Kit.
 
-## Current functionality
+## Active application path
 
-- GPUI Kit desktop application with an iPhone-style preview surface.
-- Windows BLE GATT HID peripheral with mouse and keyboard report handling.
-- BLE mouse/keyboard input forwarded from the embedded video preview to the iPhone.
-- ZenLink legacy AirPlay receiver and bundled PlayFair runtime.
-- ZenLink Media Foundation video decoding and D3D11 GPU presentation through `VideoView`.
-- H.264 support; HEVC is advertised only when a compatible Media Foundation decoder is detected.
-- Optional read-only iCTRL discovery client.
+- **Desktop UI:** GPUI Kit in `src/app.rs`.
+- **Wireless mirroring:** pinned iPhoneMirror Core, loaded through its version-checked C ABI in `src/airplay/iphonemirror.rs`.
+- **Native preview:** iPhoneMirror-owned D3D11 preview surface hosted by the GPUI window.
+- **Input:** Windows BLE HID mouse and keyboard, with device binding and input forwarding.
+- **Screenshots:** native Windows capture of the iPhoneMirror preview.
+- **OCR:** RapidOCR PP-OCRv6 Tiny with DirectML preferred and CPU fallback.
+- **USB:** the UI entry point and Apple-device preparation code exist; USB screen-capture/mirroring is not yet integrated.
 
-BLE HID input and AirPlay mirroring are independent wireless connections. AssistiveTouch pointer control is not native touchscreen injection, and relative mouse movement is not precise absolute-coordinate control.
+The normal desktop Start action calls `airplay::start()`, which starts iPhoneMirror. It does not start the legacy in-tree AirPlay receiver or the old ZenLink video pipeline.
 
-## Default AirPlay and video architecture
+## Source layout
 
-The normal AirPlay Start action uses the ZenLink Git submodule pinned at
-`b41ecb04bce27e784c180ca2ad725c948b9b8926`:
+- `src/main.rs`, `src/app.rs`: application startup and GPUI interface.
+- `src/airplay/iphonemirror.rs`: iPhoneMirror Core runtime and wireless-session bindings.
+- `src/airplay.rs`: AirPlay orchestration plus legacy protocol/provider and external-receiver compatibility code. This file still contains historical paths under cleanup review; do not assume every module declared here is part of the active mirroring path.
+- `src/input/`: BLE HID, input reports, pairing and trust handling.
+- `src/ocr.rs`: resident RapidOCR engine and inference timing.
+- `src/video_renderer.rs`: Windows preview-window ownership, input forwarding, screenshot and OCR capture helpers; legacy renderer code is still under review.
+- `src/apple_driver.rs`, `src/apple_touch.rs`: Apple device discovery and USB-provisioned RemotePairing support used by the wired/control work.
+- `src/platform/windows/`: Windows platform services.
+- `tools/build-iphonemirror-runtime.ps1`: builds/stages the pinned iPhoneMirror runtime.
+- `tools/RustPhoneControl.BleBridge/`: Windows BLE HID bridge support.
+- `vendor/iPhoneMirror/`: pinned iPhoneMirror upstream source.
+- `vendor/zenlink/`: legacy Apple-device support source; dependency use is being audited before removal.
 
-1. `zenlink-airplay` handles receiver discovery, RTSP, pairing, and mirror transport.
-2. ZenLink's bundled `playfair.dll` provides the legacy FairPlay runtime.
-3. Compressed H.264/HEVC access units enter a ZenLink `VideoSource`.
-4. `zenlink-video` owns Media Foundation decoding, its GPU texture queue, D3D11 Video Processor, and frame presentation.
-5. ZenLink `VideoView` is embedded as a native child window positioned by the existing GPUI preview layout.
-6. The existing BLE HID input forwarding remains attached to that preview window.
+## Build and run
 
-The default path no longer initializes the project's previous Media Foundation decoder, decoded-frame mailbox, or D3D11 frame uploader. Those older modules remain in the repository during migration cleanup but are not the active ZenLink video path.
-
-## AirPlay limitations and validation
-
-- This is ZenLink's legacy AirPlay screen-mirroring implementation. It is not an Apple-authorized AirPlay 2 SAP SDK and must not be described as universal AirPlay 2 support.
-- HEVC is enabled only when ZenLink detects a compatible Media Foundation decoder on the host.
-- AAC-ELD AirPlay audio playback is not integrated in this build.
-- Wireless iPhone validation is still pending. A successful discovery, pairing, RTSP exchange, or video stream negotiation does not prove that decoded frames are visible or that BLE control works end to end.
-- The project remains GPL-3.0-only. ZenLink's GPL-3.0-only code and PlayFair runtime retain their upstream copyright and license notices; this integration does not relicense upstream files.
-
-See [Third-party Notices](THIRD_PARTY_NOTICES.md), [FairPlay SAP Provider Integration](docs/FAIRPLAY_SAP_PROVIDER.md), and [Licensing Audit](docs/LICENSING_AUDIT.md) for provenance and remaining review requirements.
-
-## Optional external receiver bridge
-
-The Windows app retains an optional external receiver bridge that can ingest H.264 RTP output through a loopback-only endpoint. It is not the default AirPlay Start path. An external program must independently provide legal AirPlay receiver support and its own pairing/FairPlay authorization; this app does not bypass or replace those requirements. See [External Receiver Integration](docs/EXTERNAL_RECEIVER_INTEGRATION.md) for the process, RTP, configuration, and qualification contract.
-
-## Project layout
-
-- `src/input/`: platform-independent input events and BLE HID implementation.
-- `src/platform/windows/`: Windows-specific APIs, including DPAPI.
-- `src/airplay/`: receiver integration, discovery, pairing, persistence, and video-source bridge.
-- `src/ictrl/`: optional read-only iCTRL discovery client.
-- `src/app.rs`: GPUI desktop interface and ZenLink VideoView host.
-- `vendor/zenlink`: pinned ZenLink submodule.
-
-## Build and test
-
-Run from Windows PowerShell with the MSVC toolchain installed:
+Run in Windows PowerShell with the MSVC toolchain and required Windows SDK installed:
 
 ```powershell
 git submodule update --init --recursive
 cargo fmt --all -- --check
-cargo check --all-targets
-cargo test --all-targets
-cargo run --bin phone-desktop
+cargo check --bin phone-desktop
+cargo run
 ```
 
-The BLE diagnostic utility can be run separately:
+Build the optimized application:
+
+```powershell
+cargo run --release
+```
+
+Build the pinned iPhoneMirror native runtime when its staged binaries are missing:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tools\build-iphonemirror-runtime.ps1
+```
+
+Optional diagnostic programs:
 
 ```powershell
 cargo run --bin ble-probe
-```
-
-The optional iCTRL discovery utility is read-only:
-
-```powershell
 cargo run --bin ictrl-probe -- http://PHONE-IP:8200
 ```
+
+## Cleanup policy
+
+The repository is being simplified incrementally. Active iPhoneMirror, BLE, screenshot, OCR and USB-preparation functionality must remain intact. Legacy AirPlay/ZenLink modules, probe tools and vendor sources are removed only after their references, build dependencies and runtime use have been verified. This avoids deleting code that is still needed by device pairing or wired support.
+
+## Licensing
+
+The project is GPL-3.0-only. Preserve the license and notices for all bundled third-party code. See `THIRD_PARTY_NOTICES.md` and the licensing audit documents.
