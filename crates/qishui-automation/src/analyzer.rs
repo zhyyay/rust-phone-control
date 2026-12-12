@@ -1,0 +1,160 @@
+use crate::{PageAnalysis, PageKind, TaskStatus};
+
+/// 将现有 OCR 识别出的页面文字转换为汽水音乐任务状态。
+#[derive(Debug, Default, Clone, Copy)]
+pub struct QishuiAnalyzer;
+
+impl QishuiAnalyzer {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn analyze(&self, ocr_text: &str) -> PageAnalysis {
+        let normalized = normalize(ocr_text);
+        if normalized.is_empty() {
+            return PageAnalysis::default();
+        }
+
+        let mut evidence = Vec::new();
+        let (page, task_status, confidence) =
+            if contains_any(&normalized, &["今日任务已完成", "今日任务完成", "明日再来", "今日收益已领完"]) {
+                evidence.push("检测到今日任务完成或结束提示".to_owned());
+                (PageKind::DailyLimitReached, TaskStatus::DailyLimitReached, 0.96)
+            } else if contains_any(&normalized, &["领取成功", "奖励已到账", "金币已到账", "已成功领取"]) {
+                evidence.push("检测到奖励到账提示".to_owned());
+                (PageKind::Completed, TaskStatus::Completed, 0.96)
+            } else if contains_any(&normalized, &["待领取", "领取金币", "领取奖励", "立即领取"]) {
+                evidence.push("检测到可领取奖励提示，请人工确认".to_owned());
+                (PageKind::RewardAvailable, TaskStatus::AwaitingUserConfirmation, 0.91)
+            } else if contains_any(&normalized, &["正在观看", "观看中", "广告播放中", "任务进行中"]) {
+                evidence.push("检测到任务进行中提示".to_owned());
+                (PageKind::AdInProgress, TaskStatus::InProgress, 0.90)
+            } else if contains_any(&normalized, &["看广告得金币", "观看广告得金币", "观看视频赚金币", "看视频赚金币", "去完成"]) {
+                evidence.push("检测到广告任务入口".to_owned());
+                (PageKind::AdTaskAvailable, TaskStatus::WaitingForUser, 0.88)
+            } else if contains_any(&normalized, &["任务中心", "每日任务", "金币任务", "赚金币"]) {
+                evidence.push("检测到任务中心页面".to_owned());
+                (PageKind::TaskCenter, TaskStatus::NotStarted, 0.84)
+            } else if contains_any(&normalized, &["汽水音乐", "推荐", "音乐", "播放"]) {
+                evidence.push("检测到汽水音乐主页面文字".to_owned());
+                (PageKind::Home, TaskStatus::Unknown, 0.65)
+            } else {
+                (PageKind::Unknown, TaskStatus::Unknown, 0.0)
+            };
+
+        let coin_balance = extract_coin_balance(&normalized);
+        if coin_balance.is_some() {
+            evidence.push("识别到金币相关数字".to_owned());
+        }
+
+        PageAnalysis {
+            page,
+            task_status,
+            coin_balance,
+            evidence,
+            confidence,
+            requires_user_confirmation: matches!(
+                task_status,
+                TaskStatus::WaitingForUser | TaskStatus::AwaitingUserConfirmation
+            ),
+        }
+    }
+}
+
+fn normalize(text: &str) -> String {
+    text.chars()
+        .filter(|ch| !ch.is_whitespace())
+        .collect::<String>()
+}
+
+fn contains_any(text: &str, keywords: &[&str]) -> bool {
+    keywords.iter().any(|keyword| text.contains(keyword))
+}
+
+/// 从“金币余额 123”“123 金币”等 OCR 文本中提取余额。
+/// 只在“金币”附近查找数字，避免把页面上的任意数字误当余额。
+fn extract_coin_balance(text: &str) -> Option<u64> {
+    for (index, _) in text.match_indices("金币") {
+        let after = text.get(index + "金币".len()..)?;
+        if let Some(value) = first_number(after.chars().take(18).collect::<String>().as_str()) {
+            return Some(value);
+        }
+
+        let before_start = index.saturating_sub(18);
+        let before = &text[before_start..index];
+        if let Some(value) = last_number(before) {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn first_number(text: &str) -> Option<u64> {
+    let digits = text.chars().skip_while(|ch| !ch.is_ascii_digit())
+        .take_while(|ch| ch.is_ascii_digit()).collect::<String>();
+    (!digits.is_empty()).then(|| digits.parse().ok()).flatten()
+}
+
+fn last_number(text: &str) -> Option<u64> {
+    let mut groups = Vec::new();
+    let mut current = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_digit() {
+            current.push(ch);
+        } else if !current.is_empty() {
+            groups.push(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        groups.push(current);
+    }
+    groups.last()?.parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{PageKind, TaskStatus};
+
+    #[test]
+    fn detects_task_center() {
+        let result = QishuiAnalyzer::new().analyze("汽水音乐\n任务中心\n每日任务");
+        assert_eq!(result.page, PageKind::TaskCenter);
+        assert_eq!(result.task_status, TaskStatus::NotStarted);
+    }
+
+    #[test]
+    fn detects_ad_task_without_triggering_it() {
+        let result = QishuiAnalyzer::new().analyze("看广告得金币 去完成");
+        assert_eq!(result.page, PageKind::AdTaskAvailable);
+        assert!(result.requires_user_confirmation);
+    }
+
+    #[test]
+    fn detects_reward_confirmation() {
+        let result = QishuiAnalyzer::new().analyze("今日奖励\n待领取\n金币");
+        assert_eq!(result.page, PageKind::RewardAvailable);
+        assert_eq!(result.task_status, TaskStatus::AwaitingUserConfirmation);
+    }
+
+    #[test]
+    fn detects_completed_and_daily_limit_states() {
+        let analyzer = QishuiAnalyzer::new();
+        assert_eq!(analyzer.analyze("领取成功，金币已到账").task_status, TaskStatus::Completed);
+        assert_eq!(analyzer.analyze("今日任务已完成，明日再来").task_status, TaskStatus::DailyLimitReached);
+    }
+
+    #[test]
+    fn extracts_balance_near_coin_label() {
+        let analyzer = QishuiAnalyzer::new();
+        assert_eq!(analyzer.analyze("金币余额：12345").coin_balance, Some(12345));
+        assert_eq!(analyzer.analyze("余额 6789 金币").coin_balance, Some(6789));
+    }
+
+    #[test]
+    fn unknown_text_stays_unknown() {
+        let result = QishuiAnalyzer::new().analyze("欢迎使用，请选择歌曲");
+        assert_eq!(result.page, PageKind::Unknown);
+        assert_eq!(result.confidence, 0.0);
+    }
+}
