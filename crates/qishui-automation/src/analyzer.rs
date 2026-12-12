@@ -21,15 +21,22 @@ impl QishuiAnalyzer {
         // A reward-success label means the reward page is visible; it does
         // not mean this whole task has completed.
         let (page, task_status, confidence) =
-            if contains_any(&normalized, &["今日任务已完成", "今日任务完成", "明日再来", "今日收益已领完"]) {
+            if normalized.contains("坚持退出") {
+                // Global overlay detection runs before the underlying page-state branches.
+                evidence.push("全局优先检测：出现「坚持退出」挽留弹窗；按钮位置需单独确认".to_owned());
+                (PageKind::ContinueWatchingPopup, TaskStatus::AwaitingUserConfirmation, 0.97)
+            } else if contains_any(&normalized, &["今日任务已完成", "今日任务完成", "明日再来", "今日收益已领完"]) {
                 evidence.push("检测到今日任务已结束或达到每日上限".to_owned());
                 (PageKind::DailyLimitReached, TaskStatus::DailyLimitReached, 0.96)
             } else if contains_any(&normalized, &["直播间", "直播中", "进入直播间", "主播正在直播", "直播已开始"]) {
                 evidence.push("检测到直播间页面".to_owned());
                 (PageKind::LiveRoom, TaskStatus::InProgress, 0.93)
-            } else if contains_any(&normalized, &["领取成功", "奖励已到账", "金币已到账", "已成功领取", "领取奖励", "待领取"]) {
-                evidence.push("检测到奖励/领取结果页面，等待用户确认".to_owned());
-                (PageKind::RewardPopup, TaskStatus::AwaitingUserConfirmation, 0.94)
+            } else if contains_any(&normalized, &["领取成功", "奖励已到账", "金币已到账", "已成功领取"]) {
+                evidence.push("检测到领取成功/奖励到账提示；与「领取奖励」按钮分开识别".to_owned());
+                (PageKind::RewardSuccessPopup, TaskStatus::AwaitingUserConfirmation, 0.96)
+            } else if contains_any(&normalized, &["领取奖励", "待领取"]) {
+                evidence.push("检测到奖励领取按钮/待领取页面，等待用户确认".to_owned());
+                (PageKind::RewardActionPopup, TaskStatus::AwaitingUserConfirmation, 0.94)
             } else if contains_any(&normalized, &["广告播放中", "正在观看广告", "正在播放广告", "广告剩余", "跳过广告", "视频广告", "广告倒计时", "秒后可领取"]) {
                 evidence.push("检测到广告播放页面".to_owned());
                 (PageKind::AdPlaying, TaskStatus::InProgress, 0.91)
@@ -163,13 +170,33 @@ mod tests {
         assert_eq!(analyzer.analyze("领时长 继续领").page, PageKind::Idle);
         assert_eq!(analyzer.analyze("广告播放中 还有 12 秒").page, PageKind::AdPlaying);
         assert_eq!(analyzer.analyze("直播间 主播正在直播").page, PageKind::LiveRoom);
-        assert_eq!(analyzer.analyze("领取成功").page, PageKind::RewardPopup);
+        assert_eq!(analyzer.analyze("领取成功").page, PageKind::RewardSuccessPopup);
+    }
+
+    #[test]
+    fn reward_success_and_reward_action_are_distinct_pages() {
+        let analyzer = QishuiAnalyzer::new();
+        let success = analyzer.analyze("领取成功，金币已到账");
+        assert_eq!(success.page, PageKind::RewardSuccessPopup);
+        assert_eq!(success.task_status, TaskStatus::AwaitingUserConfirmation);
+        let action = analyzer.analyze("今日奖励 领取奖励");
+        assert_eq!(action.page, PageKind::RewardActionPopup);
+        assert_eq!(action.task_status, TaskStatus::AwaitingUserConfirmation);
+    }
+
+    #[test]
+    fn continue_watching_dialog_has_global_priority() {
+        let analyzer = QishuiAnalyzer::new();
+        let result = analyzer.analyze("广告播放中 坚持退出 继续观看 领取奖励");
+        assert_eq!(result.page, PageKind::ContinueWatchingPopup);
+        assert_eq!(result.task_status, TaskStatus::AwaitingUserConfirmation);
+        assert!(result.requires_user_confirmation);
     }
 
     #[test]
     fn reward_page_is_not_mistaken_for_whole_task_completion() {
         let result = QishuiAnalyzer::new().analyze("领取成功，金币已到账");
-        assert_eq!(result.page, PageKind::RewardPopup);
+        assert_eq!(result.page, PageKind::RewardSuccessPopup);
         assert_eq!(result.task_status, TaskStatus::AwaitingUserConfirmation);
     }
 
