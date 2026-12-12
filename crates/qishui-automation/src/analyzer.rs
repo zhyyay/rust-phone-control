@@ -80,9 +80,10 @@ fn extract_coin_balance(text: &str) -> Option<u64> {
             return Some(value);
         }
 
-        let before_start = index.saturating_sub(18);
-        let before = &text[before_start..index];
-        if let Some(value) = last_number(before) {
+        // Count Unicode characters rather than subtracting bytes: OCR text contains
+        // Chinese characters, and an arbitrary byte offset could split UTF-8.
+        let before = text[..index].chars().rev().take(18).collect::<String>();
+        if let Some(value) = last_number(&before) {
             return Some(value);
         }
     }
