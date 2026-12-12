@@ -760,7 +760,7 @@ fn render_navigation_rail(
         .child(
             nav_button(
                 "nav-mirroring",
-                fluent_icon(include_bytes!("../assets/fluent/phone-desktop-24-regular.svg")),
+                fluent_icon(include_bytes!("../../assets/fluent/phone-desktop-24-regular.svg")),
                 "投屏",
                 app.active_navigation == 0,
             )
@@ -775,7 +775,7 @@ fn render_navigation_rail(
         .child(
             nav_button(
                 "nav-settings",
-                fluent_icon(include_bytes!("../assets/fluent/settings-24-regular.svg")),
+                fluent_icon(include_bytes!("../../assets/fluent/settings-24-regular.svg")),
                 "设置",
                 app.active_navigation == 3,
             )
@@ -873,9 +873,9 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                     "开始投屏"
                 };
                 let button_icon = if receiver_running {
-                    fluent_icon(include_bytes!("../assets/fluent/dismiss-20-regular.svg"))
+                    fluent_icon(include_bytes!("../../assets/fluent/dismiss-20-regular.svg"))
                 } else {
-                    fluent_icon(include_bytes!("../assets/fluent/video-recording-20-regular.svg"))
+                    fluent_icon(include_bytes!("../../assets/fluent/video-recording-20-regular.svg"))
                 };
                 let button = Button::new("airplay-toggle-header")
                     ;
@@ -1031,7 +1031,7 @@ fn render_iphonemirror_controls(
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(fluent_icon(include_bytes!("../assets/fluent/phone-desktop-24-regular.svg")) )
+                                .child(fluent_icon(include_bytes!("../../assets/fluent/phone-desktop-24-regular.svg")) )
                                 .child(div().text_color(gpui_kit::rgb(0x111827)).child(Label::new(device_name.to_owned()))),
                         )
                         .child(
@@ -1173,7 +1173,7 @@ fn render_bluetooth_panel(
                 .child(
                     div().size(px(36.)).flex().items_center().justify_center()
                         .rounded(px(8.)).bg(gpui_kit::rgb(0xDBEAFE))
-                        .child(fluent_icon(include_bytes!("../assets/fluent/phone-desktop-24-regular.svg"))),
+                        .child(fluent_icon(include_bytes!("../../assets/fluent/phone-desktop-24-regular.svg"))),
                 )
                 .child(
                     div().flex().flex_col().gap_1().flex_1().min_w(px(0.))
@@ -1348,7 +1348,7 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
                 .child(div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new(if app.show_task_console { "任务执行控制台" } else { "文字识别控制台" })))
                 .child(
                     Button::new("console-ocr-close")
-                        .icon(fluent_icon(include_bytes!("../assets/fluent/dismiss-20-regular.svg")))
+                        .icon(fluent_icon(include_bytes!("../../assets/fluent/dismiss-20-regular.svg")))
                         .tooltip("隐藏文字识别控制台")
                         .ghost()
                         .compact()
@@ -1369,7 +1369,7 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
                             div().flex().items_center().gap_1().text_color(gpui_kit::rgb(0x6B7280)).text_size(px(11.))
                                 .child(Label::new(app.ocr_copy_status.clone()))
                                 .child(Button::new("console-ocr-copy")
-                                    .icon(fluent_icon(include_bytes!("../assets/fluent/copy-20-regular.svg")))
+                                    .icon(fluent_icon(include_bytes!("../../assets/fluent/copy-20-regular.svg")))
                                     .tooltip("复制识别出的全部文字").ghost().compact()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         if !copy_text.trim().is_empty() {
@@ -1671,7 +1671,7 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                 )
                 .child(
                     Button::new("preview-screenshot")
-                        .icon(fluent_icon(include_bytes!("../assets/fluent/camera-20-regular.svg")))
+                        .icon(fluent_icon(include_bytes!("../../assets/fluent/camera-20-regular.svg")))
                         .label("截图")
                         .tooltip("截取当前 iPhone 画面并保存为 PNG")
                         .ghost()
@@ -1694,7 +1694,7 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                 )
                 .child(
                     Button::new("preview-ocr-recognize")
-                        .icon(fluent_icon(include_bytes!("../assets/fluent/text-recognition-20-regular.svg")))
+                        .icon(fluent_icon(include_bytes!("../../assets/fluent/text-recognition-20-regular.svg")))
                         .label("识别文字")
                         .tooltip("抓取当前 iPhone 投屏画面并使用 RapidOCR 识别文字")
                         .ghost()
@@ -1785,7 +1785,7 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                 )
                 .child(
                     Button::new("preview-image-settings")
-                        .icon(fluent_icon(include_bytes!("../assets/fluent/image-edit-20-regular.svg")))
+                        .icon(fluent_icon(include_bytes!("../../assets/fluent/image-edit-20-regular.svg")))
                         .label("画质")
                         .tooltip("调整投屏画质")
                         .ghost()
@@ -1798,7 +1798,7 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                 )
                 .child(
                     Button::new("preview-bluetooth-control")
-                        .icon(fluent_icon(include_bytes!("../assets/fluent/cursor-20-regular.svg")))
+                        .icon(fluent_icon(include_bytes!("../../assets/fluent/cursor-20-regular.svg")))
                         .label(bluetooth_label)
                         .tooltip(bluetooth_tooltip)
                         .when(bluetooth_bound, |button| button.primary())
