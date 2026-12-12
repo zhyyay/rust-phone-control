@@ -2455,11 +2455,17 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                 // A confirmed reward-success popup is a dismiss-only action.
                                                 // Require an OCR-recognized button label; never click the title text itself.
                                                 if should_dismiss_reward_success {
-                                                    let dismiss_labels = ["我知道了", "知道了", "关闭", "完成", "确定"];
-                                                    let dismiss_target = dismiss_labels.iter().find_map(|label| {
-                                                        crate::automation::propose_text_target(
-                                                            &app.latest_ocr_boxes, label, frame_width, frame_height, 0.70, None,
-                                                        ).ok().flatten()
+                                                    // Prefer the OCR-detected X at the upper-right of the
+                                                    // success popup; fall back to explicit close/acknowledge labels.
+                                                    let dismiss_target = crate::automation::propose_reward_success_close_x(
+                                                        &app.latest_ocr_boxes, frame_width, frame_height,
+                                                    ).or_else(|| {
+                                                        let dismiss_labels = ["我知道了", "知道了", "关闭", "完成", "确定"];
+                                                        dismiss_labels.iter().find_map(|label| {
+                                                            crate::automation::propose_text_target(
+                                                                &app.latest_ocr_boxes, label, frame_width, frame_height, 0.70, None,
+                                                            ).ok().flatten()
+                                                        })
                                                     });
                                                     if let Some(target) = dismiss_target {
                                                         let click_generation = rust_phone_control::input::ble::desktop::subscription_generation();
@@ -2475,7 +2481,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                                     {
                                                                         match rust_phone_control::input::ble::desktop::left_click() {
                                                                             Ok(()) => app.task_panel.push_log(format!(
-                                                                                "领取成功弹窗：识别关闭按钮「{}」({:.0}%)，已移动到 OCR 中心 ({:.1}, {:.1}) 并点击",
+                                                                                "领取成功弹窗：识别关闭目标「{}」({:.0}%)，已移动到 OCR 坐标 ({:.1}, {:.1}) 并点击",
                                                                                 target.text, target.confidence * 100.0, target.source_x, target.source_y
                                                                             )),
                                                                             Err(error) => app.task_panel.push_log(format!("领取成功弹窗关闭点击失败：{error}")),
@@ -2490,7 +2496,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                             app.task_panel.push_log("领取成功弹窗已识别，但 BLE 未就绪或订阅已变化，未点击");
                                                         }
                                                     } else {
-                                                        app.task_panel.push_log("已识别领取成功弹窗，但未识别到「我知道了/知道了/关闭/完成/确定」按钮，本次不点击");
+                                                        app.task_panel.push_log("已识别领取成功弹窗，但未识别到右上角 X 或关闭按钮，本次不点击");
                                                     }
                                                 }
                                                 // Retention dialogs are handled as a global overlay before ordinary page controls.
