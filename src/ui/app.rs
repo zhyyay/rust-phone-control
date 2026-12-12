@@ -2143,6 +2143,26 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                 && generation != 0
                                                 && generation == app.pointer_calibration_generation
                                             {
+                                                // Rebase the relative BLE position from the cursor
+                                                // center detected in this exact phone screenshot.
+                                                // Never move from a stale estimate when detection fails.
+                                                let Some(cursor) = cursor_detection else {
+                                                    app.task_panel.push_log("视觉定位跳过：本帧未检测到可靠鼠标圆点");
+                                                    cx.notify();
+                                                    return;
+                                                };
+                                                if let Err(error) = pointer.observe_position(cursor.center_x, cursor.center_y) {
+                                                    app.task_panel.push_log(format!("视觉坐标同步失败：{error}"));
+                                                    cx.notify();
+                                                    return;
+                                                }
+                                                app.task_panel.push_log(format!(
+                                                    "视觉坐标已同步：鼠标圆点 ({:.1}, {:.1}) → 跟踪坐标 ({}, {})",
+                                                    cursor.center_x,
+                                                    cursor.center_y,
+                                                    pointer.current_position().map_or(0, |p| p.x),
+                                                    pointer.current_position().map_or(0, |p| p.y)
+                                                ));
                                                 match crate::automation::plan_pointer_move_to_text_left(
                                                     &app.latest_ocr_boxes,
                                                     "领时长",
