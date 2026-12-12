@@ -146,6 +146,10 @@ static DEVICE_REMOVAL_HRESULT: std::sync::atomic::AtomicU32 = std::sync::atomic:
 static DEVICE_RECOVERY_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
 /// Rate-limited native preview mouse-move diagnostics.
 static NATIVE_PREVIEW_MOUSE_MOVE_MESSAGES: AtomicU64 = AtomicU64::new(0);
+/// One-shot hard-coded BLE pointer movement test, once per HID subscription.
+static NATIVE_PREVIEW_FIXED_COORD_TEST_GENERATION: AtomicU64 = AtomicU64::new(u64::MAX);
+const NATIVE_PREVIEW_TEST_DELTA_X: i32 = 23;
+const NATIVE_PREVIEW_TEST_DELTA_Y: i32 = 204;
 /// Rate-limited diagnostics proving that the independent pointer overlay paints.
 static NATIVE_PREVIEW_OVERLAY_PAINT_MESSAGES: AtomicU64 = AtomicU64::new(0);
 /// Emits one diagnostic when the staged preview first becomes visible.
@@ -1551,6 +1555,30 @@ unsafe extern "system" fn native_preview_wndproc(
                 if crate::input::ble::desktop::connection_state()
                     == crate::input::ble::BleConnectionState::Ready
                 {
+                    // TEMP TEST: send one fixed relative movement (23, 204) when
+                    // the preview first receives mouse movement for this HID subscription.
+                    // This does not synthesize a click; ordinary mouse movement continues below.
+                    if NATIVE_PREVIEW_FIXED_COORD_TEST_GENERATION.swap(generation, Ordering::AcqRel)
+                        != generation
+                    {
+                        match crate::input::ble::desktop::dispatch_event(
+                            InputEvent::PointerMove {
+                                dx: NATIVE_PREVIEW_TEST_DELTA_X as i16,
+                                dy: NATIVE_PREVIEW_TEST_DELTA_Y as i16,
+                            },
+                        ) {
+                            Ok(()) => tracing::info!(
+                                generation,
+                                target_x = NATIVE_PREVIEW_TEST_DELTA_X,
+                                target_y = NATIVE_PREVIEW_TEST_DELTA_Y,
+                                "Sent one-shot fixed BLE pointer movement test"
+                            ),
+                            Err(error) => tracing::warn!(
+                                error = %error,
+                                "Could not send fixed BLE pointer movement test"
+                            ),
+                        }
+                    }
                     // BLE HID pointer movement is independent from touch:
                     // hovering moves the iOS pointer but never synthesizes a tap.
                     // The held-button state is sent separately by button messages.
