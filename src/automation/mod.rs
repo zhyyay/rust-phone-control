@@ -1,6 +1,7 @@
 //! Automation support modules. UI-independent task state lives here.
 
 mod task_panel;
+mod ocr_click;
 mod task_config;
 mod capture;
 mod qishui_monitor;
@@ -9,6 +10,7 @@ mod task_scheduler;
 mod task_history;
 
 pub use task_panel::{TaskFailureStage, TaskPanelState};
+pub use ocr_click::{ClickProposal, propose_text_target};
 pub use task_config::TaskConfig;
 
 pub use qishui_monitor::{MonitorUpdate, QishuiMonitor};
