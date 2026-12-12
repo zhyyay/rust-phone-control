@@ -58,8 +58,10 @@ pub struct BleHidService {
     subscription_generation: Arc<AtomicU64>,
     subscription_transition_lock: Arc<Mutex<()>>,
     mouse_subscribers: Arc<AtomicUsize>,
+    absolute_mouse_subscribers: Arc<AtomicUsize>,
     keyboard_subscribers: Arc<AtomicUsize>,
     mouse_connected_device_id: Arc<Mutex<Option<String>>>,
+    absolute_mouse_connected_device_id: Arc<Mutex<Option<String>>>,
     keyboard_connected_device_id: Arc<Mutex<Option<String>>>,
 }
 
@@ -96,8 +98,10 @@ impl BleHidService {
         let subscription_generation = Arc::new(AtomicU64::new(0));
         let subscription_transition_lock = Arc::new(Mutex::new(()));
         let mouse_subscribers = Arc::new(AtomicUsize::new(0));
+        let absolute_mouse_subscribers = Arc::new(AtomicUsize::new(0));
         let keyboard_subscribers = Arc::new(AtomicUsize::new(0));
         let mouse_connected_device_id = Arc::new(Mutex::new(None));
+        let absolute_mouse_connected_device_id = Arc::new(Mutex::new(None));
         let keyboard_connected_device_id = Arc::new(Mutex::new(None));
         let control_point = create_characteristic(
             &hid_service,
@@ -265,6 +269,51 @@ impl BleHidService {
             }
             Ok(())
         }))?;
+        let absolute_subscription_state = Arc::clone(&absolute_mouse_state);
+        let absolute_subscription_mouse_state = Arc::clone(&mouse_state);
+        let absolute_subscription_keyboard_state = Arc::clone(&keyboard_state);
+        let absolute_transition_lock = Arc::clone(&subscription_transition_lock);
+        let absolute_subscription_generation = Arc::clone(&subscription_generation);
+        let absolute_subscription_count = Arc::clone(&absolute_mouse_subscribers);
+        let absolute_subscription_stopped = Arc::clone(&stopped);
+        let absolute_peer_id = Arc::clone(&absolute_mouse_connected_device_id);
+        absolute_mouse_report.SubscribedClientsChanged(&TypedEventHandler::<
+            GattLocalCharacteristic,
+            IInspectable,
+        >::new(move |sender, _args| {
+            let sender = sender.ok()?;
+            match sender.SubscribedClients() {
+                Ok(clients) => {
+                    let _transition = absolute_transition_lock
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner());
+                    let count = clients.Size().unwrap_or(0);
+                    let device_id = if count == 1 {
+                        clients.GetAt(0).ok()
+                            .and_then(|client| client.Session().ok())
+                            .and_then(|session| session.DeviceId().ok())
+                            .and_then(|device_id| device_id.Id().ok())
+                            .map(|id| id.to_string())
+                    } else { None };
+                    *absolute_peer_id.lock().unwrap_or_else(|p| p.into_inner()) = device_id;
+                    if !apply_absolute_subscription_change_if_active(
+                        count as usize,
+                        &absolute_subscription_stopped,
+                        &absolute_subscription_count,
+                        &absolute_subscription_state,
+                        &absolute_subscription_mouse_state,
+                        &absolute_subscription_keyboard_state,
+                        &absolute_subscription_generation,
+                    ) {
+                        return Ok(());
+                    }
+                    tracing::info!(count, "iPhone absolute mouse HID report subscription count changed");
+                }
+                Err(error) => tracing::warn!("Could not read absolute mouse HID subscribed clients: {error}"),
+            }
+            Ok(())
+        }))?;
+
         let keyboard_subscription_state = Arc::clone(&keyboard_state);
         let keyboard_subscription_peer_state = Arc::clone(&mouse_state);
         let keyboard_transition_lock = Arc::clone(&subscription_transition_lock);
@@ -340,8 +389,10 @@ impl BleHidService {
             subscription_generation,
             subscription_transition_lock,
             mouse_subscribers,
+            absolute_mouse_subscribers,
             keyboard_subscribers,
             mouse_connected_device_id,
+            absolute_mouse_connected_device_id,
             keyboard_connected_device_id,
         })
     }
@@ -560,9 +611,14 @@ impl BleHidService {
     /// Reports whether the iPhone subscribed to the mouse and keyboard input reports.
     pub fn connection_state(&self) -> BleConnectionState {
         let mouse_count = self.mouse_subscribers.load(Ordering::Acquire);
+        let absolute_mouse_count = self.absolute_mouse_subscribers.load(Ordering::Acquire);
         let keyboard_count = self.keyboard_subscribers.load(Ordering::Acquire);
         let mouse_id = self
             .mouse_connected_device_id
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let absolute_mouse_id = self
+            .absolute_mouse_connected_device_id
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         let keyboard_id = self
@@ -570,7 +626,7 @@ impl BleHidService {
             .lock()
             .unwrap_or_else(|p| p.into_inner());
 
-        if self.stopped.load(Ordering::Acquire) || (mouse_count == 0 && keyboard_count == 0) {
+        if self.stopped.load(Ordering::Acquire) || (mouse_count == 0 && absolute_mouse_count == 0 && keyboard_count == 0) {
             return BleConnectionState::Disconnected;
         }
         if self.suspended.load(Ordering::Acquire) {
@@ -578,8 +634,10 @@ impl BleHidService {
         }
 
         let same_single_peer = mouse_count == 1
+            && absolute_mouse_count == 1
             && keyboard_count == 1
             && mouse_id.is_some()
+            && mouse_id.as_ref() == absolute_mouse_id.as_ref()
             && mouse_id.as_ref() == keyboard_id.as_ref();
         if same_single_peer {
             BleConnectionState::Ready
@@ -647,6 +705,11 @@ impl BleHidService {
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = None;
         *self
+            .absolute_mouse_connected_device_id
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = None;
+        self.absolute_mouse_subscribers.store(0, Ordering::Release);
+        *self
             .keyboard_connected_device_id
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = None;
@@ -701,6 +764,25 @@ fn report_bytes_for_read(stopped: &AtomicBool, current_report: &Mutex<Vec<u8>>) 
     } else {
         current_report.clone()
     }
+}
+
+fn apply_absolute_subscription_change_if_active(
+    count: usize,
+    stopped: &AtomicBool,
+    subscriber_count: &AtomicUsize,
+    absolute_mouse_state: &Mutex<Vec<u8>>,
+    relative_mouse_state: &Mutex<Vec<u8>>,
+    keyboard_state: &Mutex<Vec<u8>>,
+    subscription_generation: &AtomicU64,
+) -> bool {
+    if stopped.load(Ordering::Acquire) {
+        return false;
+    }
+    subscriber_count.store(count, Ordering::Release);
+    *absolute_mouse_state.lock().unwrap_or_else(|p| p.into_inner()) =
+        vec![0; ABSOLUTE_MOUSE_REPORT_LEN];
+    reset_cached_reports(relative_mouse_state, keyboard_state, subscription_generation);
+    true
 }
 
 fn apply_subscription_change_if_active(
