@@ -1985,7 +1985,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                         || generation != this.pointer_calibration_generation
                         || this.pointer_calibration.is_none()
                     {
-                        let message = "启动失败：请先连接并绑定蓝牙设备，再把手机鼠标移到左上角 (0,0) 完成校准";
+                        let message = "启动失败：请先连接并绑定蓝牙设备，再点击设置中的「自动识别鼠标位置」";
                         this.task_panel.set_status(message);
                         this.task_panel.push_log(message);
                         cx.notify();
@@ -2338,27 +2338,47 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         "校准状态：待校准"
                     }))
                     .child(Label::new(if app.pointer_calibration_status.is_empty() { "请先绑定并连接 iPhone" } else { app.pointer_calibration_status.as_str() }))
-                    .child(Button::new("settings-calibrate-pointer").label("校准鼠标位置")
+                    .child(Button::new("settings-calibrate-pointer").label("自动识别鼠标位置")
                         .on_click(cx.listener(|this, _, _, cx| {
-                            use rust_phone_control::input::ble::pointer::{PointerPosition, RelativePointerCalibration};
+                            use rust_phone_control::input::ble::pointer::RelativePointerCalibration;
                             let result = (|| -> anyhow::Result<_> {
                                 rust_phone_control::input::ble::desktop::ensure_input_ready()?;
                                 let generation = rust_phone_control::input::ble::desktop::subscription_generation();
                                 if generation == 0 {
                                     anyhow::bail!("蓝牙 HID 尚未完成订阅");
                                 }
+                                // Auto-calibrate from the cursor ring visible in a fresh
+                                // phone screenshot. The user does not need to drag it to (0,0).
+                                let (path, _) = {
+                                    let preview = this.iphonemirror_preview_window.lock()
+                                        .map_err(|_| anyhow::anyhow!("iPhone 预览窗口状态暂时不可用"))?;
+                                    let preview = preview.as_ref()
+                                        .ok_or_else(|| anyhow::anyhow!("iPhone 预览窗口尚未准备好"))?;
+                                    preview.capture_for_ocr()?
+                                };
+                                let detection = crate::automation::detect_cursor_in_file(&path)
+                                    .map_err(|error| anyhow::anyhow!("鼠标圆点识别失败：{error}"))?
+                                    .ok_or_else(|| anyhow::anyhow!("截图中没有可靠识别到鼠标圆点，请确认手机上显示蓝牙鼠标圆点后重试"))?;
                                 let (width, height) = preview_frame_dimensions(&this.iphonemirror_status);
                                 let mut calibration = RelativePointerCalibration::new(width, height)
                                     .map_err(anyhow::Error::msg)?;
-                                calibration.calibrate_at(PointerPosition { x: 0, y: 0 })
+                                calibration.observe_position(detection.center_x, detection.center_y)
                                     .map_err(anyhow::Error::msg)?;
-                                Ok((calibration, generation))
+                                let _ = std::fs::remove_file(path);
+                                Ok((calibration, generation, detection))
                             })();
                             match result {
-                                Ok((calibration, generation)) => {
+                                Ok((calibration, generation, detection)) => {
                                     this.pointer_calibration = Some(calibration);
                                     this.pointer_calibration_generation = generation;
-                                    this.pointer_calibration_status = "校准完成；请勿手动移动 iPhone 指针".to_owned();
+                                    this.pointer_calibration_status = format!(
+                                        "自动校准完成：检测到鼠标圆点 ({:.0}, {:.0})",
+                                        detection.center_x, detection.center_y
+                                    );
+                                    this.task_panel.push_log(format!(
+                                        "自动校准成功：鼠标当前位置 ({:.1}, {:.1})；候选评分 {:.2}",
+                                        detection.center_x, detection.center_y, detection.score
+                                    ));
                                 }
                                 Err(error) => {
                                     this.pointer_calibration = None;
