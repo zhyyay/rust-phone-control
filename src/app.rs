@@ -1208,23 +1208,31 @@ fn render_bluetooth_panel(
 
     let state = ble::desktop::connection_state();
     let ready = state == BleConnectionState::Ready;
+    let partially_connected = state == BleConnectionState::PartiallySubscribed;
     let bound = ble::desktop::active_device_is_bound();
+    let advertising = ble::desktop::lifecycle_status() == "蓝牙广播中，等待 iPhone HID 订阅";
     let active_name = ble::desktop::connected_device_name();
     let active_id = ble::desktop::connected_device_id();
     let saved_name = app.app_settings.bound_ble_device_name.as_deref().unwrap_or("iPhone");
     let saved_id = app.app_settings.bound_ble_device_id.as_deref().unwrap_or("尚未绑定");
+    let has_saved_binding = app.app_settings.bound_ble_device_id.is_some();
+
     let status_text = if bound {
-        "已连接 · 蓝牙输入已授权"
-    } else if app.app_settings.bound_ble_device_id.is_some() && ready {
-        "检测到其他设备 · 未授权，输入已阻止"
-    } else if app.app_settings.bound_ble_device_id.is_some() {
-        "已绑定 · 等待 iPhone 重新连接"
+        "已连接 · 鼠标和键盘控制已授权"
+    } else if has_saved_binding && ready {
+        "当前连接的不是已绑定设备 · 控制已锁定"
+    } else if has_saved_binding {
+        "已绑定 · 等待原 iPhone 重新连接"
     } else if ready {
-        "检测到 iPhone · 等待确认绑定"
+        "iPhone 已连接 · 可以确认绑定"
+    } else if partially_connected {
+        "iPhone 已连接 · 正在完成 HID 订阅"
+    } else if advertising {
+        "电脑已就绪 · 请在 iPhone 上选择此设备"
     } else {
         ble::desktop::lifecycle_status()
     };
-    let status_color = if bound { 0x15803D } else { 0x6B7280 };
+    let status_color = if bound { 0x15803D } else if ready && !has_saved_binding { 0x2563EB } else { 0x6B7280 };
 
     let mut panel = div()
         .flex()
@@ -1245,146 +1253,138 @@ fn render_bluetooth_panel(
                 )
                 .child(
                     div().text_color(gpui_kit::rgb(status_color)).text_size(px(12.))
-                        .child(Label::new(if bound { "● 已绑定" } else { "○ 未绑定" })),
+                        .child(Label::new(if bound { "● 已绑定" } else if has_saved_binding { "● 绑定已保存" } else { "○ 尚未绑定" })),
                 ),
         )
         .child(
-            div().flex().flex_col().gap_1()
-                .child(Label::new(if bound { saved_name.to_owned() } else { "连接 iPhone".to_owned() }))
-                .child(div().text_color(gpui_kit::rgb(status_color)).text_size(px(12.))
-                    .child(Label::new(status_text))),
+            div().flex().items_center().gap_2()
+                .child(
+                    div().size(px(36.)).flex().items_center().justify_center()
+                        .rounded(px(8.)).bg(gpui_kit::rgb(0xDBEAFE))
+                        .child(fluent_icon(include_bytes!("../assets/fluent/bluetooth-24-regular.svg"))),
+                )
+                .child(
+                    div().flex().flex_col().gap_1().flex_1().min_w(px(0.))
+                        .child(div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD())
+                            .child(Label::new(if bound { saved_name.to_owned() } else if ready { active_name.clone().unwrap_or_else(|| "检测到 iPhone".to_owned()) } else { "绑定 iPhone 以启用控制".to_owned() })))
+                        .child(div().text_color(gpui_kit::rgb(status_color)).text_size(px(12.))
+                            .child(Label::new(status_text))),
+                ),
         );
 
-    if bound || app.app_settings.bound_ble_device_id.is_some() {
+    if bound || has_saved_binding {
         panel = panel.child(
-            div().flex().flex_col().gap_1()
-                .pt_1()
+            div().flex().flex_col().gap_2().pt_2()
+                .border_t_1().border_color(gpui_kit::rgb(0xBFDBFE))
                 .child(Label::new("设备信息"))
-                .child(Label::new(format!("已绑定设备：{saved_name}")))
-                .child(Label::new(format!("当前连接：{}", active_name.as_deref().unwrap_or("无"))))
-                .child(Label::new(format!("连接状态：{}", if bound { "已连接" } else if ready { "其他设备，已阻止输入" } else { "等待已绑定设备连接" })))
-                .child(Label::new(format!("设备标识：{}", active_id.as_deref().unwrap_or(saved_id))))
-                .child(Label::new(format!("输入能力：{}", if bound { "HID 鼠标 / 键盘已授权" } else { "未授权，不能发送输入" })))
-                .child(Button::new("right-panel-unbind-ble").label("解除绑定").ghost()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let previous_id = this.app_settings.bound_ble_device_id.clone();
-                        let previous_name = this.app_settings.bound_ble_device_name.clone();
-                        this.app_settings.bound_ble_device_id = None;
-                        this.app_settings.bound_ble_device_name = None;
-                        if let Err(error) = this.app_settings.save() {
-                            this.app_settings.bound_ble_device_id = previous_id;
-                            this.app_settings.bound_ble_device_name = previous_name;
-                            this.ble_connection_status = format!("解除绑定未保存：{error}");
-                        } else {
-                            ble::desktop::set_bound_device_id(None);
-                            this.ble_connection_status = "蓝牙设备已解除绑定".to_owned();
-                            tracing::info!("Bluetooth HID device binding removed");
-                        }
-                        cx.notify();
-                    }))),
+                .child(detail_row("已绑定设备", saved_name.to_owned()))
+                .child(detail_row("当前连接", active_name.as_deref().unwrap_or("未连接").to_owned()))
+                .child(detail_row("HID 状态", if bound { "鼠标 / 键盘已授权".to_owned() } else if ready { "其他设备，控制已锁定".to_owned() } else { "等待已绑定设备连接".to_owned() }))
+                .child(detail_row("设备标识", active_id.as_deref().unwrap_or(saved_id).to_owned()))
+                .child(
+                    Button::new("right-panel-unbind-ble").label("解除绑定").ghost()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let previous_id = this.app_settings.bound_ble_device_id.clone();
+                            let previous_name = this.app_settings.bound_ble_device_name.clone();
+                            this.app_settings.bound_ble_device_id = None;
+                            this.app_settings.bound_ble_device_name = None;
+                            if let Err(error) = this.app_settings.save() {
+                                this.app_settings.bound_ble_device_id = previous_id;
+                                this.app_settings.bound_ble_device_name = previous_name;
+                                this.ble_connection_status = format!("解除绑定未保存：{error}");
+                            } else {
+                                ble::desktop::set_bound_device_id(None);
+                                this.ble_connection_status = "蓝牙设备已解除绑定".to_owned();
+                                tracing::info!("Bluetooth HID device binding removed");
+                            }
+                            cx.notify();
+                        })),
+                ),
         );
     } else {
+        let step_color = |done: bool| if done { 0x15803D } else { 0x64748B };
         panel = panel.child(
-            div().flex().flex_col().gap_1().pt_1()
-                .child(Label::new("在 iPhone 上完成连接"))
-                .child(Label::new("1. 打开「设置」→「辅助功能」"))
-                .child(Label::new("2. 进入「触控」→「辅助触控」"))
-                .child(Label::new("3. 打开「设备」→「蓝牙设备」"))
-                .child(Label::new("4. 选择 Rust Phone Control 并连接"))
-                .child(Label::new("5. 连接成功后，点击下方按钮完成绑定"))
-                .child(Button::new("right-panel-bind-ble")
-                    .label(if ready { "绑定此 iPhone" } else { "启动蓝牙 HID" })
-                    .primary()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if ble::desktop::connection_state() == BleConnectionState::Ready {
-                            let device_id = ble::desktop::connected_device_id();
-                            let device_name = ble::desktop::connected_device_name();
-                            if let Some(device_id) = device_id {
-                                let previous_id = this.app_settings.bound_ble_device_id.clone();
-                                let previous_name = this.app_settings.bound_ble_device_name.clone();
-                                this.app_settings.bound_ble_device_id = Some(device_id.clone());
-                                this.app_settings.bound_ble_device_name = device_name;
-                                match this.app_settings.save() {
-                                    Ok(()) => {
-                                        ble::desktop::set_bound_device_id(Some(device_id));
-                                        this.ble_connection_status = "iPhone 已绑定，蓝牙输入已授权".to_owned();
-                                        tracing::info!(device = %this.app_settings.bound_ble_device_name.as_deref().unwrap_or("iPhone"), "Bluetooth HID device bound and authorized");
+            div().flex().flex_col().gap_2().pt_2()
+                .border_t_1().border_color(gpui_kit::rgb(0xBFDBFE))
+                .child(Label::new("首次绑定 · 只需完成一次"))
+                .child(
+                    div().flex().items_start().gap_2()
+                        .child(div().size(px(22.)).rounded(px(11.)).bg(gpui_kit::rgb(if advertising || ready { 0xDCFCE7 } else { 0xDBEAFE }))
+                            .flex().items_center().justify_center()
+                            .child(Label::new(if advertising || ready { "✓" } else { "1" })))
+                        .child(div().flex().flex_col().gap_1().flex_1()
+                            .child(Label::new("启动电脑蓝牙 HID"))
+                            .child(div().text_size(px(12.)).text_color(gpui_kit::rgb(step_color(advertising || ready)))
+                                .child(Label::new(if advertising || ready { "电脑已准备好等待连接" } else { "点击下方按钮启动蓝牙服务" })))),
+                )
+                .child(
+                    div().flex().items_start().gap_2()
+                        .child(div().size(px(22.)).rounded(px(11.)).bg(gpui_kit::rgb(if ready { 0xDCFCE7 } else { 0xDBEAFE }))
+                            .flex().items_center().justify_center()
+                            .child(Label::new(if ready { "✓" } else { "2" })))
+                        .child(div().flex().flex_col().gap_1().flex_1()
+                            .child(Label::new("在 iPhone 上连接电脑"))
+                            .child(div().text_size(px(12.)).text_color(gpui_kit::rgb(step_color(ready)))
+                                .child(Label::new("设置 → 辅助功能 → 触控 → 辅助触控 → 设备，选择 Rust Phone Control")))),
+                )
+                .child(
+                    div().flex().items_start().gap_2()
+                        .child(div().size(px(22.)).rounded(px(11.)).bg(gpui_kit::rgb(if ready { 0xDCFCE7 } else { 0xDBEAFE }))
+                            .flex().items_center().justify_center()
+                            .child(Label::new("3")))
+                        .child(div().flex().flex_col().gap_1().flex_1()
+                            .child(Label::new("确认绑定此 iPhone"))
+                            .child(div().text_size(px(12.)).text_color(gpui_kit::rgb(0x64748B))
+                                .child(Label::new("连接并完成 HID 订阅后，点击下方确认")))),
+                )
+                .when(ready, |this| this.child(
+                    div().p_2().rounded(px(6.)).bg(gpui_kit::rgb(0xDBEAFE))
+                        .child(Label::new(format!("检测到设备：{}", active_name.as_deref().unwrap_or("iPhone")))),
+                ))
+                .child(
+                    Button::new("right-panel-bind-ble")
+                        .label(if ready { "确认绑定此 iPhone" } else if advertising { "等待 iPhone 连接…" } else { "启动蓝牙 HID" })
+                        .primary()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if ble::desktop::connection_state() == BleConnectionState::Ready {
+                                let device_id = ble::desktop::connected_device_id();
+                                let device_name = ble::desktop::connected_device_name();
+                                if let Some(device_id) = device_id {
+                                    let previous_id = this.app_settings.bound_ble_device_id.clone();
+                                    let previous_name = this.app_settings.bound_ble_device_name.clone();
+                                    this.app_settings.bound_ble_device_id = Some(device_id.clone());
+                                    this.app_settings.bound_ble_device_name = device_name;
+                                    match this.app_settings.save() {
+                                        Ok(()) => {
+                                            ble::desktop::set_bound_device_id(Some(device_id));
+                                            this.ble_connection_status = "iPhone 已绑定，蓝牙输入已授权".to_owned();
+                                            tracing::info!(device = %this.app_settings.bound_ble_device_name.as_deref().unwrap_or("iPhone"), "Bluetooth HID device bound and authorized");
+                                        }
+                                        Err(error) => {
+                                            this.app_settings.bound_ble_device_id = previous_id;
+                                            this.app_settings.bound_ble_device_name = previous_name;
+                                            this.ble_connection_status = format!("绑定未保存，输入未授权：{error}");
+                                        }
                                     }
-                                    Err(error) => {
-                                        this.app_settings.bound_ble_device_id = previous_id;
-                                        this.app_settings.bound_ble_device_name = previous_name;
-                                        this.ble_connection_status = format!("绑定未保存，输入未授权：{error}");
-                                    }
+                                } else {
+                                    this.ble_connection_status = "尚未检测到完整 HID 订阅，请先在 iPhone 上连接电脑".to_owned();
                                 }
+                            } else if ble::desktop::lifecycle_status() == "蓝牙广播中，等待 iPhone HID 订阅" {
+                                this.ble_connection_status = "蓝牙已启动，请在 iPhone 的辅助触控设备列表中选择 Rust Phone Control".to_owned();
                             } else {
-                                this.ble_connection_status = "尚未检测到完整 HID 订阅，请先在 iPhone 上连接电脑".to_owned();
+                                start_ble();
+                                this.ble_connection_status = "蓝牙 HID 正在启动，请按上方步骤在 iPhone 上连接".to_owned();
+                                tracing::info!("Bluetooth HID start requested from mirroring source panel");
                             }
-                        } else {
-                            start_ble();
-                            this.ble_connection_status = "蓝牙 HID 正在启动，请按上方步骤在 iPhone 上连接".to_owned();
-                            tracing::info!("Bluetooth HID start requested from mirroring source panel");
-                        }
-                        cx.notify();
-                    }))),
+                            cx.notify();
+                        })),
+                ),
         );
     }
 
     panel
 }
 
-
-fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
-    let ocr_text = app.ocr_text.clone();
-    let copy_text = ocr_text.clone();
-    let ocr_status = if app.ocr_status.is_empty() { "尚未开始识别".to_owned() } else { app.ocr_status.clone() };
-    let elapsed = app.ocr_elapsed_ms.map(|value| format!("耗时 {:.2} 秒", value as f64 / 1000.0)).unwrap_or_else(|| "耗时 —".to_owned());
-    let has_text = !ocr_text.trim().is_empty();
-    div().flex().flex_col().w(px(360.)).min_w(px(300.)).h_full().min_h(px(0.)).gap_2().p_3()
-        .bg(gpui_kit::rgb(0xFFFFFF)).border_l_1().border_color(gpui_kit::rgb(0xE5E7EB))
-        .child(
-            div().flex().items_center().justify_between().h(px(32.))
-                .child(div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("文字识别控制台")))
-                .child(
-                    Button::new("console-ocr-close")
-                        .icon(fluent_icon(include_bytes!("../assets/fluent/dismiss-20-regular.svg")))
-                        .tooltip("隐藏文字识别控制台")
-                        .ghost()
-                        .compact()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.show_ocr_console = false;
-                            cx.notify();
-                        })),
-                ),
-        )
-        .child(
-            div().flex().flex_col().gap_2().p_2().rounded(px(8.)).border_1()
-                .border_color(gpui_kit::rgb(0xE5E7EB)).bg(gpui_kit::rgb(0xFFFFFF))
-                .child(
-                    div().flex().items_center().justify_between()
-                        .child(div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("文字识别结果")))
-                        .child(
-                            div().flex().items_center().gap_1().text_color(gpui_kit::rgb(0x6B7280)).text_size(px(11.))
-                                .child(Label::new(app.ocr_copy_status.clone()))
-                                .child(Button::new("console-ocr-copy")
-                                    .icon(fluent_icon(include_bytes!("../assets/fluent/copy-20-regular.svg")))
-                                    .tooltip("复制识别出的全部文字").ghost().compact()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if !copy_text.trim().is_empty() {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
-                                            this.ocr_copy_status = "已复制".to_owned();
-                                            cx.notify();
-                                        }
-                                    }))),
-                        ),
-                )
-                .child(div().text_color(gpui_kit::rgb(0x6B7280)).text_size(px(11.)).child(Label::new(format!("{} · {}", ocr_status, elapsed))))
-                .child(
-                    div().min_h(px(72.)).max_h(px(180.)).overflow_y_scrollbar().p_2().rounded(px(6.))
-                        .bg(gpui_kit::rgb(0xF9FAFB)).text_color(gpui_kit::rgb(0x1F2937))
-                        .child(Label::new(if has_text { ocr_text } else if ocr_status.contains("正在") || ocr_status.contains("抓取") { "正在识别，请稍候…".to_owned() } else if ocr_status.contains("失败") { "识别失败，请查看上方状态或操作日志。".to_owned() } else { "识别结果会显示在这里。".to_owned() })),
-                ),
-        )
-}
 #[cfg(not(windows))]
 fn render_bluetooth_panel(_: &PhoneControlApp, _: &Context<PhoneControlApp>) -> impl IntoElement {
     div()
