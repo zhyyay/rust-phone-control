@@ -4,6 +4,7 @@
 //! is preferred on Windows; CPU is used as a fallback when DirectML is unavailable.
 
 use anyhow::{Context, Result};
+use phone_automation::OcrTextBox;
 use rapidocr_core::{
     config::{ExecutionProvider, InferenceOptions, LimitType, PipelineConfig},
     model::{model_set_by_name, ModelCache, ModelDownloadMode},
@@ -192,10 +193,10 @@ pub struct OcrPerformance {
 
 static SHARED_OCR_ENGINE: OnceLock<Mutex<Option<OcrEngine>>> = OnceLock::new();
 
-/// Recognize an image using the process-wide resident RapidOCR engine.
-pub fn recognize_path_cached(
+/// Recognize an image and return source-image text boxes with confidence.
+pub fn recognize_path_cached_with_boxes(
     path: impl AsRef<Path>,
-) -> Result<(String, String, OcrPerformance)> {
+) -> Result<(String, String, OcrPerformance, Vec<OcrTextBox>)> {
     let total_started = Instant::now();
     let engine_cell = SHARED_OCR_ENGINE.get_or_init(|| Mutex::new(None));
     let mut engine_guard = engine_cell
@@ -217,13 +218,32 @@ pub fn recognize_path_cached(
     let timed = engine.run_timed(path.as_ref())?;
     let timings = timed.timings;
     let line_count = timed.output.lines.len();
+    let boxes = timed.output.lines.iter().filter_map(|line| {
+        let points = line.bbox.points;
+        let left = points.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
+        let top = points.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
+        let right = points.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max);
+        let bottom = points.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max);
+        let width = right - left;
+        let height = bottom - top;
+        (left.is_finite() && top.is_finite() && width.is_finite() && height.is_finite()
+            && width > 0.0 && height > 0.0 && !line.text.trim().is_empty())
+            .then(|| OcrTextBox {
+                text: line.text.clone(),
+                confidence: line.score,
+                left,
+                top,
+                width,
+                height,
+            })
+    }).collect::<Vec<_>>();
     let text = timed
         .output
         .lines
         .iter()
         .map(|line| line.text.as_str())
         .collect::<Vec<_>>()
-        .join("\n");
+        .join("\\n");
 
     let performance = OcrPerformance {
         model_init_ms,
@@ -246,5 +266,13 @@ pub fn recognize_path_cached(
         "RapidOCR image recognition completed"
     );
 
-    Ok((backend, text, performance))
+    Ok((backend, text, performance, boxes))
+}
+
+/// Backwards-compatible text-only entry point.
+pub fn recognize_path_cached(
+    path: impl AsRef<Path>,
+) -> Result<(String, String, OcrPerformance)> {
+    recognize_path_cached_with_boxes(path)
+        .map(|(backend, text, performance, _)| (backend, text, performance))
 }
