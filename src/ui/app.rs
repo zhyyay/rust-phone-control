@@ -329,9 +329,6 @@ pub struct PhoneControlApp {
     external_receiver_executable: Option<Entity<InputState>>,
     external_receiver_args: Option<Entity<InputState>>,
     external_receiver_status: String,
-    /// Manual starting-point calibration for the relative BLE mouse.
-    pointer_x_input: Option<Entity<InputState>>,
-    pointer_y_input: Option<Entity<InputState>>,
     pointer_calibration: Option<rust_phone_control::input::ble::RelativePointerCalibration>,
     pointer_calibration_status: String,
     /// Latest measured preview rectangle, shared with the future native-surface host.
@@ -393,8 +390,6 @@ impl PhoneControlApp {
         app.keyboard_input = Some(cx.new(|cx| {
             InputState::new(window, cx).placeholder("输入 ASCII 文本，按发送传到 iPhone")
         }));
-        app.pointer_x_input = Some(cx.new(|cx| InputState::new(window, cx).placeholder("X 坐标")));
-        app.pointer_y_input = Some(cx.new(|cx| InputState::new(window, cx).placeholder("Y 坐标")));
         #[cfg(windows)]
         {
             app.external_receiver_executable = Some(
@@ -1353,7 +1348,7 @@ fn render_bluetooth_panel(
 
 fn render_pointer_calibration_panel(
     app: &PhoneControlApp,
-    cx: &Context<PhoneControlApp>,
+    _cx: &Context<PhoneControlApp>,
 ) -> impl IntoElement {
     let (screen_width, screen_height) = current_phone_frame_dimensions(app);
     let bound = rust_phone_control::input::ble::desktop::active_device_is_bound();
@@ -1362,59 +1357,22 @@ fn render_pointer_calibration_panel(
     div().flex().flex_col().gap_2().p_2().rounded(px(8.)).border_1()
         .border_color(gpui_kit::rgb(0xBFDBFE)).bg(gpui_kit::rgb(0xF8FAFF))
         .child(div().flex().items_center().justify_between()
-            .child(Label::new("鼠标坐标校准"))
-            .child(Label::new(if calibrated.is_some() { "已校准" } else { "未校准" })))
-        .child(Label::new(format!("手机画面：{} × {} 像素", screen_width, screen_height)))
-        .child(Label::new("先在手机上把鼠标指针移动到一个明确位置，再填写该位置的手机画面像素坐标。"))
-        .child(div().flex().gap_2()
-            .when_some(app.pointer_x_input.as_ref(), |row, input| row.child(div().flex_1().child(Input::new(input).w_full())))
-            .when_some(app.pointer_y_input.as_ref(), |row, input| row.child(div().flex_1().child(Input::new(input).w_full()))))
-        .child(div().flex().gap_2()
-            .child(Button::new("pointer-calibrate-set").label("校准当前位置").primary().compact()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !rust_phone_control::input::ble::desktop::active_device_is_bound() {
-                        this.pointer_calibration_status = "请先连接并绑定 iPhone，再进行鼠标校准".to_owned();
-                        cx.notify();
-                        return;
-                    }
-                    let x = this.pointer_x_input.as_ref()
-                        .and_then(|input| input.read(cx).value().trim().parse::<u32>().ok());
-                    let y = this.pointer_y_input.as_ref()
-                        .and_then(|input| input.read(cx).value().trim().parse::<u32>().ok());
-                    match (x, y) {
-                        (Some(x), Some(y)) => {
-                            let (width, height) = current_phone_frame_dimensions(this);
-                            match rust_phone_control::input::ble::RelativePointerCalibration::new(width, height)
-                                .and_then(|mut pointer| {
-                                    pointer.calibrate_at(rust_phone_control::input::ble::PointerPosition { x, y })?;
-                                    Ok(pointer)
-                                }) {
-                                Ok(pointer) => {
-                                    this.pointer_calibration = Some(pointer);
-                                    this.pointer_calibration_status = format!("起点已记录：({}, {})", x, y);
-                                    this.task_panel.push_log(format!("鼠标坐标校准完成：({}, {}) / {}×{}", x, y, width, height));
-                                }
-                                Err(error) => this.pointer_calibration_status = format!("校准失败：{error}"),
-                            }
-                        }
-                        _ => this.pointer_calibration_status = "请输入有效的整数 X、Y 坐标".to_owned(),
-                    }
-                    cx.notify();
-                })))
-            .child(Button::new("pointer-calibrate-clear").label("清除校准").ghost().compact()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(pointer) = this.pointer_calibration.as_mut() { pointer.invalidate(); }
-                    this.pointer_calibration = None;
-                    this.pointer_calibration_status = "校准已清除；断开或重新绑定手机后需要重新校准".to_owned();
-                    cx.notify();
-                }))))
-        .child(Label::new(if let Some(position) = calibrated {
-            format!("当前起点：({}, {})", position.x, position.y)
-        } else if app.pointer_calibration_status.is_empty() {
-            if bound { "蓝牙设备已绑定；校准只记录起点，不会移动或点击手机".to_owned() }
-            else { "请先完成蓝牙设备绑定；校准本身不会发送输入".to_owned() }
-        } else { app.pointer_calibration_status.clone() }))
-        .child(Label::new("注意：手机分辨率变化、蓝牙断开、重新绑定或手动移动鼠标后，必须重新校准。"))
+            .child(Label::new("屏幕坐标自动换算"))
+            .child(Label::new("自动计算")))
+        .child(Label::new(format!("当前手机画面：{} × {} 像素", screen_width, screen_height)))
+        .child(Label::new("OCR 目标坐标直接使用手机原始画面像素，不再要求手动输入 X、Y。"))
+        .child(Label::new(format!(
+            "换算方式：目标 X ÷ {}、目标 Y ÷ {}，得到屏幕归一化坐标，再计算 BLE 相对位移。",
+            screen_width, screen_height
+        )))
+        .child(Label::new(if calibrated.is_some() {
+            format!("鼠标起点已记录：({}, {})", calibrated.unwrap().x, calibrated.unwrap().y)
+        } else if bound {
+            "蓝牙设备已绑定；屏幕坐标可以自动换算，但鼠标起点尚未建立，暂不发送移动或点击。".to_owned()
+        } else {
+            "请先绑定 iPhone。绑定后将使用视频帧尺寸自动换算目标坐标。".to_owned()
+        }))
+        .child(Label::new("画面缩放和预览窗口大小不会改变手机原始坐标；断开蓝牙或重新绑定后需要重新建立鼠标起点。"))
 }
 
 fn current_phone_frame_dimensions(app: &PhoneControlApp) -> (u32, u32) {
