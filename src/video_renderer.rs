@@ -1062,12 +1062,7 @@ fn map_native_preview_delta(dx: i16, dy: i16) -> (i16, i16) {
             // coordinate space while the AirPlay frame can be landscape.
             // Match iPhoneMirror's default landscape direction so vertical
             // movement over a landscape preview is rotated into device X.
-            let settings = crate::input::ble::orientation::OrientationMapping {
-                portrait_direction: crate::input::ble::orientation::MouseDirection::Up,
-                landscape_direction: crate::input::ble::orientation::MouseDirection::Right,
-                reverse_horizontal: false,
-                reverse_vertical: false,
-            };
+            let settings = crate::input::ble::orientation::runtime_mapping();
             let (mapped_x, mapped_y) = crate::input::ble::orientation::map_delta(
                 scaled.0 as f64,
                 scaled.1 as f64,
