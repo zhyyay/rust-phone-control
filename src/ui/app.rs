@@ -2098,20 +2098,21 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                             let recognized = rust_phone_control::ocr::recognize_path_cached_with_boxes(&path);
                             let _ = std::fs::remove_file(&path);
                             let (backend, text, performance, boxes) = recognized?;
-                            let matched = boxes.into_iter()
-                                .filter(|item| item.text.contains("领时长") || item.text.contains("领取时长"))
-                                .max_by(|a, b| a.confidence.total_cmp(&b.confidence))
-                                .ok_or_else(|| anyhow::anyhow!("没有识别到「领时长」。本次识别结果：{}", if text.trim().is_empty() { "（无文字）".to_owned() } else { text.clone() }))?;
                             if frame_width == 0 || frame_height == 0 {
                                 anyhow::bail!("OCR 截图尺寸无效：{}×{}", frame_width, frame_height);
                             }
-                            let center_x = matched.left + matched.width / 2.0;
-                            let center_y = matched.top + matched.height / 2.0;
-                            if !center_x.is_finite() || !center_y.is_finite() {
-                                anyhow::bail!("OCR 返回了无效的文字框中心坐标");
-                            }
-                            let target_x = (center_x as f64 / frame_width as f64).clamp(0.0, 1.0);
-                            let target_y = (center_y as f64 / frame_height as f64).clamp(0.0, 1.0);
+                            let matched = crate::automation::propose_qishui_entry_target(
+                                &boxes, frame_width, frame_height, 0.60,
+                            )
+                            .map_err(|error| anyhow::anyhow!("领时长目标定位失败：{error}"))?
+                            .ok_or_else(|| anyhow::anyhow!(
+                                "没有识别到「领时长 / 领取时长 / 继续领」。本次识别结果：{}",
+                                if text.trim().is_empty() { "（无文字）".to_owned() } else { text.clone() }
+                            ))?;
+                            let center_x = matched.source_x;
+                            let center_y = matched.source_y;
+                            let target_x = matched.normalized_x as f64;
+                            let target_y = matched.normalized_y as f64;
                             ble_desktop::move_pointer_to_normalized(target_x, target_y)
                                 .map_err(|error| anyhow::anyhow!("蓝牙鼠标移动失败：{error}"))?;
                             Ok::<_, anyhow::Error>((
@@ -2184,18 +2185,18 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                         cx.notify();
                         return;
                     }
-                    let target_x = 313.0 / 366.0;
-                    let target_y = 317.0 / 790.0;
-                    if let Err(error) = ble_desktop::move_pointer_to_normalized(target_x, target_y) {
-                        let message = format!("启动失败：绝对坐标定位到领取时长按钮失败：{error}");
+                    let center_x = 0.5_f64;
+                    let center_y = 0.5_f64;
+                    if let Err(error) = ble_desktop::move_pointer_to_normalized(center_x, center_y) {
+                        let message = format!("启动失败：鼠标移动到手机屏幕中心失败：{error}");
                         this.task_panel.set_status(message.clone());
                         this.task_panel.push_log(message);
                         cx.notify();
                         return;
                     }
-                    this.task_panel.push_log(format!(
-                        "已提交绝对定位命令：领取时长参考坐标 (313,317)/366×790；归一化坐标 ({target_x:.4},{target_y:.4})；等待 BLE 后台发送结果"
-                    ));
+                    this.task_panel.push_log(
+                        "已提交鼠标中心定位 (0.5000, 0.5000)；后续目标坐标必须由当前截图 OCR 计算，不使用固定像素坐标"
+                    );
                 }
                 if let Err(error) = this.task_panel.start() {
                     this.task_panel.set_status(format!("任务状态错误：{error}"));
