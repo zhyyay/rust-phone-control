@@ -1728,7 +1728,7 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                                     let recognized = crate::automation::recognize_capture(
                                         path,
                                         0,
-                                        rust_phone_control::ocr::recognize_path_cached,
+                                        |image_path| rust_phone_control::ocr::recognize_path_cached(image_path),
                                     );
                                     recognized.map(|(backend, text, performance)| {
                                         (backend, text, performance, capture_ms)
