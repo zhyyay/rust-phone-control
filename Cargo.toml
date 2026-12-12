@@ -20,6 +20,7 @@ path = "src/bin/ble_probe.rs"
 [dependencies]
 anyhow = "1"
 qishui-automation = { path = "crates/qishui-automation" }
+phone-automation = { path = "crates/phone-automation" }
 aes = { version = "0.8", features = ["zeroize"] }
 gpui-kit = "0.10.0"
 mdns-sd = { path = "vendor/mdns-sd" }
