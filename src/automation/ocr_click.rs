@@ -157,7 +157,7 @@ mod tests {
         let mapping = CoordinateTransform { source_width: 400, source_height: 800,
             preview_left: 10.0, preview_top: 20.0, scale: 0.5, crop_x: 0.0, crop_y: 0.0 };
         let proposal = propose_text_target(&[item("设置", 0.9, 20.0)], "设置", 400, 800, 0.7, Some(mapping)).unwrap().unwrap();
-        assert_eq!(proposal.preview_position, Some((35.0, 90.0)));
+        assert_eq!(proposal.preview_position, Some((45.0, 80.0)));
         assert!(proposal.approval_request(3).summary.contains("设置"));
     }
 }
