@@ -47,7 +47,11 @@ impl ControllerInputState {
                     *slot = 0;
                 }
             }
-            InputEvent::ReleaseAll => self.reset(),
+            InputEvent::ReleaseAll => {
+                self.buttons = MouseButtons::NONE;
+                self.modifiers = KeyModifiers::NONE;
+                self.keys = [0; 6];
+            }
             InputEvent::PointerMove { .. }
             | InputEvent::Scroll { .. }
             | InputEvent::KeyUsage(_) => {}
