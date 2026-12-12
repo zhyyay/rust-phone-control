@@ -112,6 +112,22 @@ mod tests {
     }
 
     #[test]
+    fn plans_move_to_the_left_of_matching_text_box() {
+        let mut pointer = RelativePointerCalibration::new(1170, 2532).unwrap();
+        pointer.calibrate_at(PointerPosition { x: 100, y: 200 }).unwrap();
+        let boxes = [box_for("领时长", 500.0, 1000.0)];
+
+        let (text, confidence, plan) = plan_pointer_move_to_text_left(
+            &boxes, "领时长", 1170, 2532, 0.8, 12.0, &pointer,
+        ).unwrap().unwrap();
+
+        assert_eq!(text, "领时长");
+        assert_eq!(confidence, 0.98);
+        assert_eq!(plan.to, PointerPosition { x: 488, y: 1020 });
+        assert_eq!((plan.dx, plan.dy), (388, 820));
+    }
+
+    #[test]
     fn returns_none_when_target_text_is_not_present() {
         let pointer = RelativePointerCalibration::new(1170, 2532).unwrap();
         let boxes = [box_for("设置", 500.0, 1000.0)];
