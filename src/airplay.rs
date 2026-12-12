@@ -487,8 +487,9 @@ pub fn start() -> anyhow::Result<()> {
     start_iphonemirror()
 }
 
-/// Start the experimental in-tree receiver with a configured FairPlay SAP provider.
-/// The normal desktop entry point uses the pinned ZenLink legacy receiver instead.
+/// Start the experimental in-tree RTSP receiver with a configured FairPlay SAP provider.
+/// The normal desktop entry point uses iPhoneMirror Core; this API is retained only
+/// for explicit legacy-receiver use and compatibility tests.
 #[cfg(windows)]
 pub fn start_with_fairplay_provider(provider: Arc<dyn FairPlaySapProvider>) -> anyhow::Result<()> {
     start_inner(Some(provider), true, None)
