@@ -3,6 +3,9 @@
 use std::time::Instant;
 use phone_automation::{RuntimeState, TaskRuntime};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskFailureStage { Capture, Ocr, Other }
+
 #[derive(Default)]
 pub struct TaskPanelState {
     status: String,
@@ -12,6 +15,9 @@ pub struct TaskPanelState {
     elapsed_before_stop_ms: u128,
     recognized_frames: u64,
     failed_frames: u64,
+    capture_failures: u64,
+    ocr_failures: u64,
+    other_failures: u64,
     consecutive_failures: u32,
     log_limit: usize,
 }
@@ -24,6 +30,9 @@ impl TaskPanelState {
     pub fn runtime_state(&self) -> RuntimeState { self.runtime.state() }
     pub fn recognized_frames(&self) -> u64 { self.recognized_frames }
     pub fn failed_frames(&self) -> u64 { self.failed_frames }
+    pub fn capture_failures(&self) -> u64 { self.capture_failures }
+    pub fn ocr_failures(&self) -> u64 { self.ocr_failures }
+    pub fn other_failures(&self) -> u64 { self.other_failures }
     pub fn consecutive_failures(&self) -> u32 { self.consecutive_failures }
 
     pub fn elapsed_ms(&self) -> u128 {
@@ -36,6 +45,9 @@ impl TaskPanelState {
         self.elapsed_before_stop_ms = 0;
         self.recognized_frames = 0;
         self.failed_frames = 0;
+        self.capture_failures = 0;
+        self.ocr_failures = 0;
+        self.other_failures = 0;
         self.consecutive_failures = 0;
         Ok(())
     }
@@ -68,8 +80,13 @@ impl TaskPanelState {
     }
 
     /// Returns true once the caller should stop after repeated consecutive failures.
-    pub fn record_failure(&mut self) -> bool {
+    pub fn record_failure(&mut self, stage: TaskFailureStage) -> bool {
         self.failed_frames = self.failed_frames.saturating_add(1);
+        match stage {
+            TaskFailureStage::Capture => self.capture_failures = self.capture_failures.saturating_add(1),
+            TaskFailureStage::Ocr => self.ocr_failures = self.ocr_failures.saturating_add(1),
+            TaskFailureStage::Other => self.other_failures = self.other_failures.saturating_add(1),
+        }
         self.consecutive_failures = self.consecutive_failures.saturating_add(1);
         self.consecutive_failures >= 5
     }
@@ -129,11 +146,13 @@ mod tests {
     fn stops_after_five_consecutive_failures_and_preserves_failed_state() {
         let mut panel = TaskPanelState::default();
         panel.start().unwrap();
-        for _ in 0..4 { assert!(!panel.record_failure()); }
-        assert!(panel.record_failure());
+        for _ in 0..4 { assert!(!panel.record_failure(TaskFailureStage::Ocr)); }
+        assert!(panel.record_failure(TaskFailureStage::Capture));
         panel.fail();
         assert_eq!(panel.runtime_state(), RuntimeState::Failed);
         assert_eq!(panel.failed_frames(), 5);
+        assert_eq!(panel.capture_failures(), 1);
+        assert_eq!(panel.ocr_failures(), 4);
         assert_eq!(panel.consecutive_failures(), 5);
     }
 
@@ -144,7 +163,7 @@ mod tests {
         assert_eq!(panel.runtime_state(), RuntimeState::Running);
         panel.record_frame();
         panel.record_frame();
-        panel.record_failure();
+        panel.record_failure(TaskFailureStage::Other);
         assert_eq!(panel.recognized_frames(), 2);
         assert_eq!(panel.failed_frames(), 1);
         assert_eq!(panel.consecutive_failures(), 1);
