@@ -1942,20 +1942,24 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                 let pause_flag = Arc::new(AtomicBool::new(false));
                 this.qishui_pause_flag = Some(Arc::clone(&pause_flag));
                 let task = cx.spawn(async move |this, cx| {
-                    let mut runner = crate::automation::TaskRunner::new();
+                    let runner = Arc::new(Mutex::new(crate::automation::TaskRunner::new()));
                     loop {
                         if pause_flag.load(Ordering::Acquire) {
                             cx.background_executor().timer(Duration::from_millis(200)).await;
                             continue;
                         }
                         let preview = Arc::clone(&preview_window);
+                        let frame_runner = Arc::clone(&runner);
                         let result = cx.background_executor().spawn(async move {
                             let path = {
                                 let slot = preview.lock().map_err(|_| anyhow::anyhow!("预览窗口状态不可用"))?;
                                 let window = slot.as_ref().ok_or_else(|| anyhow::anyhow!("预览窗口尚未准备好"))?;
                                 window.capture_for_ocr()?.0
                             };
-                            runner.process_capture(
+                            frame_runner
+                                .lock()
+                                .map_err(|_| anyhow::anyhow!("任务执行器状态不可用"))?
+                                .process_capture(
                                 path,
                                 save_failed_screenshots,
                                 |image_path| {
