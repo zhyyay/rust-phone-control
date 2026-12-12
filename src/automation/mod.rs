@@ -2,6 +2,7 @@
 
 mod task_panel;
 mod ocr_click;
+mod ocr_pointer;
 mod task_config;
 mod capture;
 mod qishui_monitor;
@@ -11,6 +12,9 @@ mod task_history;
 
 pub use task_panel::{TaskFailureStage, TaskPanelState};
 pub use ocr_click::{ClickProposal, OcrClickConfirmation, propose_text_target};
+pub use ocr_pointer::plan_pointer_move_to_text;
+#[cfg(windows)]
+pub use ocr_pointer::execute_pointer_move;
 #[cfg(windows)]
 pub use ocr_click::execute_confirmed_click;
 pub use task_config::TaskConfig;
