@@ -19,7 +19,7 @@ pub use qishui_monitor::{MonitorUpdate, QishuiMonitor};
 
 pub use capture::{recognize_capture, recognize_capture_with_options};
 
-pub use task_runner::TaskRunner;
+pub use task_runner::{TaskFrameResult, TaskRunner};
 pub use task_scheduler::TaskScheduler;
 
 pub use task_history::{TaskHistoryRecord, TaskHistoryStore};
