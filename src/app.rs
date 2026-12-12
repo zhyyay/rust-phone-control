@@ -1450,7 +1450,19 @@ fn render_wireless_controls(
         .label("启动蓝牙 HID")
         .tooltip("启动蓝牙鼠标与键盘控制")
         .ghost()
-        .on_click(|_, _, _| start_ble());
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.ble_connection_status = match rust_phone_control::input::ble::desktop::start() {
+                Ok(()) => {
+                    tracing::info!("Bluetooth HID start requested from mirroring controls");
+                    "蓝牙 HID 正在启动，请在 iPhone 辅助触控中连接电脑".to_owned()
+                }
+                Err(error) => {
+                    tracing::error!(error = %format!("{error:#}"), "Could not start Bluetooth HID from mirroring controls");
+                    format!("蓝牙 HID 启动失败：{error:#}")
+                }
+            };
+            cx.notify();
+        }));
 
     div()
         .flex()
