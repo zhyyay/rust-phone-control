@@ -32,7 +32,7 @@ impl QishuiMonitor {
         let analysis = self.analyzer.analyze(text);
         let events = self.tracker.update(analysis.clone());
         let summary = format!(
-            "页面：{:?} · 状态：{:?} · 置信度：{:.0}% · {} 推理 {} ms",
+            "页面状态：{:?} · 任务状态：{:?} · 置信度：{:.0}% · {} 推理 {} ms",
             analysis.page,
             analysis.task_status,
             analysis.confidence * 100.0,
@@ -44,6 +44,7 @@ impl QishuiMonitor {
             .into_iter()
             .map(|event| format!("状态变化：{event:?}"))
             .collect::<Vec<_>>();
+        entries.extend(analysis.evidence.iter().cloned().map(|item| format!("OCR证据：{item}")));
         if let Some(balance) = analysis.coin_balance {
             entries.push(format!("识别金币余额：{balance}"));
         }
