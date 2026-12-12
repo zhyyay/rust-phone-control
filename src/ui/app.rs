@@ -1956,7 +1956,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                             let path = {
                                 let slot = preview.lock().map_err(|_| anyhow::anyhow!("预览窗口状态不可用"))?;
                                 let window = slot.as_ref().ok_or_else(|| anyhow::anyhow!("预览窗口尚未准备好"))?;
-                                window.capture_for_ocr()?.0
+                                anyhow::Context::context(window.capture_for_ocr(), "截图阶段")?.0
                             };
                             frame_runner
                                 .lock()
@@ -1971,6 +1971,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                         })
                                 },
                             )
+                            .map_err(|error| anyhow::anyhow!("OCR阶段：{error}"))
                         }).await;
                         match result {
                             Ok(update) => {
@@ -1988,7 +1989,8 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 let message = format!("截图或 OCR 失败（连续 {consecutive_failures}/5）：{error:#}");
                                 let should_stop = consecutive_failures >= 5;
                                 let _ = this.update(cx, |app, cx| {
-                                    app.task_panel.record_failure();
+                                    let stage = if message.contains("截图阶段") { crate::automation::TaskFailureStage::Capture } else if message.contains("OCR阶段") { crate::automation::TaskFailureStage::Ocr } else { crate::automation::TaskFailureStage::Other };
+                                    app.task_panel.record_failure(stage);
                                     if should_stop {
                                         app.task_panel.fail();
                                         app.task_panel.set_status("任务已自动停止：连续 5 次截图或 OCR 失败");
