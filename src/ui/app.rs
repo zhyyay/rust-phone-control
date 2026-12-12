@@ -300,7 +300,7 @@ pub struct PhoneControlApp {
     task_config: crate::automation::TaskConfig,
     qishui_task: Option<Task<()>>,
     #[cfg(windows)]
-    qishui_pause_flag: Option<Arc<AtomicBool>>,
+    qishui_scheduler: Option<crate::automation::TaskScheduler>,
     ocr_task: Option<Task<()>>,
     #[cfg(windows)]
     pending_airplay_controller: Option<String>,
@@ -1449,10 +1449,10 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
                         .when(app.task_panel.runtime_state() == phone_automation::RuntimeState::Running, |row| {
                             row.child(Button::new("task-monitor-pause").label("暂停监控").compact()
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(flag) = this.qishui_pause_flag.as_ref() {
+                                    if let Some(scheduler) = this.qishui_scheduler.as_ref() {
                                         match this.task_panel.pause() {
                                             Ok(()) => {
-                                                flag.store(true, Ordering::Release);
+                                                scheduler.set_paused(true);
                                                 this.task_panel.set_status("监控已暂停；投屏和蓝牙连接保持不变");
                                                 this.task_panel.push_log("已暂停截图与 OCR 识别");
                                             }
@@ -1465,10 +1465,10 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
                         .when(app.task_panel.runtime_state() == phone_automation::RuntimeState::Paused, |row| {
                             row.child(Button::new("task-monitor-resume").label("继续监控").primary().compact()
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(flag) = this.qishui_pause_flag.as_ref() {
+                                    if let Some(scheduler) = this.qishui_scheduler.as_ref() {
                                         match this.task_panel.resume() {
                                             Ok(()) => {
-                                                flag.store(false, Ordering::Release);
+                                                scheduler.set_paused(false);
                                                 this.task_panel.set_status("正在继续监控当前投屏画面");
                                                 this.task_panel.push_log("已恢复截图与 OCR 识别");
                                             }
@@ -1940,12 +1940,13 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                 tracing::info!("OCR page monitor started");
                 let preview_window = Arc::clone(&this.iphonemirror_preview_window);
                 let pause_flag = Arc::new(AtomicBool::new(false));
-                this.qishui_pause_flag = Some(Arc::clone(&pause_flag));
+                let scheduler = crate::automation::TaskScheduler::new(interval_seconds, Arc::clone(&pause_flag));
+                this.qishui_scheduler = Some(scheduler.clone());
                 let task = cx.spawn(async move |this, cx| {
                     let runner = Arc::new(Mutex::new(crate::automation::TaskRunner::new()));
                     loop {
-                        if pause_flag.load(Ordering::Acquire) {
-                            cx.background_executor().timer(Duration::from_millis(200)).await;
+                        if scheduler.is_paused() {
+                            cx.background_executor().timer(scheduler.pause_poll_interval()).await;
                             continue;
                         }
                         let preview = Arc::clone(&preview_window);
@@ -1990,7 +1991,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 });
                             }
                         }
-                        cx.background_executor().timer(Duration::from_secs(interval_seconds)).await;
+                        cx.background_executor().timer(scheduler.interval()).await;
                     }
                 });
                 this.qishui_task = Some(task); cx.notify();
@@ -1999,8 +2000,8 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(task) = this.qishui_task.take() {
                     drop(task);
-                    if let Some(flag) = this.qishui_pause_flag.take() {
-                        flag.store(false, Ordering::Release);
+                    if let Some(scheduler) = this.qishui_scheduler.take() {
+                        scheduler.set_paused(false);
                     }
                     let _ = this.task_panel.stop();
                     this.task_panel.set_status("任务已停止");
