@@ -330,6 +330,13 @@ pub struct PhoneControlApp {
     external_receiver_args: Option<Entity<InputState>>,
     external_receiver_status: String,
     latest_ocr_boxes: Vec<phone_automation::OcrTextBox>,
+    /// Manual BLE cursor origin; invalidated whenever the HID subscription generation changes.
+    #[cfg(windows)]
+    pointer_calibration: Option<rust_phone_control::input::ble::pointer::RelativePointerCalibration>,
+    #[cfg(windows)]
+    pointer_calibration_generation: u64,
+    #[cfg(windows)]
+    pointer_calibration_status: String,
     /// Latest measured preview rectangle, shared with the future native-surface host.
     #[cfg(windows)]
     preview_surface_bounds: Arc<Mutex<Option<PreviewSurfaceBounds>>>,
@@ -2112,6 +2119,9 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                 match this.app_settings.save() {
                                     Ok(()) => {
                                         rust_phone_control::input::ble::desktop::set_bound_device_id(Some(device_id));
+                                        this.pointer_calibration = None;
+                                        this.pointer_calibration_generation = 0;
+                                        this.pointer_calibration_status = "设备已绑定，请重新校准鼠标起点".to_owned();
                                         this.ble_connection_status = "iPhone 已绑定，蓝牙输入已授权".to_owned();
                                     }
                                     Err(error) => {
@@ -2122,6 +2132,46 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                 }
                             } else {
                                 this.ble_connection_status = "尚未检测到完整的 HID 订阅，请先在 iPhone 上连接电脑".to_owned();
+                            }
+                            cx.notify();
+                        })))
+                    .child(Label::new("鼠标位置校准"))
+                    .child(Label::new("先在 iPhone 投屏画面中，手动把小黑点移到屏幕左上角，再点击下方按钮。校准后不要在手机端手动移动指针；断开或重新绑定后需要重新校准。"))
+                    .child(Label::new(if app.pointer_calibration.is_some()
+                        && app.pointer_calibration_generation == rust_phone_control::input::ble::desktop::subscription_generation()
+                        && app.pointer_calibration_generation != 0 {
+                        "校准状态：已校准"
+                    } else {
+                        "校准状态：待校准"
+                    }))
+                    .child(Label::new(if app.pointer_calibration_status.is_empty() { "请先绑定并连接 iPhone" } else { app.pointer_calibration_status.as_str() }))
+                    .child(Button::new("settings-calibrate-pointer").label("校准鼠标位置")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            use rust_phone_control::input::ble::pointer::{PointerPosition, RelativePointerCalibration};
+                            let result = (|| -> anyhow::Result<_> {
+                                rust_phone_control::input::ble::desktop::ensure_input_ready()?;
+                                let generation = rust_phone_control::input::ble::desktop::subscription_generation();
+                                if generation == 0 {
+                                    anyhow::bail!("蓝牙 HID 尚未完成订阅");
+                                }
+                                let (width, height) = preview_frame_dimensions(&this.iphonemirror_status);
+                                let mut calibration = RelativePointerCalibration::new(width, height)
+                                    .map_err(anyhow::Error::msg)?;
+                                calibration.calibrate_at(PointerPosition { x: 0, y: 0 })
+                                    .map_err(anyhow::Error::msg)?;
+                                Ok((calibration, generation))
+                            })();
+                            match result {
+                                Ok((calibration, generation)) => {
+                                    this.pointer_calibration = Some(calibration);
+                                    this.pointer_calibration_generation = generation;
+                                    this.pointer_calibration_status = "校准完成；请勿手动移动 iPhone 指针".to_owned();
+                                }
+                                Err(error) => {
+                                    this.pointer_calibration = None;
+                                    this.pointer_calibration_generation = 0;
+                                    this.pointer_calibration_status = format!("校准失败：{error}");
+                                }
                             }
                             cx.notify();
                         })))
@@ -2137,6 +2187,9 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                 this.ble_connection_status = format!("解除绑定未保存：{error}");
                             } else {
                                 rust_phone_control::input::ble::desktop::set_bound_device_id(None);
+                                this.pointer_calibration = None;
+                                this.pointer_calibration_generation = 0;
+                                this.pointer_calibration_status = "未绑定设备，校准已失效".to_owned();
                                 this.ble_connection_status = "蓝牙设备已解除绑定".to_owned();
                             }
                             cx.notify();
