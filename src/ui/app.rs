@@ -1966,6 +1966,42 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
     div().flex().items_center().gap_2().px_3().py_2()
         .bg(gpui_kit::rgb(0xEFF6FF)).border_1().border_color(gpui_kit::rgb(0xBFDBFE))
         .child(Label::new("可用任务"))
+        .child(Button::new("ble-center-pointer-test").label("测试中心定位").compact()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.show_task_console = true;
+                if !this.iphonemirror_active {
+                    this.task_panel.set_status("测试失败：请先连接 iPhone 并开始投屏");
+                    this.task_panel.push_log("中心定位测试失败：当前没有活动的 iPhone 投屏");
+                    cx.notify();
+                    return;
+                }
+                #[cfg(windows)]
+                {
+                    use rust_phone_control::input::ble::desktop as ble_desktop;
+                    if let Err(error) = ble_desktop::ensure_input_ready() {
+                        let message = format!("中心定位测试失败：蓝牙输入未就绪：{error}");
+                        this.task_panel.set_status(message.clone());
+                        this.task_panel.push_log(message);
+                        cx.notify();
+                        return;
+                    }
+                    let (target_x, target_y) = (0.5_f64, 0.5_f64);
+                    if let Err(error) = ble_desktop::move_pointer_to_normalized(target_x, target_y) {
+                        let message = format!("中心定位测试失败：{error}");
+                        this.task_panel.set_status(message.clone());
+                        this.task_panel.push_log(message);
+                    } else {
+                        this.task_panel.set_status("已发送屏幕中心定位命令");
+                        this.task_panel.push_log("已发送中心定位测试：归一化坐标 (0.5000, 0.5000)；此测试不会启动汽水音乐任务");
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    this.task_panel.set_status("中心定位测试仅支持 Windows");
+                    this.task_panel.push_log("中心定位测试仅支持 Windows");
+                }
+                cx.notify();
+            })))
         .child(Button::new("task-qishui-start").label("汽水音乐任务").primary().compact()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.show_task_menu = false; this.show_task_console = true; this.show_ocr_console = false;
