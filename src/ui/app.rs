@@ -1925,8 +1925,10 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                 }
                 let task_config = this.task_config.clone();
                 this.task_panel.set_log_limit(task_config.log_limit);
-                this.task_panel.set_status(format!("正在监控页面（每 {} 秒识别一次）", task_config.interval_seconds));
-                this.task_panel.push_log(format!("已启动页面监控；间隔 {} 秒；失败截图留存 {}", task_config.interval_seconds, if task_config.save_failed_screenshots { "开启" } else { "关闭" }));
+                let interval_seconds = task_config.interval_seconds;
+                let save_failed_screenshots = task_config.save_failed_screenshots;
+                this.task_panel.set_status(format!("正在监控页面（每 {} 秒识别一次）", interval_seconds));
+                this.task_panel.push_log(format!("已启动页面监控；间隔 {} 秒；失败截图留存 {}", interval_seconds, if save_failed_screenshots { "开启" } else { "关闭" }));
                 tracing::info!("OCR page monitor started");
                 let preview_window = Arc::clone(&this.iphonemirror_preview_window);
                 let pause_flag = Arc::new(AtomicBool::new(false));
@@ -1948,7 +1950,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                             let recognized = crate::automation::recognize_capture_with_options(
                                 path,
                                 0,
-                                task_config.save_failed_screenshots,
+                                save_failed_screenshots,
                                 rust_phone_control::ocr::recognize_path_cached,
                             );
                             recognized.map(|(backend, text, performance)| (backend, text, performance.inference_ms))
@@ -1974,7 +1976,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 });
                             }
                         }
-                        cx.background_executor().timer(Duration::from_secs(task_config.interval_seconds)).await;
+                        cx.background_executor().timer(Duration::from_secs(interval_seconds)).await;
                     }
                 });
                 this.qishui_task = Some(task); cx.notify();
