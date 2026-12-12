@@ -2094,6 +2094,30 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 let _ = this.update(cx, |app, cx| {
                                     app.task_panel.record_frame();
                                     app.latest_ocr_boxes = update.boxes;
+                                    // Print OCR text boxes with source-frame coordinates for visual verification.
+                                    if app.latest_ocr_boxes.is_empty() {
+                                        app.task_panel.push_log("OCR 坐标：本帧没有识别到文字框");
+                                    } else {
+                                        for item in app.latest_ocr_boxes.iter().take(30) {
+                                            app.task_panel.push_log(format!(
+                                                "OCR 坐标：「{}」置信度 {:.1}% | 左上 ({:.1},{:.1}) | 尺寸 {:.1}×{:.1} | 中心 ({:.1},{:.1})",
+                                                item.text,
+                                                item.confidence * 100.0,
+                                                item.left,
+                                                item.top,
+                                                item.width,
+                                                item.height,
+                                                item.left + item.width / 2.0,
+                                                item.top + item.height / 2.0
+                                            ));
+                                        }
+                                        if app.latest_ocr_boxes.len() > 30 {
+                                            app.task_panel.push_log(format!(
+                                                "OCR 坐标：本帧共 {} 个文字框，仅显示前 30 个",
+                                                app.latest_ocr_boxes.len()
+                                            ));
+                                        }
+                                    }
                                     app.task_panel.set_status(update.update.summary.clone());
                                     app.task_panel.push_log(update.update.summary);
                                     app.task_panel.push_logs(update.update.entries);
