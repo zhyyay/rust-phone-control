@@ -2458,15 +2458,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                 // Retention dialogs are handled as a global overlay before ordinary page controls.
                                                 // Move the BLE cursor to the recognized action only; the user performs the click.
                                                 let has_retention_dialog = app.latest_ocr_boxes.iter().any(|item| item.text.contains("坚持退出"));
-                                                let target_label = if has_retention_dialog {
-                                                    if app.latest_ocr_boxes.iter().any(|item| item.text.contains("继续观看")) { Some("继续观看") }
-                                                    else if app.latest_ocr_boxes.iter().any(|item| item.text.contains("领取奖励")) { Some("领取奖励") }
-                                                    else { None }
-                                                } else if app.latest_ocr_boxes.iter().any(|item| item.text.contains("领取奖励")) {
-                                                    Some("领取奖励")
-                                                } else if app.latest_ocr_boxes.iter().any(|item| item.text.contains("领时长") || item.text.contains("领取时长") || item.text.contains("继续领")) {
-                                                    Some("领时长")
-                                                } else { None };
+                                                let target_label = crate::automation::select_qishui_pointer_target(&app.latest_ocr_boxes);
                                                 if let Some(label) = target_label {
                                                     match crate::automation::plan_pointer_move_to_text_left(
                                                         &app.latest_ocr_boxes, label, frame_width, frame_height, 0.60, 12.0, pointer,
