@@ -191,7 +191,7 @@ impl BleHidService {
         )
         .await
         .context("creating mouse input Report characteristic")?;
-        add_report_reference(&mouse_report, 1).await?;
+        add_report_reference(&mouse_report, 6).await?;
 
         let keyboard_report = create_input_report_characteristic(
             &hid_service,
