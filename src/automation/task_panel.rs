@@ -37,11 +37,17 @@ impl TaskPanelState {
     }
 
     pub fn pause(&mut self) -> Result<(), phone_automation::RuntimeError> {
-        self.runtime.pause()
+        self.runtime.pause()?;
+        if let Some(started_at) = self.started_at.take() {
+            self.elapsed_before_stop_ms = self.elapsed_before_stop_ms.saturating_add(started_at.elapsed().as_millis());
+        }
+        Ok(())
     }
 
     pub fn resume(&mut self) -> Result<(), phone_automation::RuntimeError> {
-        self.runtime.resume()
+        self.runtime.resume()?;
+        self.started_at = Some(Instant::now());
+        Ok(())
     }
 
     pub fn stop(&mut self) -> Result<(), phone_automation::RuntimeError> {
