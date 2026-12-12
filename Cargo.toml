@@ -60,5 +60,5 @@ codegen-units = 1
 windows_062 = { package = "windows", version = "0.62.2", features = ["Foundation", "Devices_Bluetooth", "Devices_Enumeration", "Devices_Bluetooth_GenericAttributeProfile", "Storage_Streams", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_NetworkManagement_Dns", "Win32_Graphics_Gdi", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D10", "Win32_Graphics_Direct3D_Fxc", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_LibraryLoader", "Win32_Security_Credentials"] }
 
 [workspace]
-members = ["crates/qishui-automation"]
+members = ["crates/qishui-automation", "crates/phone-automation"]
 resolver = "2"
