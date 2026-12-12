@@ -1725,8 +1725,11 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                                         preview.capture_for_ocr()?
                                     };
                                     let (path, capture_ms) = path;
-                                    let recognized = rust_phone_control::ocr::recognize_path_cached(&path);
-                                    let _ = std::fs::remove_file(&path);
+                                    let recognized = crate::automation::recognize_capture(
+                                        path,
+                                        0,
+                                        rust_phone_control::ocr::recognize_path_cached,
+                                    );
                                     recognized.map(|(backend, text, performance)| {
                                         (backend, text, performance, capture_ms)
                                     })
@@ -1850,8 +1853,11 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 let window = slot.as_ref().ok_or_else(|| anyhow::anyhow!("预览窗口尚未准备好"))?;
                                 window.capture_for_ocr()?.0
                             };
-                            let recognized = rust_phone_control::ocr::recognize_path_cached(&path);
-                            let _ = std::fs::remove_file(&path);
+                            let recognized = crate::automation::recognize_capture(
+                                path,
+                                0,
+                                rust_phone_control::ocr::recognize_path_cached,
+                            );
                             recognized.map(|(backend, text, performance)| (backend, text, performance.inference_ms))
                         }).await;
                         match result {
