@@ -1959,7 +1959,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 path,
                                 0,
                                 save_failed_screenshots,
-                                rust_phone_control::ocr::recognize_path_cached,
+                                |image_path| rust_phone_control::ocr::recognize_path_cached(image_path),
                             );
                             recognized.map(|(backend, text, performance)| (backend, text, performance.inference_ms))
                         }).await;
