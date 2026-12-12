@@ -55,6 +55,21 @@ impl RelativePointerCalibration {
         self.position
     }
 
+    /// Convert an absolute point from the decoded phone frame directly into a
+    /// relative BLE movement plan. No preview-window coordinates are involved.
+    pub fn plan_screen_target(&self, x: f32, y: f32) -> Result<PointerMovePlan, &'static str> {
+        if !x.is_finite() || !y.is_finite()
+            || x < 0.0 || y < 0.0
+            || x >= self.screen_width as f32 || y >= self.screen_height as f32
+        {
+            return Err("screen target is outside the decoded phone frame");
+        }
+        let normalized_x = x / self.screen_width as f32;
+        let normalized_y = y / self.screen_height as f32;
+        self.plan_normalized_target(normalized_x, normalized_y)
+    }
+
+    /// Convert a normalized OCR target (0..=1) to a relative BLE movement plan.
     pub fn plan_normalized_target(&self, x: f32, y: f32) -> Result<PointerMovePlan, &'static str> {
         let from = self.position.ok_or("pointer is not calibrated")?;
         if !x.is_finite() || !y.is_finite() || !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
@@ -132,4 +147,20 @@ mod tests {
         assert!(pointer.plan_normalized_target(f32::NAN, 0.5).is_err());
         assert!(pointer.plan_normalized_target(1.1, 0.5).is_err());
     }
+    #[test]
+    fn converts_absolute_phone_frame_pixels_directly_to_ble_delta() {
+        let mut pointer = RelativePointerCalibration::new(1170, 2532).unwrap();
+        pointer.calibrate_at(PointerPosition { x: 100, y: 200 }).unwrap();
+        let plan = pointer.plan_screen_target(585.0, 1266.0).unwrap();
+        assert_eq!(plan.to, PointerPosition { x: 585, y: 1266 });
+        assert_eq!((plan.dx, plan.dy), (485, 1066));
+    }
+
+    #[test]
+    fn rejects_absolute_target_outside_phone_frame() {
+        let mut pointer = RelativePointerCalibration::new(1170, 2532).unwrap();
+        pointer.calibrate_at(PointerPosition { x: 0, y: 0 }).unwrap();
+        assert_eq!(pointer.plan_screen_target(1170.0, 1266.0), Err("screen target is outside the decoded phone frame"));
+    }
+
 }
