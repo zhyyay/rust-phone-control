@@ -40,11 +40,14 @@ impl QishuiMonitor {
             inference_ms
         );
 
+        let state_changed = !events.is_empty();
         let mut entries = events
             .into_iter()
             .map(|event| format!("状态变化：{event:?}"))
             .collect::<Vec<_>>();
-        entries.extend(analysis.evidence.iter().cloned().map(|item| format!("OCR证据：{item}")));
+        if state_changed {
+            entries.extend(analysis.evidence.iter().cloned().map(|item| format!("OCR证据：{item}")));
+        }
         if let Some(balance) = analysis.coin_balance {
             entries.push(format!("识别金币余额：{balance}"));
         }
