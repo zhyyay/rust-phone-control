@@ -2455,31 +2455,42 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                     pointer.current_position().map_or(0, |p| p.x),
                                                     pointer.current_position().map_or(0, |p| p.y)
                                                 ));
-                                                match crate::automation::plan_pointer_move_to_text_left(
-                                                    &app.latest_ocr_boxes,
-                                                    "领时长",
-                                                    frame_width,
-                                                    frame_height,
-                                                    0.60,
-                                                    12.0,
-                                                    pointer,
-                                                ) {
-                                                    Ok(Some((text, confidence, plan))) => {
-                                                        let dx = plan.dx;
-                                                        let dy = plan.dy;
-                                                        let target = plan.to;
-                                                        if dx != 0 || dy != 0 {
-                                                            match crate::automation::execute_pointer_move(plan, pointer) {
-                                                                Ok(()) => app.task_panel.push_log(format!(
-                                                                    "OCR 指针移动：识别「{}」({:.0}%)，目标在文字左侧 12px；坐标 ({}, {})；位移 ({}, {})",
-                                                                    text, confidence * 100.0, target.x, target.y, dx, dy
-                                                                )),
-                                                                Err(error) => app.task_panel.push_log(format!("OCR 指针移动失败：{error}")),
+                                                // Retention dialogs are handled as a global overlay before ordinary page controls.
+                                                // Move the BLE cursor to the recognized action only; the user performs the click.
+                                                let has_retention_dialog = app.latest_ocr_boxes.iter().any(|item| item.text.contains("坚持退出"));
+                                                let target_label = if has_retention_dialog {
+                                                    if app.latest_ocr_boxes.iter().any(|item| item.text.contains("继续观看")) { Some("继续观看") }
+                                                    else if app.latest_ocr_boxes.iter().any(|item| item.text.contains("领取奖励")) { Some("领取奖励") }
+                                                    else { None }
+                                                } else if app.latest_ocr_boxes.iter().any(|item| item.text.contains("领取奖励")) {
+                                                    Some("领取奖励")
+                                                } else if app.latest_ocr_boxes.iter().any(|item| item.text.contains("领时长") || item.text.contains("领取时长") || item.text.contains("继续领")) {
+                                                    Some("领时长")
+                                                } else { None };
+                                                if let Some(label) = target_label {
+                                                    match crate::automation::plan_pointer_move_to_text_left(
+                                                        &app.latest_ocr_boxes, label, frame_width, frame_height, 0.60, 12.0, pointer,
+                                                    ) {
+                                                        Ok(Some((text, confidence, plan))) => {
+                                                            let dx = plan.dx;
+                                                            let dy = plan.dy;
+                                                            let target = plan.to;
+                                                            if dx != 0 || dy != 0 {
+                                                                match crate::automation::execute_pointer_move(plan, pointer) {
+                                                                    Ok(()) => app.task_panel.push_log(format!(
+                                                                        "OCR 指针移动：识别「{}」({:.0}%)，目标文字左侧 12px；坐标 ({}, {})；位移 ({}, {})；等待人工点击",
+                                                                        text, confidence * 100.0, target.x, target.y, dx, dy
+                                                                    )),
+                                                                    Err(error) => app.task_panel.push_log(format!("OCR 指针定位失败：{error}")),
+                                                                }
                                                             }
                                                         }
+                                                        Ok(None) => {}
+                                                        Err(error) => app.task_panel.push_log(format!("OCR 指针定位失败：{error}")),
                                                     }
-                                                    Ok(None) => {}
-                                                    Err(error) => app.task_panel.push_log(format!("OCR 指针定位失败：{error}")),
+                                                }
+                                                if has_retention_dialog {
+                                                    app.task_panel.push_log("全局弹窗：检测到「坚持退出」；已优先定位继续观看/领取奖励按钮，不自动点击");
                                                 }
                                             }
                                         } else if app.latest_ocr_boxes.iter().any(|item| item.text.contains("领时长")) {
