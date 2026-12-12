@@ -331,6 +331,7 @@ pub struct PhoneControlApp {
     external_receiver_status: String,
     pointer_calibration: Option<rust_phone_control::input::ble::RelativePointerCalibration>,
     pointer_calibration_status: String,
+    latest_ocr_boxes: Vec<phone_automation::OcrTextBox>,
     /// Latest measured preview rectangle, shared with the future native-surface host.
     #[cfg(windows)]
     preview_surface_bounds: Arc<Mutex<Option<PreviewSurfaceBounds>>>,
@@ -1373,6 +1374,13 @@ fn render_pointer_calibration_panel(
             "请先绑定 iPhone。绑定后将使用视频帧尺寸自动换算目标坐标。".to_owned()
         }))
         .child(Label::new("画面缩放和预览窗口大小不会改变手机原始坐标；断开蓝牙或重新绑定后需要重新建立鼠标起点。"))
+        .child(Label::new(format!("最近一帧识别到 {} 个文字区域", app.latest_ocr_boxes.len())))
+        .children(app.latest_ocr_boxes.iter().take(12).map(|item| {
+            Label::new(format!(
+                "「{}」· {:.0}% · x={:.0} y={:.0} · {:.0}×{:.0}",
+                item.text, item.confidence * 100.0, item.left, item.top, item.width, item.height
+            ))
+        }))
 }
 
 fn current_phone_frame_dimensions(app: &PhoneControlApp) -> (u32, u32) {
@@ -2024,9 +2032,9 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 path,
                                 save_failed_screenshots,
                                 |image_path| {
-                                    rust_phone_control::ocr::recognize_path_cached(image_path)
-                                        .map(|(backend, text, performance)| {
-                                            (backend, text, performance.inference_ms)
+                                    rust_phone_control::ocr::recognize_path_cached_with_boxes(image_path)
+                                        .map(|(backend, text, performance, boxes)| {
+                                            (backend, text, performance.inference_ms, boxes)
                                         })
                                 },
                             )
@@ -2037,9 +2045,10 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 consecutive_failures = 0;
                                 let _ = this.update(cx, |app, cx| {
                                     app.task_panel.record_frame();
-                                    app.task_panel.set_status(update.summary.clone());
-                                    app.task_panel.push_log(update.summary);
-                                    app.task_panel.push_logs(update.entries);
+                                    app.latest_ocr_boxes = update.boxes;
+                                    app.task_panel.set_status(update.update.summary.clone());
+                                    app.task_panel.push_log(update.update.summary);
+                                    app.task_panel.push_logs(update.update.entries);
                                     cx.notify();
                                 });
                             }
