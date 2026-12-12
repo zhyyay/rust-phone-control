@@ -10,7 +10,7 @@ mod task_scheduler;
 mod task_history;
 
 pub use task_panel::{TaskFailureStage, TaskPanelState};
-pub use ocr_click::{ClickProposal, propose_text_target};
+pub use ocr_click::{ClickProposal, OcrClickConfirmation, propose_text_target};
 pub use task_config::TaskConfig;
 
 pub use qishui_monitor::{MonitorUpdate, QishuiMonitor};
