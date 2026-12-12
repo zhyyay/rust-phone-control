@@ -16,22 +16,26 @@ impl QishuiAnalyzer {
         }
 
         let mut evidence = Vec::new();
+        // Keep the same four page-state branches as qishui-ad-watcher:
+        // IDLE -> AD_PLAYING / LIVE_ROOM -> REWARD_POPUP.
+        // A reward-success label means the reward page is visible; it does
+        // not mean this whole task has completed.
         let (page, task_status, confidence) =
             if contains_any(&normalized, &["今日任务已完成", "今日任务完成", "明日再来", "今日收益已领完"]) {
-                evidence.push("检测到今日任务完成或结束提示".to_owned());
+                evidence.push("检测到今日任务已结束或达到每日上限".to_owned());
                 (PageKind::DailyLimitReached, TaskStatus::DailyLimitReached, 0.96)
-            } else if contains_any(&normalized, &["领取成功", "奖励已到账", "金币已到账", "已成功领取"]) {
-                evidence.push("检测到奖励到账提示".to_owned());
-                (PageKind::Completed, TaskStatus::Completed, 0.96)
-            } else if contains_any(&normalized, &["待领取", "领取金币", "领取奖励", "立即领取"]) {
-                evidence.push("检测到可领取奖励提示，请人工确认".to_owned());
-                (PageKind::RewardAvailable, TaskStatus::AwaitingUserConfirmation, 0.91)
-            } else if contains_any(&normalized, &["正在观看", "观看中", "广告播放中", "任务进行中"]) {
-                evidence.push("检测到任务进行中提示".to_owned());
-                (PageKind::AdInProgress, TaskStatus::InProgress, 0.90)
-            } else if contains_any(&normalized, &["看广告得金币", "观看广告得金币", "观看视频赚金币", "看视频赚金币", "去完成"]) {
-                evidence.push("检测到广告任务入口".to_owned());
-                (PageKind::AdTaskAvailable, TaskStatus::WaitingForUser, 0.88)
+            } else if contains_any(&normalized, &["直播间", "直播中", "进入直播间", "主播正在直播", "直播已开始"]) {
+                evidence.push("检测到直播间页面".to_owned());
+                (PageKind::LiveRoom, TaskStatus::InProgress, 0.93)
+            } else if contains_any(&normalized, &["领取成功", "奖励已到账", "金币已到账", "已成功领取", "领取奖励", "待领取"]) {
+                evidence.push("检测到奖励/领取结果页面，等待用户确认".to_owned());
+                (PageKind::RewardPopup, TaskStatus::AwaitingUserConfirmation, 0.94)
+            } else if contains_any(&normalized, &["广告播放中", "正在观看广告", "正在播放广告", "广告剩余", "跳过广告", "视频广告", "广告倒计时", "秒后可领取"]) {
+                evidence.push("检测到广告播放页面".to_owned());
+                (PageKind::AdPlaying, TaskStatus::InProgress, 0.91)
+            } else if contains_any(&normalized, &["领时长", "领取时长", "继续领", "看广告得金币", "观看广告得金币", "观看视频赚金币", "看视频赚金币", "去完成"]) {
+                evidence.push("检测到任务入口，当前处于等待入口/空闲状态".to_owned());
+                (PageKind::Idle, TaskStatus::WaitingForUser, 0.88)
             } else if contains_any(&normalized, &["任务中心", "每日任务", "金币任务", "赚金币"]) {
                 evidence.push("检测到任务中心页面".to_owned());
                 (PageKind::TaskCenter, TaskStatus::NotStarted, 0.84)
@@ -148,7 +152,8 @@ mod tests {
     #[test]
     fn detects_completed_and_daily_limit_states() {
         let analyzer = QishuiAnalyzer::new();
-        assert_eq!(analyzer.analyze("领取成功，金币已到账").task_status, TaskStatus::Completed);
+        assert_eq!(analyzer.analyze("领取成功，金币已到账").page, PageKind::RewardPopup);
+        assert_eq!(analyzer.analyze("领取成功，金币已到账").task_status, TaskStatus::AwaitingUserConfirmation);
         assert_eq!(analyzer.analyze("今日任务已完成，明日再来").task_status, TaskStatus::DailyLimitReached);
     }
 
