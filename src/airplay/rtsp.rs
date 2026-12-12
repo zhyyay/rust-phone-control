@@ -33,21 +33,8 @@ use super::{
 };
 use ::plist::{Dictionary, Value};
 
-/// Receiver display profile advertised to iOS during /info capability negotiation.
-/// Changes take effect when the iPhone starts a new mirroring negotiation.
-static MIRRORING_QUALITY: AtomicU8 = AtomicU8::new(0);
-
-pub fn set_mirroring_quality(profile: u8) {
-    MIRRORING_QUALITY.store(profile.min(2), Ordering::Release);
-}
-
-/// Current UI-selected profile, shared with the iPhoneMirror Core backend.
-pub fn mirroring_quality() -> u8 {
-    MIRRORING_QUALITY.load(Ordering::Acquire)
-}
-
 fn mirroring_display_profile() -> (i64, i64, f64) {
-    match MIRRORING_QUALITY.load(Ordering::Acquire) {
+    match config::mirroring_quality() {
         0 => (1280, 720, 60.0),
         2 => (2560, 1440, 60.0),
         _ => (1920, 1080, 60.0),

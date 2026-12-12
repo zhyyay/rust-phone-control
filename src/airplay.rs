@@ -55,7 +55,7 @@ mod rtsp;
 /// Select the receiver display profile advertised to iOS on the next
 /// screen-mirroring negotiation: 0=720p, 1=1080p, 2=1440p.
 pub fn set_mirroring_quality(profile: u8) {
-    rtsp::set_mirroring_quality(profile);
+    config::set_mirroring_quality(profile);
 }
 mod server;
 #[allow(dead_code)]
@@ -362,7 +362,7 @@ fn iphonemirror_runtime_slot(
 /// Returns (receiver capability width/height/fps, local session render cap width/height/fps).
 #[cfg(windows)]
 fn iphonemirror_quality_profile() -> (u32, u32, u32, u32, u32, u32) {
-    match rtsp::mirroring_quality() {
+    match config::mirroring_quality() {
         2 => (5120, 2880, 60, 2560, 1440, 60),
         1 => (1920, 1080, 60, 1920, 1080, 60),
         _ => (1280, 720, 30, 1280, 720, 30),

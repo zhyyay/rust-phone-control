@@ -132,3 +132,20 @@ fn windows_wifi_adapter() -> Option<(String, u32)> {
 
     None
 }
+
+
+use std::sync::atomic::{AtomicU8, Ordering};
+
+/// Shared display-quality selection used by both the active iPhoneMirror
+/// backend and the legacy in-tree RTSP receiver.
+static MIRRORING_QUALITY: AtomicU8 = AtomicU8::new(0);
+
+/// Store the selected profile: 0=720p, 1=1080p, 2=1440p.
+pub fn set_mirroring_quality(profile: u8) {
+    MIRRORING_QUALITY.store(profile.min(2), Ordering::Release);
+}
+
+/// Return the currently selected display-quality profile.
+pub fn mirroring_quality() -> u8 {
+    MIRRORING_QUALITY.load(Ordering::Acquire)
+}
