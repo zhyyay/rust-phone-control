@@ -84,16 +84,16 @@ impl TaskHistoryStore {
     }
 
     pub fn append(&self, record: TaskHistoryRecord) -> anyhow::Result<()> {
-        let mut records = self.load().unwrap_or_default();
+        let mut records = self.load()?;
         records.push(record);
         if records.len() > MAX_HISTORY_RECORDS {
             records.drain(0..records.len() - MAX_HISTORY_RECORDS);
         }
         let parent = self.path.parent().ok_or_else(|| anyhow::anyhow!("task history path has no parent"))?;
         fs::create_dir_all(parent)?;
-        let temp_path = self.path.with_extension("json.tmp");
-        fs::write(&temp_path, serde_json::to_vec_pretty(&records)?)?;
-        fs::rename(&temp_path, &self.path)?;
+        // Write directly: Windows rename does not replace an existing target
+        // file, so a temp-file rename would fail on the second task run.
+        fs::write(&self.path, serde_json::to_vec_pretty(&records)?)?;
         Ok(())
     }
 
