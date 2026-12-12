@@ -6,6 +6,7 @@ mod capture;
 mod qishui_monitor;
 mod task_runner;
 mod task_scheduler;
+mod task_history;
 
 pub use task_panel::{TaskFailureStage, TaskPanelState};
 pub use task_config::TaskConfig;
@@ -16,3 +17,5 @@ pub use capture::{recognize_capture, recognize_capture_with_options};
 
 pub use task_runner::TaskRunner;
 pub use task_scheduler::TaskScheduler;
+
+pub use task_history::{TaskHistoryRecord, TaskHistoryStore};
