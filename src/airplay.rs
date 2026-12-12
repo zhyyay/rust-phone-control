@@ -33,11 +33,10 @@ mod rtp_decode;
 pub use rtp_decode::ExternalDecodeStats;
 #[cfg(windows)]
 pub mod rtp_ipc;
-pub use fairplay::{
+use fairplay::{
     FairPlayChallenge, FairPlayKeys, FairPlayMessage, FairPlayParseError, FairPlayProviderBackend,
     FairPlayProviderError, FairPlayProviderFailureClass, FairPlayProviderReadiness,
     FairPlayProviderRuntime, FairPlaySapProvider, MessagePhase,
-    parse_message as parse_fairplay_message,
 };
 mod latest_slot;
 pub mod media;
@@ -68,7 +67,7 @@ mod timing;
 mod tlv8;
 #[allow(dead_code)]
 mod video;
-pub use video::AvcColorMatrix;
+pub(crate) use video::AvcColorMatrix;
 
 #[cfg(windows)]
 use sha2::Digest;
@@ -491,7 +490,7 @@ pub fn start() -> anyhow::Result<()> {
 /// The normal desktop entry point uses iPhoneMirror Core; this API is retained only
 /// for explicit legacy-receiver use and compatibility tests.
 #[cfg(windows)]
-pub fn start_with_fairplay_provider(provider: Arc<dyn FairPlaySapProvider>) -> anyhow::Result<()> {
+fn start_with_fairplay_provider(provider: Arc<dyn FairPlaySapProvider>) -> anyhow::Result<()> {
     start_inner(Some(provider), true, None)
 }
 
@@ -499,7 +498,7 @@ pub fn start_with_fairplay_provider(provider: Arc<dyn FairPlaySapProvider>) -> a
 /// lifetime of the built-in receiver. The backend is shut down only after
 /// the RTSP server has stopped all client workers.
 #[cfg(windows)]
-pub fn start_with_fairplay_backend(
+fn start_with_fairplay_backend(
     backend: Arc<dyn FairPlayProviderBackend>,
 ) -> anyhow::Result<()> {
     let provider_runtime = FairPlayProviderRuntime::initialize_with_backend(backend)
