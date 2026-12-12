@@ -54,3 +54,25 @@ impl QishuiMonitor {
         MonitorUpdate { summary, entries }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::QishuiMonitor;
+
+    #[test]
+    fn reports_page_and_status_changes_from_ocr() {
+        let mut monitor = QishuiMonitor::new();
+        let update = monitor.process_ocr("test-ocr", "汽水音乐\n任务中心\n每日任务", 12);
+        assert!(update.summary.contains("TaskCenter"));
+        assert!(update.entries.iter().any(|entry| entry.contains("PageChanged")));
+        assert!(update.entries.iter().any(|entry| entry.contains("StatusChanged")));
+    }
+
+    #[test]
+    fn repeated_page_does_not_emit_duplicate_state_events() {
+        let mut monitor = QishuiMonitor::new();
+        monitor.process_ocr("test-ocr", "汽水音乐\n任务中心\n每日任务", 12);
+        let update = monitor.process_ocr("test-ocr", "汽水音乐\n任务中心\n每日任务", 10);
+        assert_eq!(update.entries, vec!["页面状态无变化"]);
+    }
+}
