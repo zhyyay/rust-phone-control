@@ -1,6 +1,11 @@
 //! Shared task-panel state, lifecycle and runtime statistics.
 
-use std::time::Instant;
+use std::{
+    fs::{self, File, OpenOptions},
+    io::Write,
+    path::PathBuf,
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
 use phone_automation::{RuntimeState, TaskRuntime};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +25,7 @@ pub struct TaskPanelState {
     other_failures: u64,
     consecutive_failures: u32,
     log_limit: usize,
+    persistent_log: Option<File>,
 }
 
 impl TaskPanelState {
@@ -35,6 +41,15 @@ impl TaskPanelState {
     pub fn other_failures(&self) -> u64 { self.other_failures }
     pub fn consecutive_failures(&self) -> u32 { self.consecutive_failures }
 
+    /// Persistent Qishui Music task log. APPDATA is stable across launch locations.
+    pub fn persistent_log_path() -> PathBuf {
+        let root = std::env::var_os("APPDATA")
+            .or_else(|| std::env::var_os("LOCALAPPDATA"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        root.join("RustPhoneControl").join("logs").join("汽水音乐任务.log")
+    }
+
     pub fn elapsed_ms(&self) -> u128 {
         self.elapsed_before_stop_ms + self.started_at.map(|start| start.elapsed().as_millis()).unwrap_or(0)
     }
@@ -49,6 +64,17 @@ impl TaskPanelState {
         self.ocr_failures = 0;
         self.other_failures = 0;
         self.consecutive_failures = 0;
+
+        let path = Self::persistent_log_path();
+        self.persistent_log = (|| -> std::io::Result<File> {
+            let parent = path.parent().ok_or_else(|| std::io::Error::other("任务日志目录无效"))?;
+            fs::create_dir_all(parent)?;
+            OpenOptions::new().create(true).append(true).open(path)
+        })().map_err(|error| {
+            tracing::warn!(%error, "Unable to open Qishui task log file");
+            error
+        }).ok();
+        self.write_persistent_log("========== 汽水音乐任务启动 ==========");
         Ok(())
     }
 
@@ -71,6 +97,8 @@ impl TaskPanelState {
         if let Some(started_at) = self.started_at.take() {
             self.elapsed_before_stop_ms = self.elapsed_before_stop_ms.saturating_add(started_at.elapsed().as_millis());
         }
+        self.write_persistent_log("========== 汽水音乐任务停止 ==========");
+        self.persistent_log = None;
         Ok(())
     }
 
@@ -96,19 +124,32 @@ impl TaskPanelState {
             self.elapsed_before_stop_ms = self.elapsed_before_stop_ms.saturating_add(started_at.elapsed().as_millis());
         }
         let _ = self.runtime.fail();
+        self.write_persistent_log("========== 汽水音乐任务失败并停止 ==========");
+        self.persistent_log = None;
     }
 
     pub fn set_status(&mut self, status: impl Into<String>) { self.status = status.into(); }
 
     pub fn push_log(&mut self, entry: impl Into<String>) {
-        self.logs.push(entry.into());
+        let entry = entry.into();
+        self.write_persistent_log(&entry);
+        self.logs.push(entry);
         self.trim_logs();
     }
 
     pub fn push_logs<I, S>(&mut self, entries: I)
     where I: IntoIterator<Item = S>, S: Into<String> {
-        self.logs.extend(entries.into_iter().map(Into::into));
-        self.trim_logs();
+        for entry in entries { self.push_log(entry); }
+    }
+
+    fn write_persistent_log(&mut self, entry: &str) {
+        let Some(file) = self.persistent_log.as_mut() else { return; };
+        let elapsed = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        let timestamp = format!("{}.{:03}Z", elapsed.as_secs(), elapsed.subsec_millis());
+        if let Err(error) = writeln!(file, "[{timestamp}] {entry}").and_then(|()| file.flush()) {
+            tracing::warn!(%error, "Unable to append Qishui task log");
+            self.persistent_log = None;
+        }
     }
 
     fn trim_logs(&mut self) {
@@ -121,6 +162,13 @@ impl TaskPanelState {
 mod tests {
     use super::TaskPanelState;
     use phone_automation::RuntimeState;
+    use std::{fs, fs::OpenOptions, io::Read, path::PathBuf, sync::atomic::{AtomicU64, Ordering}};
+
+    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+    fn temp_log_path() -> PathBuf {
+        std::env::temp_dir().join(format!("rpc-qishui-log-{}-{}.log", std::process::id(), NEXT_ID.fetch_add(1, Ordering::Relaxed)))
+    }
 
     #[test]
     fn keeps_only_the_newest_log_entries() {
@@ -129,6 +177,25 @@ mod tests {
         assert_eq!(panel.logs().len(), 200);
         assert_eq!(panel.logs().first().map(String::as_str), Some("5"));
         assert_eq!(panel.logs().last().map(String::as_str), Some("204"));
+    }
+
+    #[test]
+    fn persists_task_logs_and_closes_file_when_stopped() {
+        let path = temp_log_path();
+        let mut panel = TaskPanelState::default();
+        panel.start().unwrap();
+        panel.persistent_log = Some(OpenOptions::new().create(true).append(true).open(&path).unwrap());
+        panel.push_log("识别到领时长按钮");
+        panel.push_logs(["OpenCV 鼠标检测：中心 (37, 555)", "BLE mouse-move"]);
+        panel.stop().unwrap();
+        let mut contents = String::new();
+        fs::File::open(&path).unwrap().read_to_string(&mut contents).unwrap();
+        assert!(contents.contains("识别到领时长按钮"));
+        assert!(contents.contains("OpenCV 鼠标检测"));
+        assert!(contents.contains("BLE mouse-move"));
+        assert!(contents.contains("任务停止"));
+        assert!(panel.persistent_log.is_none());
+        let _ = fs::remove_file(path);
     }
 
     #[test]
@@ -146,8 +213,8 @@ mod tests {
     fn stops_after_five_consecutive_failures_and_preserves_failed_state() {
         let mut panel = TaskPanelState::default();
         panel.start().unwrap();
-        for _ in 0..4 { assert!(!panel.record_failure(TaskFailureStage::Ocr)); }
-        assert!(panel.record_failure(TaskFailureStage::Capture));
+        for _ in 0..4 { assert!(!panel.record_failure(super::TaskFailureStage::Ocr)); }
+        assert!(panel.record_failure(super::TaskFailureStage::Capture));
         panel.fail();
         assert_eq!(panel.runtime_state(), RuntimeState::Failed);
         assert_eq!(panel.failed_frames(), 5);
@@ -163,7 +230,7 @@ mod tests {
         assert_eq!(panel.runtime_state(), RuntimeState::Running);
         panel.record_frame();
         panel.record_frame();
-        panel.record_failure(TaskFailureStage::Other);
+        panel.record_failure(super::TaskFailureStage::Other);
         assert_eq!(panel.recognized_frames(), 2);
         assert_eq!(panel.failed_frames(), 1);
         assert_eq!(panel.consecutive_failures(), 1);
