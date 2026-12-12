@@ -1957,8 +1957,8 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                         let frame_runner = Arc::clone(&runner);
                         let result = cx.background_executor().spawn(async move {
                             let path = {
-                                let slot = preview.lock().map_err(|_| anyhow::anyhow!("预览窗口状态不可用"))?;
-                                let window = slot.as_ref().ok_or_else(|| anyhow::anyhow!("预览窗口尚未准备好"))?;
+                                let slot = preview.lock().map_err(|_| anyhow::anyhow!("截图阶段：预览窗口状态不可用"))?;
+                                let window = slot.as_ref().ok_or_else(|| anyhow::anyhow!("截图阶段：预览窗口尚未准备好"))?;
                                 anyhow::Context::context(window.capture_for_ocr(), "截图阶段")?.0
                             };
                             frame_runner
