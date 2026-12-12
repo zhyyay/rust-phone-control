@@ -2010,7 +2010,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                         return;
                     }
                     this.task_panel.push_log(format!(
-                        "启动前绝对定位完成：领取时长参考坐标 (313,317)/366×790；归一化坐标 ({target_x:.4},{target_y:.4})"
+                        "已提交绝对定位命令：领取时长参考坐标 (313,317)/366×790；归一化坐标 ({target_x:.4},{target_y:.4})；等待 BLE 后台发送结果"
                     ));
                 }
                 if let Err(error) = this.task_panel.start() {
