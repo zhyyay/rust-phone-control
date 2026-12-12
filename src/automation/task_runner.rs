@@ -68,7 +68,7 @@ mod tests {
         let update = runner.process_capture(path.clone(), false, |_: &Path| {
             Ok::<_, &'static str>((
                 "test-ocr".to_owned(),
-                "汽水音乐\\n任务中心\\n每日任务".to_owned(),
+                "汽水音乐\n任务中心\n每日任务".to_owned(),
                 12,
             ))
         }).unwrap();
