@@ -61,6 +61,7 @@ impl TaskRunner {
 #[cfg(test)]
 mod tests {
     use super::TaskRunner;
+    use phone_automation::OcrTextBox;
     use std::{path::Path, sync::atomic::{AtomicU64, Ordering}};
 
     static NEXT_ID: AtomicU64 = AtomicU64::new(1);
