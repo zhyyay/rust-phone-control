@@ -1199,6 +1199,28 @@ fn render_iphonemirror_controls(
     div()
 }
 
+
+#[cfg(windows)]
+fn detail_row(label: &str, value: String) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(gpui_kit::rgb(0x64748B))
+                .child(Label::new(label.to_owned())),
+        )
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(gpui_kit::rgb(0x1F2937))
+                .child(Label::new(value)),
+        )
+}
+
 #[cfg(windows)]
 fn render_bluetooth_panel(
     app: &PhoneControlApp,
@@ -1383,6 +1405,60 @@ fn render_bluetooth_panel(
     }
 
     panel
+}
+
+
+fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
+    let ocr_text = app.ocr_text.clone();
+    let copy_text = ocr_text.clone();
+    let ocr_status = if app.ocr_status.is_empty() { "尚未开始识别".to_owned() } else { app.ocr_status.clone() };
+    let elapsed = app.ocr_elapsed_ms.map(|value| format!("耗时 {:.2} 秒", value as f64 / 1000.0)).unwrap_or_else(|| "耗时 —".to_owned());
+    let has_text = !ocr_text.trim().is_empty();
+    div().flex().flex_col().w(px(360.)).min_w(px(300.)).h_full().min_h(px(0.)).gap_2().p_3()
+        .bg(gpui_kit::rgb(0xFFFFFF)).border_l_1().border_color(gpui_kit::rgb(0xE5E7EB))
+        .child(
+            div().flex().items_center().justify_between().h(px(32.))
+                .child(div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("文字识别控制台")))
+                .child(
+                    Button::new("console-ocr-close")
+                        .icon(fluent_icon(include_bytes!("../assets/fluent/dismiss-20-regular.svg")))
+                        .tooltip("隐藏文字识别控制台")
+                        .ghost()
+                        .compact()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_ocr_console = false;
+                            cx.notify();
+                        })),
+                ),
+        )
+        .child(
+            div().flex().flex_col().gap_2().p_2().rounded(px(8.)).border_1()
+                .border_color(gpui_kit::rgb(0xE5E7EB)).bg(gpui_kit::rgb(0xFFFFFF))
+                .child(
+                    div().flex().items_center().justify_between()
+                        .child(div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("文字识别结果")))
+                        .child(
+                            div().flex().items_center().gap_1().text_color(gpui_kit::rgb(0x6B7280)).text_size(px(11.))
+                                .child(Label::new(app.ocr_copy_status.clone()))
+                                .child(Button::new("console-ocr-copy")
+                                    .icon(fluent_icon(include_bytes!("../assets/fluent/copy-20-regular.svg")))
+                                    .tooltip("复制识别出的全部文字").ghost().compact()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if !copy_text.trim().is_empty() {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                                            this.ocr_copy_status = "已复制".to_owned();
+                                            cx.notify();
+                                        }
+                                    }))),
+                        ),
+                )
+                .child(div().text_color(gpui_kit::rgb(0x6B7280)).text_size(px(11.)).child(Label::new(format!("{} · {}", ocr_status, elapsed))))
+                .child(
+                    div().min_h(px(72.)).max_h(px(180.)).overflow_y_scrollbar().p_2().rounded(px(6.))
+                        .bg(gpui_kit::rgb(0xF9FAFB)).text_color(gpui_kit::rgb(0x1F2937))
+                        .child(Label::new(if has_text { ocr_text } else if ocr_status.contains("正在") || ocr_status.contains("抓取") { "正在识别，请稍候…".to_owned() } else if ocr_status.contains("失败") { "识别失败，请查看上方状态或操作日志。".to_owned() } else { "识别结果会显示在这里。".to_owned() })),
+                ),
+        )
 }
 
 #[cfg(not(windows))]
