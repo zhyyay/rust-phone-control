@@ -69,6 +69,48 @@ pub fn propose_text_target(
 }
 
 
+
+/// Locate the close glyph in the upper-right of a recognized reward-success popup.
+/// The X must be OCR-detected, in the upper-right screen region, and on/near the
+/// same row as the "领取成功" title. No coordinates are guessed.
+pub fn propose_reward_success_close_x(
+    boxes: &[OcrTextBox], image_width: u32, image_height: u32,
+) -> Option<ClickProposal> {
+    if image_width == 0 || image_height == 0 { return None; }
+    let valid = |item: &&OcrTextBox| {
+        item.confidence.is_finite() && item.confidence >= 0.45
+            && item.left.is_finite() && item.top.is_finite()
+            && item.width.is_finite() && item.height.is_finite()
+            && item.width > 0.0 && item.height > 0.0
+            && item.left >= 0.0 && item.top >= 0.0
+            && item.left + item.width <= image_width as f32
+            && item.top + item.height <= image_height as f32
+    };
+    let title = boxes.iter().filter(valid)
+        .filter(|item| item.text.contains("领取成功") || item.text.contains("奖励已到账"))
+        .max_by(|a, b| a.confidence.total_cmp(&b.confidence))?;
+    let title_y = title.top + title.height / 2.0;
+    let candidate = boxes.iter().filter(valid).filter(|item| {
+        let glyph = item.text.trim().to_lowercase();
+        let is_x = matches!(glyph.as_str(), "x" | "×" | "✕" | "✖" | "╳");
+        let x = item.left + item.width / 2.0;
+        let y = item.top + item.height / 2.0;
+        is_x && x / image_width as f32 >= 0.72
+            && y / image_height as f32 <= 0.40
+            && x > title.left + title.width / 2.0
+            && (y - title_y).abs() <= (title.height.max(item.height) * 2.5).max(image_height as f32 * 0.04)
+    }).max_by(|a, b| a.confidence.total_cmp(&b.confidence))?;
+    let source_x = candidate.left + candidate.width / 2.0;
+    let source_y = candidate.top + candidate.height / 2.0;
+    Some(ClickProposal {
+        text: candidate.text.clone(), confidence: candidate.confidence,
+        source_x, source_y,
+        normalized_x: (source_x / image_width as f32).clamp(0.0, 1.0),
+        normalized_y: (source_y / image_height as f32).clamp(0.0, 1.0),
+        preview_position: None,
+    })
+}
+
 /// Locate the Qishui duration-entry control across labels used by app versions.
 /// Matches aliases independently because "领时长" is not a contiguous substring of
 /// "领取时长". Returns a geometry-validated proposal and never sends input.
