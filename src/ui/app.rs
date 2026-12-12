@@ -2327,7 +2327,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     let runner = Arc::new(Mutex::new(crate::automation::TaskRunner::new()));
                     let mut consecutive_failures = 0u32;
                     let mut previous_cursor_center: Option<(f32, f32)> = None;
-                    let mut previous_frame_was_reward_success = false;
+                    let mut reward_success_close_clicked = false;
                     loop {
                         if scheduler.is_paused() {
                             cx.background_executor().timer(scheduler.pause_poll_interval()).await;
@@ -2378,8 +2378,10 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 }
                                 consecutive_failures = 0;
                                 let frame_is_reward_success = update.update.summary.contains("RewardSuccessPopup");
-                                let should_dismiss_reward_success = frame_is_reward_success && !previous_frame_was_reward_success;
-                                previous_frame_was_reward_success = frame_is_reward_success;
+                                let should_dismiss_reward_success = frame_is_reward_success && !reward_success_close_clicked;
+                                if !frame_is_reward_success {
+                                    reward_success_close_clicked = false;
+                                }
                                 let _ = this.update(cx, |app, cx| {
                                     app.task_panel.record_frame();
                                     app.latest_ocr_boxes = update.boxes;
@@ -2480,10 +2482,13 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                                         && rust_phone_control::input::ble::desktop::ensure_input_ready().is_ok()
                                                                     {
                                                                         match rust_phone_control::input::ble::desktop::left_click() {
-                                                                            Ok(()) => app.task_panel.push_log(format!(
-                                                                                "领取成功弹窗：识别关闭目标「{}」({:.0}%)，已移动到 OCR 坐标 ({:.1}, {:.1}) 并点击",
-                                                                                target.text, target.confidence * 100.0, target.source_x, target.source_y
-                                                                            )),
+                                                                            Ok(()) => {
+                                                                                reward_success_close_clicked = true;
+                                                                                app.task_panel.push_log(format!(
+                                                                                    "领取成功弹窗：识别关闭目标「{}」({:.0}%)，已移动到 OCR 坐标 ({:.1}, {:.1}) 并点击",
+                                                                                    target.text, target.confidence * 100.0, target.source_x, target.source_y
+                                                                                ));
+                                                                            },
                                                                             Err(error) => app.task_panel.push_log(format!("领取成功弹窗关闭点击失败：{error}")),
                                                                         }
                                                                     } else {
