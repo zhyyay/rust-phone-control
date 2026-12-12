@@ -2025,6 +2025,55 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                     app.task_panel.set_status(update.update.summary.clone());
                                     app.task_panel.push_log(update.update.summary);
                                     app.task_panel.push_logs(update.update.entries);
+
+                                    // In the local mock-app task, move the BLE cursor to the
+                                    // left edge of the OCR match. This sends pointer movement
+                                    // only; it never emits a mouse-button/click event.
+                                    #[cfg(windows)]
+                                    {
+                                        let (frame_width, frame_height) = preview_frame_dimensions(&app.iphonemirror_status);
+                                        let generation = rust_phone_control::input::ble::desktop::subscription_generation();
+                                        let input_ready = rust_phone_control::input::ble::desktop::ensure_input_ready().is_ok();
+                                        if let Some(pointer) = app.pointer_calibration.as_mut() {
+                                            if input_ready
+                                                && generation != 0
+                                                && generation == app.pointer_calibration_generation
+                                            {
+                                                match crate::automation::plan_pointer_move_to_text_left(
+                                                    &app.latest_ocr_boxes,
+                                                    "领时长",
+                                                    frame_width,
+                                                    frame_height,
+                                                    0.60,
+                                                    12.0,
+                                                    pointer,
+                                                ) {
+                                                    Ok(Some((text, confidence, plan))) => {
+                                                        let dx = plan.dx;
+                                                        let dy = plan.dy;
+                                                        let target = plan.to;
+                                                        if dx != 0 || dy != 0 {
+                                                            match crate::automation::execute_pointer_move(plan, pointer) {
+                                                                Ok(()) => app.task_panel.push_log(format!(
+                                                                    "OCR 指针移动：识别「{}」({:.0}%)，目标在文字左侧 12px；坐标 ({}, {})；位移 ({}, {})",
+                                                                    text, confidence * 100.0, target.x, target.y, dx, dy
+                                                                )),
+                                                                Err(error) => app.task_panel.push_log(format!("OCR 指针移动失败：{error}")),
+                                                            }
+                                                        }
+                                                    }
+                                                    Ok(None) => {}
+                                                    Err(error) => app.task_panel.push_log(format!("OCR 指针定位失败：{error}")),
+                                                }
+                                            }
+                                        } else if app.latest_ocr_boxes.iter().any(|item| item.text.contains("领时长")) {
+                                            let message = "已识别「领时长」，但鼠标尚未校准；请先在设置 → 控制中校准鼠标位置";
+                                            if app.pointer_calibration_status != message {
+                                                app.pointer_calibration_status = message.to_owned();
+                                                app.task_panel.push_log(message);
+                                            }
+                                        }
+                                    }
                                     cx.notify();
                                 });
                             }
