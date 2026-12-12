@@ -33,7 +33,6 @@ use super::{
 };
 use ::plist::{Dictionary, Value};
 
-#[cfg(test)]
 fn mirroring_display_profile() -> (i64, i64, f64) {
     match config::mirroring_quality() {
         0 => (1280, 720, 60.0),
@@ -464,7 +463,6 @@ impl AudioSession {
         })
     }
 
-    #[cfg(test)]
     fn ports(&self) -> io::Result<(u16, u16)> {
         Ok((
             self.data_socket.local_addr()?.port(),
