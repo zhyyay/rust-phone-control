@@ -4,7 +4,9 @@
 //! UI 层负责展示任务状态，并在用户明确确认后调用已有的手动控制能力。
 
 mod approval;
+mod debug;
 mod runtime;
 
 pub use approval::{ApprovalDecision, ApprovalGate, ActionRequest};
+pub use debug::{CoordinateTransform, FrameDiagnostics, OcrTextBox};
 pub use runtime::{RuntimeError, RuntimeState, TaskRuntime};
