@@ -12,6 +12,7 @@ pub struct TaskPanelState {
     elapsed_before_stop_ms: u128,
     recognized_frames: u64,
     failed_frames: u64,
+    consecutive_failures: u32,
     log_limit: usize,
 }
 
@@ -23,6 +24,7 @@ impl TaskPanelState {
     pub fn runtime_state(&self) -> RuntimeState { self.runtime.state() }
     pub fn recognized_frames(&self) -> u64 { self.recognized_frames }
     pub fn failed_frames(&self) -> u64 { self.failed_frames }
+    pub fn consecutive_failures(&self) -> u32 { self.consecutive_failures }
 
     pub fn elapsed_ms(&self) -> u128 {
         self.elapsed_before_stop_ms + self.started_at.map(|start| start.elapsed().as_millis()).unwrap_or(0)
@@ -34,6 +36,7 @@ impl TaskPanelState {
         self.elapsed_before_stop_ms = 0;
         self.recognized_frames = 0;
         self.failed_frames = 0;
+        self.consecutive_failures = 0;
         Ok(())
     }
 
@@ -61,10 +64,21 @@ impl TaskPanelState {
 
     pub fn record_frame(&mut self) {
         self.recognized_frames = self.recognized_frames.saturating_add(1);
+        self.consecutive_failures = 0;
     }
 
-    pub fn record_failure(&mut self) {
+    /// Returns true once the caller should stop after repeated consecutive failures.
+    pub fn record_failure(&mut self) -> bool {
         self.failed_frames = self.failed_frames.saturating_add(1);
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        self.consecutive_failures >= 5
+    }
+
+    pub fn fail(&mut self) {
+        if let Some(started_at) = self.started_at.take() {
+            self.elapsed_before_stop_ms = self.elapsed_before_stop_ms.saturating_add(started_at.elapsed().as_millis());
+        }
+        let _ = self.runtime.fail();
     }
 
     pub fn set_status(&mut self, status: impl Into<String>) { self.status = status.into(); }
@@ -112,6 +126,18 @@ mod tests {
     }
 
     #[test]
+    fn stops_after_five_consecutive_failures_and_preserves_failed_state() {
+        let mut panel = TaskPanelState::default();
+        panel.start().unwrap();
+        for _ in 0..4 { assert!(!panel.record_failure()); }
+        assert!(panel.record_failure());
+        panel.fail();
+        assert_eq!(panel.runtime_state(), RuntimeState::Failed);
+        assert_eq!(panel.failed_frames(), 5);
+        assert_eq!(panel.consecutive_failures(), 5);
+    }
+
+    #[test]
     fn tracks_task_lifecycle_and_frame_statistics() {
         let mut panel = TaskPanelState::default();
         panel.start().unwrap();
@@ -121,6 +147,9 @@ mod tests {
         panel.record_failure();
         assert_eq!(panel.recognized_frames(), 2);
         assert_eq!(panel.failed_frames(), 1);
+        assert_eq!(panel.consecutive_failures(), 1);
+        panel.record_frame();
+        assert_eq!(panel.consecutive_failures(), 0);
         panel.stop().unwrap();
         assert_eq!(panel.runtime_state(), RuntimeState::Stopped);
         assert!(panel.elapsed_ms() <= 10_000);
