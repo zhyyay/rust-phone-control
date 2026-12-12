@@ -444,6 +444,21 @@ impl Render for PhoneControlApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::logging::startup_checkpoint("render: entered");
         #[cfg(windows)]
+        {
+            let current_generation = rust_phone_control::input::ble::desktop::subscription_generation();
+            let input_ready = rust_phone_control::input::ble::desktop::ensure_input_ready().is_ok();
+            let calibration_is_current = self.pointer_calibration.is_some()
+                && self.pointer_calibration_generation != 0
+                && self.pointer_calibration_generation == current_generation
+                && input_ready;
+            if self.pointer_calibration.is_some() && !calibration_is_current {
+                self.pointer_calibration = None;
+                self.pointer_calibration_generation = 0;
+                self.pointer_calibration_status = "蓝牙连接状态已变化，校准失效，请重新校准".to_owned();
+                tracing::info!("BLE pointer calibration invalidated after HID connection change");
+            }
+        }
+        #[cfg(windows)]
         if !self.renderer_init_attempted {
             self.renderer_init_attempted = true;
             match crate::video_renderer::resolve_gpui_window_hwnd(window) {
