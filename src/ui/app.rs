@@ -1944,6 +1944,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                 this.qishui_scheduler = Some(scheduler.clone());
                 let task = cx.spawn(async move |this, cx| {
                     let runner = Arc::new(Mutex::new(crate::automation::TaskRunner::new()));
+                    let mut consecutive_failures = 0u32;
                     loop {
                         if scheduler.is_paused() {
                             cx.background_executor().timer(scheduler.pause_poll_interval()).await;
@@ -1973,6 +1974,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                         }).await;
                         match result {
                             Ok(update) => {
+                                consecutive_failures = 0;
                                 let _ = this.update(cx, |app, cx| {
                                     app.task_panel.record_frame();
                                     app.task_panel.set_status(update.summary.clone());
@@ -1982,13 +1984,25 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 });
                             }
                             Err(error) => {
-                                let message = format!("截图或 OCR 失败：{error:#}");
+                                consecutive_failures = consecutive_failures.saturating_add(1);
+                                let message = format!("截图或 OCR 失败（连续 {consecutive_failures}/5）：{error:#}");
+                                let should_stop = consecutive_failures >= 5;
                                 let _ = this.update(cx, |app, cx| {
                                     app.task_panel.record_failure();
-                                    app.task_panel.set_status(message.clone());
+                                    if should_stop {
+                                        app.task_panel.fail();
+                                        app.task_panel.set_status("任务已自动停止：连续 5 次截图或 OCR 失败");
+                                        app.task_panel.push_log("错误保护已触发：连续失败达到 5 次，任务状态标记为失败");
+                                    } else {
+                                        app.task_panel.set_status(message.clone());
+                                    }
                                     app.task_panel.push_log(message);
                                     cx.notify();
                                 });
+                                if should_stop {
+                                    scheduler.set_paused(true);
+                                    break;
+                                }
                             }
                         }
                         cx.background_executor().timer(scheduler.interval()).await;
@@ -2003,9 +2017,11 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     if let Some(scheduler) = this.qishui_scheduler.take() {
                         scheduler.set_paused(false);
                     }
-                    let _ = this.task_panel.stop();
-                    this.task_panel.set_status("任务已停止");
-                    this.task_panel.push_log("已停止页面监控");
+                    if matches!(this.task_panel.runtime_state(), phone_automation::RuntimeState::Running | phone_automation::RuntimeState::Paused) {
+                        let _ = this.task_panel.stop();
+                        this.task_panel.set_status("任务已停止");
+                        this.task_panel.push_log("已停止页面监控");
+                    }
                     tracing::info!("Qishui Music task monitor stopped");
                 }
                 this.show_task_console = true; cx.notify();
