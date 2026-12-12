@@ -5,3 +5,7 @@
 *.log
 .DS_Store
 Thumbs.db
+
+# Local OCR/debug screenshots and generated images (never commit)
+/imags/
+/images/
