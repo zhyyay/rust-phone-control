@@ -36,6 +36,14 @@ impl TaskPanelState {
         Ok(())
     }
 
+    pub fn pause(&mut self) -> Result<(), phone_automation::RuntimeError> {
+        self.runtime.pause()
+    }
+
+    pub fn resume(&mut self) -> Result<(), phone_automation::RuntimeError> {
+        self.runtime.resume()
+    }
+
     pub fn stop(&mut self) -> Result<(), phone_automation::RuntimeError> {
         self.runtime.stop()?;
         if let Some(started_at) = self.started_at.take() {
@@ -83,6 +91,17 @@ mod tests {
         assert_eq!(panel.logs().len(), 200);
         assert_eq!(panel.logs().first().map(String::as_str), Some("5"));
         assert_eq!(panel.logs().last().map(String::as_str), Some("204"));
+    }
+
+    #[test]
+    fn supports_pause_and_resume() {
+        let mut panel = TaskPanelState::default();
+        panel.start().unwrap();
+        panel.pause().unwrap();
+        assert_eq!(panel.runtime_state(), RuntimeState::Paused);
+        panel.resume().unwrap();
+        assert_eq!(panel.runtime_state(), RuntimeState::Running);
+        panel.stop().unwrap();
     }
 
     #[test]
