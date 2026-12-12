@@ -1048,7 +1048,7 @@ fn map_native_preview_delta(dx: i16, dy: i16) -> (i16, i16) {
         let scale_y = (frame_height as f32 / 3.0) / viewport[3];
         NATIVE_PREVIEW_DELTA_REMAINDER.with(|cell| {
             let mut remainder = cell.get();
-            let mapped = map_preview_delta_with_remainder(
+            let scaled = map_preview_delta_with_remainder(
                 dx,
                 dy,
                 scale_x,
@@ -1057,7 +1057,29 @@ fn map_native_preview_delta(dx: i16, dy: i16) -> (i16, i16) {
             )
             .unwrap_or((dx, dy));
             cell.set(remainder);
-            mapped
+
+            // iPhone HID pointer coordinates remain in the device's portrait
+            // coordinate space while the AirPlay frame can be landscape.
+            // Match iPhoneMirror's default landscape direction so vertical
+            // movement over a landscape preview is rotated into device X.
+            let settings = crate::input::ble::orientation::OrientationMapping {
+                portrait_direction: crate::input::ble::orientation::MouseDirection::Up,
+                landscape_direction: crate::input::ble::orientation::MouseDirection::Right,
+                reverse_horizontal: false,
+                reverse_vertical: false,
+            };
+            let (mapped_x, mapped_y) = crate::input::ble::orientation::map_delta(
+                scaled.0 as f64,
+                scaled.1 as f64,
+                frame_width,
+                frame_height,
+                0,
+                settings,
+            );
+            (
+                mapped_x.round().clamp(i16::MIN as f64, i16::MAX as f64) as i16,
+                mapped_y.round().clamp(i16::MIN as f64, i16::MAX as f64) as i16,
+            )
         })
     })
 }
