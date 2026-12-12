@@ -8,6 +8,7 @@ pub mod capability;
 pub mod controller;
 pub mod descriptor;
 pub mod orientation;
+pub mod pointer;
 #[cfg(windows)]
 pub mod desktop;
 pub mod reports;
@@ -25,6 +26,7 @@ pub use descriptor::{
     REPORT_TYPE_INPUT,
 };
 pub use reports::{DigitizerReport, KeyboardReport, MouseReport};
+pub use pointer::{PointerMovePlan, PointerPosition, RelativePointerCalibration};
 #[cfg(windows)]
 pub use service::BleConnectionState;
 #[cfg(windows)]
