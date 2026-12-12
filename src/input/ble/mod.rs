@@ -25,7 +25,7 @@ pub use descriptor::{
     HID_REPORT_MAP, HID_REPORT_MAP_CHARACTERISTIC, HID_REPORT_REFERENCE, HID_SERVICE,
     REPORT_TYPE_INPUT,
 };
-pub use reports::{DigitizerReport, KeyboardReport, MouseReport};
+pub use reports::{AbsoluteMouseReport, DigitizerReport, KeyboardReport, MouseReport};
 pub use pointer::{PointerMovePlan, PointerPosition, RelativePointerCalibration};
 #[cfg(windows)]
 pub use service::BleConnectionState;
