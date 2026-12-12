@@ -1261,11 +1261,11 @@ fn render_bluetooth_panel(
                 .child(
                     div().size(px(36.)).flex().items_center().justify_center()
                         .rounded(px(8.)).bg(gpui_kit::rgb(0xDBEAFE))
-                        .child(fluent_icon(include_bytes!("../assets/fluent/bluetooth-24-regular.svg"))),
+                        .child(fluent_icon(include_bytes!("../assets/fluent/phone-desktop-24-regular.svg"))),
                 )
                 .child(
                     div().flex().flex_col().gap_1().flex_1().min_w(px(0.))
-                        .child(div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD())
+                        .child(div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(Label::new(if bound { saved_name.to_owned() } else if ready { active_name.clone().unwrap_or_else(|| "检测到 iPhone".to_owned()) } else { "绑定 iPhone 以启用控制".to_owned() })))
                         .child(div().text_color(gpui_kit::rgb(status_color)).text_size(px(12.))
                             .child(Label::new(status_text))),
