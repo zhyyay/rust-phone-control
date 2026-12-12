@@ -455,7 +455,7 @@ impl BleHidService {
             let status = result.Status()?;
             if status != GattCommunicationStatus::Success {
                 bail!(
-                    "absolute mouse HID notification failed for a subscribed client: {status:?} \\
+                    "absolute mouse HID notification failed for a subscribed client: {status:?} \
                      (protocol error: {:?})",
                     result.ProtocolError()
                 );
