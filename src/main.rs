@@ -1,6 +1,7 @@
 #[cfg(windows)]
 mod airplay;
 mod ui;
+mod automation;
 mod app_settings;
 use rust_phone_control::input;
 mod logging;
