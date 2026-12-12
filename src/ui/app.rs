@@ -298,6 +298,8 @@ pub struct PhoneControlApp {
     show_task_console: bool,
     task_panel: crate::automation::TaskPanelState,
     qishui_task: Option<Task<()>>,
+    #[cfg(windows)]
+    qishui_pause_flag: Option<Arc<AtomicBool>>,
     ocr_task: Option<Task<()>>,
     #[cfg(windows)]
     pending_airplay_controller: Option<String>,
@@ -1400,6 +1402,39 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
                             app.task_panel.failed_frames(),
                             app.task_panel.elapsed_ms() as f64 / 1000.0
                         ))))
+                    .child(div().flex().items_center().gap_2()
+                        .when(app.task_panel.runtime_state() == phone_automation::RuntimeState::Running, |row| {
+                            row.child(Button::new("task-monitor-pause").label("暂停监控").compact()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(flag) = this.qishui_pause_flag.as_ref() {
+                                        match this.task_panel.pause() {
+                                            Ok(()) => {
+                                                flag.store(true, Ordering::Release);
+                                                this.task_panel.set_status("监控已暂停；投屏和蓝牙连接保持不变");
+                                                this.task_panel.push_log("已暂停截图与 OCR 识别");
+                                            }
+                                            Err(error) => this.task_panel.push_log(format!("暂停失败：{error}")),
+                                        }
+                                    }
+                                    cx.notify();
+                                })))
+                        })
+                        .when(app.task_panel.runtime_state() == phone_automation::RuntimeState::Paused, |row| {
+                            row.child(Button::new("task-monitor-resume").label("继续监控").primary().compact()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(flag) = this.qishui_pause_flag.as_ref() {
+                                        match this.task_panel.resume() {
+                                            Ok(()) => {
+                                                flag.store(false, Ordering::Release);
+                                                this.task_panel.set_status("正在继续监控当前投屏画面");
+                                                this.task_panel.push_log("已恢复截图与 OCR 识别");
+                                            }
+                                            Err(error) => this.task_panel.push_log(format!("继续失败：{error}")),
+                                        }
+                                    }
+                                    cx.notify();
+                                })))
+                        }))
                     .child(div().max_h(px(360.)).overflow_y_scrollbar().gap_1()
                         .children(app.task_panel.logs().iter().rev().take(80).map(|line| {
                             div().text_size(px(11.)).text_color(gpui_kit::rgb(0x475569)).child(Label::new(line.clone()))
@@ -1857,9 +1892,15 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                 this.task_panel.push_log("已启动汽水音乐页面监控");
                 tracing::info!("Qishui Music task monitor started");
                 let preview_window = Arc::clone(&this.iphonemirror_preview_window);
+                let pause_flag = Arc::new(AtomicBool::new(false));
+                this.qishui_pause_flag = Some(Arc::clone(&pause_flag));
                 let task = cx.spawn(async move |this, cx| {
                     let mut monitor = crate::automation::QishuiMonitor::new();
                     loop {
+                        if pause_flag.load(Ordering::Acquire) {
+                            cx.background_executor().timer(Duration::from_millis(200)).await;
+                            continue;
+                        }
                         let preview = Arc::clone(&preview_window);
                         let result = cx.background_executor().spawn(async move {
                             let path = {
@@ -1904,6 +1945,9 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(task) = this.qishui_task.take() {
                     drop(task);
+                    if let Some(flag) = this.qishui_pause_flag.take() {
+                        flag.store(false, Ordering::Release);
+                    }
                     let _ = this.task_panel.stop();
                     this.task_panel.set_status("任务已停止");
                     this.task_panel.push_log("已停止页面监控");
