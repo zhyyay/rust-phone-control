@@ -3,6 +3,10 @@
 //! This module is deliberately pure: it does not depend on the BLE transport or
 //! renderer, so rotation and coordinate transforms can be tested independently.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
+static RUNTIME_MAPPING: AtomicU32 = AtomicU32::new(4); // portrait=Up, landscape=Right
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeviceOrientation {
     Unknown,
@@ -40,6 +44,20 @@ pub struct OrientationMapping {
     pub landscape_direction: MouseDirection,
     pub reverse_horizontal: bool,
     pub reverse_vertical: bool,
+}
+
+pub fn set_runtime_directions(portrait: u8, landscape: u8) {
+    let packed = (portrait.min(3) as u32) | ((landscape.min(3) as u32) << 2);
+    RUNTIME_MAPPING.store(packed, Ordering::Release);
+}
+
+pub fn runtime_mapping() -> OrientationMapping {
+    let packed = RUNTIME_MAPPING.load(Ordering::Acquire);
+    OrientationMapping {
+        portrait_direction: MouseDirection::from_quarter_turns((packed & 3) as u8),
+        landscape_direction: MouseDirection::from_quarter_turns(((packed >> 2) & 3) as u8),
+        ..OrientationMapping::default()
+    }
 }
 
 impl Default for OrientationMapping {
