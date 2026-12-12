@@ -1,10 +1,12 @@
 //! Automation support modules. UI-independent task state lives here.
 
 mod task_panel;
+mod task_config;
 mod capture;
 mod qishui_monitor;
 
 pub use task_panel::TaskPanelState;
+pub use task_config::TaskConfig;
 
 pub use qishui_monitor::{MonitorUpdate, QishuiMonitor};
 
