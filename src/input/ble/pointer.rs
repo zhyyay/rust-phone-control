@@ -55,6 +55,26 @@ impl RelativePointerCalibration {
         self.position
     }
 
+    /// Synchronize the tracked BLE cursor position with a trusted visual detection
+    /// from the phone screenshot. The detection must be in decoded source-frame pixels.
+    /// This does not send HID input; it only refreshes the position used by the next plan.
+    pub fn observe_position(&mut self, x: f32, y: f32) -> Result<(), &'static str> {
+        if !x.is_finite() || !y.is_finite()
+            || x < 0.0 || y < 0.0
+            || x >= self.screen_width as f32 || y >= self.screen_height as f32
+        {
+            return Err("observed pointer position is outside the decoded phone frame");
+        }
+        let position = PointerPosition {
+            x: x.round() as u32,
+            y: y.round() as u32,
+        };
+        self.validate_position(position)?;
+        self.position = Some(position);
+        self.revision = self.revision.wrapping_add(1);
+        Ok(())
+    }
+
     /// Convert an absolute point from the decoded phone frame directly into a
     /// relative BLE movement plan. No preview-window coordinates are involved.
     pub fn plan_screen_target(&self, x: f32, y: f32) -> Result<PointerMovePlan, &'static str> {
@@ -147,6 +167,28 @@ mod tests {
         assert!(pointer.plan_normalized_target(f32::NAN, 0.5).is_err());
         assert!(pointer.plan_normalized_target(1.1, 0.5).is_err());
     }
+    #[test]
+    fn visual_observation_synchronizes_the_tracked_cursor_before_planning() {
+        let mut pointer = RelativePointerCalibration::new(366, 790).unwrap();
+        pointer.calibrate_at(PointerPosition { x: 0, y: 0 }).unwrap();
+
+        // OpenCV screenshot detection reports the actual cursor ring center.
+        pointer.observe_position(145.6, 210.4).unwrap();
+        assert_eq!(pointer.current_position(), Some(PointerPosition { x: 146, y: 210 }));
+
+        let plan = pointer.plan_screen_target(313.0, 317.0).unwrap();
+        assert_eq!((plan.dx, plan.dy), (167, 107));
+        assert_eq!(plan.to, PointerPosition { x: 313, y: 317 });
+    }
+
+    #[test]
+    fn rejects_invalid_visual_pointer_observations() {
+        let mut pointer = RelativePointerCalibration::new(366, 790).unwrap();
+        assert!(pointer.observe_position(f32::NAN, 10.0).is_err());
+        assert!(pointer.observe_position(366.0, 10.0).is_err());
+        assert_eq!(pointer.current_position(), None);
+    }
+
     #[test]
     fn converts_absolute_phone_frame_pixels_directly_to_ble_delta() {
         let mut pointer = RelativePointerCalibration::new(1170, 2532).unwrap();
