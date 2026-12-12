@@ -811,9 +811,16 @@ fn render_navigation_rail(
                 app.active_navigation == 3,
             )
             .on_click(cx.listener(|this, _, _, cx| {
+                tracing::info!(
+                    show_settings_before = this.show_settings,
+                    active_navigation_before = this.active_navigation,
+                    preview_active = this.iphonemirror_active,
+                    "Settings navigation click received"
+                );
                 this.active_navigation = 3;
                 this.show_settings = true;
                 cx.notify();
+                tracing::info!("Settings navigation state updated; GPUI notification queued");
             })),
         )
 }
@@ -2174,6 +2181,11 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
 }
 
 fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
+    tracing::info!(
+        active_settings_section = app.active_settings_section,
+        preview_active = app.iphonemirror_active,
+        "Rendering settings panel"
+    );
     let navigation = div()
         .flex().flex_col().w(px(208.)).min_w(px(208.)).gap_1().p_2()
         .bg(gpui_kit::rgb(0xFFFFFF)).border_1()
@@ -2574,6 +2586,10 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
                     .child(Label::new("在 iPhone 控制中心打开「屏幕镜像」"))),
         )
         .on_children_prepainted(move |children, window, _cx| {
+            tracing::debug!(
+                visible,
+                "Updating native preview bounds from GPUI prepaint callback"
+            );
             let scale = window.scale_factor();
             let stage = children.first().map(|bounds| PreviewSurfaceBounds {
                 x: (bounds.origin.x.as_f32() * scale).round() as i32,
