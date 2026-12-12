@@ -40,6 +40,63 @@ impl MouseReport {
     }
 }
 
+/// Absolute mouse report payload: buttons + 16-bit X/Y + reserved byte.
+/// The Report Reference descriptor supplies the report ID; coordinates use 0..=32767.
+pub const ABSOLUTE_MOUSE_REPORT_LEN: usize = 6;
+pub const ABSOLUTE_MOUSE_COORDINATE_MAX: u16 = 32_767;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AbsoluteMouseReport {
+    pub buttons: MouseButtons,
+    pub x: u16,
+    pub y: u16,
+}
+
+impl AbsoluteMouseReport {
+    pub const fn new(buttons: MouseButtons, x: u16, y: u16) -> Self {
+        Self {
+            buttons,
+            x: clamp_absolute_coordinate(x),
+            y: clamp_absolute_coordinate(y),
+        }
+    }
+
+    /// Convert a normalized screen point into the HID absolute coordinate range.
+    /// Values outside the screen are clamped to its nearest edge.
+    pub fn from_normalized(buttons: MouseButtons, x: f64, y: f64) -> Self {
+        Self::new(
+            buttons,
+            normalized_to_absolute(x),
+            normalized_to_absolute(y),
+        )
+    }
+
+    pub const fn release(x: u16, y: u16) -> Self {
+        Self::new(MouseButtons::NONE, x, y)
+    }
+
+    pub const fn as_bytes(self) -> [u8; ABSOLUTE_MOUSE_REPORT_LEN] {
+        let x = self.x.to_le_bytes();
+        let y = self.y.to_le_bytes();
+        [self.buttons.bits(), x[0], x[1], y[0], y[1], 0]
+    }
+}
+
+pub const fn clamp_absolute_coordinate(value: u16) -> u16 {
+    if value > ABSOLUTE_MOUSE_COORDINATE_MAX {
+        ABSOLUTE_MOUSE_COORDINATE_MAX
+    } else {
+        value
+    }
+}
+
+fn normalized_to_absolute(value: f64) -> u16 {
+    if !value.is_finite() {
+        return 0;
+    }
+    (value.clamp(0.0, 1.0) * ABSOLUTE_MOUSE_COORDINATE_MAX as f64).round() as u16
+}
+
 /// Eight-byte keyboard report payload; the Report Reference descriptor carries report ID 2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyboardReport {
@@ -149,6 +206,27 @@ pub const fn hid_information() -> [u8; 4] {
 mod tests {
     use super::*;
     use crate::input::event::{KeyModifiers, MouseButtons};
+
+    #[test]
+    fn absolute_mouse_report_serializes_buttons_and_little_endian_coordinates() {
+        let report = AbsoluteMouseReport::new(MouseButtons::LEFT, 12_345, 23_456);
+        assert_eq!(report.as_bytes(), [1, 0x39, 0x30, 0xA0, 0x5B, 0]);
+        assert_eq!(report.as_bytes().len(), ABSOLUTE_MOUSE_REPORT_LEN);
+    }
+
+    #[test]
+    fn absolute_mouse_coordinates_clamp_to_descriptor_range() {
+        let report = AbsoluteMouseReport::new(MouseButtons::NONE, u16::MAX, 32_768);
+        assert_eq!((report.x, report.y), (32_767, 32_767));
+    }
+
+    #[test]
+    fn normalized_absolute_coordinates_map_screen_corners_and_clamp() {
+        assert_eq!(AbsoluteMouseReport::from_normalized(MouseButtons::NONE, 0.0, 0.0).as_bytes(), [0, 0, 0, 0, 0, 0]);
+        assert_eq!(AbsoluteMouseReport::from_normalized(MouseButtons::NONE, 1.0, 1.0).as_bytes(), [0, 0xFF, 0x7F, 0xFF, 0x7F, 0]);
+        assert_eq!(AbsoluteMouseReport::from_normalized(MouseButtons::NONE, 2.0, -1.0).as_bytes(), [0, 0xFF, 0x7F, 0, 0, 0]);
+        assert_eq!(AbsoluteMouseReport::from_normalized(MouseButtons::NONE, f64::NAN, f64::INFINITY).as_bytes(), [0; 6]);
+    }
 
     #[test]
     fn digitizer_report_serializes_absolute_contact_and_release() {
