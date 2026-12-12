@@ -2208,7 +2208,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     // Startup calibration: visit four inset screen corners and click once
                     // at each point, then OCR the live frame and click the recognized entry.
                     #[cfg(windows)]
-                    let preflight_result: Result<(String, String, f32, f32, f32, f32, u32, u32, u128, u128), anyhow::Error> = async {
+                    let preflight_result: Result<(String, String, f32, f32, f32, f32, f32, u32, u32, u128, u128), anyhow::Error> = async {
                         use rust_phone_control::input::ble::desktop as ble_desktop;
                         let generation = ble_desktop::subscription_generation();
                         if generation == 0 {
