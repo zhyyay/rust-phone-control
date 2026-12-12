@@ -1975,17 +1975,35 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     cx.notify(); return;
                 }
                 if this.qishui_task.is_some() { this.task_panel.set_status("汽水音乐任务正在运行"); cx.notify(); return; }
-                // Position the BLE pointer at the fixed "领取时长" target before
-                // starting the task. The stored calibration is the known origin;
-                // the target is normalized from the 366x790 reference screenshot.
+                // Check BLE authorization separately from cursor calibration so
+                // an already-bound phone is never incorrectly told to bind again.
                 #[cfg(windows)]
                 {
-                    let generation = rust_phone_control::input::ble::desktop::subscription_generation();
-                    if generation == 0
-                        || generation != this.pointer_calibration_generation
+                    use rust_phone_control::input::ble::desktop as ble_desktop;
+                    let generation = ble_desktop::subscription_generation();
+                    if let Err(error) = ble_desktop::ensure_input_ready() {
+                        let active = ble_desktop::connected_device_id();
+                        let bound = ble_desktop::bound_device_id();
+                        let message = format!("启动失败：蓝牙输入未就绪：{error}");
+                        this.task_panel.set_status(message.clone());
+                        this.task_panel.push_log(format!(
+                            "{message}；连接设备 ID={active:?}；绑定设备 ID={bound:?}；HID 状态={:?}；订阅代数={generation}",
+                            ble_desktop::connection_state()
+                        ));
+                        cx.notify();
+                        return;
+                    }
+                    if generation == 0 {
+                        let message = "启动失败：蓝牙已绑定，但 iPhone 的 HID 订阅尚未就绪，请重新连接 iPhone 蓝牙鼠标";
+                        this.task_panel.set_status(message);
+                        this.task_panel.push_log(message);
+                        cx.notify();
+                        return;
+                    }
+                    if generation != this.pointer_calibration_generation
                         || this.pointer_calibration.is_none()
                     {
-                        let message = "启动失败：请先连接并绑定蓝牙设备，再点击设置中的「自动识别鼠标位置」";
+                        let message = "蓝牙已连接并绑定；还需要点击设置中的「自动识别鼠标位置」完成鼠标定位校准";
                         this.task_panel.set_status(message);
                         this.task_panel.push_log(message);
                         cx.notify();
@@ -2329,7 +2347,7 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                             cx.notify();
                         })))
                     .child(Label::new("鼠标位置校准"))
-                    .child(Label::new("先在 iPhone 投屏画面中，手动把小黑点移到屏幕左上角，再点击下方按钮。校准后不要在手机端手动移动指针；断开或重新绑定后需要重新校准。"))
+                    .child(Label::new("点击下方按钮自动从投屏截图识别鼠标圆点并校准，无需手动移动到左上角。断开或重新绑定蓝牙后需要重新校准。"))
                     .child(Label::new(if app.pointer_calibration.is_some()
                         && app.pointer_calibration_generation == rust_phone_control::input::ble::desktop::subscription_generation()
                         && app.pointer_calibration_generation != 0 {
