@@ -16,9 +16,23 @@ where
     E: std::fmt::Display,
     F: FnOnce(&Path) -> Result<T, E>,
 {
+    recognize_capture_with_options(path, frame_id, true, recognize)
+}
+
+/// Variant that allows the caller to disable failed-frame image retention.
+pub fn recognize_capture_with_options<T, E, F>(
+    path: PathBuf,
+    frame_id: u64,
+    save_failed_screenshot: bool,
+    recognize: F,
+) -> Result<T, E>
+where
+    E: std::fmt::Display,
+    F: FnOnce(&Path) -> Result<T, E>,
+{
     let result = recognize(&path);
 
-    if result.is_err() {
+    if result.is_err() && save_failed_screenshot {
         if let Err(error) = preserve_failed_capture(&path, frame_id) {
             tracing::warn!("无法保存 OCR 失败截图: {error}");
         }
