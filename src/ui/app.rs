@@ -2044,6 +2044,14 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                     app.task_panel.set_status(update.update.summary.clone());
                                     app.task_panel.push_log(update.update.summary);
                                     app.task_panel.push_logs(update.update.entries);
+                                    if let Some(cursor) = cursor_detection {
+                                        app.task_panel.push_log(format!(
+                                            "OpenCV 鼠标检测：中心 ({:.1}, {:.1})；半径 {:.1}px；候选评分 {:.2}",
+                                            cursor.center_x, cursor.center_y, cursor.radius, cursor.score
+                                        ));
+                                    } else {
+                                        app.task_panel.push_log("OpenCV 暂未可靠检测到鼠标圆点，本帧不进行视觉纠偏");
+                                    }
 
                                     // In the local mock-app task, move the BLE cursor to the
                                     // left edge of the OCR match. This sends pointer movement
