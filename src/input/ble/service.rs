@@ -30,7 +30,7 @@ use super::descriptor::{
     HID_CONTROL_POINT, HID_INFORMATION, HID_INFORMATION_VALUE, HID_REPORT, HID_REPORT_MAP,
     HID_REPORT_MAP_CHARACTERISTIC, HID_REPORT_REFERENCE,
 };
-use super::reports::{KEYBOARD_REPORT_LEN, KeyboardReport, MOUSE_REPORT_LEN, MouseReport};
+use super::reports::{ABSOLUTE_MOUSE_REPORT_LEN, AbsoluteMouseReport, KEYBOARD_REPORT_LEN, KeyboardReport, MOUSE_REPORT_LEN, MouseReport};
 
 static MOUSE_REPORTS_SENT: AtomicU64 = AtomicU64::new(0);
 
@@ -47,11 +47,13 @@ pub enum BleConnectionState {
 pub struct BleHidService {
     providers: Vec<GattServiceProvider>,
     mouse_report: GattLocalCharacteristic,
+    absolute_mouse_report: GattLocalCharacteristic,
     keyboard_report: GattLocalCharacteristic,
     suspended: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
     advertising_stopped: AtomicBool,
     mouse_state: Arc<Mutex<Vec<u8>>>,
+    absolute_mouse_state: Arc<Mutex<Vec<u8>>>,
     keyboard_state: Arc<Mutex<Vec<u8>>>,
     subscription_generation: Arc<AtomicU64>,
     subscription_transition_lock: Arc<Mutex<()>>,
@@ -89,6 +91,7 @@ impl BleHidService {
         let suspended = Arc::new(AtomicBool::new(false));
         let stopped = Arc::new(AtomicBool::new(false));
         let mouse_state = Arc::new(Mutex::new(vec![0; MOUSE_REPORT_LEN]));
+        let absolute_mouse_state = Arc::new(Mutex::new(vec![0; ABSOLUTE_MOUSE_REPORT_LEN]));
         let keyboard_state = Arc::new(Mutex::new(vec![0; KEYBOARD_REPORT_LEN]));
         let subscription_generation = Arc::new(AtomicU64::new(0));
         let subscription_transition_lock = Arc::new(Mutex::new(()));
@@ -192,6 +195,16 @@ impl BleHidService {
         .await
         .context("creating mouse input Report characteristic")?;
         add_report_reference(&mouse_report, 6).await?;
+
+        let absolute_mouse_report = create_input_report_characteristic(
+            &hid_service,
+            Arc::clone(&absolute_mouse_state),
+            Arc::clone(&stopped),
+            Arc::clone(&subscription_transition_lock),
+        )
+        .await
+        .context("creating absolute mouse input Report characteristic")?;
+        add_report_reference(&absolute_mouse_report, 1).await?;
 
         let keyboard_report = create_input_report_characteristic(
             &hid_service,
@@ -316,11 +329,13 @@ impl BleHidService {
         Ok(Self {
             providers,
             mouse_report,
+            absolute_mouse_report,
             keyboard_report,
             suspended,
             stopped,
             advertising_stopped: AtomicBool::new(false),
             mouse_state,
+            absolute_mouse_state,
             keyboard_state,
             subscription_generation,
             subscription_transition_lock,
@@ -393,6 +408,58 @@ impl BleHidService {
                 generation = expected_generation,
                 "Windows BLE mouse HID notification completed successfully"
             );
+        }
+        Ok(())
+    }
+
+    /// Sends a six-byte absolute mouse report on Report ID 1.
+    /// The same subscription generation guard is used as relative mouse and keyboard delivery.
+    pub async fn send_absolute_mouse_report_for_generation(
+        &self,
+        report: AbsoluteMouseReport,
+        expected_generation: u64,
+    ) -> Result<()> {
+        let report_bytes = report.as_bytes();
+        let buffer = buffer_from_bytes(&report_bytes)?;
+        let notification = {
+            let _transition = self
+                .subscription_transition_lock
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            if !self.delivery_generation_is_current(expected_generation) {
+                return Ok(());
+            }
+            *self.absolute_mouse_state.lock().unwrap_or_else(|p| p.into_inner()) =
+                report_bytes.to_vec();
+            self.absolute_mouse_report.NotifyValueAsync(&buffer)?
+        };
+        let results = match notification.await {
+            Ok(results) => results,
+            Err(_error) if !self.delivery_generation_is_current(expected_generation) => {
+                tracing::debug!(
+                    expected_generation,
+                    "Discarded stale absolute mouse HID notification failure"
+                );
+                return Ok(());
+            }
+            Err(error) => return Err(error).context("sending absolute mouse HID notification"),
+        };
+        if !self.delivery_generation_is_current(expected_generation) {
+            return Ok(());
+        }
+        for index in 0..results.Size()? {
+            if !self.delivery_generation_is_current(expected_generation) {
+                return Ok(());
+            }
+            let result = results.GetAt(index)?;
+            let status = result.Status()?;
+            if status != GattCommunicationStatus::Success {
+                bail!(
+                    "absolute mouse HID notification failed for a subscribed client: {status:?} \\
+                     (protocol error: {:?})",
+                    result.ProtocolError()
+                );
+            }
         }
         Ok(())
     }
@@ -566,6 +633,8 @@ impl BleHidService {
             return Ok(());
         }
 
+        *self.absolute_mouse_state.lock().unwrap_or_else(|p| p.into_inner()) =
+            vec![0; ABSOLUTE_MOUSE_REPORT_LEN];
         reset_cached_reports(
             &self.mouse_state,
             &self.keyboard_state,
