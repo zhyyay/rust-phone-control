@@ -369,6 +369,7 @@ impl PhoneControlApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut app = Self::default();
         app.app_settings = crate::app_settings::AppSettings::load();
+        app.task_config = crate::automation::TaskConfig::load();
         #[cfg(windows)]
         {
             app.mirroring_quality = app.app_settings.mirroring_quality;
@@ -1403,24 +1404,29 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
                             app.task_panel.failed_frames(),
                             app.task_panel.elapsed_ms() as f64 / 1000.0
                         ))))
+                    .child(div().text_size(px(11.)).text_color(gpui_kit::rgb(0x64748B))
+                        .child(Label::new("任务配置（自动保存；识别间隔和截图选项下次启动生效）")))
                     .child(div().flex().items_center().gap_2().flex_wrap()
                         .child(Label::new("间隔"))
                         .child(Button::new("task-interval-1").label(if app.task_config.interval_seconds == 1 { "1 秒 ✓" } else { "1 秒" }).compact()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.task_config.set_interval_seconds(1);
-                                this.task_panel.push_log("下次启动将每 1 秒识别一次");
+                                if let Err(error) = this.task_config.save() { this.task_panel.push_log(format!("配置保存失败：{error}")); }
+                                this.task_panel.push_log("已保存：下次启动将每 1 秒识别一次");
                                 cx.notify();
                             })))
                         .child(Button::new("task-interval-3").label(if app.task_config.interval_seconds == 3 { "3 秒 ✓" } else { "3 秒" }).compact()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.task_config.set_interval_seconds(3);
-                                this.task_panel.push_log("下次启动将每 3 秒识别一次");
+                                if let Err(error) = this.task_config.save() { this.task_panel.push_log(format!("配置保存失败：{error}")); }
+                                this.task_panel.push_log("已保存：下次启动将每 3 秒识别一次");
                                 cx.notify();
                             })))
                         .child(Button::new("task-interval-5").label(if app.task_config.interval_seconds == 5 { "5 秒 ✓" } else { "5 秒" }).compact()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.task_config.set_interval_seconds(5);
-                                this.task_panel.push_log("下次启动将每 5 秒识别一次");
+                                if let Err(error) = this.task_config.save() { this.task_panel.push_log(format!("配置保存失败：{error}")); }
+                                this.task_panel.push_log("已保存：下次启动将每 5 秒识别一次");
                                 cx.notify();
                             })))
                         .child(Button::new("task-log-limit").label(if app.task_config.log_limit == 200 { "日志 200 条" } else { "日志 500 条" }).compact()
@@ -1428,13 +1434,15 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
                                 let limit = if this.task_config.log_limit == 200 { 500 } else { 200 };
                                 this.task_config.set_log_limit(limit);
                                 this.task_panel.set_log_limit(limit);
+                                if let Err(error) = this.task_config.save() { this.task_panel.push_log(format!("配置保存失败：{error}")); }
                                 this.task_panel.push_log(format!("日志保留上限：{limit} 条"));
                                 cx.notify();
                             })))
                         .child(Button::new("task-save-failures").label(if app.task_config.save_failed_screenshots { "保存失败截图：开" } else { "保存失败截图：关" }).compact()
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.task_config.save_failed_screenshots = !this.task_config.save_failed_screenshots;
-                                this.task_panel.push_log(if this.task_config.save_failed_screenshots { "已开启失败截图留存" } else { "已关闭失败截图留存" });
+                                if let Err(error) = this.task_config.save() { this.task_panel.push_log(format!("配置保存失败：{error}")); }
+                                this.task_panel.push_log(if this.task_config.save_failed_screenshots { "已保存：下次启动开启失败截图留存" } else { "已保存：下次启动关闭失败截图留存" });
                                 cx.notify();
                             }))))
                     .child(div().flex().items_center().gap_2()
