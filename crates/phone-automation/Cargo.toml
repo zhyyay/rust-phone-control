@@ -1,0 +1,8 @@
+[package]
+name = "phone-automation"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Task lifecycle and explicit user-confirmation primitives for phone automation"
+
+[dependencies]
