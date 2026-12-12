@@ -1394,7 +1394,7 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
             panel.child(
                 div().flex().flex_col().gap_2().p_2().rounded(px(8.)).border_1()
                     .border_color(gpui_kit::rgb(0xBFDBFE)).bg(gpui_kit::rgb(0xEFF6FF))
-                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("汽水音乐任务")))
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new(app.task_config.task_name.clone())))
                     .child(Label::new(if app.task_panel.status().is_empty() { "任务尚未启动" } else { app.task_panel.status() }))
                     .child(div().text_size(px(11.)).text_color(gpui_kit::rgb(0x475569))
                         .child(Label::new(format!(
@@ -1935,8 +1935,8 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                 this.task_panel.set_log_limit(task_config.log_limit);
                 let interval_seconds = task_config.interval_seconds;
                 let save_failed_screenshots = task_config.save_failed_screenshots;
-                this.task_panel.set_status(format!("正在监控页面（每 {} 秒识别一次）", interval_seconds));
-                this.task_panel.push_log(format!("已启动页面监控；间隔 {} 秒；失败截图留存 {}", interval_seconds, if save_failed_screenshots { "开启" } else { "关闭" }));
+                this.task_panel.set_status(format!("正在监控 {}（每 {} 秒识别一次）", task_config.task_name, interval_seconds));
+                this.task_panel.push_log(format!("已启动 {}；间隔 {} 秒；失败截图留存 {}", task_config.task_name, interval_seconds, if save_failed_screenshots { "开启" } else { "关闭" }));
                 tracing::info!("OCR page monitor started");
                 let preview_window = Arc::clone(&this.iphonemirror_preview_window);
                 let pause_flag = Arc::new(AtomicBool::new(false));
