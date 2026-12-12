@@ -1398,10 +1398,13 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
                     .child(Label::new(if app.task_panel.status().is_empty() { "任务尚未启动" } else { app.task_panel.status() }))
                     .child(div().text_size(px(11.)).text_color(gpui_kit::rgb(0x475569))
                         .child(Label::new(format!(
-                            "状态 {:?} · 已识别 {} 帧 · 失败 {} 次 · 运行 {:.1} 秒",
+                            "状态 {:?} · 已识别 {} 帧 · 失败 {} 次（截图 {} / OCR {} / 其他 {}）· 运行 {:.1} 秒",
                             app.task_panel.runtime_state(),
                             app.task_panel.recognized_frames(),
                             app.task_panel.failed_frames(),
+                            app.task_panel.capture_failures(),
+                            app.task_panel.ocr_failures(),
+                            app.task_panel.other_failures(),
                             app.task_panel.elapsed_ms() as f64 / 1000.0
                         ))))
                     .child(div().text_size(px(11.)).text_color(gpui_kit::rgb(0x64748B))
