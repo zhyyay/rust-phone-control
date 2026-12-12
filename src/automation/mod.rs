@@ -10,4 +10,4 @@ pub use task_config::TaskConfig;
 
 pub use qishui_monitor::{MonitorUpdate, QishuiMonitor};
 
-pub use capture::recognize_capture;
+pub use capture::{recognize_capture, recognize_capture_with_options};
