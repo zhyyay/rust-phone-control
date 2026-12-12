@@ -1,6 +1,7 @@
 //! OCR 文本目标定位。只生成待确认的点击候选，不发送 BLE 输入。
 
-use phone_automation::{ActionRequest, CoordinateTransform, OcrTextBox};
+use phone_automation::{ActionRequest, ApprovalDecision, ApprovalGate, CoordinateTransform, OcrTextBox};
+use crate::input::ble::{PointerMovePlan, RelativePointerCalibration};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClickProposal {
@@ -67,6 +68,71 @@ pub fn propose_text_target(
     }))
 }
 
+
+/// 绑定 OCR 候选、BLE 相对鼠标校准和一次性人工确认。
+/// approve 只会返回待执行的位移计划；调用方仍需在 BLE 连接有效时发送位移，
+/// 并在发送成功后调用 commit_move 更新位置。
+#[derive(Debug, Default)]
+pub struct OcrClickConfirmation {
+    gate: ApprovalGate,
+    pending_plan: Option<(u64, PointerMovePlan)>,
+}
+
+impl OcrClickConfirmation {
+    pub fn request(
+        &mut self,
+        request_id: u64,
+        proposal: &ClickProposal,
+        pointer: &RelativePointerCalibration,
+    ) -> Result<ActionRequest, &'static str> {
+        if self.pending_plan.is_some() || self.gate.pending().is_some() {
+            return Err("there is already a click awaiting confirmation");
+        }
+        let plan = pointer.plan_normalized_target(proposal.normalized_x, proposal.normalized_y)?;
+        let request = proposal.approval_request(request_id);
+        self.gate.submit(request.clone()).map_err(|_| "there is already a click awaiting confirmation")?;
+        self.pending_plan = Some((request_id, plan));
+        Ok(request)
+    }
+
+    /// 用户明确点击确认后，消费一次性决定并返回相对位移计划。
+    pub fn approve(&mut self, request_id: u64) -> Result<PointerMovePlan, &'static str> {
+        self.gate.approve(request_id)?;
+        match self.gate.take_decision() {
+            Some(ApprovalDecision::Approved { request_id }) => {
+                let (pending_id, plan) = self.pending_plan.take().ok_or("click plan is missing")?;
+                if pending_id != request_id { return Err("click request id does not match"); }
+                Ok(plan)
+            }
+            _ => Err("click approval was not granted"),
+        }
+    }
+
+    pub fn reject(&mut self, request_id: u64) -> Result<(), &'static str> {
+        self.gate.reject(request_id)?;
+        match self.gate.take_decision() {
+            Some(ApprovalDecision::Rejected { request_id: decided_id }) if decided_id == request_id => {
+                self.pending_plan = None;
+                Ok(())
+            }
+            _ => Err("click rejection did not match the pending request"),
+        }
+    }
+
+    pub fn cancel(&mut self) {
+        if let Some(request) = self.gate.pending() {
+            let id = request.id;
+            let _ = self.gate.reject(id);
+            let _ = self.gate.take_decision();
+        }
+        self.pending_plan = None;
+    }
+
+    pub fn pending(&self) -> Option<&ActionRequest> {
+        self.gate.pending()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,5 +159,41 @@ mod tests {
         let proposal = propose_text_target(&[item("设置", 0.9, 20.0)], "设置", 400, 800, 0.7, Some(mapping)).unwrap().unwrap();
         assert_eq!(proposal.preview_position, Some((35.0, 90.0)));
         assert!(proposal.approval_request(3).summary.contains("设置"));
+    }
+}
+
+#[cfg(test)]
+mod confirmation_tests {
+    use super::*;
+    use crate::input::ble::PointerPosition;
+
+    fn proposal() -> ClickProposal {
+        ClickProposal { text: "设置".into(), confidence: 0.96, source_x: 500.0, source_y: 500.0,
+            normalized_x: 0.5, normalized_y: 0.5, preview_position: None }
+    }
+
+    #[test]
+    fn approval_returns_only_the_calibrated_move_plan_once() {
+        let mut pointer = RelativePointerCalibration::new(1000, 2000).unwrap();
+        pointer.calibrate_at(PointerPosition { x: 100, y: 200 }).unwrap();
+        let mut confirmation = OcrClickConfirmation::default();
+        let request = confirmation.request(42, &proposal(), &pointer).unwrap();
+        assert_eq!(request.id, 42);
+        let plan = confirmation.approve(42).unwrap();
+        assert_eq!((plan.dx, plan.dy), (400, 800));
+        assert!(confirmation.approve(42).is_err());
+    }
+
+    #[test]
+    fn reject_and_cancel_never_return_a_move_plan() {
+        let pointer = RelativePointerCalibration::new(1000, 2000).unwrap();
+        let mut confirmation = OcrClickConfirmation::default();
+        confirmation.request(1, &proposal(), &pointer).unwrap_err();
+        let mut pointer = pointer;
+        pointer.calibrate_at(PointerPosition { x: 0, y: 0 }).unwrap();
+        confirmation.request(2, &proposal(), &pointer).unwrap();
+        confirmation.reject(2).unwrap();
+        assert!(confirmation.pending().is_none());
+        assert!(confirmation.approve(2).is_err());
     }
 }
