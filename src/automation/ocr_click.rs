@@ -162,6 +162,23 @@ mod tests {
     }
 }
 
+/// Execute a plan that has already passed OcrClickConfirmation::approve.
+/// The caller must invalidate calibration after any external cursor movement,
+/// BLE disconnect, or device re-pair. This function never bypasses binding checks.
+#[cfg(windows)]
+pub fn execute_confirmed_click(
+    plan: PointerMovePlan,
+    pointer: &mut RelativePointerCalibration,
+) -> Result<(), String> {
+    use crate::input::ble::desktop;
+
+    desktop::ensure_input_ready().map_err(|error| error.to_string())?;
+    desktop::move_pointer_by(plan.dx, plan.dy).map_err(|error| error.to_string())?;
+    pointer.commit_move(plan).map_err(str::to_owned)?;
+    desktop::left_click().map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod confirmation_tests {
     use super::*;
