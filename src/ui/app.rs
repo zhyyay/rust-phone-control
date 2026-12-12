@@ -1988,6 +1988,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                 let task = cx.spawn(async move |this, cx| {
                     let runner = Arc::new(Mutex::new(crate::automation::TaskRunner::new()));
                     let mut consecutive_failures = 0u32;
+                    let mut previous_cursor_center: Option<(f32, f32)> = None;
                     loop {
                         if scheduler.is_paused() {
                             cx.background_executor().timer(scheduler.pause_poll_interval()).await;
@@ -1995,12 +1996,19 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                         }
                         let preview = Arc::clone(&preview_window);
                         let frame_runner = Arc::clone(&runner);
+                        let previous_cursor = previous_cursor_center;
                         let result = cx.background_executor().spawn(async move {
                             let path = {
                                 let slot = preview.lock().map_err(|_| anyhow::anyhow!("截图阶段：预览窗口状态不可用"))?;
                                 let window = slot.as_ref().ok_or_else(|| anyhow::anyhow!("截图阶段：预览窗口尚未准备好"))?;
                                 anyhow::Context::context(window.capture_for_ocr(), "截图阶段")?.0
                             };
+                            // Detect the visible iOS pointer from the same source screenshot
+                            // before TaskRunner removes the temporary capture file.
+                            let cursor_detection = crate::automation::detect_cursor_in_file_near(
+                                &path,
+                                previous_cursor,
+                            ).ok().flatten();
                             frame_runner
                                 .lock()
                                 .map_err(|_| anyhow::anyhow!("任务执行器状态不可用"))?
@@ -2014,10 +2022,21 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                         })
                                 },
                             )
-                            .map_err(|error| anyhow::anyhow!("OCR阶段：{error}"))
+                            .map_err(|error| anyhow::anyhow!("OCR阶段：{error}"))?;
+                            Ok::<_, anyhow::Error>((update, cursor_detection))
                         }).await;
                         match result {
-                            Ok(update) => {
+                            Ok((update, cursor_detection)) => {
+                                if let Some(cursor) = cursor_detection {
+                                    previous_cursor_center = Some((cursor.center_x, cursor.center_y));
+                                    tracing::debug!(
+                                        x = cursor.center_x,
+                                        y = cursor.center_y,
+                                        radius = cursor.radius,
+                                        score = cursor.score,
+                                        "OpenCV detected iOS pointer"
+                                    );
+                                }
                                 consecutive_failures = 0;
                                 let _ = this.update(cx, |app, cx| {
                                     app.task_panel.record_frame();
