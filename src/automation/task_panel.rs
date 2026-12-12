@@ -125,7 +125,6 @@ impl TaskPanelState {
         }
         let _ = self.runtime.fail();
         self.write_persistent_log("========== 汽水音乐任务失败并停止 ==========");
-        self.persistent_log = None;
     }
 
     pub fn set_status(&mut self, status: impl Into<String>) { self.status = status.into(); }
