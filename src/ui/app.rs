@@ -1372,6 +1372,11 @@ fn render_pointer_calibration_panel(
         .child(div().flex().gap_2()
             .child(Button::new("pointer-calibrate-set").label("校准当前位置").primary().compact()
                 .on_click(cx.listener(move |this, _, _, cx| {
+                    if !rust_phone_control::input::ble::desktop::active_device_is_bound() {
+                        this.pointer_calibration_status = "请先连接并绑定 iPhone，再进行鼠标校准".to_owned();
+                        cx.notify();
+                        return;
+                    }
                     let x = this.pointer_x_input.as_ref()
                         .and_then(|input| input.read(cx).value().trim().parse::<u32>().ok());
                     let y = this.pointer_y_input.as_ref()
