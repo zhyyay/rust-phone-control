@@ -1079,61 +1079,6 @@ fn map_native_preview_delta(dx: i16, dy: i16) -> (i16, i16) {
     })
 }
 
-/// Map an absolute native-preview client coordinate into the visible video frame.
-fn map_native_preview_position(x: i16, y: i16) -> Option<(u16, u16)> {
-    THREAD_RENDERER.with(|renderer| {
-        let renderer = renderer.try_borrow().ok()?;
-        let device = renderer.as_ref()?;
-        let (surface_width, surface_height) = device.swap_chain_size?;
-        let (frame_width, frame_height) = device.nv12_texture_size.or(device.video_texture_size)?;
-        let viewport =
-            fit_video_viewport(surface_width, surface_height, frame_width, frame_height)?;
-        let local_x = x as f32 - viewport[0];
-        let local_y = y as f32 - viewport[1];
-        if local_x < 0.0 || local_y < 0.0 || local_x > viewport[2] || local_y > viewport[3] {
-            return None;
-        }
-        let normalize =
-            |value: f32, extent: f32| ((value / extent).clamp(0.0, 1.0) * 65535.0).round() as u16;
-        Some((
-            normalize(local_x, viewport[2]),
-            normalize(local_y, viewport[3]),
-        ))
-    })
-}
-
-/// Route left-button contacts through Apple's touchscreen service when its Wi-Fi tunnel is ready.
-fn dispatch_native_touch(contact: bool, x: i16, y: i16) -> bool {
-    if !crate::apple_touch::is_connected() {
-        return false;
-    }
-    if let Some((mapped_x, mapped_y)) = map_native_preview_position(x, y) {
-        let queued = crate::apple_touch::dispatch(contact, mapped_x, mapped_y);
-        if !queued {
-            tracing::warn!(
-                contact,
-                preview_x = x,
-                preview_y = y,
-                mapped_x,
-                mapped_y,
-                "Native preview touch was not accepted by the Apple touch queue"
-            );
-        }
-    } else {
-        tracing::warn!(
-            contact,
-            preview_x = x,
-            preview_y = y,
-            "Native preview touch is outside the fitted video viewport or frame geometry is unavailable"
-        );
-        if !contact {
-            // A release must always be sent, even if the pointer ended in an aspect-fit letterbox.
-            let _ = crate::apple_touch::dispatch(false, 0, 0);
-        }
-    }
-    true
-}
-
 /// Named process-wide D3D11 counters; safe to read from the GPUI diagnostics poll.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PreviewMetrics {
@@ -1542,27 +1487,10 @@ unsafe extern "system" fn native_preview_wndproc(
                 let _ = SetFocus(Some(hwnd));
                 SetCapture(hwnd)
             };
-            // Prefer the paired BLE HID mouse, matching iPhoneMirror's native
-            // pointer behavior. Use absolute touch only when BLE HID is not ready.
-            let ble_mouse_ready = crate::input::ble::desktop::connection_state()
-                == crate::input::ble::BleConnectionState::Ready;
-            let touch_handled = !ble_mouse_ready
-                && button == MouseButtons::LEFT
-                && dispatch_native_touch(true, x, y);
-            if ble_mouse_ready || !touch_handled {
-                if ble_mouse_ready {
-                    if let Err(error) = crate::input::ble::desktop::dispatch_event(
-                        InputEvent::PointerButtons(next_buttons),
-                    ) {
-                        tracing::warn!(error = %error, "Could not dispatch native preview BLE mouse-down");
-                    }
-                } else if !touch_handled {
-                    if let Err(error) = crate::input::ble::desktop::dispatch_event(
-                        InputEvent::PointerButtons(next_buttons),
-                    ) {
-                        tracing::warn!(error = %error, "Could not dispatch native preview mouse-down");
-                    }
-                }
+            if let Err(error) = crate::input::ble::desktop::dispatch_event(
+                InputEvent::PointerButtons(next_buttons),
+            ) {
+                tracing::warn!(error = %error, "Could not dispatch native preview mouse-down");
             }
         }
         0x0005 => {
@@ -1610,9 +1538,6 @@ unsafe extern "system" fn native_preview_wndproc(
                 // state instead of leaving a drag/button stuck indefinitely.
                 NATIVE_PREVIEW_HELD_BUTTONS.with(|buttons| buttons.set(MouseButtons::NONE));
                 NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
-                if held.contains(MouseButtons::LEFT) && crate::apple_touch::is_connected() {
-                    let _ = crate::apple_touch::dispatch(false, 0, 0);
-                }
                 if let Err(error) = crate::input::ble::desktop::dispatch_event(
                     InputEvent::PointerButtons(MouseButtons::NONE),
                 ) {
@@ -1643,11 +1568,6 @@ unsafe extern "system" fn native_preview_wndproc(
                             }
                         }
                     }
-                } else if crate::apple_touch::is_connected()
-                    && held.contains(MouseButtons::LEFT)
-                {
-                    // Absolute-touch fallback is used only when BLE HID is unavailable.
-                    let _ = dispatch_native_touch(true, x, y);
                 }
             }
 
@@ -1714,17 +1634,10 @@ unsafe extern "system" fn native_preview_wndproc(
                 NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
                 let _ = unsafe { ReleaseCapture() };
             }
-            let ble_mouse_ready = crate::input::ble::desktop::connection_state()
-                == crate::input::ble::BleConnectionState::Ready;
-            let touch_handled = !ble_mouse_ready
-                && button == MouseButtons::LEFT
-                && dispatch_native_touch(false, x, y);
-            if ble_mouse_ready || !touch_handled {
-                if let Err(error) = crate::input::ble::desktop::dispatch_event(
-                    InputEvent::PointerButtons(next_buttons),
-                ) {
-                    tracing::warn!(error = %error, "Could not dispatch native preview mouse-up");
-                }
+            if let Err(error) = crate::input::ble::desktop::dispatch_event(
+                InputEvent::PointerButtons(next_buttons),
+            ) {
+                tracing::warn!(error = %error, "Could not dispatch native preview mouse-up");
             }
         }
         0x0100 | 0x0104 | 0x0101 | 0x0105 => {
@@ -1778,9 +1691,6 @@ unsafe extern "system" fn native_preview_wndproc(
             // WM_KILLFOCUS: clear local state before releasing capture because
             // ReleaseCapture may synchronously deliver WM_CAPTURECHANGED.
             if take_native_preview_held_input() {
-                if crate::apple_touch::is_connected() {
-                    let _ = crate::apple_touch::dispatch(false, 0, 0);
-                }
                 if let Err(error) =
                     crate::input::ble::desktop::dispatch_event(InputEvent::ReleaseAll)
                 {
@@ -1809,9 +1719,6 @@ unsafe extern "system" fn native_preview_wndproc(
                 }
             }
             if had_held_input {
-                if crate::apple_touch::is_connected() {
-                    let _ = crate::apple_touch::dispatch(false, 0, 0);
-                }
                 if let Err(error) =
                     crate::input::ble::desktop::dispatch_event(InputEvent::ReleaseAll)
                 {

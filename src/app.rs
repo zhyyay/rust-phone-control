@@ -276,16 +276,8 @@ mod fallback_result_tests {
 
 #[derive(Default)]
 pub struct PhoneControlApp {
-    /// 0 = AirPlay, 1 = USB. USB capture is wired in a later backend step.
-    transport_mode: u8,
-    /// Show USB connection and driver preparation guidance.
-    show_usb_setup_prompt: bool,
     airplay_status: String,
     ble_connection_status: String,
-    apple_driver_mode: bool,
-    apple_driver_status: String,
-    apple_devices: Vec<crate::apple_driver::AppleDriverDevice>,
-    selected_apple_device: Option<String>,
     show_connect_panel: bool,
     show_settings: bool,
     /// Selected item in the iPhoneMirror Fluent navigation rail.
@@ -717,70 +709,11 @@ impl Render for PhoneControlApp {
                     .bg(gpui_kit::rgb(0xFFFFFF))
                     .text_color(cx.theme().foreground)
                     .child(header)
-                    .when(self.show_usb_setup_prompt, |this| {
-                        this.child(render_usb_setup_prompt(cx))
-                    })
                     .child(body),
             );
         crate::logging::startup_checkpoint("render: element tree built");
         root
     }
-}
-
-fn render_usb_setup_prompt(cx: &Context<PhoneControlApp>) -> impl IntoElement {
-    div()
-        .mx_4()
-        .mt_3()
-        .mb_2()
-        .p_4()
-        .rounded(px(12.))
-        .border_1()
-        .border_color(gpui_kit::rgb(0xBFDBFE))
-        .bg(gpui_kit::rgb(0xEFF6FF))
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(fluent_icon(include_bytes!("../assets/fluent/usb-plug-24-regular.svg")))
-                .child(Label::new("USB 有线连接准备")),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(Label::new("1. 使用支持数据传输的 USB 线连接 iPhone 和电脑。"))
-                .child(Label::new("2. 解锁 iPhone；首次连接时，在手机上点击“信任此电脑”，并输入锁屏密码。"))
-                .child(Label::new("3. 在电脑的驱动管理器中安装或修复 Apple USB 支持及 USB 采集驱动。"))
-                .child(Label::new("4. 驱动准备完成后重新连接设备，并刷新设备列表。")),
-        )
-        .child(
-            div()
-                .p_3()
-                .rounded(px(8.))
-                .bg(gpui_kit::rgb(0xFFF7ED))
-                .border_1()
-                .border_color(gpui_kit::rgb(0xFED7AA))
-                .child(Label::new("注意：信任授权通常只需对这台电脑完成一次；更换电脑需要重新信任。当前版本尚未接入 USB 画面采集后端，选择 USB 仅显示连接准备说明，暂不能开始 USB 投屏。")),
-        )
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .child(
-                    Button::new("usb-setup-prompt-dismiss")
-                        .label("知道了")
-                        .primary()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.show_usb_setup_prompt = false;
-                            cx.notify();
-                        })),
-                ),
-        )
 }
 
 fn fluent_icon(data: &'static [u8]) -> Icon {
@@ -828,20 +761,6 @@ fn render_navigation_rail(
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.active_navigation = 0;
-                this.show_settings = false;
-                this.show_connect_panel = false;
-                cx.notify();
-            })),
-        )
-        .child(
-            nav_button(
-                "nav-devices",
-                fluent_icon(include_bytes!("../assets/fluent/projection-screen-24-regular.svg")),
-                "设备",
-                app.active_navigation == 1,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.active_navigation = 1;
                 this.show_settings = false;
                 this.show_connect_panel = false;
                 cx.notify();
@@ -937,42 +856,6 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
         )
         .child(div().flex_1())
         .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child({
-                    let button = Button::new("transport-airplay")
-                        .icon(fluent_icon(include_bytes!("../assets/fluent/phone-desktop-24-regular.svg")))
-                        .label("AirPlay")
-                        .compact();
-                    let button = if app.transport_mode == 0 { button.primary() } else { button.ghost() };
-                    button.on_click(cx.listener(|this, _, _, cx| {
-                        if this.iphonemirror_busy || this.iphonemirror_active || this.airplay_status.contains("运行中") {
-                            return;
-                        }
-                        this.transport_mode = 0;
-                        this.show_usb_setup_prompt = false;
-                        cx.notify();
-                    }))
-                })
-                .child({
-                    let button = Button::new("transport-usb")
-                        .icon(fluent_icon(include_bytes!("../assets/fluent/usb-plug-24-regular.svg")))
-                        .label("USB")
-                        .compact();
-                    let button = if app.transport_mode == 1 { button.primary() } else { button.ghost() };
-                    button.on_click(cx.listener(|this, _, _, cx| {
-                        if this.iphonemirror_busy || this.iphonemirror_active || this.airplay_status.contains("运行中") {
-                            return;
-                        }
-                        this.transport_mode = 1;
-                        this.show_usb_setup_prompt = true;
-                        cx.notify();
-                    }))
-                }),
-        )
-        .child(
             {
                 let receiver_running = app.airplay_status.contains("运行中")
                     || app.iphonemirror_active
@@ -1008,12 +891,6 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                         );
                         if this.iphonemirror_busy {
                             tracing::warn!("Ignoring projection toggle click because startup is already busy");
-                            return;
-                        }
-                        if this.transport_mode == 1 {
-                            this.airplay_status = "USB 有线投屏入口已添加，USB 采集后端尚未接入；当前不会错误启动 AirPlay。".to_owned();
-                            this.iphonemirror_status = this.airplay_status.clone();
-                            cx.notify();
                             return;
                         }
                         let receiver_running = this.airplay_status.contains("运行中")
@@ -1544,64 +1421,6 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
     workspace
 }
 
-fn render_wireless_controls(
-    app: &PhoneControlApp,
-    cx: &Context<PhoneControlApp>,
-) -> AnyElement {
-    let selected_device = app.selected_apple_device.clone();
-
-    let wireless_button = Button::new("mirroring-wireless-control")
-        .icon(fluent_icon(include_bytes!("../assets/fluent/phone-desktop-24-regular.svg")))
-        .label("无线触控")
-        .tooltip("启动所选 iPhone 的 Wi-Fi 触控")
-        .ghost()
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.apple_driver_status = match selected_device.clone() {
-                Some(udid) => match crate::apple_touch::start(udid) {
-                    Ok(()) => "Wi-Fi 触控正在连接".to_owned(),
-                    Err(error) => format!("Wi-Fi 触控启动失败：{error}"),
-                },
-                None => "请先到设备页选择已配对的 iPhone".to_owned(),
-            };
-            cx.notify();
-        }));
-
-    let bluetooth_button = Button::new("mirroring-bluetooth-control")
-        .icon(fluent_icon(include_bytes!("../assets/fluent/cursor-20-regular.svg")))
-        .label("启动蓝牙 HID")
-        .tooltip("启动蓝牙鼠标与键盘控制")
-        .ghost()
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.ble_connection_status = match rust_phone_control::input::ble::desktop::start() {
-                Ok(()) => {
-                    tracing::info!("Bluetooth HID start requested from mirroring controls");
-                    "蓝牙 HID 正在启动，请在 iPhone 辅助触控中连接电脑".to_owned()
-                }
-                Err(error) => {
-                    tracing::error!(error = %format!("{error:#}"), "Could not start Bluetooth HID from mirroring controls");
-                    format!("蓝牙 HID 启动失败：{error:#}")
-                }
-            };
-            cx.notify();
-        }));
-
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(wireless_button)
-        .child(bluetooth_button)
-        .child(
-            Button::new("mirroring-bluetooth-stop")
-                .icon(fluent_icon(include_bytes!("../assets/fluent/dismiss-20-regular.svg")))
-                .label("停止蓝牙 HID")
-                .tooltip("停止蓝牙鼠标与键盘控制")
-                .ghost()
-                .on_click(|_, _, _| stop_ble()),
-        )
-        .into_any_element()
-}
-
 fn render_mirroring_actions_panel(
     app: &PhoneControlApp,
     cx: &Context<PhoneControlApp>,
@@ -1742,141 +1561,7 @@ fn render_iphonemirror_status_bar(app: &PhoneControlApp) -> impl IntoElement {
 
 
 fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
-    if app.active_navigation == 0 {
-        render_mirroring_actions_panel(app, cx).into_any_element()
-    } else {
-        render_devices_sidebar(app, cx).into_any_element()
-    }
-}
-
-fn render_devices_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
-    let mut rail = div()
-        .flex()
-        .flex_col()
-        .id("device-sidebar")
-        .w(px(248.))
-        .h_full()
-        .min_h(px(0.))
-        .overflow_y_scrollbar()
-        .p_3()
-        .gap_2()
-        .bg(gpui_kit::rgb(0xFFFFFF))
-        .border_1()
-        .border_color(gpui_kit::rgb(0xE5EAF1))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .h(px(32.))
-                .px_2()
-                .child(Label::new("设备管理")),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .h(px(26.))
-                .px_2()
-                .child(Label::new("已识别设备"))
-                .child(
-                    Button::new("refresh-apple-devices")
-                        .icon(fluent_icon(include_bytes!("../assets/fluent/arrow-clockwise-20-regular.svg")))
-                        .label("刷新设备")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            match crate::apple_driver::scan_devices() {
-                                Ok(devices) => {
-                                    let previous = this.selected_apple_device.clone();
-                                    this.apple_devices = devices;
-                                    this.selected_apple_device = previous
-                                        .filter(|id| {
-                                            this.apple_devices.iter().any(|device| &device.id == id)
-                                        })
-                                        .or_else(|| {
-                                            this.apple_devices
-                                                .first()
-                                                .map(|device| device.id.clone())
-                                        });
-                                    this.apple_driver_status =
-                                        format!("已识别 {} 台设备", this.apple_devices.len());
-                                }
-                                Err(error) => this.apple_driver_status = error,
-                            }
-                            cx.notify();
-                        })),
-                ),
-        );
-
-    if app.apple_devices.is_empty() {
-        rail = rail.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .p_3()
-                .bg(gpui_kit::rgb(0xF8FAFC))
-                .child(Label::new("尚未发现设备"))
-                .child(Label::new("连接 iPhone，或使用已配对的 Wi-Fi 设备")),
-        );
-    } else {
-        rail = rail.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .children(app.apple_devices.iter().map(|device| {
-                    let id = device.id.clone();
-                    let selected = app.selected_apple_device.as_deref() == Some(device.id.as_str());
-                    let title = device.title.clone();
-                    let subtitle = device.subtitle.clone();
-                    let state = device.state.clone();
-                    Button::new(format!("apple-device-{id}"))
-                        .label(format!(
-                            "{}  {}\\n{} · {}",
-                            if selected { "●" } else { "▣" },
-                            title,
-                            subtitle,
-                            state
-                        ))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.selected_apple_device = Some(id.clone());
-                            this.apple_driver_status =
-                                format!("当前选中：{title}。投屏与蓝牙状态独立管理。");
-                            cx.notify();
-                        }))
-                })),
-        );
-    }
-
-    if let Some(udid) = app.selected_apple_device.clone() {
-        rail = rail.child(
-            Button::new("apple-wifi-touch-connect")
-                .label("连接 Wi-Fi 触控（隐藏手机鼠标指针）")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.apple_driver_status = match crate::apple_touch::start(udid.clone()) {
-                        Ok(()) => "Wi-Fi 触控正在连接；请保持手机与电脑在同一网络".into(),
-                        Err(error) => format!("Wi-Fi 触控启动失败：{error}"),
-                    };
-                    cx.notify();
-                })),
-        );
-    }
-    rail = rail.child(
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(Label::new(crate::apple_touch::status()))
-            .child(
-                Button::new("apple-wifi-touch-stop")
-                    .label("断开 Wi-Fi 触控")
-                    .on_click(cx.listener(|_, _, _, cx| {
-                        crate::apple_touch::stop();
-                        cx.notify();
-                    })),
-            ),
-    );
-
-    rail
+    render_mirroring_actions_panel(app, cx).into_any_element()
 }
 
 fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
@@ -2113,28 +1798,6 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                             cx.notify();
                         })),
                 )
-                .child(
-                    Button::new("preview-refresh")
-                        .icon(fluent_icon(include_bytes!("../assets/fluent/arrow-clockwise-20-regular.svg")))
-                        .label("刷新设备")
-                        .tooltip("刷新已识别设备")
-                        .ghost()
-                        .compact()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            match crate::apple_driver::scan_devices() {
-                                Ok(devices) => {
-                                    let previous = this.selected_apple_device.clone();
-                                    this.apple_devices = devices;
-                                    this.selected_apple_device = previous
-                                        .filter(|id| this.apple_devices.iter().any(|device| &device.id == id))
-                                        .or_else(|| this.apple_devices.first().map(|device| device.id.clone()));
-                                    this.apple_driver_status = format!("已识别 {} 台设备", this.apple_devices.len());
-                                }
-                                Err(error) => this.apple_driver_status = error,
-                            }
-                            cx.notify();
-                        })),
-                ),
         )
 }
 

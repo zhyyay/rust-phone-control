@@ -10,7 +10,6 @@ Windows-first Rust desktop application for iPhone screen mirroring and control. 
 - **Input:** Windows BLE HID mouse and keyboard, with device binding and input forwarding.
 - **Screenshots:** native Windows capture of the iPhoneMirror preview.
 - **OCR:** RapidOCR PP-OCRv6 Tiny with DirectML preferred and CPU fallback.
-- **USB:** the UI entry point and Apple-device preparation code exist; USB screen-capture/mirroring is not yet integrated.
 
 The normal desktop Start action calls `airplay::start()`, which starts iPhoneMirror. It does not start the legacy in-tree AirPlay receiver or the old ZenLink video pipeline.
 
@@ -22,12 +21,10 @@ The normal desktop Start action calls `airplay::start()`, which starts iPhoneMir
 - `src/input/`: BLE HID, input reports, pairing and trust handling.
 - `src/ocr.rs`: resident RapidOCR engine and inference timing.
 - `src/video_renderer.rs`: Windows preview-window ownership, input forwarding, screenshot and OCR capture helpers; legacy renderer code is still under review.
-- `src/apple_driver.rs`, `src/apple_touch.rs`: Apple device discovery and USB-provisioned RemotePairing support used by the wired/control work.
 - `src/platform/windows/`: Windows platform services.
 - `tools/build-iphonemirror-runtime.ps1`: builds/stages the pinned iPhoneMirror runtime.
 - `tools/RustPhoneControl.BleBridge/`: Windows BLE HID bridge support.
 - `vendor/iPhoneMirror/`: pinned iPhoneMirror upstream source.
-- `vendor/zenlink/`: legacy Apple-device support source; dependency use is being audited before removal.
 
 ## Build and run
 
@@ -61,7 +58,7 @@ cargo run --bin ictrl-probe -- http://PHONE-IP:8200
 
 ## Cleanup policy
 
-The repository is being simplified incrementally. Active iPhoneMirror, BLE, screenshot, OCR and USB-preparation functionality must remain intact. Legacy AirPlay/ZenLink modules, probe tools and vendor sources are removed only after their references, build dependencies and runtime use have been verified. This avoids deleting code that is still needed by device pairing or wired support.
+The desktop connection path is intentionally limited to AirPlay mirroring through iPhoneMirror Core and BLE HID input. USB device discovery, USB setup UI and Wi-Fi RemotePairing touchscreen control have been removed. Screenshot, OCR and BLE device binding remain part of the active application.
 
 ## Licensing
 

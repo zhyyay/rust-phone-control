@@ -2,8 +2,6 @@
 mod airplay;
 mod app;
 mod app_settings;
-mod apple_driver;
-mod apple_touch;
 use rust_phone_control::input;
 mod logging;
 
