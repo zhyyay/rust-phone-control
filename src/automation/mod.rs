@@ -9,6 +9,7 @@ mod qishui_monitor;
 mod task_runner;
 mod task_scheduler;
 mod task_history;
+#[cfg(windows)]
 mod pointer;
 
 pub use task_panel::{TaskFailureStage, TaskPanelState};
@@ -29,4 +30,5 @@ pub use task_scheduler::TaskScheduler;
 
 pub use task_history::{TaskHistoryRecord, TaskHistoryStore};
 
+#[cfg(windows)]
 pub use pointer::{CursorDetection, detect_cursor_in_file, detect_cursor_in_file_near};
