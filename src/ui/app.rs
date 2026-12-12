@@ -1392,6 +1392,14 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
                     .border_color(gpui_kit::rgb(0xBFDBFE)).bg(gpui_kit::rgb(0xEFF6FF))
                     .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("汽水音乐任务")))
                     .child(Label::new(if app.task_panel.status().is_empty() { "任务尚未启动" } else { app.task_panel.status() }))
+                    .child(div().text_size(px(11.)).text_color(gpui_kit::rgb(0x475569))
+                        .child(Label::new(format!(
+                            "状态 {:?} · 已识别 {} 帧 · 失败 {} 次 · 运行 {:.1} 秒",
+                            app.task_panel.runtime_state(),
+                            app.task_panel.recognized_frames(),
+                            app.task_panel.failed_frames(),
+                            app.task_panel.elapsed_ms() as f64 / 1000.0
+                        ))))
                     .child(div().max_h(px(360.)).overflow_y_scrollbar().gap_1()
                         .children(app.task_panel.logs().iter().rev().take(80).map(|line| {
                             div().text_size(px(11.)).text_color(gpui_kit::rgb(0x475569)).child(Label::new(line.clone()))
@@ -1839,6 +1847,12 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     cx.notify(); return;
                 }
                 if this.qishui_task.is_some() { this.task_panel.set_status("汽水音乐任务正在运行"); cx.notify(); return; }
+                if let Err(error) = this.task_panel.start() {
+                    this.task_panel.set_status(format!("任务状态错误：{error}"));
+                    this.task_panel.push_log(format!("启动失败：{error}"));
+                    cx.notify();
+                    return;
+                }
                 this.task_panel.set_status("正在监控汽水音乐页面（每 3 秒识别一次）");
                 this.task_panel.push_log("已启动汽水音乐页面监控");
                 tracing::info!("Qishui Music task monitor started");
@@ -1864,6 +1878,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                             Ok((backend, text, inference_ms)) => {
                                 let update = monitor.process_ocr(&backend, &text, inference_ms);
                                 let _ = this.update(cx, |app, cx| {
+                                    app.task_panel.record_frame();
                                     app.task_panel.set_status(update.summary.clone());
                                     app.task_panel.push_log(update.summary);
                                     app.task_panel.push_logs(update.entries);
@@ -1872,7 +1887,12 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                             }
                             Err(error) => {
                                 let message = format!("截图或 OCR 失败：{error:#}");
-                                let _ = this.update(cx, |app, cx| { app.task_panel.set_status(message.clone()); app.task_panel.push_log(message); cx.notify(); });
+                                let _ = this.update(cx, |app, cx| {
+                                    app.task_panel.record_failure();
+                                    app.task_panel.set_status(message.clone());
+                                    app.task_panel.push_log(message);
+                                    cx.notify();
+                                });
                             }
                         }
                         cx.background_executor().timer(Duration::from_secs(3)).await;
@@ -1882,7 +1902,13 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
             })))
         .child(Button::new("task-qishui-stop").label("停止任务").ghost().compact()
             .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(task) = this.qishui_task.take() { drop(task); this.task_panel.set_status("任务已停止"); this.task_panel.push_log("已停止汽水音乐页面监控"); tracing::info!("Qishui Music task monitor stopped"); }
+                if let Some(task) = this.qishui_task.take() {
+                    drop(task);
+                    let _ = this.task_panel.stop();
+                    this.task_panel.set_status("任务已停止");
+                    this.task_panel.push_log("已停止页面监控");
+                    tracing::info!("Qishui Music task monitor stopped");
+                }
                 this.show_task_console = true; cx.notify();
             })))
         .child(Button::new("task-picker-close").label("关闭").ghost().compact()
