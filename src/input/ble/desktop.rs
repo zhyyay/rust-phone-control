@@ -24,6 +24,7 @@ enum Command {
     Stop,
     ReleaseAll(u64, u64),
     PointerMove(u64),
+    AbsolutePointerMove(f64, f64, u64, u64),
     Dispatch(InputEvent, u64, u64),
     LeftClick(u64, u64),
     TypeText(String, u64, u64),
@@ -116,6 +117,17 @@ pub fn move_pointer_by(dx: i32, dy: i32) -> Result<()> {
         remaining_y -= step_y as i32;
     }
     Ok(())
+}
+
+/// Queue an absolute pointer target using normalized screen coordinates.
+pub fn move_pointer_to_normalized(x: f64, y: f64) -> Result<()> {
+    ensure_input_ready()?;
+    if !x.is_finite() || !y.is_finite() {
+        anyhow::bail!("absolute pointer coordinates must be finite");
+    }
+    let generation = SUBSCRIPTION_GENERATION.load(Ordering::Acquire);
+    let worker_epoch = WORKER_EPOCH.load(Ordering::Acquire);
+    send(Command::AbsolutePointerMove(x.clamp(0.0, 1.0), y.clamp(0.0, 1.0), generation, worker_epoch))
 }
 
 fn input_ready() -> bool {
@@ -431,6 +443,23 @@ fn spawn_worker() -> Result<WorkerSenders> {
                                         "Discarded stale coalesced BLE pointer movement"
                                     );
                                 }
+                            }
+                        }
+                        Command::AbsolutePointerMove(x, y, expected_generation, expected_worker_epoch) => {
+                            let running = active(&controller)?;
+                            if input_command_epoch_matches(
+                                &Command::AbsolutePointerMove(x, y, expected_generation, expected_worker_epoch),
+                                WORKER_EPOCH.load(Ordering::Acquire),
+                            ) && running.subscription_generation() == expected_generation {
+                                running.move_mouse_absolute(x, y).await?;
+                            } else {
+                                tracing::debug!(
+                                    expected_generation,
+                                    actual_generation = running.subscription_generation(),
+                                    expected_worker_epoch,
+                                    actual_worker_epoch = WORKER_EPOCH.load(Ordering::Acquire),
+                                    "Discarded stale absolute BLE pointer command"
+                                );
                             }
                         }
                         Command::Dispatch(event, expected_generation, expected_worker_epoch) => {
