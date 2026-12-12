@@ -297,6 +297,7 @@ pub struct PhoneControlApp {
     show_task_menu: bool,
     show_task_console: bool,
     task_panel: crate::automation::TaskPanelState,
+    task_history: Option<crate::automation::TaskHistoryRecord>,
     task_config: crate::automation::TaskConfig,
     qishui_task: Option<Task<()>>,
     #[cfg(windows)]
@@ -370,6 +371,10 @@ impl PhoneControlApp {
         let mut app = Self::default();
         app.app_settings = crate::app_settings::AppSettings::load();
         app.task_config = crate::automation::TaskConfig::load();
+        app.task_history = crate::automation::TaskHistoryStore::new()
+            .latest()
+            .ok()
+            .flatten();
         #[cfg(windows)]
         {
             app.mirroring_quality = app.app_settings.mirroring_quality;
@@ -1396,6 +1401,17 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
                     .border_color(gpui_kit::rgb(0xBFDBFE)).bg(gpui_kit::rgb(0xEFF6FF))
                     .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new(app.task_config.task_name.clone())))
                     .child(Label::new(if app.task_panel.status().is_empty() { "任务尚未启动" } else { app.task_panel.status() }))
+                    .when_some(app.task_history.as_ref(), |panel, history| {
+                        panel.child(div().text_size(px(11.)).text_color(gpui_kit::rgb(0x64748B))
+                            .child(Label::new(format!(
+                                "上次执行：{} · {} 帧成功 · {} 次失败 · {:.1} 秒 · {}",
+                                history.state,
+                                history.recognized_frames,
+                                history.failed_frames,
+                                history.elapsed_ms as f64 / 1000.0,
+                                history.summary
+                            ))))
+                    })
                     .child(div().text_size(px(11.)).text_color(gpui_kit::rgb(0x475569))
                         .child(Label::new(format!(
                             "状态 {:?} · 已识别 {} 帧 · 失败 {} 次（截图 {} / OCR {} / 其他 {}）· 运行 {:.1} 秒",
@@ -1998,6 +2014,16 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                         app.task_panel.fail();
                                         app.task_panel.set_status("任务已自动停止：连续 5 次截图或 OCR 失败");
                                         app.task_panel.push_log("错误保护已触发：连续失败达到 5 次，任务状态标记为失败");
+                                        let record = crate::automation::TaskHistoryRecord::from_panel(
+                                            app.task_config.task_name.clone(),
+                                            &app.task_panel,
+                                            "Failed",
+                                            app.task_panel.status().to_owned(),
+                                        );
+                                        match crate::automation::TaskHistoryStore::new().append(record.clone()) {
+                                            Ok(()) => app.task_history = Some(record),
+                                            Err(error) => app.task_panel.push_log(format!("任务历史保存失败：{error}")),
+                                        }
                                     } else {
                                         app.task_panel.set_status(message.clone());
                                     }
@@ -2026,6 +2052,16 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                         let _ = this.task_panel.stop();
                         this.task_panel.set_status("任务已停止");
                         this.task_panel.push_log("已停止页面监控");
+                        let record = crate::automation::TaskHistoryRecord::from_panel(
+                            this.task_config.task_name.clone(),
+                            &this.task_panel,
+                            "Stopped",
+                            this.task_panel.status().to_owned(),
+                        );
+                        match crate::automation::TaskHistoryStore::new().append(record.clone()) {
+                            Ok(()) => this.task_history = Some(record),
+                            Err(error) => this.task_panel.push_log(format!("任务历史保存失败：{error}")),
+                        }
                     }
                     tracing::info!("Qishui Music task monitor stopped");
                 }
