@@ -12,12 +12,13 @@ pub struct TaskPanelState {
     elapsed_before_stop_ms: u128,
     recognized_frames: u64,
     failed_frames: u64,
+    log_limit: usize,
 }
 
 impl TaskPanelState {
-    const MAX_LOG_ENTRIES: usize = 200;
 
     pub fn status(&self) -> &str { &self.status }
+    pub fn set_log_limit(&mut self, limit: usize) { self.log_limit = limit.clamp(50, 1000); self.trim_logs(); }
     pub fn logs(&self) -> &[String] { &self.logs }
     pub fn runtime_state(&self) -> RuntimeState { self.runtime.state() }
     pub fn recognized_frames(&self) -> u64 { self.recognized_frames }
@@ -80,7 +81,7 @@ impl TaskPanelState {
     }
 
     fn trim_logs(&mut self) {
-        let excess = self.logs.len().saturating_sub(Self::MAX_LOG_ENTRIES);
+        let excess = self.logs.len().saturating_sub(if self.log_limit == 0 { 200 } else { self.log_limit });
         if excess > 0 { self.logs.drain(0..excess); }
     }
 }
