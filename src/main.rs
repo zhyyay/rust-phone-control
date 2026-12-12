@@ -1,6 +1,6 @@
 #[cfg(windows)]
 mod airplay;
-mod app;
+mod ui;
 mod app_settings;
 use rust_phone_control::input;
 mod logging;
@@ -54,7 +54,7 @@ fn main() -> Result<()> {
             logging::startup_checkpoint("window: entity factory entered");
             cx.new(|cx| {
                 logging::startup_checkpoint("window: PhoneControlApp constructed");
-                app::PhoneControlApp::new(window, cx)
+                ui::PhoneControlApp::new(window, cx)
             })
         })
         .expect("failed to open Rust Phone Control window");
