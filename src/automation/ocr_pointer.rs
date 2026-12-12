@@ -31,6 +31,37 @@ pub fn plan_pointer_move_to_text(
     Ok(Some((proposal.text, proposal.confidence, plan)))
 }
 
+/// Plan a move to a small margin immediately left of the matched OCR text,
+/// vertically aligned with the text box center. This only plans movement; it never clicks.
+pub fn plan_pointer_move_to_text_left(
+    boxes: &[OcrTextBox],
+    target_text: &str,
+    frame_width: u32,
+    frame_height: u32,
+    minimum_confidence: f32,
+    left_margin_px: f32,
+    pointer: &RelativePointerCalibration,
+) -> Result<Option<(String, f32, PointerMovePlan)>, &'static str> {
+    if !left_margin_px.is_finite() || left_margin_px < 0.0 {
+        return Err("left margin must be a finite non-negative value");
+    }
+    let Some(proposal) = propose_text_target(
+        boxes, target_text, frame_width, frame_height, minimum_confidence, None,
+    )? else {
+        return Ok(None);
+    };
+    let Some(matched_box) = boxes.iter().filter(|item| {
+        item.text == proposal.text
+            && item.confidence == proposal.confidence
+            && item.left.is_finite()
+    }).max_by(|a, b| a.confidence.total_cmp(&b.confidence)) else {
+        return Ok(None);
+    };
+    let target_x = (matched_box.left - left_margin_px).max(0.0);
+    let plan = pointer.plan_screen_target(target_x, proposal.source_y)?;
+    Ok(Some((proposal.text, proposal.confidence, plan)))
+}
+
 /// Send a previously planned pointer movement. No mouse button event is emitted.
 /// The tracked position is updated only after the BLE movement is queued successfully.
 #[cfg(windows)]
