@@ -32,7 +32,7 @@ pub fn detect_cursor_in_file_near(
     previous_center: Option<(f32, f32)>,
 ) -> opencv::Result<Option<CursorDetection>> {
     let path = path.as_ref();
-    let image = imgcodecs::imread(&path.to_string_lossy(), imgcodecs::IMREAD_COLOR)?;
+    let image = imgcodecs::imread(path, imgcodecs::IMREAD_COLOR)?;
     if image.empty() {
         return Err(opencv::Error::new(
             core::StsBadArg,
@@ -41,7 +41,13 @@ pub fn detect_cursor_in_file_near(
     }
 
     let mut gray = Mat::default();
-    imgproc::cvt_color(&image, &mut gray, imgproc::COLOR_BGR2GRAY, 0)?;
+    imgproc::cvt_color(
+        &image,
+        &mut gray,
+        imgproc::COLOR_BGR2GRAY,
+        0,
+        core::AlgorithmHint::ALGO_HINT_DEFAULT,
+    )?;
 
     let mut blurred = Mat::default();
     imgproc::gaussian_blur(
