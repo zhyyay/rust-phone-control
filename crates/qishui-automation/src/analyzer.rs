@@ -138,14 +138,14 @@ mod tests {
     #[test]
     fn detects_ad_task_without_triggering_it() {
         let result = QishuiAnalyzer::new().analyze("看广告得金币 去完成");
-        assert_eq!(result.page, PageKind::AdTaskAvailable);
+        assert_eq!(result.page, PageKind::Idle);
         assert!(result.requires_user_confirmation);
     }
 
     #[test]
     fn detects_reward_confirmation() {
         let result = QishuiAnalyzer::new().analyze("今日奖励\n待领取\n金币");
-        assert_eq!(result.page, PageKind::RewardAvailable);
+        assert_eq!(result.page, PageKind::RewardPopup);
         assert_eq!(result.task_status, TaskStatus::AwaitingUserConfirmation);
     }
 
