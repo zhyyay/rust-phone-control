@@ -2133,7 +2133,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     this.task_panel.push_log("文字定位测试仅支持 Windows");
                 }
                 cx.notify();
-            }))
+            })))
         .child(Button::new("task-qishui-start").label("汽水音乐任务").primary().compact()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.show_task_menu = false; this.show_task_console = true; this.show_ocr_console = false;
