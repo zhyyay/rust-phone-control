@@ -3,10 +3,14 @@
 pub enum PageKind {
     #[default]
     Unknown,
+    Idle,
     Home,
     TaskCenter,
     AdTaskAvailable,
     AdInProgress,
+    AdPlaying,
+    LiveRoom,
+    RewardPopup,
     RewardAvailable,
     Completed,
     DailyLimitReached,
