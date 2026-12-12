@@ -329,8 +329,6 @@ pub struct PhoneControlApp {
     external_receiver_executable: Option<Entity<InputState>>,
     external_receiver_args: Option<Entity<InputState>>,
     external_receiver_status: String,
-    pointer_calibration: Option<rust_phone_control::input::ble::RelativePointerCalibration>,
-    pointer_calibration_status: String,
     latest_ocr_boxes: Vec<phone_automation::OcrTextBox>,
     /// Latest measured preview rectangle, shared with the future native-surface host.
     #[cfg(windows)]
@@ -1347,49 +1345,6 @@ fn render_bluetooth_panel(
 
 
 
-fn render_pointer_calibration_panel(
-    app: &PhoneControlApp,
-    _cx: &Context<PhoneControlApp>,
-) -> impl IntoElement {
-    let (screen_width, screen_height) = current_phone_frame_dimensions(app);
-    let bound = rust_phone_control::input::ble::desktop::active_device_is_bound();
-    let calibrated = app.pointer_calibration.as_ref()
-        .and_then(|pointer| pointer.current_position());
-    div().flex().flex_col().gap_2().p_2().rounded(px(8.)).border_1()
-        .border_color(gpui_kit::rgb(0xBFDBFE)).bg(gpui_kit::rgb(0xF8FAFF))
-        .child(div().flex().items_center().justify_between()
-            .child(Label::new("屏幕坐标自动换算"))
-            .child(Label::new("自动计算")))
-        .child(Label::new(format!("当前手机画面：{} × {} 像素", screen_width, screen_height)))
-        .child(Label::new("OCR 目标坐标直接使用手机原始画面像素，不再要求手动输入 X、Y。"))
-        .child(Label::new(format!(
-            "换算方式：目标 X ÷ {}、目标 Y ÷ {}，得到屏幕归一化坐标，再计算 BLE 相对位移。",
-            screen_width, screen_height
-        )))
-        .child(Label::new(if calibrated.is_some() {
-            format!("鼠标起点已记录：({}, {})", calibrated.unwrap().x, calibrated.unwrap().y)
-        } else if bound {
-            "蓝牙设备已绑定；屏幕坐标可以自动换算，但鼠标起点尚未建立，暂不发送移动或点击。".to_owned()
-        } else {
-            "请先绑定 iPhone。绑定后将使用视频帧尺寸自动换算目标坐标。".to_owned()
-        }))
-        .child(Label::new("画面缩放和预览窗口大小不会改变手机原始坐标；断开蓝牙或重新绑定后需要重新建立鼠标起点。"))
-        .child(Label::new(format!("最近一帧识别到 {} 个文字区域", app.latest_ocr_boxes.len())))
-        .children(app.latest_ocr_boxes.iter().take(12).map(|item| {
-            Label::new(format!(
-                "「{}」· {:.0}% · x={:.0} y={:.0} · {:.0}×{:.0}",
-                item.text, item.confidence * 100.0, item.left, item.top, item.width, item.height
-            ))
-        }))
-}
-
-fn current_phone_frame_dimensions(app: &PhoneControlApp) -> (u32, u32) {
-    #[cfg(windows)]
-    { preview_frame_dimensions(&app.iphonemirror_status) }
-    #[cfg(not(windows))]
-    { (1170, 2532) }
-}
-
 fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     let ocr_text = app.ocr_text.clone();
     let copy_text = ocr_text.clone();
@@ -1443,8 +1398,7 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
                 ),
         )
         .when(app.show_task_console, |panel| {
-            panel.child(render_pointer_calibration_panel(app, cx))
-                .child(
+            panel.child(
                 div().flex().flex_col().gap_2().p_2().rounded(px(8.)).border_1()
                     .border_color(gpui_kit::rgb(0xBFDBFE)).bg(gpui_kit::rgb(0xEFF6FF))
                     .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new(app.task_config.task_name.clone())))
