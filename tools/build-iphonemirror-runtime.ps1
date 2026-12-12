@@ -268,21 +268,31 @@ if ($hostMatches.Count -ne 1) { throw "Expected one iPhoneMirror.WirelessHost.ex
 
 $wirelessOutput = Join-Path $OutputDirectory 'Wireless'
 New-Item -ItemType Directory -Force -Path $wirelessOutput | Out-Null
+# Stage only the runtime files referenced by the pinned Core/Host build.
+# Avoid wildcard copying: stale or unrelated DLLs in a reused CMake output
+# directory must not silently become part of the application runtime.
 Copy-Item -LiteralPath $coreMatches[0].FullName -Destination $OutputDirectory -Force
-foreach ($dll in (Get-ChildItem -LiteralPath $coreMatches[0].DirectoryName -Filter '*.dll' -File)) {
-    if ($dll.Name -ne 'iPhoneMirror.Core.dll') {
-        Copy-Item -LiteralPath $dll.FullName -Destination $OutputDirectory -Force
-    }
+$coreRuntimeDll = Join-Path $coreMatches[0].DirectoryName 'libusb-1.0.dll'
+if (-not (Test-Path -LiteralPath $coreRuntimeDll -PathType Leaf)) {
+    throw "Required iPhoneMirror Core runtime dependency is missing: $coreRuntimeDll"
 }
-Copy-Item -LiteralPath $hostMatches[0].FullName -Destination $wirelessOutput -Force
-foreach ($dll in (Get-ChildItem -LiteralPath $hostMatches[0].DirectoryName -Filter '*.dll' -File)) {
-    Copy-Item -LiteralPath $dll.FullName -Destination $wirelessOutput -Force
-}
+Copy-Item -LiteralPath $coreRuntimeDll -Destination $OutputDirectory -Force
 
-$coreWireless = Join-Path $coreMatches[0].DirectoryName 'Wireless'
-if (Test-Path -LiteralPath $coreWireless -PathType Container) {
-    Get-ChildItem -LiteralPath $coreWireless -File |
-        Copy-Item -Destination $wirelessOutput -Force
+Copy-Item -LiteralPath $hostMatches[0].FullName -Destination $wirelessOutput -Force
+$wirelessRuntimeDlls = @(
+    'dnssd.dll',
+    'airplay2dll.dll',
+    'avcodec-58.dll',
+    'avutil-56.dll',
+    'swresample-3.dll',
+    'swscale-5.dll'
+)
+foreach ($name in $wirelessRuntimeDlls) {
+    $sourceDll = Join-Path $hostMatches[0].DirectoryName $name
+    if (-not (Test-Path -LiteralPath $sourceDll -PathType Leaf)) {
+        throw "Required iPhoneMirror WirelessHost runtime dependency is missing: $sourceDll"
+    }
+    Copy-Item -LiteralPath $sourceDll -Destination $wirelessOutput -Force
 }
 
 foreach ($file in @('LICENSE', 'COPYING', 'THIRD_PARTY_NOTICES.md')) {
