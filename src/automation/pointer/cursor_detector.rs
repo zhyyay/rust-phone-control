@@ -57,6 +57,7 @@ pub fn detect_cursor_in_file_near(
         2.0,
         2.0,
         core::BORDER_DEFAULT,
+        core::AlgorithmHint::ALGO_HINT_DEFAULT,
     )?;
 
     let mut circles = Vector::<Vec3f>::new();
