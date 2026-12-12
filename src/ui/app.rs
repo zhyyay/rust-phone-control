@@ -2327,6 +2327,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     let runner = Arc::new(Mutex::new(crate::automation::TaskRunner::new()));
                     let mut consecutive_failures = 0u32;
                     let mut previous_cursor_center: Option<(f32, f32)> = None;
+                    let mut previous_frame_was_reward_success = false;
                     loop {
                         if scheduler.is_paused() {
                             cx.background_executor().timer(scheduler.pause_poll_interval()).await;
@@ -2376,6 +2377,9 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                     );
                                 }
                                 consecutive_failures = 0;
+                                let frame_is_reward_success = update.update.summary.contains("RewardSuccessPopup");
+                                let should_dismiss_reward_success = frame_is_reward_success && !previous_frame_was_reward_success;
+                                previous_frame_was_reward_success = frame_is_reward_success;
                                 let _ = this.update(cx, |app, cx| {
                                     app.task_panel.record_frame();
                                     app.latest_ocr_boxes = update.boxes;
@@ -2448,6 +2452,47 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                     pointer.current_position().map_or(0, |p| p.x),
                                                     pointer.current_position().map_or(0, |p| p.y)
                                                 ));
+                                                // A confirmed reward-success popup is a dismiss-only action.
+                                                // Require an OCR-recognized button label; never click the title text itself.
+                                                if should_dismiss_reward_success {
+                                                    let dismiss_labels = ["我知道了", "知道了", "关闭", "完成", "确定"];
+                                                    let dismiss_target = dismiss_labels.iter().find_map(|label| {
+                                                        crate::automation::propose_text_target(
+                                                            &app.latest_ocr_boxes, label, frame_width, frame_height, 0.70, None,
+                                                        ).ok().flatten()
+                                                    });
+                                                    if let Some(target) = dismiss_target {
+                                                        let click_generation = rust_phone_control::input::ble::desktop::subscription_generation();
+                                                        if click_generation == generation
+                                                            && rust_phone_control::input::ble::desktop::ensure_input_ready().is_ok()
+                                                        {
+                                                            match rust_phone_control::input::ble::desktop::move_pointer_to_normalized(
+                                                                target.normalized_x as f64, target.normalized_y as f64,
+                                                            ) {
+                                                                Ok(()) => {
+                                                                    if rust_phone_control::input::ble::desktop::subscription_generation() == generation
+                                                                        && rust_phone_control::input::ble::desktop::ensure_input_ready().is_ok()
+                                                                    {
+                                                                        match rust_phone_control::input::ble::desktop::left_click() {
+                                                                            Ok(()) => app.task_panel.push_log(format!(
+                                                                                "领取成功弹窗：识别关闭按钮「{}」({:.0}%)，已移动到 OCR 中心 ({:.1}, {:.1}) 并点击",
+                                                                                target.text, target.confidence * 100.0, target.source_x, target.source_y
+                                                                            )),
+                                                                            Err(error) => app.task_panel.push_log(format!("领取成功弹窗关闭点击失败：{error}")),
+                                                                        }
+                                                                    } else {
+                                                                        app.task_panel.push_log("领取成功弹窗关闭已取消：点击前 BLE 连接状态发生变化");
+                                                                    }
+                                                                }
+                                                                Err(error) => app.task_panel.push_log(format!("领取成功弹窗定位失败：{error}")),
+                                                            }
+                                                        } else {
+                                                            app.task_panel.push_log("领取成功弹窗已识别，但 BLE 未就绪或订阅已变化，未点击");
+                                                        }
+                                                    } else {
+                                                        app.task_panel.push_log("已识别领取成功弹窗，但未识别到「我知道了/知道了/关闭/完成/确定」按钮，本次不点击");
+                                                    }
+                                                }
                                                 // Retention dialogs are handled as a global overlay before ordinary page controls.
                                                 // Move the BLE cursor to the recognized action only; the user performs the click.
                                                 let has_retention_dialog = app.latest_ocr_boxes.iter().any(|item| item.text.contains("坚持退出"));
