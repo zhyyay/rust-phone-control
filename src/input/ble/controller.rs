@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use tokio::sync::Mutex as AsyncMutex;
 
 use super::{
-    reports::{KeyboardReport, MouseReport},
+    reports::{AbsoluteMouseReport, KeyboardReport, MouseReport},
     service::BleHidService,
 };
 use crate::input::event::{InputEvent, KeyModifiers, MouseButtons};
@@ -24,6 +24,7 @@ struct ControllerInputState {
     buttons: MouseButtons,
     modifiers: KeyModifiers,
     keys: [u8; 6],
+    absolute_position: Option<(u16, u16)>,
 }
 
 impl ControllerInputState {
@@ -260,12 +261,17 @@ impl BleInputController {
                 if !self.subscription_generation_matches(operation_generation) {
                     return Ok(());
                 }
-                self.service
-                    .send_mouse_report_for_generation(
-                        MouseReport::new(buttons, 0, 0, 0, 0),
-                        operation_generation,
-                    )
-                    .await
+                self.service.send_mouse_report_for_generation(
+                    MouseReport::new(buttons, 0, 0, 0, 0), operation_generation
+                ).await?;
+                let absolute_position = self.input_state.lock()
+                    .unwrap_or_else(|p| p.into_inner()).absolute_position;
+                if let Some((x, y)) = absolute_position {
+                    self.service.send_absolute_mouse_report_for_generation(
+                        AbsoluteMouseReport::new(buttons, x, y), operation_generation
+                    ).await?;
+                }
+                Ok(())
             }
             InputEvent::Scroll {
                 horizontal,
@@ -352,17 +358,26 @@ impl BleInputController {
                     )
                     .await
             }
-            InputEvent::ReleaseAll => combine_release_results(
-                self.service
-                    .send_mouse_report_for_generation(MouseReport::release(), operation_generation)
-                    .await,
-                self.service
-                    .send_keyboard_report_for_generation(
-                        KeyboardReport::release(),
-                        operation_generation,
-                    )
-                    .await,
-            ),
+            InputEvent::ReleaseAll => {
+                let absolute_position = self.input_state.lock()
+                    .unwrap_or_else(|p| p.into_inner()).absolute_position;
+                let absolute_release = if let Some((x, y)) = absolute_position {
+                    self.service.send_absolute_mouse_report_for_generation(
+                        AbsoluteMouseReport::release(x, y), operation_generation
+                    ).await
+                } else { Ok(()) };
+                combine_release_results(
+                    combine_release_results(
+                        self.service.send_mouse_report_for_generation(
+                            MouseReport::release(), operation_generation
+                        ).await,
+                        absolute_release,
+                    ),
+                    self.service.send_keyboard_report_for_generation(
+                        KeyboardReport::release(), operation_generation
+                    ).await,
+                )
+            },
         }
     }
 
@@ -382,6 +397,26 @@ impl BleInputController {
             remaining_y -= step_y as i32;
         }
         Ok(())
+    }
+
+    /// Moves the absolute HID pointer to a normalized screen position (0.0..=1.0).
+    pub async fn move_mouse_absolute(&self, x: f64, y: f64) -> Result<()> {
+        let _operation = self.operation_lock.lock().await;
+        if self.service.is_stopped() {
+            bail!("BLE HID controller has stopped");
+        }
+        self.refresh_subscription_state();
+        if self.service.is_suspended() {
+            return Ok(());
+        }
+        let generation = self.service.subscription_generation();
+        let report = {
+            let mut state = self.input_state.lock().unwrap_or_else(|p| p.into_inner());
+            let report = AbsoluteMouseReport::from_normalized(state.buttons, x, y);
+            state.absolute_position = Some((report.x, report.y));
+            report
+        };
+        self.service.send_absolute_mouse_report_for_generation(report, generation).await
     }
 
     /// Clicks one mouse button while preserving any buttons already held.
