@@ -2002,6 +2002,50 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                 }
                 cx.notify();
             })))
+        .child(Button::new("ble-corners-pointer-test").label("四角定位测试").compact()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.show_task_console = true;
+                if !this.iphonemirror_active {
+                    this.task_panel.set_status("测试失败：请先连接 iPhone 并开始投屏");
+                    this.task_panel.push_log("四角定位测试失败：当前没有活动的 iPhone 投屏");
+                    cx.notify();
+                    return;
+                }
+                #[cfg(windows)]
+                {
+                    use rust_phone_control::input::ble::desktop as ble_desktop;
+                    if let Err(error) = ble_desktop::ensure_input_ready() {
+                        let message = format!("四角定位测试失败：蓝牙输入未就绪：{error}");
+                        this.task_panel.set_status(message.clone());
+                        this.task_panel.push_log(message);
+                        cx.notify();
+                        return;
+                    }
+                    this.task_panel.set_status("四角定位测试已开始：每个位置停留 1 秒");
+                    this.task_panel.push_log("开始四角定位测试：左上 (0.15,0.15) → 右上 (0.85,0.15) → 左下 (0.15,0.85) → 右下 (0.85,0.85)，每点间隔 1 秒；不会启动汽水音乐任务");
+                    std::thread::spawn(|| {
+                        let points = [
+                            ("左上", 0.15_f64, 0.15_f64),
+                            ("右上", 0.85_f64, 0.15_f64),
+                            ("左下", 0.15_f64, 0.85_f64),
+                            ("右下", 0.85_f64, 0.85_f64),
+                        ];
+                        for (name, x, y) in points {
+                            match ble_desktop::move_pointer_to_normalized(x, y) {
+                                Ok(()) => tracing::info!(position = name, target_x = x, target_y = y, "BLE corner calibration point queued"),
+                                Err(error) => tracing::error!(position = name, error = %format!("{error:#}"), "BLE corner calibration point failed"),
+                            }
+                            std::thread::sleep(std::time::Duration::from_secs(1));
+                        }
+                    });
+                }
+                #[cfg(not(windows))]
+                {
+                    this.task_panel.set_status("四角定位测试仅支持 Windows");
+                    this.task_panel.push_log("四角定位测试仅支持 Windows");
+                }
+                cx.notify();
+            })))
         .child(Button::new("task-qishui-start").label("汽水音乐任务").primary().compact()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.show_task_menu = false; this.show_task_console = true; this.show_ocr_console = false;
