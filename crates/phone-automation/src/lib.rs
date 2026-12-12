@@ -8,5 +8,5 @@ mod debug;
 mod runtime;
 
 pub use approval::{ApprovalDecision, ApprovalGate, ActionRequest};
-pub use debug::{CoordinateTransform, FrameDiagnostics, OcrTextBox};
+pub use debug::{CoordinateTransform, DebugArtifactStore, FrameDiagnostics, OcrTextBox, sanitize_task_name};
 pub use runtime::{RuntimeError, RuntimeState, TaskRuntime};
