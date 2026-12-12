@@ -1371,7 +1371,7 @@ fn render_pointer_calibration_panel(
             .when_some(app.pointer_y_input.as_ref(), |row, input| row.child(div().flex_1().child(Input::new(input).w_full()))))
         .child(div().flex().gap_2()
             .child(Button::new("pointer-calibrate-set").label("校准当前位置").primary().compact()
-                .on_click(cx.listener(move |this, _, cx, _| {
+                .on_click(cx.listener(move |this, _, _, cx| {
                     let x = this.pointer_x_input.as_ref()
                         .and_then(|input| input.read(cx).value().trim().parse::<u32>().ok());
                     let y = this.pointer_y_input.as_ref()
