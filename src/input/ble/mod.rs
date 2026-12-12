@@ -7,6 +7,7 @@ pub mod capability;
 #[cfg(windows)]
 pub mod controller;
 pub mod descriptor;
+pub mod orientation;
 #[cfg(windows)]
 pub mod desktop;
 pub mod reports;
