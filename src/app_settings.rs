@@ -13,6 +13,10 @@ pub struct AppSettings {
     pub bound_ble_device_id: Option<String>,
     /// Friendly name captured when the BLE HID client was bound.
     pub bound_ble_device_name: Option<String>,
+    /// Mouse movement direction when the iPhone preview is portrait (0=up, 1=right, 2=down, 3=left).
+    pub bluetooth_portrait_direction: u8,
+    /// Mouse movement direction when the iPhone preview is landscape (0=up, 1=right, 2=down, 3=left).
+    pub bluetooth_landscape_direction: u8,
 }
 
 impl Default for AppSettings {
@@ -22,6 +26,8 @@ impl Default for AppSettings {
             show_debug_details: false,
             bound_ble_device_id: None,
             bound_ble_device_name: None,
+            bluetooth_portrait_direction: 0,
+            bluetooth_landscape_direction: 1,
         }
     }
 }
@@ -45,6 +51,8 @@ impl AppSettings {
             show_debug_details: settings.show_debug_details,
             bound_ble_device_id: settings.bound_ble_device_id,
             bound_ble_device_name: settings.bound_ble_device_name,
+            bluetooth_portrait_direction: settings.bluetooth_portrait_direction.min(3),
+            bluetooth_landscape_direction: settings.bluetooth_landscape_direction.min(3),
         }
     }
 
@@ -76,6 +84,8 @@ mod tests {
             show_debug_details: true,
             bound_ble_device_id: None,
             bound_ble_device_name: None,
+            bluetooth_portrait_direction: 0,
+            bluetooth_landscape_direction: 1,
         };
         assert_eq!(settings.mirroring_quality.min(2), 2);
     }
