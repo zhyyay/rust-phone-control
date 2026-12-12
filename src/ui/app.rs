@@ -11,6 +11,10 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 #[cfg(windows)]
+use opencv::prelude::MatTraitConst;
+
+
+#[cfg(windows)]
 use std::{
     sync::{
         Arc, Mutex,
