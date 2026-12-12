@@ -9,6 +9,7 @@ mod qishui_monitor;
 mod task_runner;
 mod task_scheduler;
 mod task_history;
+mod pointer;
 
 pub use task_panel::{TaskFailureStage, TaskPanelState};
 pub use ocr_click::{ClickProposal, OcrClickConfirmation, propose_text_target};
@@ -27,3 +28,5 @@ pub use task_runner::{TaskFrameResult, TaskRunner};
 pub use task_scheduler::TaskScheduler;
 
 pub use task_history::{TaskHistoryRecord, TaskHistoryStore};
+
+pub use pointer::{CursorDetection, detect_cursor_in_file, detect_cursor_in_file_near};
