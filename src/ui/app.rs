@@ -1974,6 +1974,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     cx.notify();
                     return;
                 }
+                this.task_panel.push_log(format!("汽水音乐任务日志文件：{}", crate::automation::TaskPanelState::persistent_log_path().display()));
                 let task_config = this.task_config.clone();
                 this.task_panel.set_log_limit(task_config.log_limit);
                 let interval_seconds = task_config.interval_seconds;
