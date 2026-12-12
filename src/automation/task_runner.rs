@@ -3,6 +3,13 @@
 use std::path::{Path, PathBuf};
 
 use super::{MonitorUpdate, QishuiMonitor};
+use phone_automation::OcrTextBox;
+
+/// Result of one OCR frame, including source-phone text geometry.
+pub struct TaskFrameResult {
+    pub update: MonitorUpdate,
+    pub boxes: Vec<OcrTextBox>,
+}
 
 /// Owns the stateful page analyzer and processes one captured frame at a time.
 /// UI code is responsible only for obtaining a screenshot and scheduling calls.
@@ -36,15 +43,18 @@ impl TaskRunner {
         path: PathBuf,
         save_failed_screenshot: bool,
         recognize: F,
-    ) -> Result<MonitorUpdate, E>
+    ) -> Result<TaskFrameResult, E>
     where
         E: std::fmt::Display,
-        F: FnOnce(&Path) -> Result<(String, String, u128), E>,
+        F: FnOnce(&Path) -> Result<(String, String, u128, Vec<OcrTextBox>), E>,
     {
-        let (backend, text, inference_ms) =
+        let (backend, text, inference_ms, boxes) =
             super::recognize_capture_with_options(path, self.processed_frames, save_failed_screenshot, recognize)?;
         self.processed_frames = self.processed_frames.saturating_add(1);
-        Ok(self.monitor.process_ocr(&backend, &text, inference_ms))
+        Ok(TaskFrameResult {
+            update: self.monitor.process_ocr(&backend, &text, inference_ms),
+            boxes,
+        })
     }
 }
 
@@ -70,10 +80,12 @@ mod tests {
                 "test-ocr".to_owned(),
                 "汽水音乐\n任务中心\n每日任务".to_owned(),
                 12,
+                vec![OcrTextBox { text: "任务中心".into(), confidence: 0.98, left: 10.0, top: 20.0, width: 80.0, height: 24.0 }],
             ))
         }).unwrap();
 
-        assert!(update.summary.contains("TaskCenter"));
+        assert!(update.update.summary.contains("TaskCenter"));
+        assert_eq!(update.boxes.len(), 1);
         assert_eq!(runner.processed_frames(), 1);
         assert!(!path.exists());
     }
@@ -89,7 +101,7 @@ mod tests {
 
         let mut runner = TaskRunner::new();
         let result = runner.process_capture(path, false, |_: &Path| {
-            Err::<(String, String, u128), _>("recognition failed")
+            Err::<(String, String, u128, Vec<OcrTextBox>), _>("recognition failed")
         });
 
         assert!(result.is_err());
