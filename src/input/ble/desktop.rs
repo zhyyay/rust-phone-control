@@ -98,6 +98,26 @@ fn input_is_ready(worker_state: u8, connection_state: u8) -> bool {
     worker_state == WORKER_ADVERTISING && connection_state == 3
 }
 
+/// Return an error instead of silently ignoring input when BLE is not bound and ready.
+pub fn ensure_input_ready() -> Result<()> {
+    if input_ready() { Ok(()) } else { anyhow::bail!("蓝牙未连接、未完成 HID 订阅或设备未绑定") }
+}
+
+/// Queue a relative pointer movement, splitting large deltas into HID-sized reports.
+pub fn move_pointer_by(dx: i32, dy: i32) -> Result<()> {
+    ensure_input_ready()?;
+    let mut remaining_x = dx;
+    let mut remaining_y = dy;
+    while remaining_x != 0 || remaining_y != 0 {
+        let step_x = remaining_x.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+        let step_y = remaining_y.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+        dispatch_event(InputEvent::PointerMove { dx: step_x, dy: step_y })?;
+        remaining_x -= step_x as i32;
+        remaining_y -= step_y as i32;
+    }
+    Ok(())
+}
+
 fn input_ready() -> bool {
     if !input_is_ready(
         WORKER_STATE.load(Ordering::Acquire),
