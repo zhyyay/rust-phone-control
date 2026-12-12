@@ -439,7 +439,7 @@ fn unique_field(fields: &[Tlv], kind: u8) -> Result<&[u8], String> {
 }
 
 /// Encode a protocol-level Pair-Verify authentication failure.
-pub fn error_response() -> Vec<u8> {
+pub(super) fn error_response() -> Vec<u8> {
     tlv8::encode(&[
         Tlv {
             kind: STATE,
