@@ -2197,16 +2197,16 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                 this.task_panel.set_log_limit(task_config.log_limit);
                 let interval_seconds = task_config.interval_seconds;
                 let save_failed_screenshots = task_config.save_failed_screenshots;
-                this.task_panel.set_status("正在执行四角坐标校准，完成后识别并点击「领时长」");
-                this.task_panel.push_log(format!("已启动 {}；先执行四角校准 → OCR 定位「领时长」→ 单击进入；随后每 {} 秒监控；失败截图留存 {}", task_config.task_name, interval_seconds, if save_failed_screenshots { "开启" } else { "关闭" }));
+                this.task_panel.set_status("正在执行四角坐标移动校准，完成后识别「领时长」入口");
+                this.task_panel.push_log(format!("已启动 {}；先依次移动到屏幕四角（不点击）→ OCR 定位「领时长」→ 单击进入；随后每 {} 秒监控；失败截图留存 {}", task_config.task_name, interval_seconds, if save_failed_screenshots { "开启" } else { "关闭" }));
                 tracing::info!("OCR page monitor started");
                 let preview_window = Arc::clone(&this.iphonemirror_preview_window);
                 let pause_flag = Arc::new(AtomicBool::new(false));
                 let scheduler = crate::automation::TaskScheduler::new(interval_seconds, Arc::clone(&pause_flag));
                 this.qishui_scheduler = Some(scheduler.clone());
                 let task = cx.spawn(async move |this, cx| {
-                    // Startup calibration: visit four inset screen corners and click once
-                    // at each point, then OCR the live frame and click the recognized entry.
+                    // Startup calibration: move through four inset screen corners without clicking,
+                    // then OCR the live frame and click only the recognized task entry.
                     #[cfg(windows)]
                     let preflight_result: Result<(String, String, f32, f32, f32, f32, f32, u32, u32, u128, u128), anyhow::Error> = async {
                         use rust_phone_control::input::ble::desktop as ble_desktop;
@@ -2229,14 +2229,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                             ble_desktop::move_pointer_to_normalized(x, y)
                                 .map_err(|error| anyhow::anyhow!("{name}角移动失败：{error}"))?;
                             cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
-                            ble_desktop::ensure_input_ready()
-                                .map_err(|error| anyhow::anyhow!("{name}角点击前蓝牙输入未就绪：{error}"))?;
-                            if ble_desktop::subscription_generation() != generation {
-                                anyhow::bail!("四角校准期间 BLE 订阅发生变化，已中止");
-                            }
-                            ble_desktop::left_click()
-                                .map_err(|error| anyhow::anyhow!("{name}角点击失败：{error}"))?;
-                            tracing::info!(corner = name, x, y, "Qishui startup corner calibration click sent");
+                            tracing::info!(corner = name, x, y, "Qishui startup corner calibration move sent");
                             cx.background_executor().timer(std::time::Duration::from_millis(350)).await;
                         }
 
@@ -2307,12 +2300,12 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     match preflight_result {
                         Ok((backend, text, confidence, px, py, nx, ny, fw, fh, capture_ms, inference_ms)) => {
                             let message = format!(
-                                "四角校准完成；已点击「{}」：置信度 {:.1}% · OCR 中心 ({:.1},{:.1}) / {}×{} · 归一化 ({:.4},{:.4}) · {} · 截图 {} ms · OCR 推理 {} ms",
+                                "四角移动校准完成；已点击入口「{}」：置信度 {:.1}% · OCR 中心 ({:.1},{:.1}) / {}×{} · 归一化 ({:.4},{:.4}) · {} · 截图 {} ms · OCR 推理 {} ms",
                                 text, confidence * 100.0, px, py, fw, fh, nx, ny, backend, capture_ms, inference_ms
                             );
                             let _ = this.update(cx, |app, cx| {
                                 app.task_panel.push_log(message);
-                                app.task_panel.set_status("已完成四角校准并点击「领时长」，开始页面监控");
+                                app.task_panel.set_status("四角移动校准完成，已点击「领时长」，开始页面监控");
                                 app.task_panel.push_log("入口点击已发送一次；后续只进行页面识别与状态监控");
                                 cx.notify();
                             });
