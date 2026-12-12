@@ -7,7 +7,7 @@ mod qishui_monitor;
 mod task_runner;
 mod task_scheduler;
 
-pub use task_panel::TaskPanelState;
+pub use task_panel::{TaskFailureStage, TaskPanelState};
 pub use task_config::TaskConfig;
 
 pub use qishui_monitor::{MonitorUpdate, QishuiMonitor};
