@@ -4,6 +4,7 @@ mod task_panel;
 mod task_config;
 mod capture;
 mod qishui_monitor;
+mod task_runner;
 
 pub use task_panel::TaskPanelState;
 pub use task_config::TaskConfig;
@@ -11,3 +12,5 @@ pub use task_config::TaskConfig;
 pub use qishui_monitor::{MonitorUpdate, QishuiMonitor};
 
 pub use capture::{recognize_capture, recognize_capture_with_options};
+
+pub use task_runner::TaskRunner;
