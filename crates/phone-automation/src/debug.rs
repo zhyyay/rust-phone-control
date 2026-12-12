@@ -2,6 +2,128 @@
 //!
 //! 本模块只保存识别诊断数据并进行坐标换算，不执行屏幕输入操作。
 
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// 调试文件保存位置：项目根目录/imags/任务名称/{原始截图,OCR识别框,诊断记录}。
+#[derive(Debug, Clone)]
+pub struct DebugArtifactStore {
+    task_name: String,
+    task_dir: PathBuf,
+}
+
+impl DebugArtifactStore {
+    /// project_root 应传入项目根目录，而不是当前工作目录。
+    pub fn new(project_root: impl AsRef<Path>, task_name: &str) -> io::Result<Self> {
+        let task_name = sanitize_task_name(task_name);
+        let task_dir = project_root.as_ref().join("imags").join(&task_name);
+        for folder in ["原始截图", "OCR识别框", "诊断记录"] {
+            fs::create_dir_all(task_dir.join(folder))?;
+        }
+        Ok(Self { task_name, task_dir })
+    }
+
+    pub fn task_name(&self) -> &str {
+        &self.task_name
+    }
+
+    pub fn task_dir(&self) -> &Path {
+        &self.task_dir
+    }
+
+    /// 保存已编码的 PNG/JPEG 图片字节。调用方负责提供完整图片数据。
+    pub fn save_raw_image(
+        &self,
+        timestamp_unix_ms: u128,
+        frame_id: u64,
+        extension: &str,
+        encoded_image: &[u8],
+    ) -> io::Result<PathBuf> {
+        self.save_image("原始截图", timestamp_unix_ms, frame_id, extension, encoded_image)
+    }
+
+    /// 保存叠加 OCR 识别框后的图片。
+    pub fn save_ocr_image(
+        &self,
+        timestamp_unix_ms: u128,
+        frame_id: u64,
+        extension: &str,
+        encoded_image: &[u8],
+    ) -> io::Result<PathBuf> {
+        self.save_image("OCR识别框", timestamp_unix_ms, frame_id, extension, encoded_image)
+    }
+
+    /// 保存 OCR 文本、耗时和识别框坐标，便于复现识别问题。
+    pub fn save_diagnostics(&self, frame: &FrameDiagnostics) -> io::Result<PathBuf> {
+        frame.validate().map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
+        let path = self.task_dir.join("诊断记录").join(format!(
+            "{}_frame_{:06}.txt",
+            frame.captured_at_unix_ms, frame.frame_id
+        ));
+        let mut report = format!(
+            "task={}\nframe_id={}\ncaptured_at_unix_ms={}\nimage={}x{}\ncapture_ms={}\nocr_ms={}\ntotal_ms={}\nrecognized_text={}\n",
+            self.task_name,
+            frame.frame_id,
+            frame.captured_at_unix_ms,
+            frame.image_width,
+            frame.image_height,
+            frame.capture_duration_ms,
+            frame.ocr_duration_ms,
+            frame.total_processing_ms(),
+            frame.recognized_text
+        );
+        for (index, item) in frame.text_boxes.iter().enumerate() {
+            report.push_str(&format!(
+                "box[{}] text={:?} confidence={:.4} left={:.2} top={:.2} width={:.2} height={:.2}\n",
+                index, item.text, item.confidence, item.left, item.top, item.width, item.height
+            ));
+        }
+        if let Some(mapping) = frame.transform {
+            report.push_str(&format!(
+                "transform preview_left={:.2} preview_top={:.2} scale={:.5} crop_x={:.2} crop_y={:.2}\n",
+                mapping.preview_left, mapping.preview_top, mapping.scale, mapping.crop_x, mapping.crop_y
+            ));
+        }
+        fs::write(&path, report)?;
+        Ok(path)
+    }
+
+    fn save_image(
+        &self,
+        folder: &str,
+        timestamp_unix_ms: u128,
+        frame_id: u64,
+        extension: &str,
+        encoded_image: &[u8],
+    ) -> io::Result<PathBuf> {
+        let extension = extension.trim_start_matches('.').to_ascii_lowercase();
+        if !matches!(extension.as_str(), "png" | "jpg" | "jpeg") {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "image extension must be png, jpg, or jpeg"));
+        }
+        if encoded_image.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "image data is empty"));
+        }
+        let path = self.task_dir.join(folder).join(format!(
+            "{}_frame_{:06}.{}",
+            timestamp_unix_ms, frame_id, extension
+        ));
+        fs::write(&path, encoded_image)?;
+        Ok(path)
+    }
+}
+
+/// 清理 Windows 文件名中的非法字符，同时保留中文任务名。
+pub fn sanitize_task_name(name: &str) -> String {
+    let cleaned: String = name
+        .trim()
+        .chars()
+        .map(|ch| if ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\\\' | '|' | '?' | '*') { '_' } else { ch })
+        .collect();
+    let cleaned = cleaned.trim_matches([' ', '.']);
+    if cleaned.is_empty() { "未命名任务".to_string() } else { cleaned.to_string() }
+}
+
 /// OCR 识别到的文字区域，坐标以原始手机画面左上角为原点。
 #[derive(Debug, Clone, PartialEq)]
 pub struct OcrTextBox {
