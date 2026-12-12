@@ -420,7 +420,17 @@ impl BleInputController {
             state.absolute_position = Some((report.x, report.y));
             report
         };
-        self.service.send_absolute_mouse_report_for_generation(report, generation).await
+        self.service.send_absolute_mouse_report_for_generation(report, generation).await?;
+        tracing::info!(
+            target_x = x,
+            target_y = y,
+            report_x = report.x,
+            report_y = report.y,
+            buttons = report.buttons.bits(),
+            generation,
+            "BLE absolute pointer GATT notification completed"
+        );
+        Ok(())
     }
 
     /// Clicks one mouse button while preserving any buttons already held.
