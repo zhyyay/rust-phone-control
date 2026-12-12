@@ -1975,6 +1975,51 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     cx.notify(); return;
                 }
                 if this.qishui_task.is_some() { this.task_panel.set_status("汽水音乐任务正在运行"); cx.notify(); return; }
+                // Position the BLE pointer at the fixed "领取时长" target before
+                // starting the task. The stored calibration is the known origin;
+                // the target is normalized from the 366x790 reference screenshot.
+                #[cfg(windows)]
+                {
+                    let generation = rust_phone_control::input::ble::desktop::subscription_generation();
+                    if generation == 0
+                        || generation != this.pointer_calibration_generation
+                        || this.pointer_calibration.is_none()
+                    {
+                        let message = "启动失败：请先连接并绑定蓝牙设备，再把手机鼠标移到左上角 (0,0) 完成校准";
+                        this.task_panel.set_status(message);
+                        this.task_panel.push_log(message);
+                        cx.notify();
+                        return;
+                    }
+                    let target_result = this.pointer_calibration.as_ref()
+                        .expect("calibration checked above")
+                        .plan_normalized_target(313.0 / 366.0, 317.0 / 790.0);
+                    match target_result {
+                        Ok(plan) => {
+                            let target = plan.to;
+                            if let Some(pointer) = this.pointer_calibration.as_mut() {
+                                if let Err(error) = crate::automation::execute_pointer_move(plan, pointer) {
+                                    let message = format!("启动失败：鼠标定位到领取时长按钮失败：{error}");
+                                    this.task_panel.set_status(message.clone());
+                                    this.task_panel.push_log(message);
+                                    cx.notify();
+                                    return;
+                                }
+                            }
+                            this.task_panel.push_log(format!(
+                                "启动前定位完成：领取时长参考坐标 (313,317)/366×790；当前屏幕目标 ({},{})",
+                                target.x, target.y
+                            ));
+                        }
+                        Err(error) => {
+                            let message = format!("启动失败：无法计算领取时长定位坐标：{error}");
+                            this.task_panel.set_status(message.clone());
+                            this.task_panel.push_log(message);
+                            cx.notify();
+                            return;
+                        }
+                    }
+                }
                 if let Err(error) = this.task_panel.start() {
                     this.task_panel.set_status(format!("任务状态错误：{error}"));
                     this.task_panel.push_log(format!("启动失败：{error}"));
