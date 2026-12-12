@@ -294,6 +294,11 @@ pub struct PhoneControlApp {
     ocr_copy_status: String,
     /// Show the OCR console only after the user requests text recognition.
     show_ocr_console: bool,
+    show_task_menu: bool,
+    show_task_console: bool,
+    qishui_task_status: String,
+    qishui_task_logs: Vec<String>,
+    qishui_task: Option<Task<()>>,
     ocr_task: Option<Task<()>>,
     #[cfg(windows)]
     pending_airplay_controller: Option<String>,
@@ -1340,7 +1345,7 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
         .bg(gpui_kit::rgb(0xFFFFFF)).border_l_1().border_color(gpui_kit::rgb(0xE5E7EB))
         .child(
             div().flex().items_center().justify_between().h(px(32.))
-                .child(div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("文字识别控制台")))
+                .child(div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new(if app.show_task_console { "任务执行控制台" } else { "文字识别控制台" })))
                 .child(
                     Button::new("console-ocr-close")
                         .icon(fluent_icon(include_bytes!("../assets/fluent/dismiss-20-regular.svg")))
@@ -1349,6 +1354,7 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
                         .compact()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.show_ocr_console = false;
+                            this.show_task_console = false;
                             cx.notify();
                         })),
                 ),
@@ -1381,8 +1387,19 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
                         .child(Label::new(if has_text { ocr_text } else if ocr_status.contains("正在") || ocr_status.contains("抓取") { "正在识别，请稍候…".to_owned() } else if ocr_status.contains("失败") { "识别失败，请查看上方状态或操作日志。".to_owned() } else { "识别结果会显示在这里。".to_owned() })),
                 ),
         )
+        .when(app.show_task_console, |panel| {
+            panel.child(
+                div().flex().flex_col().gap_2().p_2().rounded(px(8.)).border_1()
+                    .border_color(gpui_kit::rgb(0xBFDBFE)).bg(gpui_kit::rgb(0xEFF6FF))
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("汽水音乐任务")))
+                    .child(Label::new(if app.qishui_task_status.is_empty() { "任务尚未启动" } else { app.qishui_task_status.as_str() }))
+                    .child(div().max_h(px(360.)).overflow_y_scrollbar().gap_1()
+                        .children(app.qishui_task_logs.iter().rev().take(80).map(|line| {
+                            div().text_size(px(11.)).text_color(gpui_kit::rgb(0x475569)).child(Label::new(line.clone()))
+                        })))
+            )
+        })
 }
-
 #[cfg(not(windows))]
 fn render_bluetooth_panel(_: &PhoneControlApp, _: &Context<PhoneControlApp>) -> impl IntoElement {
     div()
@@ -1401,7 +1418,7 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
             .gap_0()
             .child(sidebar)
             .child(preview)
-            .when(app.show_ocr_console, |this| this.child(render_operation_console(app, cx)))
+            .when(app.show_ocr_console || app.show_task_console, |this| this.child(render_operation_console(app, cx)))
             .into_any_element()
     };
 
@@ -1574,7 +1591,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
         .min_w(px(0.))
         .min_h(px(0.))
         .gap_0()
-        .child(render_preview_toolbar(cx))
+        .child(render_preview_toolbar(app, cx))
         .child(
             div()
                 .flex()
@@ -1606,7 +1623,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
 
 }
 
-fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
+fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     let bluetooth_connected = rust_phone_control::input::ble::desktop::connection_state()
         == rust_phone_control::input::ble::BleConnectionState::Ready;
     let bluetooth_bound = rust_phone_control::input::ble::desktop::active_device_is_bound();
@@ -1647,6 +1664,11 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .gap_1()
+                .child(
+                    Button::new("preview-task-menu")
+                        .label("任务").tooltip("打开自动化任务列表").ghost().compact()
+                        .on_click(cx.listener(|this, _, _, cx| { this.show_task_menu = !this.show_task_menu; cx.notify(); })),
+                )
                 .child(
                     Button::new("preview-screenshot")
                         .icon(fluent_icon(include_bytes!("../assets/fluent/camera-20-regular.svg")))
@@ -1799,6 +1821,72 @@ fn render_preview_toolbar(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                         })),
                 )
         )
+        .when(app.show_task_menu, |toolbar| toolbar.child(render_task_picker(cx)))
+}
+
+fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
+    div().flex().items_center().gap_2().px_3().py_2()
+        .bg(gpui_kit::rgb(0xEFF6FF)).border_1().border_color(gpui_kit::rgb(0xBFDBFE))
+        .child(Label::new("可用任务"))
+        .child(Button::new("task-qishui-start").label("汽水音乐任务").primary().compact()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.show_task_menu = false; this.show_task_console = true; this.show_ocr_console = false;
+                if !this.iphonemirror_active {
+                    this.qishui_task_status = "请先连接 iPhone 并开始投屏".to_owned();
+                    this.qishui_task_logs.push("启动失败：当前没有活动的 iPhone 投屏".to_owned());
+                    cx.notify(); return;
+                }
+                if this.qishui_task.is_some() { this.qishui_task_status = "汽水音乐任务正在运行".to_owned(); cx.notify(); return; }
+                this.qishui_task_status = "正在监控汽水音乐页面（每 3 秒识别一次）".to_owned();
+                this.qishui_task_logs.push("已启动汽水音乐页面监控".to_owned());
+                tracing::info!("Qishui Music task monitor started");
+                let preview_window = Arc::clone(&this.iphonemirror_preview_window);
+                let task = cx.spawn(async move |this, cx| {
+                    let analyzer = qishui_automation::QishuiAnalyzer::new();
+                    let mut tracker = qishui_automation::TaskTracker::new();
+                    loop {
+                        let preview = Arc::clone(&preview_window);
+                        let result = cx.background_executor().spawn(async move {
+                            let path = {
+                                let slot = preview.lock().map_err(|_| anyhow::anyhow!("预览窗口状态不可用"))?;
+                                let window = slot.as_ref().ok_or_else(|| anyhow::anyhow!("预览窗口尚未准备好"))?;
+                                window.capture_for_ocr()?.0
+                            };
+                            let recognized = rust_phone_control::ocr::recognize_path_cached(&path);
+                            let _ = std::fs::remove_file(&path);
+                            recognized.map(|(backend, text, performance)| (backend, text, performance.inference_ms))
+                        }).await;
+                        match result {
+                            Ok((backend, text, inference_ms)) => {
+                                let analysis = analyzer.analyze(&text);
+                                let events = tracker.update(analysis.clone());
+                                let summary = format!("页面：{:?} · 状态：{:?} · 置信度：{:.0}% · {} 推理 {} ms", analysis.page, analysis.task_status, analysis.confidence * 100.0, backend, inference_ms);
+                                let mut entries = events.into_iter().map(|event| format!("状态变化：{event:?}")).collect::<Vec<_>>();
+                                if let Some(balance) = analysis.coin_balance { entries.push(format!("识别金币余额：{balance}")); }
+                                if entries.is_empty() { entries.push("页面状态无变化".to_owned()); }
+                                let _ = this.update(cx, |app, cx| {
+                                    app.qishui_task_status = summary.clone(); app.qishui_task_logs.push(summary); app.qishui_task_logs.extend(entries);
+                                    if app.qishui_task_logs.len() > 200 { let excess = app.qishui_task_logs.len() - 200; app.qishui_task_logs.drain(0..excess); }
+                                    cx.notify();
+                                });
+                            }
+                            Err(error) => {
+                                let message = format!("截图或 OCR 失败：{error:#}");
+                                let _ = this.update(cx, |app, cx| { app.qishui_task_status = message.clone(); app.qishui_task_logs.push(message); cx.notify(); });
+                            }
+                        }
+                        cx.background_executor().timer(Duration::from_secs(3)).await;
+                    }
+                });
+                this.qishui_task = Some(task); cx.notify();
+            })))
+        .child(Button::new("task-qishui-stop").label("停止任务").ghost().compact()
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(task) = this.qishui_task.take() { drop(task); this.qishui_task_status = "任务已停止".to_owned(); this.qishui_task_logs.push("已停止汽水音乐页面监控".to_owned()); tracing::info!("Qishui Music task monitor stopped"); }
+                this.show_task_console = true; cx.notify();
+            })))
+        .child(Button::new("task-picker-close").label("关闭").ghost().compact()
+            .on_click(cx.listener(|this, _, _, cx| { this.show_task_menu = false; cx.notify(); })))
 }
 
 fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
