@@ -2185,18 +2185,6 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                         cx.notify();
                         return;
                     }
-                    let center_x = 0.5_f64;
-                    let center_y = 0.5_f64;
-                    if let Err(error) = ble_desktop::move_pointer_to_normalized(center_x, center_y) {
-                        let message = format!("启动失败：鼠标移动到手机屏幕中心失败：{error}");
-                        this.task_panel.set_status(message.clone());
-                        this.task_panel.push_log(message);
-                        cx.notify();
-                        return;
-                    }
-                    this.task_panel.push_log(
-                        "已提交鼠标中心定位 (0.5000, 0.5000)；后续目标坐标必须由当前截图 OCR 计算，不使用固定像素坐标"
-                    );
                 }
                 if let Err(error) = this.task_panel.start() {
                     this.task_panel.set_status(format!("任务状态错误：{error}"));
@@ -2209,14 +2197,140 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                 this.task_panel.set_log_limit(task_config.log_limit);
                 let interval_seconds = task_config.interval_seconds;
                 let save_failed_screenshots = task_config.save_failed_screenshots;
-                this.task_panel.set_status(format!("正在监控 {}（每 {} 秒识别一次）", task_config.task_name, interval_seconds));
-                this.task_panel.push_log(format!("已启动 {}；间隔 {} 秒；失败截图留存 {}", task_config.task_name, interval_seconds, if save_failed_screenshots { "开启" } else { "关闭" }));
+                this.task_panel.set_status("正在执行四角坐标校准，完成后识别并点击「领时长」");
+                this.task_panel.push_log(format!("已启动 {}；先执行四角校准 → OCR 定位「领时长」→ 单击进入；随后每 {} 秒监控；失败截图留存 {}", task_config.task_name, interval_seconds, if save_failed_screenshots { "开启" } else { "关闭" }));
                 tracing::info!("OCR page monitor started");
                 let preview_window = Arc::clone(&this.iphonemirror_preview_window);
                 let pause_flag = Arc::new(AtomicBool::new(false));
                 let scheduler = crate::automation::TaskScheduler::new(interval_seconds, Arc::clone(&pause_flag));
                 this.qishui_scheduler = Some(scheduler.clone());
                 let task = cx.spawn(async move |this, cx| {
+                    // Startup calibration: visit four inset screen corners and click once
+                    // at each point, then OCR the live frame and click the recognized entry.
+                    #[cfg(windows)]
+                    let preflight_result: Result<(String, String, f32, f32, f32, f32, u32, u32, u128, u128), anyhow::Error> = async {
+                        use rust_phone_control::input::ble::desktop as ble_desktop;
+                        let generation = ble_desktop::subscription_generation();
+                        if generation == 0 {
+                            anyhow::bail!("HID 订阅代数为 0，无法开始四角校准");
+                        }
+                        let points = [
+                            ("左上", 0.15_f64, 0.15_f64),
+                            ("右上", 0.85_f64, 0.15_f64),
+                            ("左下", 0.15_f64, 0.85_f64),
+                            ("右下", 0.85_f64, 0.85_f64),
+                        ];
+                        for (name, x, y) in points {
+                            ble_desktop::ensure_input_ready()
+                                .map_err(|error| anyhow::anyhow!("{name}校准前蓝牙输入未就绪：{error}"))?;
+                            if ble_desktop::subscription_generation() != generation {
+                                anyhow::bail!("四角校准期间 BLE 订阅发生变化，已中止");
+                            }
+                            ble_desktop::move_pointer_to_normalized(x, y)
+                                .map_err(|error| anyhow::anyhow!("{name}角移动失败：{error}"))?;
+                            cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+                            ble_desktop::ensure_input_ready()
+                                .map_err(|error| anyhow::anyhow!("{name}角点击前蓝牙输入未就绪：{error}"))?;
+                            if ble_desktop::subscription_generation() != generation {
+                                anyhow::bail!("四角校准期间 BLE 订阅发生变化，已中止");
+                            }
+                            ble_desktop::left_click()
+                                .map_err(|error| anyhow::anyhow!("{name}角点击失败：{error}"))?;
+                            tracing::info!(corner = name, x, y, "Qishui startup corner calibration click sent");
+                            cx.background_executor().timer(std::time::Duration::from_millis(350)).await;
+                        }
+
+                        let preview = Arc::clone(&preview_window);
+                        let (backend, recognized_text, confidence, pixel_x, pixel_y, normalized_x, normalized_y, frame_width, frame_height, capture_ms, inference_ms) =
+                            cx.background_executor().spawn(async move {
+                                let (path, capture_ms) = {
+                                    let slot = preview.lock().map_err(|_| anyhow::anyhow!("OCR 截图阶段：预览窗口状态不可用"))?;
+                                    let window = slot.as_ref().ok_or_else(|| anyhow::anyhow!("OCR 截图阶段：预览窗口尚未准备好"))?;
+                                    anyhow::Context::context(window.capture_for_ocr(), "OCR 截图阶段")?
+                                };
+                                let captured_image = opencv::imgcodecs::imread(
+                                    path.to_string_lossy().as_ref(),
+                                    opencv::imgcodecs::IMREAD_UNCHANGED,
+                                ).map_err(|error| anyhow::anyhow!("读取 OCR 截图尺寸失败：{error}"))?;
+                                if captured_image.empty() {
+                                    let _ = std::fs::remove_file(&path);
+                                    anyhow::bail!("OCR 截图为空，无法计算目标坐标");
+                                }
+                                let frame_width = captured_image.cols() as u32;
+                                let frame_height = captured_image.rows() as u32;
+                                drop(captured_image);
+                                let recognized = rust_phone_control::ocr::recognize_path_cached_with_boxes(&path);
+                                let _ = std::fs::remove_file(&path);
+                                let (backend, text, performance, boxes) = recognized?;
+                                if frame_width == 0 || frame_height == 0 {
+                                    anyhow::bail!("OCR 截图尺寸无效：{}×{}", frame_width, frame_height);
+                                }
+                                let matched = crate::automation::propose_qishui_entry_target(
+                                    &boxes, frame_width, frame_height, 0.60,
+                                )
+                                .map_err(|error| anyhow::anyhow!("领时长目标定位失败：{error}"))?
+                                .ok_or_else(|| anyhow::anyhow!(
+                                    "没有识别到「领时长 / 领取时长 / 继续领」。本次识别结果：{}",
+                                    if text.trim().is_empty() { "（无文字）".to_owned() } else { text.clone() }
+                                ))?;
+                                Ok::<_, anyhow::Error>((
+                                    backend, matched.text, matched.confidence,
+                                    matched.source_x, matched.source_y,
+                                    matched.normalized_x as f64, matched.normalized_y as f64,
+                                    frame_width, frame_height, capture_ms, performance.inference_ms,
+                                ))
+                            }).await?;
+
+                        ble_desktop::ensure_input_ready()
+                            .map_err(|error| anyhow::anyhow!("点击领时长前蓝牙输入未就绪：{error}"))?;
+                        if ble_desktop::subscription_generation() != generation {
+                            anyhow::bail!("OCR 定位后 BLE 订阅发生变化，已取消点击");
+                        }
+                        ble_desktop::move_pointer_to_normalized(normalized_x, normalized_y)
+                            .map_err(|error| anyhow::anyhow!("移动到「领时长」失败：{error}"))?;
+                        cx.background_executor().timer(std::time::Duration::from_millis(450)).await;
+                        ble_desktop::ensure_input_ready()
+                            .map_err(|error| anyhow::anyhow!("点击「领时长」前蓝牙输入未就绪：{error}"))?;
+                        if ble_desktop::subscription_generation() != generation {
+                            anyhow::bail!("点击前 BLE 订阅发生变化，已取消点击");
+                        }
+                        ble_desktop::left_click()
+                            .map_err(|error| anyhow::anyhow!("点击「领时长」失败：{error}"))?;
+                        Ok((
+                            backend, recognized_text, confidence, pixel_x, pixel_y,
+                            normalized_x as f32, normalized_y as f32,
+                            frame_width, frame_height, capture_ms, inference_ms,
+                        ))
+                    }.await;
+
+                    #[cfg(windows)]
+                    match preflight_result {
+                        Ok((backend, text, confidence, px, py, nx, ny, fw, fh, capture_ms, inference_ms)) => {
+                            let message = format!(
+                                "四角校准完成；已点击「{}」：置信度 {:.1}% · OCR 中心 ({:.1},{:.1}) / {}×{} · 归一化 ({:.4},{:.4}) · {} · 截图 {} ms · OCR 推理 {} ms",
+                                text, confidence * 100.0, px, py, fw, fh, nx, ny, backend, capture_ms, inference_ms
+                            );
+                            let _ = this.update(cx, |app, cx| {
+                                app.task_panel.push_log(message);
+                                app.task_panel.set_status("已完成四角校准并点击「领时长」，开始页面监控");
+                                app.task_panel.push_log("入口点击已发送一次；后续只进行页面识别与状态监控");
+                                cx.notify();
+                            });
+                        }
+                        Err(error) => {
+                            let message = format!("启动校准或入口点击失败：{error:#}");
+                            let _ = this.update(cx, |app, cx| {
+                                app.task_panel.fail();
+                                app.task_panel.set_status(message.clone());
+                                app.task_panel.push_log(message);
+                                app.task_panel.push_log("安全保护：未继续启动页面监控；请检查手机当前画面和蓝牙连接");
+                                cx.notify();
+                            });
+                            scheduler.set_paused(true);
+                            return;
+                        }
+                    }
+
                     let runner = Arc::new(Mutex::new(crate::automation::TaskRunner::new()));
                     let mut consecutive_failures = 0u32;
                     let mut previous_cursor_center: Option<(f32, f32)> = None;
