@@ -23,7 +23,7 @@ pub fn detect_cursor_in_file_near(path: impl AsRef<Path>, previous: Option<(f32,
     if image.empty() { return Err(opencv::Error::new(core::StsBadArg, format!("无法读取鼠标检测截图: {}", path.display()))); }
     detect_cursor_in_mat(&image, previous, imgproc::COLOR_BGR2GRAY)
 }
-fn detect_cursor_in_mat(image: &impl MatTraitConst, previous: Option<(f32, f32)>, color_code: i32) -> opencv::Result<Option<CursorDetection>> {
+fn detect_cursor_in_mat(image: &impl core::ToInputArray, previous: Option<(f32, f32)>, color_code: i32) -> opencv::Result<Option<CursorDetection>> {
     let mut gray = Mat::default();
     imgproc::cvt_color(image, &mut gray, color_code, 0, core::AlgorithmHint::ALGO_HINT_DEFAULT)?;
     let mut blurred = Mat::default();
