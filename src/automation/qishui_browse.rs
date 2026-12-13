@@ -243,7 +243,19 @@ mod tests {
     }
 
     #[test]
-    fn zero_countdown_returns_only_when_top_left_back_is_detected() {\n        let mut flow = QishuiBrowseFlow::default();\n        flow.entered_browse_page(1_000);\n        let action = flow.observe_browse_page(&[\n            b("0秒", 300.0, 700.0),\n            b("返回", 8.0, 20.0),\n        ], 400, 800, 4_100);\n        assert_eq!(action, BrowseAction::TapBack { x: 43.0, y: 32.0 });\n        assert_eq!(flow.phase(), BrowsePhase::ReadyToReturn);\n    }\n\n    #[test]\n    fn scrolls_at_three_second_intervals_and_waits_for_zero_countdown() {
+    fn zero_countdown_returns_only_when_top_left_back_is_detected() {
+        let mut flow = QishuiBrowseFlow::default();
+        flow.entered_browse_page(1_000);
+        let action = flow.observe_browse_page(&[
+            b("0秒", 300.0, 700.0),
+            b("返回", 8.0, 20.0),
+        ], 400, 800, 4_100);
+        assert_eq!(action, BrowseAction::TapBack { x: 43.0, y: 32.0 });
+        assert_eq!(flow.phase(), BrowsePhase::ReadyToReturn);
+    }
+
+    #[test]
+    fn scrolls_at_three_second_intervals_and_waits_for_zero_countdown() {
         let mut flow = QishuiBrowseFlow::default();
         flow.entered_browse_page(1_000);
         assert_eq!(flow.observe_browse_page(&[b("12秒", 300.0, 700.0)], 400, 800, 3_999), BrowseAction::Wait);
