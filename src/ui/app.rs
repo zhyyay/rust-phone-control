@@ -2421,6 +2421,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     let mut ad_started_at: Option<std::time::Instant> = None;
                     let mut live_room_started_at: Option<std::time::Instant> = None;
                     let mut reward_started_at: Option<std::time::Instant> = None;
+                    let mut completed_ads = 0u32;
                     // (expected x, expected y, BLE generation, remaining capture attempts)
                     let mut pending_pointer_verification: Option<(f32, f32, u64, u8)> = None;
                     loop {
@@ -2479,6 +2480,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 );
                                 let now = std::time::Instant::now();
                                 let page_summary = update.update.summary.as_str();
+                                let daily_limit_reached = page_summary.contains("DailyLimitReached");
                                 let mut flow_timeout_messages = Vec::new();
                                 if page_summary.contains("AdPlaying") {
                                     let started = ad_started_at.get_or_insert(now);
@@ -2661,6 +2663,22 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                                             if action.kind == crate::automation::QishuiActionKind::CloseRewardSuccess {
                                                                                 reward_success_close_clicked = true;
                                                                             }
+                                                                            match action.kind {
+                                                                                crate::automation::QishuiActionKind::ClaimReward
+                                                                                | crate::automation::QishuiActionKind::RetentionClaimReward => {
+                                                                                    completed_ads = completed_ads.saturating_add(1);
+                                                                                    reward_started_at = None;
+                                                                                    ad_started_at = Some(std::time::Instant::now());
+                                                                                    app.task_panel.push_log(format!(
+                                                                                        "已完成第 {completed_ads} 个广告，等待下一条广告加载"
+                                                                                    ));
+                                                                                }
+                                                                                crate::automation::QishuiActionKind::EnterAd
+                                                                                | crate::automation::QishuiActionKind::ContinueWatching => {
+                                                                                    ad_started_at = Some(std::time::Instant::now());
+                                                                                }
+                                                                                _ => {}
+                                                                            }
                                                                             app.task_panel.push_log(format!(
                                                                                 "汽水自动操作：{:?} · 「{}」置信度 {:.1}% · 目标 ({:.1},{:.1}) / {}×{} · 已发送 BLE 移动并点击",
                                                                                 action.kind, action.label, action.confidence * 100.0,
@@ -2705,8 +2723,16 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                             }
                                         }
                                     }
+                                    if daily_limit_reached {
+                                        app.task_panel.set_status("今日任务已达上限，自动任务停止");
+                                        app.task_panel.push_log("检测到每日任务上限，按参考流程停止继续领取");
+                                    }
                                     cx.notify();
                                 });
+                                if daily_limit_reached {
+                                    scheduler.set_paused(true);
+                                    break;
+                                }
                             }
                             Err(error) => {
                                 consecutive_failures = consecutive_failures.saturating_add(1);
