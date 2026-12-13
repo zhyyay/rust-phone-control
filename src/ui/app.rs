@@ -2656,15 +2656,22 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                     {
                                         let generation = rust_phone_control::input::ble::desktop::subscription_generation();
                                         let input_ready = rust_phone_control::input::ble::desktop::ensure_input_ready().is_ok();
-                                        if let Some(pointer) = app.pointer_calibration.as_mut() {
-                                            if input_ready
-                                                && generation != 0
-                                                && generation == app.pointer_calibration_generation
+                                        let calibration_matches = generation != 0
+                                            && generation == app.pointer_calibration_generation;
+                                        // Closing a confirmed reward popup is an absolute BLE action.
+                                        // It must not depend on the optional visual pointer-tracking object.
+                                        let allow_reward_close_without_calibration =
+                                            should_dismiss_reward_success && input_ready && generation != 0;
+                                        if input_ready && generation != 0
+                                            && (calibration_matches || allow_reward_close_without_calibration)
+                                        {
+                                            // Rebase tracked cursor only when a calibration object and a
+                                            // fresh visual cursor are both available. Absolute OCR actions
+                                            // below remain available without this optional tracker.
+                                            if let (Some(pointer), Some(cursor)) =
+                                                (app.pointer_calibration.as_mut(), cursor_detection)
                                             {
-                                                // Rebase the relative BLE position from the cursor
-                                                // center detected in this exact phone screenshot.
-                                                // Never move from a stale estimate when detection fails.
-                                                if let Some(cursor) = cursor_detection {
+                                                if calibration_matches {
                                                     if let Err(error) = pointer.observe_position(cursor.center_x, cursor.center_y) {
                                                         app.task_panel.push_log(format!("视觉坐标同步失败：{error}"));
                                                         cx.notify();
@@ -2677,11 +2684,12 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                         pointer.current_position().map_or(0, |p| p.x),
                                                         pointer.current_position().map_or(0, |p| p.y)
                                                     ));
-                                                } else if !should_dismiss_reward_success {
-                                                    app.task_panel.push_log("本帧未检测到鼠标圆点；仍可使用已绑定 BLE 的绝对坐标执行 OCR 目标定位，随后校验落点");
-                                                } else {
-                                                    app.task_panel.push_log("领取成功弹窗：未检测到鼠标圆点，使用已校准 BLE 通道执行绝对坐标定位");
                                                 }
+                                            } else if cursor_detection.is_none() && should_dismiss_reward_success {
+                                                app.task_panel.push_log("领取成功弹窗：不依赖鼠标圆点或指针跟踪对象，直接使用已就绪 BLE 绝对坐标定位");
+                                            } else if cursor_detection.is_none() {
+                                                app.task_panel.push_log("本帧未检测到鼠标圆点；仍可使用已校准 BLE 的绝对坐标执行 OCR 目标定位，随后校验落点");
+                                            }
                                                 // One action per OCR frame, following the reference watcher's global priority.
                                                 // All actions are sent only through the explicitly bound BLE HID peer.
                                                 let action = crate::automation::plan_qishui_action(
@@ -2788,6 +2796,11 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                     last_action_signature = None;
                                                 }
                                             }
+                                        } else if should_dismiss_reward_success {
+                                            app.task_panel.push_log(format!(
+                                                "领取成功弹窗已识别，但 BLE 暂不可执行：input_ready={} generation={} calibration_generation={}",
+                                                input_ready, generation, app.pointer_calibration_generation
+                                            ));
                                         } else if app.latest_ocr_boxes.iter().any(|item| item.text.contains("领时长")) {
                                             let message = "已识别「领时长」，但鼠标尚未校准；请先在设置 → 控制中校准鼠标位置";
                                             if app.pointer_calibration_status != message {
