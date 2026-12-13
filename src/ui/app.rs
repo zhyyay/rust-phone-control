@@ -3597,3 +3597,13 @@ fn stop_airplay_status() -> String {
             "已停止".to_owned()
         }
         Err(error) => {
+            tracing::error!(%error, "Failed to stop AirPlay receiver");
+            format!("停止失败：{error}")
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn stop_airplay_status() -> String {
+    "当前功能仅支持 Windows".to_owned()
+}
