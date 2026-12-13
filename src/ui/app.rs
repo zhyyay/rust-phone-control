@@ -2715,8 +2715,11 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                                 action.label
                                                             ));
                                                         }
+                                                        let reward_close_can_bypass_calibration =
+                                                            should_dismiss_reward_success
+                                                                && action.kind == crate::automation::QishuiActionKind::CloseRewardSuccess;
                                                         if generation == 0
-                                                            || generation != app.pointer_calibration_generation
+                                                            || (!calibration_matches && !reward_close_can_bypass_calibration)
                                                             || !input_ready
                                                         {
                                                             app.task_panel.push_log(format!(
@@ -2795,7 +2798,6 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                 } else {
                                                     last_action_signature = None;
                                                 }
-                                            }
                                         } else if should_dismiss_reward_success {
                                             app.task_panel.push_log(format!(
                                                 "领取成功弹窗已识别，但 BLE 暂不可执行：input_ready={} generation={} calibration_generation={}",
