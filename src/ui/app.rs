@@ -7,7 +7,7 @@ use gpui_kit::component::{
     label::Label,
     scroll::ScrollableElement,
 };
-use gpui_kit::base::Disableable;
+use gpui_kit::component::Disableable;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
