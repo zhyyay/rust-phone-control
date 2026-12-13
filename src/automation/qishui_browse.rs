@@ -76,8 +76,6 @@ pub fn detect_browse_countdown(
                 if secs >= 60 { return None; }
                 minutes.checked_mul(60)?.checked_add(secs)?
             } else if raw.contains('秒') || raw.ends_with('s') || raw.ends_with('S') {
-                let digits = raw.chars().take_while(|c| !c.is_ascii_digit()).collect::<String>();
-                let _ = digits;
                 let value = raw.chars().filter(|c| c.is_ascii_digit()).collect::<String>().parse::<u32>().ok()?;
                 value
             } else if raw.chars().all(|c| c.is_ascii_digit()) {
@@ -120,7 +118,6 @@ pub struct QishuiBrowseFlow {
     completed_at_start: u32,
     total: u32,
     last_scroll_ms: Option<u64>,
-    last_action_ms: Option<u64>,
 }
 
 impl Default for QishuiBrowseFlow {
@@ -130,7 +127,6 @@ impl Default for QishuiBrowseFlow {
             completed_at_start: 0,
             total: QISHUI_BROWSE_DAILY_LIMIT,
             last_scroll_ms: None,
-            last_action_ms: None,
         }
     }
 }
@@ -170,7 +166,6 @@ impl QishuiBrowseFlow {
     pub fn entered_browse_page(&mut self, now_ms: u64) {
         self.phase = BrowsePhase::Browsing;
         self.last_scroll_ms = Some(now_ms);
-        self.last_action_ms = Some(now_ms);
     }
 
     /// 每 3 秒滚动一次；只有右下角倒计时明确归零才准备返回。
@@ -218,7 +213,6 @@ impl QishuiBrowseFlow {
     pub fn returned_to_task_center(&mut self) {
         self.phase = BrowsePhase::WaitingForTaskCenter;
         self.last_scroll_ms = None;
-        self.last_action_ms = None;
     }
 }
 
@@ -249,7 +243,7 @@ mod tests {
     }
 
     #[test]
-    fn scrolls_at_three_second_intervals_and_waits_for_zero_countdown() {
+    fn zero_countdown_returns_only_when_top_left_back_is_detected() {\n        let mut flow = QishuiBrowseFlow::default();\n        flow.entered_browse_page(1_000);\n        let action = flow.observe_browse_page(&[\n            b("0秒", 300.0, 700.0),\n            b("返回", 8.0, 20.0),\n        ], 400, 800, 4_100);\n        assert_eq!(action, BrowseAction::TapBack { x: 43.0, y: 32.0 });\n        assert_eq!(flow.phase(), BrowsePhase::ReadyToReturn);\n    }\n\n    #[test]\n    fn scrolls_at_three_second_intervals_and_waits_for_zero_countdown() {
         let mut flow = QishuiBrowseFlow::default();
         flow.entered_browse_page(1_000);
         assert_eq!(flow.observe_browse_page(&[b("12秒", 300.0, 700.0)], 400, 800, 3_999), BrowseAction::Wait);
