@@ -2543,7 +2543,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                     reward_started_at = None;
                                 }
                                 let frame_is_reward_success = update.update.summary.contains("RewardSuccessPopup");
-                                let should_dismiss_reward_success = frame_is_reward_success && reward_success_close_attempts == 0;
+                                let should_dismiss_reward_success = frame_is_reward_success && reward_success_close_attempts < 3;
                                 if !frame_is_reward_success {
                                     reward_success_close_attempts = 0;
                                 }
