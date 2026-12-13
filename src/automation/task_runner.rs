@@ -36,6 +36,17 @@ impl TaskRunner {
         self.processed_frames
     }
 
+    /// Recognize and analyze one in-memory RGB frame.
+    pub fn process_frame<F, E>(&mut self, image: image::RgbImage, save_failed_screenshot: bool, recognize: F) -> Result<TaskFrameResult, E>
+    where E: std::fmt::Display,
+        F: FnOnce(&image::RgbImage) -> Result<(String, String, u128, Vec<OcrTextBox>), E> {
+        let (backend, text, inference_ms, boxes) = super::recognize_frame_with_options(
+            image, self.processed_frames, save_failed_screenshot, recognize,
+        )?;
+        self.processed_frames = self.processed_frames.saturating_add(1);
+        Ok(TaskFrameResult { update: self.monitor.process_ocr(&backend, &text, inference_ms), boxes })
+    }
+
     /// Recognize and analyze one temporary screenshot. The capture helper
     /// removes the temporary file and optionally preserves failures.
     pub fn process_capture<F, E>(
