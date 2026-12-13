@@ -70,7 +70,18 @@ fn action(item: &OcrTextBox, label: &str, state: QishuiAdState, kind: QishuiActi
 pub fn plan_qishui_action(boxes: &[OcrTextBox], width: u32, height: u32) -> Option<QishuiAction> {
     if width == 0 || height == 0 { return None; }
 
-    if find(boxes, "坚持退出", width, height).is_some() {
+    // The retention offer can be OCR'd as several boxes, e.g.
+    // “再看2个视频提前得” + “第28日免费听”. Do not rely only on the
+    // “坚持退出” button being recognized: otherwise “领取奖励” is mistaken
+    // for a normal ad reward and the return-to-ad transition is not tracked.
+    let retention_text = boxes.iter()
+        .filter(|item| valid(item, width, height))
+        .map(|item| item.text.as_str())
+        .collect::<String>();
+    let has_retention_offer = retention_text.contains("再看")
+        && retention_text.contains("视频")
+        && retention_text.contains("免费听");
+    if find(boxes, "坚持退出", width, height).is_some() || has_retention_offer {
         if let Some(item) = find(boxes, "继续观看", width, height) {
             let (x, y) = center(item);
             return Some(action(item, "继续观看", QishuiAdState::RetentionPopup, QishuiActionKind::ContinueWatching, x, y));
@@ -253,6 +264,18 @@ mod tests {
     fn retention_dialog_falls_back_to_claim_reward() {
         let boxes = vec![b("坚持退出", 120.0), b("领取奖励", 240.0)];
         assert_eq!(plan_qishui_action(&boxes, 500, 900).unwrap().kind, QishuiActionKind::RetentionClaimReward);
+    }
+
+    #[test]
+    fn retention_offer_is_detected_without_the_exit_button_text() {
+        let boxes = vec![
+            b("再看2个视频提前得", 80.0),
+            b("第28日免费听", 190.0),
+            b("领取奖励", 300.0),
+        ];
+        let plan = plan_qishui_action(&boxes, 500, 900).unwrap();
+        assert_eq!(plan.kind, QishuiActionKind::RetentionClaimReward);
+        assert_eq!(plan.label, "领取奖励");
     }
 
     #[test]
