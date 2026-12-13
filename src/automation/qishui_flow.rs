@@ -282,7 +282,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn final_ad_countdown_suppresses_visual_cursor_tracking_only_at_five_seconds_or_less() {
         assert!(qishui_final_countdown_active(&[b("剩余 5 秒", 0.0)]));
         assert!(qishui_final_countdown_active(&[b("4s", 0.0)]));
@@ -292,6 +291,7 @@ mod tests {
         assert!(!qishui_final_countdown_active(&[b("广告播放中 25 秒", 0.0)]));
     }
 
+    #[test]
     fn countdown_uses_fast_polling_only_for_live_prompt() {
         assert_eq!(qishui_scan_interval_ms(&[b("4s后进入直播间取消", 0.0)], 3000), 300);
         assert_eq!(qishui_scan_interval_ms(&[b("广告播放中 12 秒", 0.0)], 3000), 3000);
