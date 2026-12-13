@@ -2549,8 +2549,8 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 }
                                 let _ = this.update(cx, |app, cx| {
                                     app.task_panel.record_frame();
-                                    app.latest_ocr_boxes = update.boxes;
                                     let frame_metrics = crate::automation::HomeMetrics::from_ocr_boxes(&update.boxes);
+                                    app.latest_ocr_boxes = update.boxes;
                                     app.qishui_metrics.update_from(&frame_metrics);
 
                                     // Verify a previous OCR-directed move against a NEW screenshot.
