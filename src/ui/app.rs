@@ -2416,6 +2416,8 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 let window = slot.as_ref().ok_or_else(|| anyhow::anyhow!("截图阶段：预览窗口尚未准备好"))?;
                                 anyhow::Context::context(window.capture_for_ocr(), "截图阶段")?
                             };
+                            let frame_width = frame.width();
+                            let frame_height = frame.height();
                             let cursor_frame = frame.clone();
                             let update = frame_runner
                                 .lock()
@@ -2436,11 +2438,11 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                     if previous_frame_was_final_countdown { None } else { previous_cursor },
                                 ).ok().flatten()
                             };
-                            Ok::<_, anyhow::Error>((update, cursor_detection, final_countdown))
+                            Ok::<_, anyhow::Error>((update, cursor_detection, final_countdown, frame_width, frame_height))
                         }).await;
                         let mut scan_interval_ms = scheduler.interval().as_millis() as u64;
                         match result {
-                            Ok((update, cursor_detection, final_countdown)) => {
+                            Ok((update, cursor_detection, final_countdown, frame_width, frame_height)) => {
                                 previous_frame_was_final_countdown = final_countdown;
                                 if final_countdown {
                                     tracing::info!("Qishui final countdown detected; preserving last known BLE pointer position and skipping visual cursor detection");
@@ -2522,9 +2524,8 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                 && current_generation == expected_generation
                                                 && rust_phone_control::input::ble::desktop::ensure_input_ready().is_ok()
                                             {
-                                                let (verify_width, verify_height) = preview_frame_dimensions(&app.iphonemirror_status);
-                                                let nx = (expected_x / verify_width.max(1) as f32).clamp(0.0, 1.0);
-                                                let ny = (expected_y / verify_height.max(1) as f32).clamp(0.0, 1.0);
+                                                let nx = (expected_x / frame_width.max(1) as f32).clamp(0.0, 1.0);
+                                                let ny = (expected_y / frame_height.max(1) as f32).clamp(0.0, 1.0);
                                                 match rust_phone_control::input::ble::desktop::move_pointer_to_normalized(nx as f64, ny as f64) {
                                                     Ok(()) => {
                                                         pending_pointer_verification = Some((
@@ -2602,7 +2603,6 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                     // only; it never emits a mouse-button/click event.
                                     #[cfg(windows)]
                                     {
-                                        let (frame_width, frame_height) = preview_frame_dimensions(&app.iphonemirror_status);
                                         let generation = rust_phone_control::input::ble::desktop::subscription_generation();
                                         let input_ready = rust_phone_control::input::ble::desktop::ensure_input_ready().is_ok();
                                         if let Some(pointer) = app.pointer_calibration.as_mut() {
@@ -2906,10 +2906,12 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                         .ok_or_else(|| anyhow::anyhow!("iPhone 预览窗口尚未准备好"))?;
                                     preview.capture_for_ocr()?
                                 };
+                                let frame_width = frame.width();
+                                let frame_height = frame.height();
                                 let detection = crate::automation::detect_cursor_in_rgb_image(&frame)
                                     .map_err(|error| anyhow::anyhow!("鼠标圆点识别失败：{error}"))?
                                     .ok_or_else(|| anyhow::anyhow!("截图中没有可靠识别到鼠标圆点，请确认手机上显示蓝牙鼠标圆点后重试"))?;
-                                let (width, height) = preview_frame_dimensions(&this.iphonemirror_status);
+                                let (width, height) = (frame_width, frame_height);
                                 let mut calibration = RelativePointerCalibration::new(width, height)
                                     .map_err(anyhow::Error::msg)?;
                                 calibration.observe_position(detection.center_x, detection.center_y)
