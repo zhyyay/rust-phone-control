@@ -99,7 +99,7 @@ pub fn propose_reward_success_close_x(
     for item in boxes.iter().filter(valid) {
         let normalized = item.text.chars().filter(|ch| !ch.is_whitespace()).collect::<String>();
         let separate_glyph = matches!(normalized.as_str(), "x" | "X" | "×" | "✕" | "✖" | "╳");
-        let merged_glyph = normalized.ends_with(['×', '✕', '✖', '╳'])
+        let merged_glyph = normalized.chars().last().is_some_and(|ch| matches!(ch, '×' | '✕' | '✖' | '╳'))
             && (normalized.contains("领取成功") || normalized.contains("奖励已到账"));
         let (x, y) = if separate_glyph {
             (item.left + item.width / 2.0, item.top + item.height / 2.0)
