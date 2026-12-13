@@ -198,7 +198,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn extracts_three_homepage_values_from_spatially_aligned_ocr_boxes() {
         use phone_automation::OcrTextBox;
         let make = |text: &str, left, top, width, height| OcrTextBox {
@@ -221,6 +220,7 @@ mod tests {
         assert!(!metrics.free_listen_limit_reached());
     }
 
+    #[test]
     fn recognizes_thirty_days_as_free_listen_limit() {
         let metrics = super::HomeMetrics::from_ocr("免费听时长\n30天");
         assert!(metrics.free_listen_limit_reached());
