@@ -1102,7 +1102,7 @@ fn render_iphonemirror_controls(
                 .p_3()
                 .bg(gpui_kit::rgb(0xFFFFFF))
                 .border_1()
-                .border_color(gpui_kit::rgb(0xE5E7EB))
+                .border_color(gpui_kit::rgb(0xE2E8F0))
                 .rounded(px(8.))
                 .child(detail_row(
                     "连接状态",
@@ -1350,7 +1350,11 @@ fn render_bluetooth_panel(
                                 }))))
                 })
                 .child(
-                    Button::new("right-panel-rebind-selected-ble").label("绑定所选手机").primary().compact()
+                    div().w_full().h(px(32.)).rounded(px(6.)).bg(gpui_kit::rgb(0xEFF6FF))
+                        .border_1().border_color(gpui_kit::rgb(0xBFDBFE))
+                        .flex().items_center().justify_center()
+                        .text_color(gpui_kit::rgb(0x2563EB))
+                        .child(Button::new("right-panel-rebind-selected-ble").label("绑定所选手机").ghost().compact()
                         .on_click(cx.listener(|this, _, _, cx| {
                             let selected_id = this.selected_ble_device_id.clone()
                                 .or_else(|| ble::desktop::connected_device_id());
@@ -1379,10 +1383,14 @@ fn render_bluetooth_panel(
                                 this.ble_connection_status = "请先选择一个已连接的蓝牙设备".to_owned();
                             }
                             cx.notify();
-                        })),
+                        }))),
                 )
                 .child(
-                    Button::new("right-panel-unbind-ble").label("解除绑定").danger().compact()
+                    div().w_full().h(px(32.)).rounded(px(6.)).bg(gpui_kit::rgb(0xFEF2F2))
+                        .border_1().border_color(gpui_kit::rgb(0xFECACA))
+                        .flex().items_center().justify_center()
+                        .text_color(gpui_kit::rgb(0xDC2626))
+                        .child(Button::new("right-panel-unbind-ble").label("解除绑定").ghost().compact()
                         .on_click(cx.listener(|this, _, _, cx| {
                             let previous_id = this.app_settings.bound_ble_device_id.clone();
                             let previous_name = this.app_settings.bound_ble_device_name.clone();
@@ -1398,7 +1406,7 @@ fn render_bluetooth_panel(
                                 tracing::info!("Bluetooth HID device binding removed");
                             }
                             cx.notify();
-                        })),
+                        }))),
                 ),
         );
     } else {
@@ -1442,9 +1450,13 @@ fn render_bluetooth_panel(
                         .child(Label::new(format!("检测到设备：{}", active_name.as_deref().unwrap_or("iPhone")))),
                 ))
                 .child(
-                    Button::new("right-panel-bind-ble")
+                    div().w_full().h(px(32.)).rounded(px(6.)).bg(gpui_kit::rgb(0xEFF6FF))
+                        .border_1().border_color(gpui_kit::rgb(0xBFDBFE))
+                        .flex().items_center().justify_center()
+                        .text_color(gpui_kit::rgb(0x2563EB))
+                        .child(Button::new("right-panel-bind-ble")
                         .label(if ready { "确认绑定所选手机" } else if advertising { "等待 iPhone 连接…" } else { "启动蓝牙 HID" })
-                        .primary().compact()
+                        .ghost().compact()
                         .on_click(cx.listener(|this, _, _, cx| {
                             if ble::desktop::connection_state() == BleConnectionState::Ready {
                                 let device_id = this.selected_ble_device_id.clone()
@@ -1484,7 +1496,7 @@ fn render_bluetooth_panel(
                                 tracing::info!("Bluetooth HID start requested from mirroring source panel");
                             }
                             cx.notify();
-                        })),
+                        }))),
                 ),
         );
     }
