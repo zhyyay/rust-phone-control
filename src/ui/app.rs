@@ -2765,19 +2765,21 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                                                 ));
                                                                             }
                                                                             match action.kind {
-                                                                                crate::automation::QishuiActionKind::ClaimReward
-                                                                                | crate::automation::QishuiActionKind::RetentionClaimReward => {
+                                                                                crate::automation::QishuiActionKind::ClaimReward => {
                                                                                     completed_ads = completed_ads.saturating_add(1);
                                                                                     reward_started_at = None;
                                                                                     ad_started_at = Some(std::time::Instant::now());
-                                                                                    if action.kind == crate::automation::QishuiActionKind::RetentionClaimReward {
-                                                                                        retention_claim_waiting_for_ad_page = Some(std::time::Instant::now());
-                                                                                        app.task_panel.push_log("已点击挽留弹窗「领取奖励」；等待汽水音乐重新进入广告视频页面，识别确认后继续按广告倒计时流程处理");
-                                                                                    } else {
-                                                                                        app.task_panel.push_log(format!(
-                                                                                            "已完成第 {completed_ads} 个广告，等待下一条广告加载"
-                                                                                        ));
-                                                                                    }
+                                                                                    app.task_panel.push_log(format!(
+                                                                                        "已完成第 {completed_ads} 个广告，等待下一条广告加载"
+                                                                                    ));
+                                                                                }
+                                                                                crate::automation::QishuiActionKind::RetentionClaimReward => {
+                                                                                    // This is a retention offer, not a completed ad.
+                                                                                    // Do not increment completed_ads until the next ad is actually claimed.
+                                                                                    reward_started_at = None;
+                                                                                    ad_started_at = Some(std::time::Instant::now());
+                                                                                    retention_claim_waiting_for_ad_page = Some(std::time::Instant::now());
+                                                                                    app.task_panel.push_log("已点击挽留弹窗「领取奖励」；该动作不计入已完成广告数，等待 OCR 确认重新进入广告视频页面后继续倒计时流程");
                                                                                 }
                                                                                 crate::automation::QishuiActionKind::EnterAd
                                                                                 | crate::automation::QishuiActionKind::ContinueWatching => {
