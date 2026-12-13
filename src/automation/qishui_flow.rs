@@ -19,6 +19,8 @@ pub enum QishuiActionKind {
     ContinueWatching,
     RetentionClaimReward,
     CancelLiveEntry,
+    ExitLiveRoom,
+    ConfirmExitLiveRoom,
     CloseRewardSuccess,
     ClaimReward,
     EnterAd,
@@ -80,6 +82,11 @@ pub fn plan_qishui_action(boxes: &[OcrTextBox], width: u32, height: u32) -> Opti
         return None;
     }
 
+    if let Some(item) = find(boxes, "退出不看了", width, height) {
+        let (x, y) = center(item);
+        return Some(action(item, "退出不看了", QishuiAdState::LiveCancelPrompt, QishuiActionKind::ConfirmExitLiveRoom, x, y));
+    }
+
     // Live prompt may be two OCR boxes or one merged string such as
     // “4s后进入直播间取消”. Only click Cancel when the live-entry prompt is present.
     let live_prompt = boxes.iter().find(|item| valid(item, width, height)
@@ -95,6 +102,30 @@ pub fn plan_qishui_action(boxes: &[OcrTextBox], width: u32, height: u32) -> Opti
             let x = prompt.left + prompt.width * (cancel_pos + 1.0) / chars;
             let y = prompt.top + prompt.height / 2.0;
             return Some(action(prompt, "取消（合并识别）", QishuiAdState::LiveCancelPrompt, QishuiActionKind::CancelLiveEntry, x, y));
+        }
+    }
+
+    // If already inside a live room, prefer an OCR-detected close glyph.
+    // Otherwise use the right edge of the visible Follow control as the same
+    // visual anchor used by the reference watcher; never use a screen constant.
+    let in_live_room = boxes.iter().any(|item| valid(item, width, height)
+        && (item.text.contains("说点什么") || item.text.contains("本场点赞")));
+    if in_live_room {
+        if let Some(item) = boxes.iter().filter(|item| valid(item, width, height)
+            && item.left / width as f32 >= 0.68
+            && item.top / height as f32 <= 0.42
+            && matches!(item.text.trim(), "×" | "x" | "X" | "✕" | "✖"))
+            .max_by(|a, b| a.confidence.total_cmp(&b.confidence))
+        {
+            let (x, y) = center(item);
+            return Some(action(item, "直播间关闭", QishuiAdState::LiveCancelPrompt, QishuiActionKind::ExitLiveRoom, x, y));
+        }
+        if let Some(item) = find(boxes, "关注", width, height) {
+            let x = (item.left + item.width + item.height * 0.55).clamp(0.0, width as f32 - 1.0);
+            let y = item.top + item.height / 2.0;
+            if x / width as f32 >= 0.72 && y / height as f32 <= height as f32 * 0.45 {
+                return Some(action(item, "直播间退出区域（关注按钮右侧）", QishuiAdState::LiveCancelPrompt, QishuiActionKind::ExitLiveRoom, x, y));
+            }
         }
     }
 
@@ -159,6 +190,12 @@ mod tests {
     fn live_cancel_precedes_reward_success() {
         let boxes = vec![b("5s后进入直播间取消", 100.0), b("领取成功×", 300.0)];
         assert_eq!(plan_qishui_action(&boxes, 500, 900).unwrap().kind, QishuiActionKind::CancelLiveEntry);
+    }
+
+    #[test]
+    fn live_room_exit_confirmation_is_clicked_before_normal_controls() {
+        let boxes = vec![b("退出不看了", 300.0), b("领时长", 10.0)];
+        assert_eq!(plan_qishui_action(&boxes, 500, 900).unwrap().kind, QishuiActionKind::ConfirmExitLiveRoom);
     }
 
     #[test]
