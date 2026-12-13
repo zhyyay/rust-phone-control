@@ -70,9 +70,9 @@ fn parse_days(value: &str) -> Option<u32> {
     let chars = value.chars().collect::<Vec<_>>();
     for (index, ch) in chars.iter().enumerate() {
         if ch.is_ascii_digit() {
-            let digits = chars[index..].iter().take_while(|c| c.is_ascii_digit()).collect::<String>();
+            let digits = chars[index..].iter().copied().take_while(|c| c.is_ascii_digit()).collect::<String>();
             let end = index + digits.chars().count();
-            if chars.get(end).is_some_and(|unit| matches!(unit, '天' | '日' | 'd' | 'D')) {
+            if chars.get(end).is_some_and(|unit| matches!(*unit, '天' | '日' | 'd' | 'D')) {
                 return digits.parse().ok();
             }
         }
