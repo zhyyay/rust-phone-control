@@ -2305,7 +2305,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     // Startup calibration: move through four inset screen corners without clicking,
                     // then OCR the live frame and click only the recognized task entry.
                     #[cfg(windows)]
-                    let preflight_result: Result<(String, String, f32, f32, f32, f32, f32, u32, u32, u128, u128), anyhow::Error> = async {
+                    let preflight_result: Result<(String, String, f32, f32, f32, f32, f32, u32, u32, u128, u128, bool), anyhow::Error> = async {
                         use rust_phone_control::input::ble::desktop as ble_desktop;
                         let generation = ble_desktop::subscription_generation();
                         if generation == 0 {
@@ -2331,7 +2331,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                         }
 
                         let preview = Arc::clone(&preview_window);
-                        let (backend, recognized_text, confidence, pixel_x, pixel_y, normalized_x, normalized_y, frame_width, frame_height, capture_ms, inference_ms) =
+                        let (backend, recognized_text, confidence, pixel_x, pixel_y, normalized_x, normalized_y, frame_width, frame_height, capture_ms, inference_ms, should_click_entry) =
                             cx.background_executor().spawn(async move {
                                 let (captured_image, capture_ms) = {
                                     let slot = preview.lock().map_err(|_| anyhow::anyhow!("OCR 截图阶段：预览窗口状态不可用"))?;
@@ -2345,6 +2345,15 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 if frame_width == 0 || frame_height == 0 {
                                     anyhow::bail!("OCR 截图尺寸无效：{}×{}", frame_width, frame_height);
                                 }
+                                let homepage_metrics = crate::automation::HomeMetrics::from_ocr(&text);
+                                if homepage_metrics.free_listen_limit_reached() {
+                                    return Ok::<_, anyhow::Error>((
+                                        backend,
+                                        format!("免费听时长 {}，已达到 30 天，跳过领时长", homepage_metrics.free_listen_duration.as_deref().unwrap_or("30天")),
+                                        1.0, 0.0, 0.0, 0.0, 0.0,
+                                        frame_width, frame_height, capture_ms, performance.inference_ms, false,
+                                    ));
+                                }
                                 let matched = crate::automation::propose_qishui_entry_target(
                                     &boxes, frame_width, frame_height, 0.60,
                                 )
@@ -2357,43 +2366,54 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                     backend, matched.text, matched.confidence,
                                     matched.source_x, matched.source_y,
                                     matched.normalized_x as f64, matched.normalized_y as f64,
-                                    frame_width, frame_height, capture_ms, performance.inference_ms,
+                                    frame_width, frame_height, capture_ms, performance.inference_ms, true,
                                 ))
                             }).await?;
 
-                        ble_desktop::ensure_input_ready()
-                            .map_err(|error| anyhow::anyhow!("点击领时长前蓝牙输入未就绪：{error}"))?;
-                        if ble_desktop::subscription_generation() != generation {
-                            anyhow::bail!("OCR 定位后 BLE 订阅发生变化，已取消点击");
+                        if should_click_entry {
+                            ble_desktop::ensure_input_ready()
+                                .map_err(|error| anyhow::anyhow!("点击领时长前蓝牙输入未就绪：{error}"))?;
+                            if ble_desktop::subscription_generation() != generation {
+                                anyhow::bail!("OCR 定位后 BLE 订阅发生变化，已取消点击");
+                            }
+                            ble_desktop::move_pointer_to_normalized(normalized_x, normalized_y)
+                                .map_err(|error| anyhow::anyhow!("移动到「领时长」失败：{error}"))?;
+                            cx.background_executor().timer(std::time::Duration::from_millis(450)).await;
+                            ble_desktop::ensure_input_ready()
+                                .map_err(|error| anyhow::anyhow!("点击「领时长」前蓝牙输入未就绪：{error}"))?;
+                            if ble_desktop::subscription_generation() != generation {
+                                anyhow::bail!("点击前 BLE 订阅发生变化，已取消点击");
+                            }
+                            ble_desktop::left_click()
+                                .map_err(|error| anyhow::anyhow!("点击「领时长」失败：{error}"))?;
                         }
-                        ble_desktop::move_pointer_to_normalized(normalized_x, normalized_y)
-                            .map_err(|error| anyhow::anyhow!("移动到「领时长」失败：{error}"))?;
-                        cx.background_executor().timer(std::time::Duration::from_millis(450)).await;
-                        ble_desktop::ensure_input_ready()
-                            .map_err(|error| anyhow::anyhow!("点击「领时长」前蓝牙输入未就绪：{error}"))?;
-                        if ble_desktop::subscription_generation() != generation {
-                            anyhow::bail!("点击前 BLE 订阅发生变化，已取消点击");
-                        }
-                        ble_desktop::left_click()
-                            .map_err(|error| anyhow::anyhow!("点击「领时长」失败：{error}"))?;
                         Ok((
                             backend, recognized_text, confidence, pixel_x, pixel_y,
                             normalized_x as f32, normalized_y as f32,
-                            frame_width, frame_height, capture_ms, inference_ms,
+                            frame_width, frame_height, capture_ms, inference_ms, should_click_entry,
                         ))
                     }.await;
 
                     #[cfg(windows)]
                     match preflight_result {
-                        Ok((backend, text, confidence, px, py, nx, ny, fw, fh, capture_ms, inference_ms)) => {
-                            let message = format!(
-                                "四角移动校准完成；已点击入口「{}」：置信度 {:.1}% · OCR 中心 ({:.1},{:.1}) / {}×{} · 归一化 ({:.4},{:.4}) · {} · 截图 {} ms · OCR 推理 {} ms",
-                                text, confidence * 100.0, px, py, fw, fh, nx, ny, backend, capture_ms, inference_ms
-                            );
+                        Ok((backend, text, confidence, px, py, nx, ny, fw, fh, capture_ms, inference_ms, should_click_entry)) => {
+                            let message = if should_click_entry {
+                                format!(
+                                    "四角移动校准完成；已点击入口「{}」：置信度 {:.1}% · OCR 中心 ({:.1},{:.1}) / {}×{} · 归一化 ({:.4},{:.4}) · {} · 截图 {} ms · OCR 推理 {} ms",
+                                    text, confidence * 100.0, px, py, fw, fh, nx, ny, backend, capture_ms, inference_ms
+                                )
+                            } else {
+                                format!("四角移动校准完成；{text} · {backend} · 截图 {capture_ms} ms · OCR 推理 {inference_ms} ms")
+                            };
                             let _ = this.update(cx, |app, cx| {
                                 app.task_panel.push_log(message);
-                                app.task_panel.set_status("四角移动校准完成，已点击「领时长」，开始页面监控");
-                                app.task_panel.push_log("入口点击已发送一次；后续只进行页面识别与状态监控");
+                                if should_click_entry {
+                                    app.task_panel.set_status("已点击「领时长」，开始页面监控");
+                                    app.task_panel.push_log("入口点击已发送一次；后续只进行页面识别与状态监控");
+                                } else {
+                                    app.task_panel.set_status("免费听时长已达 30 天，跳过「领时长」，继续监控");
+                                    app.task_panel.push_log("达到 30 天阈值：本次启动不点击「领时长」");
+                                }
                                 cx.notify();
                             });
                         }
