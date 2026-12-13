@@ -34,4 +34,4 @@ pub use task_history::{TaskHistoryRecord, TaskHistoryStore};
 #[cfg(windows)]
 pub use pointer::{CursorDetection, detect_cursor_in_file, detect_cursor_in_file_near, detect_cursor_in_rgb_image, detect_cursor_in_rgb_image_near};
 
-pub use qishui_flow::{plan_qishui_action, qishui_scan_interval_ms, QishuiAction, QishuiActionKind, QishuiAdState};
+pub use qishui_flow::{plan_qishui_action, qishui_final_countdown_active, qishui_scan_interval_ms, QishuiAction, QishuiActionKind, QishuiAdState};
