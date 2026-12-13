@@ -90,21 +90,40 @@ pub fn propose_reward_success_close_x(
         .filter(|item| item.text.contains("领取成功") || item.text.contains("奖励已到账"))
         .max_by(|a, b| a.confidence.total_cmp(&b.confidence))?;
     let title_y = title.top + title.height / 2.0;
-    let candidate = boxes.iter().filter(valid).filter(|item| {
-        let glyph = item.text.trim().to_lowercase();
-        let is_x = matches!(glyph.as_str(), "x" | "×" | "✕" | "✖" | "╳");
-        let x = item.left + item.width / 2.0;
-        let y = item.top + item.height / 2.0;
-        is_x && x / image_width as f32 >= 0.72
+
+    // OCR may return the close glyph as a separate box ("×"), or merge it
+    // into the title box ("领取成功×"). Support both without guessing a
+    // fixed screen coordinate: for a merged box, target the final glyph's
+    // center using the character position within that OCR box.
+    let mut candidates: Vec<(&OcrTextBox, f32, f32)> = Vec::new();
+    for item in boxes.iter().filter(valid) {
+        let normalized = item.text.chars().filter(|ch| !ch.is_whitespace()).collect::<String>();
+        let separate_glyph = matches!(normalized.as_str(), "x" | "X" | "×" | "✕" | "✖" | "╳");
+        let merged_glyph = normalized.ends_with(['×', '✕', '✖', '╳'])
+            && (normalized.contains("领取成功") || normalized.contains("奖励已到账"));
+        let (x, y) = if separate_glyph {
+            (item.left + item.width / 2.0, item.top + item.height / 2.0)
+        } else if merged_glyph {
+            let chars = normalized.chars().count().max(1) as f32;
+            (item.left + item.width * ((chars - 0.5) / chars), item.top + item.height / 2.0)
+        } else {
+            continue;
+        };
+        if x / image_width as f32 >= 0.72
             && y / image_height as f32 <= 0.40
             && x > title.left + title.width / 2.0
             && (y - title_y).abs() <= (title.height.max(item.height) * 2.5).max(image_height as f32 * 0.04)
-    }).max_by(|a, b| a.confidence.total_cmp(&b.confidence))?;
-    let source_x = candidate.left + candidate.width / 2.0;
-    let source_y = candidate.top + candidate.height / 2.0;
+        {
+            candidates.push((item, x, y));
+        }
+    }
+    let (candidate, source_x, source_y) = candidates.into_iter()
+        .max_by(|a, b| a.0.confidence.total_cmp(&b.0.confidence))?;
     Some(ClickProposal {
-        text: candidate.text.clone(), confidence: candidate.confidence,
-        source_x, source_y,
+        text: if candidate.text.contains("领取成功") { "×".to_owned() } else { candidate.text.clone() },
+        confidence: candidate.confidence,
+        source_x,
+        source_y,
         normalized_x: (source_x / image_width as f32).clamp(0.0, 1.0),
         normalized_y: (source_y / image_height as f32).clamp(0.0, 1.0),
         preview_position: None,
@@ -257,6 +276,20 @@ mod tests {
         assert_eq!((result.source_x, result.source_y), (250.0, 120.0));
         assert_eq!((result.normalized_x, result.normalized_y), (0.625, 0.15));
     }
+ 
+    #[test]
+    fn finds_close_glyph_merged_into_reward_success_title() {
+        let boxes = vec![
+            OcrTextBox { text: "领取成功×".into(), confidence: 0.96, left: 250.0, top: 80.0, width: 150.0, height: 32.0 },
+            OcrTextBox { text: "今日头条".into(), confidence: 0.99, left: 40.0, top: 300.0, width: 200.0, height: 30.0 },
+        ];
+        let proposal = propose_reward_success_close_x(&boxes, 400, 800).unwrap();
+        assert_eq!(proposal.text, "×");
+        assert!(proposal.source_x > 350.0);
+        assert_eq!(proposal.source_y, 96.0);
+    }
+
+
     #[test]
     fn ignores_low_confidence_and_out_of_bounds_boxes() {
         let boxes = vec![item("目标", 0.2, 20.0), item("目标", 0.99, 380.0)];
