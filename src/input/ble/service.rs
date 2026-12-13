@@ -659,6 +659,21 @@ impl BleHidService {
             .clone()
     }
 
+    /// Returns every distinct Windows device ID currently subscribed to any HID input report.
+    ///
+    /// A device may subscribe to several report characteristics, so IDs are de-duplicated.
+    /// This is an inventory only: multi-peer input routing remains disabled until notifications
+    /// can be delivered to an explicitly selected GATT subscribed client.
+    pub fn subscribed_device_ids(&self) -> Vec<String> {
+        let mut ids = Vec::new();
+        append_subscribed_device_ids(&self.mouse_report, &mut ids);
+        append_subscribed_device_ids(&self.absolute_mouse_report, &mut ids);
+        append_subscribed_device_ids(&self.keyboard_report, &mut ids);
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
     /// Resolves the active BLE host's friendly Windows device name.
     pub async fn connected_device_name(&self) -> Result<Option<String>> {
         let Some(device_id) = self.connected_device_id() else {
@@ -753,6 +768,28 @@ impl Drop for BleHidService {
                     "BLE HID advertising cleanup retry failed while dropping service"
                 );
             }
+        }
+    }
+}
+
+fn append_subscribed_device_ids(characteristic: &GattLocalCharacteristic, ids: &mut Vec<String>) {
+    let Ok(clients) = characteristic.SubscribedClients() else {
+        return;
+    };
+    let count = clients.Size().unwrap_or(0);
+    for index in 0..count {
+        let Some(id) = clients
+            .GetAt(index)
+            .ok()
+            .and_then(|client| client.Session().ok())
+            .and_then(|session| session.DeviceId().ok())
+            .and_then(|device_id| device_id.Id().ok())
+            .map(|id| id.to_string())
+        else {
+            continue;
+        };
+        if !ids.contains(&id) {
+            ids.push(id);
         }
     }
 }
