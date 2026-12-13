@@ -1,0 +1,181 @@
+//! 汽水音乐广告状态机与 OCR 动作规划。
+//! 只根据当前手机截图中的 OCR 框规划动作；执行仍由已绑定的 BLE HID 完成。
+
+use phone_automation::OcrTextBox;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QishuiAdState {
+    RetentionPopup,
+    LiveCancelPrompt,
+    RewardSuccess,
+    RewardClaim,
+    Entry,
+    AdPlaying,
+    Idle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QishuiActionKind {
+    ContinueWatching,
+    RetentionClaimReward,
+    CancelLiveEntry,
+    CloseRewardSuccess,
+    ClaimReward,
+    EnterAd,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct QishuiAction {
+    pub state: QishuiAdState,
+    pub kind: QishuiActionKind,
+    pub label: String,
+    pub x: f32,
+    pub y: f32,
+    pub confidence: f32,
+}
+
+fn valid(item: &OcrTextBox, width: u32, height: u32) -> bool {
+    item.confidence.is_finite()
+        && item.confidence >= 0.55
+        && item.left.is_finite()
+        && item.top.is_finite()
+        && item.width.is_finite()
+        && item.height.is_finite()
+        && item.width > 0.0
+        && item.height > 0.0
+        && item.left >= 0.0
+        && item.top >= 0.0
+        && item.left + item.width <= width as f32
+        && item.top + item.height <= height as f32
+}
+
+fn find<'a>(boxes: &'a [OcrTextBox], label: &str, width: u32, height: u32) -> Option<&'a OcrTextBox> {
+    boxes.iter()
+        .filter(|item| valid(item, width, height) && item.text.contains(label))
+        .max_by(|a, b| a.confidence.total_cmp(&b.confidence))
+}
+
+fn center(item: &OcrTextBox) -> (f32, f32) {
+    (item.left + item.width / 2.0, item.top + item.height / 2.0)
+}
+
+fn action(item: &OcrTextBox, label: &str, state: QishuiAdState, kind: QishuiActionKind, x: f32, y: f32) -> QishuiAction {
+    QishuiAction { state, kind, label: label.to_owned(), x, y, confidence: item.confidence }
+}
+
+/// 按参考 qishui-ad-watcher 的优先级规划当前帧唯一动作：
+/// 坚持退出 > 直播取消 > 领取成功关闭 > 领取奖励 > 领时长入口。
+pub fn plan_qishui_action(boxes: &[OcrTextBox], width: u32, height: u32) -> Option<QishuiAction> {
+    if width == 0 || height == 0 { return None; }
+
+    if find(boxes, "坚持退出", width, height).is_some() {
+        if let Some(item) = find(boxes, "继续观看", width, height) {
+            let (x, y) = center(item);
+            return Some(action(item, "继续观看", QishuiAdState::RetentionPopup, QishuiActionKind::ContinueWatching, x, y));
+        }
+        if let Some(item) = find(boxes, "领取奖励", width, height) {
+            let (x, y) = center(item);
+            return Some(action(item, "领取奖励", QishuiAdState::RetentionPopup, QishuiActionKind::RetentionClaimReward, x, y));
+        }
+        return None;
+    }
+
+    // Live prompt may be two OCR boxes or one merged string such as
+    // “4s后进入直播间取消”. Only click Cancel when the live-entry prompt is present.
+    let live_prompt = boxes.iter().find(|item| valid(item, width, height)
+        && (item.text.contains("进入直播间") || item.text.contains("直播间")));
+    if let Some(prompt) = live_prompt {
+        if let Some(cancel) = find(boxes, "取消", width, height) {
+            let (x, y) = center(cancel);
+            return Some(action(cancel, "取消", QishuiAdState::LiveCancelPrompt, QishuiActionKind::CancelLiveEntry, x, y));
+        }
+        if prompt.text.contains("取消") {
+            let chars = prompt.text.chars().count().max(1) as f32;
+            let cancel_pos = prompt.text.rfind("取消").map(|s| prompt.text[..s].chars().count()).unwrap_or(0) as f32;
+            let x = prompt.left + prompt.width * (cancel_pos + 1.0) / chars;
+            let y = prompt.top + prompt.height / 2.0;
+            return Some(action(prompt, "取消（合并识别）", QishuiAdState::LiveCancelPrompt, QishuiActionKind::CancelLiveEntry, x, y));
+        }
+    }
+
+    if let Some(item) = boxes.iter().filter(|item| valid(item, width, height)
+        && (item.text.contains("领取成功") || item.text.contains("奖励已到账") || item.text.contains("金币已到账")))
+        .max_by(|a, b| a.confidence.total_cmp(&b.confidence))
+    {
+        // Reference watcher clicks the close glyph at the right edge of this title.
+        // Do not guess a screen-wide fixed coordinate; derive it from this OCR box.
+        let x = (item.left + item.width - (item.height * 0.18).max(5.0)).clamp(0.0, width as f32 - 1.0);
+        let y = item.top + item.height / 2.0;
+        return Some(action(item, "领取成功关闭区域", QishuiAdState::RewardSuccess, QishuiActionKind::CloseRewardSuccess, x, y));
+    }
+
+    if let Some(item) = find(boxes, "领取奖励", width, height) {
+        let (x, y) = center(item);
+        return Some(action(item, "领取奖励", QishuiAdState::RewardClaim, QishuiActionKind::ClaimReward, x, y));
+    }
+
+    for label in ["领时长", "领取时长", "继续领"] {
+        if let Some(item) = find(boxes, label, width, height) {
+            let (x, y) = center(item);
+            return Some(action(item, label, QishuiAdState::Entry, QishuiActionKind::EnterAd, x, y));
+        }
+    }
+    None
+}
+
+/// 快速扫描只用于直播入口倒计时，避免普通广告一直高频 OCR。
+pub fn qishui_scan_interval_ms(boxes: &[OcrTextBox], normal_ms: u64) -> u64 {
+    if boxes.iter().any(|item| item.text.contains("进入直播间") && item.text.chars().any(|ch| ch.is_ascii_digit()))
+        || boxes.iter().any(|item| item.text.contains("直播间") && item.text.contains("取消"))
+    {
+        300
+    } else {
+        normal_ms
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn b(text: &str, left: f32) -> OcrTextBox {
+        OcrTextBox { text: text.into(), confidence: 0.96, left, top: 80.0, width: 100.0, height: 30.0 }
+    }
+
+    #[test]
+    fn retention_dialog_has_global_priority_and_prefers_continue() {
+        let boxes = vec![b("领时长", 10.0), b("坚持退出", 120.0), b("继续观看", 240.0), b("领取奖励", 360.0)];
+        let plan = plan_qishui_action(&boxes, 500, 900).unwrap();
+        assert_eq!(plan.kind, QishuiActionKind::ContinueWatching);
+    }
+
+    #[test]
+    fn retention_dialog_falls_back_to_claim_reward() {
+        let boxes = vec![b("坚持退出", 120.0), b("领取奖励", 240.0)];
+        assert_eq!(plan_qishui_action(&boxes, 500, 900).unwrap().kind, QishuiActionKind::RetentionClaimReward);
+    }
+
+    #[test]
+    fn live_cancel_precedes_reward_success() {
+        let boxes = vec![b("5s后进入直播间取消", 100.0), b("领取成功×", 300.0)];
+        assert_eq!(plan_qishui_action(&boxes, 500, 900).unwrap().kind, QishuiActionKind::CancelLiveEntry);
+    }
+
+    #[test]
+    fn reward_success_precedes_claim_button() {
+        let boxes = vec![b("领取成功×", 100.0), b("领取奖励", 300.0)];
+        assert_eq!(plan_qishui_action(&boxes, 500, 900).unwrap().kind, QishuiActionKind::CloseRewardSuccess);
+    }
+
+    #[test]
+    fn reward_claim_precedes_entry() {
+        let boxes = vec![b("领时长", 10.0), b("领取奖励", 200.0)];
+        assert_eq!(plan_qishui_action(&boxes, 500, 900).unwrap().kind, QishuiActionKind::ClaimReward);
+    }
+
+    #[test]
+    fn countdown_uses_fast_polling_only_for_live_prompt() {
+        assert_eq!(qishui_scan_interval_ms(&[b("4s后进入直播间取消", 0.0)], 3000), 300);
+        assert_eq!(qishui_scan_interval_ms(&[b("广告播放中 12 秒", 0.0)], 3000), 3000);
+    }
+}
