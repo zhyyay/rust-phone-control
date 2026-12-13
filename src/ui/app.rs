@@ -1203,6 +1203,8 @@ fn render_bluetooth_panel(
     };
     let status_color = if bound { 0x15803D } else if ready && !has_saved_binding { 0x2563EB } else { 0x6B7280 };
 
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: before base card");
     let mut panel = div()
         .flex()
         .flex_col()
@@ -1242,6 +1244,8 @@ fn render_bluetooth_panel(
                 ),
         );
 
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: base card built");
     if !connected_device_ids.is_empty() {
         panel = panel.child(
             div().flex().flex_col().gap_1().pt_2()
@@ -1256,6 +1260,8 @@ fn render_bluetooth_panel(
         );
     }
 
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: device summary built");
     if !connected_device_ids.is_empty() {
         panel = panel.child(
             div().flex().flex_col().gap_2().pt_2()
@@ -1286,6 +1292,8 @@ fn render_bluetooth_panel(
         );
     }
 
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: device selector built");
     let direction_label = |value: u8| match value % 4 {
         0 => "上", 1 => "右", 2 => "下", _ => "左",
     };
@@ -1323,6 +1331,8 @@ fn render_bluetooth_panel(
                     }))))
     );
 
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: direction controls built");
     if bound || has_saved_binding {
         panel = panel.child(
             div().flex().flex_col().gap_2().pt_2()
