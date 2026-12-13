@@ -41,13 +41,9 @@ impl TaskPanelState {
     pub fn other_failures(&self) -> u64 { self.other_failures }
     pub fn consecutive_failures(&self) -> u32 { self.consecutive_failures }
 
-    /// Persistent Qishui Music task log. APPDATA is stable across launch locations.
+    /// Persistent Qishui Music task log, stored beside app.log in the project's logs directory.
     pub fn persistent_log_path() -> PathBuf {
-        let root = std::env::var_os("APPDATA")
-            .or_else(|| std::env::var_os("LOCALAPPDATA"))
-            .map(PathBuf::from)
-            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-        root.join("RustPhoneControl").join("logs").join("汽水音乐任务.log")
+        PathBuf::from("logs").join("汽水音乐任务.log")
     }
 
     pub fn elapsed_ms(&self) -> u128 {
