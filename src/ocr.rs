@@ -177,6 +177,20 @@ impl OcrEngine {
             Err(error) => Err(error.into()),
         }
     }
+
+    fn run_image_timed(&mut self, image: &image::RgbImage) -> Result<rapidocr_core::types::TimedOcrOutput> {
+        match self.engine.run_image_timed(image) {
+            Ok(result) => Ok(result),
+            Err(error) if self.using_directml => {
+                tracing::warn!(error = %format!("{error:#}"), "RapidOCR DirectML memory inference failed; retrying with CPU");
+                self.engine = build_engine(&self.cache_root, ExecutionProvider::Cpu)
+                    .context("DirectML failed and RapidOCR CPU fallback initialization failed")?;
+                self.using_directml = false;
+                self.engine.run_image_timed(image).context("RapidOCR CPU fallback memory inference failed")
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
 }
 
 /// Timing information for one OCR request.
@@ -193,29 +207,10 @@ pub struct OcrPerformance {
 
 static SHARED_OCR_ENGINE: OnceLock<Mutex<Option<OcrEngine>>> = OnceLock::new();
 
-/// Recognize an image and return source-image text boxes with confidence.
-pub fn recognize_path_cached_with_boxes(
-    path: impl AsRef<Path>,
-) -> Result<(String, String, OcrPerformance, Vec<OcrTextBox>)> {
-    let total_started = Instant::now();
-    let engine_cell = SHARED_OCR_ENGINE.get_or_init(|| Mutex::new(None));
-    let mut engine_guard = engine_cell
-        .lock()
-        .map_err(|_| anyhow::anyhow!("OCR engine lock was poisoned"))?;
-
-    let model_init_ms = if engine_guard.is_none() {
-        let init_started = Instant::now();
-        *engine_guard = Some(OcrEngine::new_auto()?);
-        init_started.elapsed().as_millis()
-    } else {
-        0
-    };
-
-    let engine = engine_guard
-        .as_mut()
-        .ok_or_else(|| anyhow::anyhow!("RapidOCR engine initialization did not produce an engine"))?;
-    let backend = engine.backend_name().to_owned();
-    let timed = engine.run_timed(path.as_ref())?;
+fn finish_timed_output(
+    backend: String, timed: rapidocr_core::types::TimedOcrOutput,
+    model_init_ms: u128, total_started: Instant,
+) -> (String, String, OcrPerformance, Vec<OcrTextBox>) {
     let timings = timed.timings;
     let line_count = timed.output.lines.len();
     let boxes = timed.output.lines.iter().filter_map(|line| {
@@ -228,23 +223,9 @@ pub fn recognize_path_cached_with_boxes(
         let height = bottom - top;
         (left.is_finite() && top.is_finite() && width.is_finite() && height.is_finite()
             && width > 0.0 && height > 0.0 && !line.text.trim().is_empty())
-            .then(|| OcrTextBox {
-                text: line.text.clone(),
-                confidence: line.score,
-                left,
-                top,
-                width,
-                height,
-            })
+            .then(|| OcrTextBox { text: line.text.clone(), confidence: line.score, left, top, width, height })
     }).collect::<Vec<_>>();
-    let text = timed
-        .output
-        .lines
-        .iter()
-        .map(|line| line.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-
+    let text = timed.output.lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>().join("\n");
     let performance = OcrPerformance {
         model_init_ms,
         image_decode_ms: timings.image_load_ms.round() as u128,
@@ -254,19 +235,42 @@ pub fn recognize_path_cached_with_boxes(
         rec_inference_ms: timings.rec_inference_ms.round() as u128,
         line_count,
     };
+    tracing::info!(backend, model_init_ms = performance.model_init_ms, image_decode_ms = performance.image_decode_ms,
+        inference_ms = performance.inference_ms, det_inference_ms = performance.det_inference_ms,
+        rec_inference_ms = performance.rec_inference_ms, line_count, "RapidOCR image recognition completed");
+    (backend, text, performance, boxes)
+}
 
-    tracing::info!(
-        backend,
-        model_init_ms = performance.model_init_ms,
-        image_decode_ms = performance.image_decode_ms,
-        inference_ms = performance.inference_ms,
-        det_inference_ms = performance.det_inference_ms,
-        rec_inference_ms = performance.rec_inference_ms,
-        line_count,
-        "RapidOCR image recognition completed"
-    );
+pub fn recognize_rgb_cached_with_boxes(image: &image::RgbImage) -> Result<(String, String, OcrPerformance, Vec<OcrTextBox>)> {
+    anyhow::ensure!(image.width() > 0 && image.height() > 0, "OCR 图像尺寸无效");
+    let started = Instant::now();
+    let cell = SHARED_OCR_ENGINE.get_or_init(|| Mutex::new(None));
+    let mut guard = cell.lock().map_err(|_| anyhow::anyhow!("OCR engine lock was poisoned"))?;
+    let model_init_ms = if guard.is_none() {
+        let init = Instant::now(); *guard = Some(OcrEngine::new_auto()?); init.elapsed().as_millis()
+    } else { 0 };
+    let engine = guard.as_mut().ok_or_else(|| anyhow::anyhow!("RapidOCR engine initialization did not produce an engine"))?;
+    let backend = engine.backend_name().to_owned();
+    let timed = engine.run_image_timed(image)?;
+    Ok(finish_timed_output(backend, timed, model_init_ms, started))
+}
 
-    Ok((backend, text, performance, boxes))
+pub fn recognize_path_cached_with_boxes(path: impl AsRef<Path>) -> Result<(String, String, OcrPerformance, Vec<OcrTextBox>)> {
+    let started = Instant::now();
+    let cell = SHARED_OCR_ENGINE.get_or_init(|| Mutex::new(None));
+    let mut guard = cell.lock().map_err(|_| anyhow::anyhow!("OCR engine lock was poisoned"))?;
+    let model_init_ms = if guard.is_none() {
+        let init = Instant::now(); *guard = Some(OcrEngine::new_auto()?); init.elapsed().as_millis()
+    } else { 0 };
+    let engine = guard.as_mut().ok_or_else(|| anyhow::anyhow!("RapidOCR engine initialization did not produce an engine"))?;
+    let backend = engine.backend_name().to_owned();
+    let timed = engine.run_timed(path.as_ref())?;
+    Ok(finish_timed_output(backend, timed, model_init_ms, started))
+}
+
+/// Backwards-compatible text-only in-memory entry point.
+pub fn recognize_rgb_cached(image: &image::RgbImage) -> Result<(String, String, OcrPerformance)> {
+    recognize_rgb_cached_with_boxes(image).map(|(backend, text, performance, _)| (backend, text, performance))
 }
 
 /// Backwards-compatible text-only entry point.
