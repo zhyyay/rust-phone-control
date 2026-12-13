@@ -2456,6 +2456,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                             .map_err(|error| anyhow::anyhow!("OCR阶段：{error}"))?;
                             Ok::<_, anyhow::Error>((update, cursor_detection))
                         }).await;
+                        let mut scan_interval_ms = scheduler.interval().as_millis() as u64;
                         match result {
                             Ok((update, cursor_detection)) => {
                                 if let Some(cursor) = cursor_detection {
@@ -2469,7 +2470,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                     );
                                 }
                                 consecutive_failures = 0;
-                                let scan_interval_ms = crate::automation::qishui_scan_interval_ms(
+                                scan_interval_ms = crate::automation::qishui_scan_interval_ms(
                                     &update.boxes,
                                     scheduler.interval().as_millis() as u64,
                                 );
