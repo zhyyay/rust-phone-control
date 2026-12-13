@@ -20,10 +20,15 @@ impl QishuiAnalyzer {
         // IDLE -> AD_PLAYING / LIVE_ROOM -> REWARD_POPUP.
         // A reward-success label means the reward page is visible; it does
         // not mean this whole task has completed.
+        let is_retention_popup = normalized.contains("坚持退出")
+            || (normalized.contains("再看")
+                && normalized.contains("视频")
+                && normalized.contains("免费听"));
         let (page, task_status, confidence) =
-            if normalized.contains("坚持退出") {
-                // Global overlay detection runs before the underlying page-state branches.
-                evidence.push("全局优先检测：出现「坚持退出」挽留弹窗；按钮位置需单独确认".to_owned());
+            if is_retention_popup {
+                // The retention offer may be OCR'd as separate boxes or one merged line:
+                // “再看2个视频提前得第28日免费听”. Detect it even if “坚持退出” is missed.
+                evidence.push("检测到挽留奖励弹窗：识别「再看…视频…免费听」或「坚持退出」提示".to_owned());
                 (PageKind::ContinueWatchingPopup, TaskStatus::AwaitingUserConfirmation, 0.97)
             } else if contains_any(&normalized, &["今日任务已完成", "今日任务完成", "明日再来", "今日收益已领完"])
                 && !contains_any(&normalized, &["去逛街", "去完成", "去领取", "继续领", "领时长", "领取时长"])
@@ -192,6 +197,22 @@ mod tests {
         let action = analyzer.analyze("今日奖励 领取奖励");
         assert_eq!(action.page, PageKind::RewardActionPopup);
         assert_eq!(action.task_status, TaskStatus::AwaitingUserConfirmation);
+    }
+
+    #[test]
+    fn detects_retention_offer_from_free_listen_day_message() {
+        let result = QishuiAnalyzer::new()
+            .analyze("再看2个视频提前得 第28日免费听 领取奖励 坚持退出");
+        assert_eq!(result.page, PageKind::ContinueWatchingPopup);
+        assert_eq!(result.task_status, TaskStatus::AwaitingUserConfirmation);
+    }
+
+    #[test]
+    fn detects_retention_offer_even_when_exit_button_is_missed() {
+        let result = QishuiAnalyzer::new()
+            .analyze("再看2个视频提前得 第28日免费听 领取奖励");
+        assert_eq!(result.page, PageKind::ContinueWatchingPopup);
+        assert_eq!(result.task_status, TaskStatus::AwaitingUserConfirmation);
     }
 
     #[test]
