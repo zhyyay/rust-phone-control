@@ -123,7 +123,7 @@ pub fn plan_qishui_action(boxes: &[OcrTextBox], width: u32, height: u32) -> Opti
         if let Some(item) = find(boxes, "关注", width, height) {
             let x = (item.left + item.width + item.height * 0.55).clamp(0.0, width as f32 - 1.0);
             let y = item.top + item.height / 2.0;
-            if x / width as f32 >= 0.72 && y / height as f32 <= height as f32 * 0.45 {
+            if x / width as f32 >= 0.72 && y <= height as f32 * 0.45 {
                 return Some(action(item, "直播间退出区域（关注按钮右侧）", QishuiAdState::LiveCancelPrompt, QishuiActionKind::ExitLiveRoom, x, y));
             }
         }
