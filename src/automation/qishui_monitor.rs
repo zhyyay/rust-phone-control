@@ -67,7 +67,8 @@ fn metric_value(lines: &[&str], labels: &[&str]) -> Option<String> {
 }
 
 fn parse_days(value: &str) -> Option<u32> {
-    let chars = value.chars().collect::<Vec<_>>();
+    let compact = value.chars().filter(|ch| !ch.is_whitespace()).collect::<String>();
+    let chars = compact.chars().collect::<Vec<_>>();
     for (index, ch) in chars.iter().enumerate() {
         if ch.is_ascii_digit() {
             let digits = chars[index..].iter().copied().take_while(|c| c.is_ascii_digit()).collect::<String>();
