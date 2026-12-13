@@ -82,7 +82,9 @@ pub fn plan_qishui_action(boxes: &[OcrTextBox], width: u32, height: u32) -> Opti
         return None;
     }
 
-    if let Some(item) = find(boxes, "退出不看了", width, height) {
+    if let Some(item) = find(boxes, "退出不看了", width, height)
+        .or_else(|| find(boxes, "不看了", width, height))
+    {
         let (x, y) = center(item);
         return Some(action(item, "退出不看了", QishuiAdState::LiveCancelPrompt, QishuiActionKind::ConfirmExitLiveRoom, x, y));
     }
