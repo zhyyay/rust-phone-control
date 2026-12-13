@@ -6,6 +6,67 @@ use qishui_automation::{QishuiAnalyzer, TaskTracker};
 pub struct MonitorUpdate {
     pub summary: String,
     pub entries: Vec<String>,
+    pub metrics: HomeMetrics,
+}
+
+/// 主页收益数据。仅在 OCR 同时识别到对应标签和值时更新，避免把页面其他数字误当收益。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HomeMetrics {
+    pub coin_income: Option<String>,
+    pub cash_income: Option<String>,
+    pub free_listen_duration: Option<String>,
+    pub free_listen_days: Option<u32>,
+}
+
+impl HomeMetrics {
+    pub fn from_ocr(text: &str) -> Self {
+        let lines = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>();
+        let coin_income = metric_value(&lines, &["金币收益值", "金币收益", "金币收入"]);
+        let cash_income = metric_value(&lines, &["现金收益", "现金收入"]);
+        let free_listen_duration = metric_value(&lines, &["免费听时长", "免费时长", "免费听"]);
+        let free_listen_days = free_listen_duration.as_deref().and_then(parse_days);
+        Self { coin_income, cash_income, free_listen_duration, free_listen_days }
+    }
+
+    pub fn free_listen_limit_reached(&self) -> bool {
+        self.free_listen_days.is_some_and(|days| days >= 30)
+    }
+}
+
+fn metric_value(lines: &[&str], labels: &[&str]) -> Option<String> {
+    for (index, line) in lines.iter().enumerate() {
+        for label in labels {
+            if let Some(position) = line.find(label) {
+                let value = line[position + label.len()..]
+                    .trim()
+                    .trim_start_matches(|ch: char| ch.is_whitespace() || matches!(ch, ':' | '：' | '-' | '—' | '·'));
+                if !value.is_empty() {
+                    return Some(value.to_owned());
+                }
+                if let Some(next) = lines.get(index + 1) {
+                    let next = next.trim();
+                    if !next.is_empty() && !labels.iter().any(|candidate| next.contains(candidate)) {
+                        return Some(next.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_days(value: &str) -> Option<u32> {
+    let chars = value.chars().collect::<Vec<_>>();
+    for (index, ch) in chars.iter().enumerate() {
+        if ch.is_ascii_digit() {
+            let digits = chars[index..].iter().take_while(|c| c.is_ascii_digit()).collect::<String>();
+            let end = index + digits.chars().count();
+            if chars.get(end).is_some_and(|unit| matches!(unit, '天' | '日' | 'd' | 'D')) {
+                return digits.parse().ok();
+            }
+        }
+    }
+    None
 }
 
 /// Stateful analyzer for successive OCR frames.
@@ -55,7 +116,8 @@ impl QishuiMonitor {
             entries.push("页面状态无变化".to_owned());
         }
 
-        MonitorUpdate { summary, entries }
+        let metrics = HomeMetrics::from_ocr(text);
+        MonitorUpdate { summary, entries, metrics }
     }
 }
 
@@ -64,6 +126,24 @@ mod tests {
     use super::QishuiMonitor;
 
     #[test]
+    #[test]
+    fn extracts_homepage_metrics_without_confusing_unrelated_numbers() {
+        let metrics = super::HomeMetrics::from_ocr(
+            "金币收益值 1280\n现金收益：3.50元\n免费听时长 29天\n每日可完成10/15"
+        );
+        assert_eq!(metrics.coin_income.as_deref(), Some("1280"));
+        assert_eq!(metrics.cash_income.as_deref(), Some("3.50元"));
+        assert_eq!(metrics.free_listen_duration.as_deref(), Some("29天"));
+        assert_eq!(metrics.free_listen_days, Some(29));
+        assert!(!metrics.free_listen_limit_reached());
+    }
+
+    #[test]
+    fn recognizes_thirty_days_as_free_listen_limit() {
+        let metrics = super::HomeMetrics::from_ocr("免费听时长\n30天");
+        assert!(metrics.free_listen_limit_reached());
+    }
+
     fn reports_page_and_status_changes_from_ocr() {
         let mut monitor = QishuiMonitor::new();
         let update = monitor.process_ocr("test-ocr", "汽水音乐\n任务中心\n每日任务", 12);
