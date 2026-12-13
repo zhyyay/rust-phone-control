@@ -24,7 +24,7 @@ pub use task_config::TaskConfig;
 
 pub use qishui_monitor::{MonitorUpdate, QishuiMonitor};
 
-pub use capture::{recognize_capture, recognize_capture_with_options};
+pub use capture::{recognize_capture, recognize_capture_with_options, recognize_frame, recognize_frame_with_options};
 
 pub use task_runner::{TaskFrameResult, TaskRunner};
 pub use task_scheduler::TaskScheduler;
@@ -32,6 +32,6 @@ pub use task_scheduler::TaskScheduler;
 pub use task_history::{TaskHistoryRecord, TaskHistoryStore};
 
 #[cfg(windows)]
-pub use pointer::{CursorDetection, detect_cursor_in_file, detect_cursor_in_file_near};
+pub use pointer::{CursorDetection, detect_cursor_in_file, detect_cursor_in_file_near, detect_cursor_in_rgb_image, detect_cursor_in_rgb_image_near};
 
 pub use qishui_flow::{plan_qishui_action, qishui_scan_interval_ms, QishuiAction, QishuiActionKind, QishuiAdState};
