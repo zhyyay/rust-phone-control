@@ -22,7 +22,7 @@ pub use ocr_pointer::execute_pointer_move;
 pub use ocr_click::execute_confirmed_click;
 pub use task_config::TaskConfig;
 
-pub use qishui_monitor::{MonitorUpdate, QishuiMonitor};
+pub use qishui_monitor::{HomeMetrics, MonitorUpdate, QishuiMonitor};
 
 pub use capture::{recognize_capture, recognize_capture_with_options, recognize_frame, recognize_frame_with_options};
 
