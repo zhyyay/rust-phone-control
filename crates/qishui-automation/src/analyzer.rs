@@ -25,8 +25,10 @@ impl QishuiAnalyzer {
                 // Global overlay detection runs before the underlying page-state branches.
                 evidence.push("全局优先检测：出现「坚持退出」挽留弹窗；按钮位置需单独确认".to_owned());
                 (PageKind::ContinueWatchingPopup, TaskStatus::AwaitingUserConfirmation, 0.97)
-            } else if contains_any(&normalized, &["今日任务已完成", "今日任务完成", "明日再来", "今日收益已领完"]) {
-                evidence.push("检测到今日任务已结束或达到每日上限".to_owned());
+            } else if contains_any(&normalized, &["今日任务已完成", "今日任务完成", "明日再来", "今日收益已领完"])
+                && !contains_any(&normalized, &["去逛街", "去完成", "去领取", "继续领", "领时长", "领取时长"])
+            {
+                evidence.push("检测到今日任务已结束或达到每日上限，且当前画面未发现其他可执行入口".to_owned());
                 (PageKind::DailyLimitReached, TaskStatus::DailyLimitReached, 0.96)
             } else if contains_any(&normalized, &["领取成功", "奖励已到账", "金币已到账", "已成功领取"]) {
                 evidence.push("检测到领取成功/奖励到账提示；与「领取奖励」按钮分开识别".to_owned());
@@ -162,6 +164,14 @@ mod tests {
         assert_eq!(analyzer.analyze("领取成功，金币已到账").page, PageKind::RewardSuccessPopup);
         assert_eq!(analyzer.analyze("领取成功，金币已到账").task_status, TaskStatus::AwaitingUserConfirmation);
         assert_eq!(analyzer.analyze("今日任务已完成，明日再来").task_status, TaskStatus::DailyLimitReached);
+    }
+
+    #[test]
+    fn available_task_entries_override_global_daily_limit_detection() {
+        let analyzer = QishuiAnalyzer::new();
+        let result = analyzer.analyze("今日收益已领完 去逛街 去完成 去领取 每日可完成11/15");
+        assert_ne!(result.page, PageKind::DailyLimitReached);
+        assert_ne!(result.task_status, TaskStatus::DailyLimitReached);
     }
 
     #[test]
