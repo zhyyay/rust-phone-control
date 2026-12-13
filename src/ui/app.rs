@@ -2531,10 +2531,38 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                             let dx = cursor.center_x - expected_x;
                                             let dy = cursor.center_y - expected_y;
                                             let error_px = (dx * dx + dy * dy).sqrt();
-                                            app.task_panel.push_log(format!(
-                                                "鼠标落点校验：目标 ({:.1}, {:.1})，实际 ({:.1}, {:.1})，偏差 Δx={:.1}px、Δy={:.1}px，直线误差 {:.1}px",
-                                                expected_x, expected_y, cursor.center_x, cursor.center_y, dx, dy, error_px
-                                            ));
+                                            if error_px <= 24.0 {
+                                                app.task_panel.push_log(format!(
+                                                    "鼠标落点校验通过：目标 ({:.1}, {:.1})，实际 ({:.1}, {:.1})，直线误差 {:.1}px（阈值 24px）",
+                                                    expected_x, expected_y, cursor.center_x, cursor.center_y, error_px
+                                                ));
+                                            } else if attempts_left > 1
+                                                && current_generation == expected_generation
+                                                && rust_phone_control::input::ble::desktop::ensure_input_ready().is_ok()
+                                            {
+                                                let (verify_width, verify_height) = preview_frame_dimensions(&app.iphonemirror_status);
+                                                let nx = (expected_x / verify_width.max(1) as f32).clamp(0.0, 1.0);
+                                                let ny = (expected_y / verify_height.max(1) as f32).clamp(0.0, 1.0);
+                                                match rust_phone_control::input::ble::desktop::move_pointer_to_normalized(nx as f64, ny as f64) {
+                                                    Ok(()) => {
+                                                        pending_pointer_verification = Some((
+                                                            expected_x, expected_y, expected_generation, attempts_left - 1,
+                                                        ));
+                                                        app.task_panel.push_log(format!(
+                                                            "鼠标落点偏差 {:.1}px，已发送第 {} 次视觉纠偏移动",
+                                                            error_px, 4 - attempts_left + 1
+                                                        ));
+                                                    }
+                                                    Err(error) => app.task_panel.push_log(format!(
+                                                        "鼠标视觉纠偏失败：{error}"
+                                                    )),
+                                                }
+                                            } else {
+                                                app.task_panel.push_log(format!(
+                                                    "鼠标落点校验未通过：目标 ({:.1}, {:.1})，实际 ({:.1}, {:.1})，误差 {:.1}px；已达到纠偏次数上限",
+                                                    expected_x, expected_y, cursor.center_x, cursor.center_y, error_px
+                                                ));
+                                            }
                                         } else if attempts_left > 1 {
                                             pending_pointer_verification =
                                                 Some((expected_x, expected_y, expected_generation, attempts_left - 1));
