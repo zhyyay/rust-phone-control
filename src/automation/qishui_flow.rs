@@ -190,6 +190,39 @@ pub fn plan_qishui_action(boxes: &[OcrTextBox], width: u32, height: u32) -> Opti
     None
 }
 
+/// 判断广告最后 5 秒的倒计时。此阶段汽水音乐可能隐藏 iOS 鼠标圆点，
+/// 自动化应保留上一次有效指针坐标，不再把圆点检测失败视为校准失败。
+pub fn qishui_final_countdown_active(boxes: &[OcrTextBox]) -> bool {
+    boxes.iter().any(|item| {
+        let text = item.text.to_ascii_lowercase();
+        if text.contains('秒') || text.contains("sec") || text.ends_with('s') {
+            let mut value = 0u32;
+            let mut in_number = false;
+            for ch in text.chars() {
+                if let Some(digit) = ch.to_digit(10) {
+                    value = value.saturating_mul(10).saturating_add(digit);
+                    in_number = true;
+                } else if in_number {
+                    if value <= 5 {
+                        return true;
+                    }
+                    value = 0;
+                    in_number = false;
+                }
+            }
+            if in_number && value <= 5 {
+                return true;
+            }
+        }
+        text.split_once(':')
+            .and_then(|(_, seconds)| {
+                let digits: String = seconds.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+                digits.parse::<u32>().ok()
+            })
+            .is_some_and(|seconds| seconds <= 5)
+    })
+}
+
 /// 快速扫描只用于直播入口倒计时，避免普通广告一直高频 OCR。
 pub fn qishui_scan_interval_ms(boxes: &[OcrTextBox], normal_ms: u64) -> u64 {
     if boxes.iter().any(|item| item.text.contains("进入直播间") && item.text.chars().any(|ch| ch.is_ascii_digit()))
@@ -249,6 +282,16 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn final_ad_countdown_suppresses_visual_cursor_tracking_only_at_five_seconds_or_less() {
+        assert!(qishui_final_countdown_active(&[b("剩余 5 秒", 0.0)]));
+        assert!(qishui_final_countdown_active(&[b("4s", 0.0)]));
+        assert!(qishui_final_countdown_active(&[b("00:05", 0.0)]));
+        assert!(qishui_final_countdown_active(&[b("00:00", 0.0)]));
+        assert!(!qishui_final_countdown_active(&[b("剩余 6 秒", 0.0)]));
+        assert!(!qishui_final_countdown_active(&[b("广告播放中 25 秒", 0.0)]));
+    }
+
     fn countdown_uses_fast_polling_only_for_live_prompt() {
         assert_eq!(qishui_scan_interval_ms(&[b("4s后进入直播间取消", 0.0)], 3000), 300);
         assert_eq!(qishui_scan_interval_ms(&[b("广告播放中 12 秒", 0.0)], 3000), 3000);
