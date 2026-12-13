@@ -57,6 +57,31 @@ fn preserve_failed_capture(path: &Path, frame_id: u64) -> std::io::Result<PathBu
     store.save_raw_image(timestamp, frame_id, extension, &bytes)
 }
 
+/// Run OCR on an in-memory RGB frame; save a PNG only after a failed attempt.
+pub fn recognize_frame_with_options<T, E, F>(image: image::RgbImage, frame_id: u64, save_failed_screenshot: bool, recognize: F) -> Result<T, E>
+where E: std::fmt::Display, F: FnOnce(&image::RgbImage) -> Result<T, E> {
+    let result = recognize(&image);
+    if result.is_err() && save_failed_screenshot {
+        if let Err(error) = preserve_failed_frame(&image, frame_id) {
+            tracing::warn!("无法保存 OCR 失败帧: {error}");
+        }
+    }
+    result
+}
+pub fn recognize_frame<T, E, F>(image: image::RgbImage, frame_id: u64, recognize: F) -> Result<T, E>
+where E: std::fmt::Display, F: FnOnce(&image::RgbImage) -> Result<T, E> {
+    recognize_frame_with_options(image, frame_id, true, recognize)
+}
+fn preserve_failed_frame(image: &image::RgbImage, frame_id: u64) -> anyhow::Result<PathBuf> {
+    use std::io::Cursor;
+    let mut bytes = Vec::new();
+    image::DynamicImage::ImageRgb8(image.clone()).write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)?;
+    let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+    let root = std::env::current_dir()?;
+    let store = phone_automation::DebugArtifactStore::new(root, "OCR诊断")?;
+    Ok(store.save_raw_image(timestamp, frame_id, "png", &bytes)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
