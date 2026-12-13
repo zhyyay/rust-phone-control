@@ -1294,42 +1294,51 @@ fn render_bluetooth_panel(
 
     #[cfg(windows)]
     crate::logging::startup_checkpoint("bluetooth panel: device selector built");
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: before direction controls");
     let direction_label = |value: u8| match value % 4 {
         0 => "上", 1 => "右", 2 => "下", _ => "左",
     };
-    panel = panel.child(
-        div().flex().flex_col().gap_2().pt_2()
-            .border_t_1().border_color(gpui_kit::rgb(0xE5E7EB))
-            .child(Label::new("鼠标方向校准"))
-            .child(div().flex().items_center().justify_between()
-                .child(Label::new(format!("竖屏：{}", direction_label(app.app_settings.bluetooth_portrait_direction))))
-                .child(Button::new("ble-portrait-direction").label("切换方向").ghost().compact()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.app_settings.bluetooth_portrait_direction = (this.app_settings.bluetooth_portrait_direction + 1) % 4;
-                        match this.app_settings.save() {
-                            Ok(()) => {
-                                apply_mouse_orientation_settings(&this.app_settings);
-                                this.ble_connection_status = "竖屏鼠标方向已保存".to_owned();
-                            }
-                            Err(error) => this.ble_connection_status = format!("方向设置保存失败：{error}"),
-                        }
-                        cx.notify();
-                    }))))
-            .child(div().flex().items_center().justify_between()
-                .child(Label::new(format!("横屏：{}", direction_label(app.app_settings.bluetooth_landscape_direction))))
-                .child(Button::new("ble-landscape-direction").label("切换方向").ghost().compact()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.app_settings.bluetooth_landscape_direction = (this.app_settings.bluetooth_landscape_direction + 1) % 4;
-                        match this.app_settings.save() {
-                            Ok(()) => {
-                                apply_mouse_orientation_settings(&this.app_settings);
-                                this.ble_connection_status = "横屏鼠标方向已保存".to_owned();
-                            }
-                            Err(error) => this.ble_connection_status = format!("方向设置保存失败：{error}"),
-                        }
-                        cx.notify();
-                    }))))
-    );
+    let portrait_direction_row = div().flex().items_center().justify_between()
+        .child(Label::new(format!("竖屏：{}", direction_label(app.app_settings.bluetooth_portrait_direction))))
+        .child(Button::new("ble-portrait-direction").label("切换方向").ghost().compact()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.app_settings.bluetooth_portrait_direction = (this.app_settings.bluetooth_portrait_direction + 1) % 4;
+                match this.app_settings.save() {
+                    Ok(()) => {
+                        apply_mouse_orientation_settings(&this.app_settings);
+                        this.ble_connection_status = "竖屏鼠标方向已保存".to_owned();
+                    }
+                    Err(error) => this.ble_connection_status = format!("方向设置保存失败：{error}"),
+                }
+                cx.notify();
+            })));
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: portrait direction row built");
+    let landscape_direction_row = div().flex().items_center().justify_between()
+        .child(Label::new(format!("横屏：{}", direction_label(app.app_settings.bluetooth_landscape_direction))))
+        .child(Button::new("ble-landscape-direction").label("切换方向").ghost().compact()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.app_settings.bluetooth_landscape_direction = (this.app_settings.bluetooth_landscape_direction + 1) % 4;
+                match this.app_settings.save() {
+                    Ok(()) => {
+                        apply_mouse_orientation_settings(&this.app_settings);
+                        this.ble_connection_status = "横屏鼠标方向已保存".to_owned();
+                    }
+                    Err(error) => this.ble_connection_status = format!("方向设置保存失败：{error}"),
+                }
+                cx.notify();
+            })));
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: landscape direction row built");
+    let direction_panel = div().flex().flex_col().gap_2().pt_2()
+        .border_t_1().border_color(gpui_kit::rgb(0xE5E7EB))
+        .child(Label::new("鼠标方向校准"))
+        .child(portrait_direction_row)
+        .child(landscape_direction_row);
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: direction panel built");
+    panel = panel.child(direction_panel);
 
     #[cfg(windows)]
     crate::logging::startup_checkpoint("bluetooth panel: direction controls built");
