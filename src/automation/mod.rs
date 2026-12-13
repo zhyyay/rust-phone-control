@@ -10,6 +10,7 @@ mod task_runner;
 mod task_scheduler;
 mod task_history;
 mod qishui_flow;
+mod qishui_browse;
 #[cfg(windows)]
 mod pointer;
 
@@ -35,3 +36,4 @@ pub use task_history::{TaskHistoryRecord, TaskHistoryStore};
 pub use pointer::{CursorDetection, detect_cursor_in_file, detect_cursor_in_file_near, detect_cursor_in_rgb_image, detect_cursor_in_rgb_image_near};
 
 pub use qishui_flow::{plan_qishui_action, qishui_final_countdown_active, qishui_scan_interval_ms, QishuiAction, QishuiActionKind, QishuiAdState};
+pub use qishui_browse::{detect_browse_countdown, parse_daily_browse_progress, BrowseAction, BrowseCountdown, BrowsePhase, DailyBrowseProgress, QishuiBrowseFlow, QISHUI_BROWSE_DAILY_LIMIT, QISHUI_BROWSE_SCROLL_INTERVAL_MS};
