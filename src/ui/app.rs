@@ -2393,6 +2393,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     let runner = Arc::new(Mutex::new(crate::automation::TaskRunner::new()));
                     let mut consecutive_failures = 0u32;
                     let mut previous_cursor_center: Option<(f32, f32)> = None;
+                    let mut previous_frame_was_final_countdown = false;
                     let mut reward_success_close_attempts = 0u8;
                     let mut last_action_signature: Option<(crate::automation::QishuiActionKind, i32, i32)> = None;
                     let mut ad_started_at: Option<std::time::Instant> = None;
@@ -2415,8 +2416,6 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 let window = slot.as_ref().ok_or_else(|| anyhow::anyhow!("截图阶段：预览窗口尚未准备好"))?;
                                 anyhow::Context::context(window.capture_for_ocr(), "截图阶段")?
                             };
-                            let cursor_detection = crate::automation::detect_cursor_in_rgb_image_near(&frame, previous_cursor)
-                                .ok().flatten();
                             let update = frame_runner
                                 .lock()
                                 .map_err(|_| anyhow::anyhow!("任务执行器状态不可用"))?
@@ -2427,11 +2426,24 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                         .map(|(backend, text, performance, boxes)| (backend, text, performance.inference_ms, boxes)),
                                 )
                                 .map_err(|error| anyhow::anyhow!("OCR阶段：{error}"))?;
-                            Ok::<_, anyhow::Error>((update, cursor_detection))
+                            let final_countdown = crate::automation::qishui_final_countdown_active(&update.boxes);
+                            let cursor_detection = if final_countdown {
+                                None
+                            } else {
+                                crate::automation::detect_cursor_in_rgb_image_near(
+                                    &frame,
+                                    if previous_frame_was_final_countdown { None } else { previous_cursor },
+                                ).ok().flatten()
+                            };
+                            Ok::<_, anyhow::Error>((update, cursor_detection, final_countdown))
                         }).await;
                         let mut scan_interval_ms = scheduler.interval().as_millis() as u64;
                         match result {
-                            Ok((update, cursor_detection)) => {
+                            Ok((update, cursor_detection, final_countdown)) => {
+                                previous_frame_was_final_countdown = final_countdown;
+                                if final_countdown {
+                                    tracing::info!("Qishui final countdown detected; preserving last known BLE pointer position and skipping visual cursor detection");
+                                }
                                 if let Some(cursor) = cursor_detection {
                                     previous_cursor_center = Some((cursor.center_x, cursor.center_y));
                                     tracing::debug!(
@@ -2578,6 +2590,8 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                             "OpenCV 鼠标检测：中心 ({:.1}, {:.1})；半径 {:.1}px；候选评分 {:.2}",
                                             cursor.center_x, cursor.center_y, cursor.radius, cursor.score
                                         ));
+                                    } else if final_countdown {
+                                        app.task_panel.push_log("广告最后 5 秒：页面隐藏鼠标圆点，保留上次有效坐标；继续 OCR 定位，不等待圆点出现");
                                     } else {
                                         app.task_panel.push_log("OpenCV 暂未可靠检测到鼠标圆点，本帧不进行视觉纠偏");
                                     }
