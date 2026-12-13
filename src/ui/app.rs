@@ -2417,6 +2417,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     let mut consecutive_failures = 0u32;
                     let mut previous_cursor_center: Option<(f32, f32)> = None;
                     let mut reward_success_close_clicked = false;
+                    let mut last_action_signature: Option<(crate::automation::QishuiActionKind, i32, i32)> = None;
                     // (expected x, expected y, BLE generation, remaining capture attempts)
                     let mut pending_pointer_verification: Option<(f32, f32, u64, u8)> = None;
                     loop {
@@ -2468,6 +2469,10 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                     );
                                 }
                                 consecutive_failures = 0;
+                                let scan_interval_ms = crate::automation::qishui_scan_interval_ms(
+                                    &update.boxes,
+                                    scheduler.interval().as_millis() as u64,
+                                );
                                 let frame_is_reward_success = update.update.summary.contains("RewardSuccessPopup");
                                 let should_dismiss_reward_success = frame_is_reward_success && !reward_success_close_clicked;
                                 if !frame_is_reward_success {
@@ -2577,70 +2582,76 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                 } else {
                                                     app.task_panel.push_log("领取成功弹窗：未检测到鼠标圆点，使用最近一次校准坐标定位文字区域");
                                                 }
-                                                // For the reward-success popup, only move into the OCR title area.
-                                                // Do not require an X glyph or click: the title box itself is a broad target.
-                                                if should_dismiss_reward_success {
-                                                    let target = crate::automation::propose_text_target(
-                                                        &app.latest_ocr_boxes, "领取成功", frame_width, frame_height, 0.45, None,
-                                                    ).ok().flatten();
-                                                    if let Some(target) = target {
-                                                        let move_generation = rust_phone_control::input::ble::desktop::subscription_generation();
-                                                        if move_generation == generation
-                                                            && rust_phone_control::input::ble::desktop::ensure_input_ready().is_ok()
+                                                // One action per OCR frame, following the reference watcher's global priority.
+                                                // All actions are sent only through the explicitly bound BLE HID peer.
+                                                let action = crate::automation::plan_qishui_action(
+                                                    &app.latest_ocr_boxes, frame_width, frame_height,
+                                                );
+                                                if let Some(action) = action {
+                                                    let signature = (
+                                                        action.kind,
+                                                        action.x.round() as i32,
+                                                        action.y.round() as i32,
+                                                    );
+                                                    if last_action_signature != Some(signature) {
+                                                        if cursor_detection.is_none() {
+                                                            app.task_panel.push_log(format!(
+                                                                "自动操作暂缓：识别到「{}」，但本帧未检测到鼠标圆点，先不点击",
+                                                                action.label
+                                                            ));
+                                                        } else if generation == 0
+                                                            || generation != app.pointer_calibration_generation
+                                                            || !input_ready
                                                         {
+                                                            app.task_panel.push_log(format!(
+                                                                "自动操作取消：识别到「{}」，但 BLE 未就绪或订阅代次不匹配",
+                                                                action.label
+                                                            ));
+                                                        } else {
+                                                            let nx = (action.x / frame_width.max(1) as f32).clamp(0.0, 1.0);
+                                                            let ny = (action.y / frame_height.max(1) as f32).clamp(0.0, 1.0);
                                                             match rust_phone_control::input::ble::desktop::move_pointer_to_normalized(
-                                                                target.normalized_x as f64, target.normalized_y as f64,
+                                                                nx as f64, ny as f64,
                                                             ) {
                                                                 Ok(()) => {
-                                                                    reward_success_close_clicked = true;
-                                                                    pending_pointer_verification = Some((
-                                                                        target.source_x,
-                                                                        target.source_y,
-                                                                        generation,
-                                                                        3,
-                                                                    ));
-                                                                    app.task_panel.push_log(format!(
-                                                                        "领取成功弹窗：已发送移动到「{}」中心 ({:.1}, {:.1})；等待后续截图校验落点，本次只移动、不点击",
-                                                                        target.text, target.source_x, target.source_y
-                                                                    ));
+                                                                    // Movement and click are queued in order on the BLE worker.
+                                                                    match rust_phone_control::input::ble::desktop::left_click() {
+                                                                        Ok(()) => {
+                                                                            last_action_signature = Some(signature);
+                                                                            app.task_panel.push_log(format!(
+                                                                                "汽水自动操作：{:?} · 「{}」置信度 {:.1}% · 目标 ({:.1},{:.1}) / {}×{} · 已发送 BLE 移动并点击",
+                                                                                action.kind, action.label, action.confidence * 100.0,
+                                                                                action.x, action.y, frame_width, frame_height
+                                                                            ));
+                                                                            tracing::info!(
+                                                                                action = ?action.kind,
+                                                                                label = %action.label,
+                                                                                confidence = action.confidence,
+                                                                                x = action.x,
+                                                                                y = action.y,
+                                                                                "Qishui state-machine BLE click queued"
+                                                                            );
+                                                                        }
+                                                                        Err(error) => app.task_panel.push_log(format!(
+                                                                            "汽水自动操作失败：已移动到「{}」，但 BLE 点击失败：{error}",
+                                                                            action.label
+                                                                        )),
+                                                                    }
                                                                 }
-                                                                Err(error) => app.task_panel.push_log(format!("领取成功文字区域移动失败：{error}")),
+                                                                Err(error) => app.task_panel.push_log(format!(
+                                                                    "汽水自动操作失败：移动到「{}」失败：{error}",
+                                                                    action.label
+                                                                )),
                                                             }
-                                                        } else {
-                                                            app.task_panel.push_log("领取成功文字已识别，但 BLE 未就绪或订阅已变化，未移动");
                                                         }
                                                     } else {
-                                                        app.task_panel.push_log("本帧未识别到「领取成功」文字框，暂不移动");
+                                                        app.task_panel.push_log(format!(
+                                                            "汽水状态机：当前「{}」动作已发送，等待页面状态变化，不重复点击",
+                                                            action.label
+                                                        ));
                                                     }
-                                                }
-                                                // Retention dialogs are handled as a global overlay before ordinary page controls.
-                                                // Move the BLE cursor to the recognized action only; the user performs the click.
-                                                let has_retention_dialog = app.latest_ocr_boxes.iter().any(|item| item.text.contains("坚持退出"));
-                                                let target_label = crate::automation::select_qishui_pointer_target(&app.latest_ocr_boxes);
-                                                if let Some(label) = target_label {
-                                                    match crate::automation::plan_pointer_move_to_text_left(
-                                                        &app.latest_ocr_boxes, label, frame_width, frame_height, 0.60, 12.0, pointer,
-                                                    ) {
-                                                        Ok(Some((text, confidence, plan))) => {
-                                                            let dx = plan.dx;
-                                                            let dy = plan.dy;
-                                                            let target = plan.to;
-                                                            if dx != 0 || dy != 0 {
-                                                                match crate::automation::execute_pointer_move(plan, pointer) {
-                                                                    Ok(()) => app.task_panel.push_log(format!(
-                                                                        "OCR 指针移动：识别「{}」({:.0}%)，目标文字左侧 12px；坐标 ({}, {})；位移 ({}, {})；等待人工点击",
-                                                                        text, confidence * 100.0, target.x, target.y, dx, dy
-                                                                    )),
-                                                                    Err(error) => app.task_panel.push_log(format!("OCR 指针定位失败：{error}")),
-                                                                }
-                                                            }
-                                                        }
-                                                        Ok(None) => {}
-                                                        Err(error) => app.task_panel.push_log(format!("OCR 指针定位失败：{error}")),
-                                                    }
-                                                }
-                                                if has_retention_dialog {
-                                                    app.task_panel.push_log("全局弹窗：检测到「坚持退出」；已优先定位继续观看/领取奖励按钮，不自动点击");
+                                                } else {
+                                                    last_action_signature = None;
                                                 }
                                             }
                                         } else if app.latest_ocr_boxes.iter().any(|item| item.text.contains("领时长")) {
@@ -2687,7 +2698,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 }
                             }
                         }
-                        cx.background_executor().timer(scheduler.interval()).await;
+                        cx.background_executor().timer(std::time::Duration::from_millis(scan_interval_ms)).await;
                     }
                 });
                 this.qishui_task = Some(task); cx.notify();
