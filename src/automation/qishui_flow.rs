@@ -119,8 +119,12 @@ pub fn plan_qishui_action(boxes: &[OcrTextBox], width: u32, height: u32) -> Opti
     // visual anchor used by the reference watcher; never use a screen constant.
     let has_reward_success = boxes.iter().any(|item| valid(item, width, height)
         && (item.text.contains("领取成功") || item.text.contains("奖励已到账") || item.text.contains("金币已到账")));
-    let in_live_room = !has_reward_success && boxes.iter().any(|item| valid(item, width, height)
+    let has_live_chat_marker = boxes.iter().any(|item| valid(item, width, height)
         && (item.text.contains("说点什么") || item.text.contains("本场点赞")));
+    let has_follow_and_live_marker = find(boxes, "关注", width, height).is_some()
+        && boxes.iter().any(|item| valid(item, width, height)
+            && (item.text.contains("本场点赞") || item.text.contains("直播中")));
+    let in_live_room = !has_reward_success && (has_live_chat_marker || has_follow_and_live_marker);
     if in_live_room {
         if let Some(item) = boxes.iter().filter(|item| valid(item, width, height)
             && item.left / width as f32 >= 0.68
