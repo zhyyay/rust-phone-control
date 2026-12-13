@@ -117,7 +117,9 @@ pub fn plan_qishui_action(boxes: &[OcrTextBox], width: u32, height: u32) -> Opti
     // If already inside a live room, prefer an OCR-detected close glyph.
     // Otherwise use the right edge of the visible Follow control as the same
     // visual anchor used by the reference watcher; never use a screen constant.
-    let in_live_room = boxes.iter().any(|item| valid(item, width, height)
+    let has_reward_success = boxes.iter().any(|item| valid(item, width, height)
+        && (item.text.contains("领取成功") || item.text.contains("奖励已到账") || item.text.contains("金币已到账")));
+    let in_live_room = !has_reward_success && boxes.iter().any(|item| valid(item, width, height)
         && (item.text.contains("说点什么") || item.text.contains("本场点赞")));
     if in_live_room {
         if let Some(item) = boxes.iter().filter(|item| valid(item, width, height)
