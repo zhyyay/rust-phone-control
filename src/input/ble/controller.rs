@@ -642,6 +642,11 @@ impl BleInputController {
         self.service.subscription_generation()
     }
 
+    /// Returns all distinct Windows device IDs currently subscribing to HID reports.
+    pub fn subscribed_device_ids(&self) -> Vec<String> {
+        self.service.subscribed_device_ids()
+    }
+
     /// Returns the Windows device ID of the active HID host when both reports are ready.
     pub fn connected_device_id(&self) -> Option<String> {
         self.service.connected_device_id()
