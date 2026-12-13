@@ -1978,42 +1978,29 @@ impl IPhoneMirrorPreviewWindow {
         Ok(())
     }
 
-    /// Capture the composed iPhoneMirror preview directly with Win32 GDI.
-    /// This avoids launching PowerShell/System.Drawing for every OCR request.
-    pub(crate) fn capture_for_ocr(&self) -> anyhow::Result<(std::path::PathBuf, u128)> {
-        use std::{fs::File, io::Write, time::Instant};
-
-        if self.hwnd == 0 {
-            bail!("iPhone 预览窗口尚未创建");
-        }
+    /// Capture the visible preview into an in-memory RGB frame for OCR.
+    /// This removes the temporary BMP round-trip. Capture still uses the visible
+    /// desktop rectangle; this is not yet a direct decoder-frame callback.
+    pub(crate) fn capture_for_ocr(&self) -> anyhow::Result<(image::RgbImage, u128)> {
+        use std::time::Instant;
+        if self.hwnd == 0 { bail!("iPhone 预览窗口尚未创建"); }
         let hwnd = HWND(self.hwnd as *mut c_void);
-        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
-            bail!("iPhone 预览窗口已经关闭");
-        }
-
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() { bail!("iPhone 预览窗口已经关闭"); }
         let mut rect = RECT::default();
-        unsafe {
-            windows_062::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rect)
-        }.context("读取 iPhone 预览窗口位置失败")?;
+        unsafe { windows_062::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rect) }
+            .context("读取 iPhone 预览窗口位置失败")?;
         let width = rect.right - rect.left;
         let height = rect.bottom - rect.top;
-        if width < 16 || height < 16 {
-            bail!("当前没有可识别的 iPhone 画面，请先连接并开始投屏");
-        }
-
+        if width < 16 || height < 16 { bail!("当前没有可识别的 iPhone 画面，请先连接并开始投屏"); }
         let started = Instant::now();
         let width_u = width as u32;
         let height_u = height as u32;
-        let byte_len = (width_u as usize)
-            .checked_mul(height_u as usize)
+        let byte_len = (width_u as usize).checked_mul(height_u as usize)
             .and_then(|pixels| pixels.checked_mul(4))
             .filter(|len| *len <= 512 * 1024 * 1024)
             .ok_or_else(|| anyhow!("投屏画面尺寸过大，无法截图"))?;
-
         let screen_dc = unsafe { ocr_gdi::GetDC(std::ptr::null_mut()) };
-        if screen_dc.is_null() {
-            bail!("获取桌面设备上下文失败");
-        }
+        if screen_dc.is_null() { bail!("获取桌面设备上下文失败"); }
         let memory_dc = unsafe { ocr_gdi::CreateCompatibleDC(screen_dc) };
         if memory_dc.is_null() {
             unsafe { ocr_gdi::ReleaseDC(std::ptr::null_mut(), screen_dc) };
@@ -2021,19 +2008,11 @@ impl IPhoneMirrorPreviewWindow {
         }
         let bitmap = unsafe { ocr_gdi::CreateCompatibleBitmap(screen_dc, width, height) };
         if bitmap.is_null() {
-            unsafe {
-                ocr_gdi::DeleteDC(memory_dc);
-                ocr_gdi::ReleaseDC(std::ptr::null_mut(), screen_dc);
-            }
+            unsafe { ocr_gdi::DeleteDC(memory_dc); ocr_gdi::ReleaseDC(std::ptr::null_mut(), screen_dc); }
             bail!("创建截图位图失败");
         }
         let previous = unsafe { ocr_gdi::SelectObject(memory_dc, bitmap) };
-        let copied = unsafe {
-            ocr_gdi::BitBlt(
-                memory_dc, 0, 0, width, height, screen_dc, rect.left, rect.top,
-                ocr_gdi::SRCCOPY | ocr_gdi::CAPTUREBLT,
-            )
-        };
+        let copied = unsafe { ocr_gdi::BitBlt(memory_dc, 0, 0, width, height, screen_dc, rect.left, rect.top, ocr_gdi::SRCCOPY | ocr_gdi::CAPTUREBLT) };
         if copied == 0 {
             unsafe {
                 ocr_gdi::SelectObject(memory_dc, previous);
@@ -2043,75 +2022,32 @@ impl IPhoneMirrorPreviewWindow {
             }
             bail!("GDI 抓取投屏画面失败");
         }
-
         let mut pixels = vec![0u8; byte_len];
         let mut info = ocr_gdi::BitmapInfo {
             header: ocr_gdi::BitmapInfoHeader {
                 size: std::mem::size_of::<ocr_gdi::BitmapInfoHeader>() as u32,
-                width,
-                height: -height,
-                planes: 1,
-                bit_count: 32,
-                compression: ocr_gdi::BI_RGB,
-                size_image: byte_len as u32,
-                x_pels_per_meter: 0,
-                y_pels_per_meter: 0,
-                clr_used: 0,
-                clr_important: 0,
+                width, height: -height, planes: 1, bit_count: 32,
+                compression: ocr_gdi::BI_RGB, size_image: byte_len as u32,
+                x_pels_per_meter: 0, y_pels_per_meter: 0, clr_used: 0, clr_important: 0,
             },
             colors: [0],
         };
-        unsafe {
-            ocr_gdi::SelectObject(memory_dc, previous);
-        }
-        let rows = unsafe {
-            ocr_gdi::GetDIBits(
-                screen_dc,
-                bitmap,
-                0,
-                height_u,
-                pixels.as_mut_ptr().cast(),
-                &mut info,
-                ocr_gdi::DIB_RGB_COLORS,
-            )
-        };
+        unsafe { ocr_gdi::SelectObject(memory_dc, previous); }
+        let rows = unsafe { ocr_gdi::GetDIBits(screen_dc, bitmap, 0, height_u, pixels.as_mut_ptr().cast(), &mut info, ocr_gdi::DIB_RGB_COLORS) };
         unsafe {
             ocr_gdi::DeleteObject(bitmap);
             ocr_gdi::DeleteDC(memory_dc);
             ocr_gdi::ReleaseDC(std::ptr::null_mut(), screen_dc);
         }
-        if rows != height {
-            bail!("读取截图像素失败：仅取得 {rows}/{height} 行");
-        }
-
-        // Write a simple 32-bit uncompressed BMP. RapidOCR decodes the file
-        // directly; no PNG encoder or external image utility is required.
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .context("读取系统时间失败")?
-            .as_millis();
-        let path = std::env::temp_dir().join(format!("rust-phone-control-ocr-{timestamp}.bmp"));
-        let file_size = 54u32.checked_add(byte_len as u32)
-            .ok_or_else(|| anyhow!("截图文件过大"))?;
-        let mut file = File::create(&path).context("创建 OCR 临时截图失败")?;
-        file.write_all(b"BM")?;
-        file.write_all(&file_size.to_le_bytes())?;
-        file.write_all(&[0u8; 4])?;
-        file.write_all(&54u32.to_le_bytes())?;
-        file.write_all(&40u32.to_le_bytes())?;
-        file.write_all(&width.to_le_bytes())?;
-        file.write_all(&(-height).to_le_bytes())?;
-        file.write_all(&1u16.to_le_bytes())?;
-        file.write_all(&32u16.to_le_bytes())?;
-        file.write_all(&0u32.to_le_bytes())?;
-        file.write_all(&(byte_len as u32).to_le_bytes())?;
-        file.write_all(&[0u8; 16])?;
-        file.write_all(&pixels)?;
-        file.flush()?;
-
+        if rows != height { bail!("读取截图像素失败：仅取得 {rows}/{height} 行"); }
+        let mut rgb = Vec::with_capacity(width_u as usize * height_u as usize * 3);
+        for pixel in pixels.chunks_exact(4) { rgb.extend_from_slice(&[pixel[2], pixel[1], pixel[0]]); }
+        let image = image::RgbImage::from_raw(width_u, height_u, rgb)
+            .ok_or_else(|| anyhow!("无法将投屏像素转换为 RGB 图像"))?;
         let capture_ms = started.elapsed().as_millis();
-        tracing::info!(width, height, capture_ms, "Captured iPhone preview frame for OCR using native GDI");
-        Ok((path, capture_ms))
+        tracing::info!(width, height, capture_ms, bytes = image.as_raw().len(), source = "visible_preview_gdi",
+            "Captured iPhone preview pixels into memory for OCR");
+        Ok((image, capture_ms))
     }
 
     /// Save the currently visible iPhoneMirror preview surface as a PNG screenshot.
