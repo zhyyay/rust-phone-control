@@ -120,13 +120,32 @@ pub fn plan_qishui_action(boxes: &[OcrTextBox], width: u32, height: u32) -> Opti
             let (x, y) = center(item);
             return Some(action(item, "直播间关闭", QishuiAdState::LiveCancelPrompt, QishuiActionKind::ExitLiveRoom, x, y));
         }
-        if let Some(item) = find(boxes, "关注", width, height) {
-            let x = (item.left + item.width + item.height * 0.55).clamp(0.0, width as f32 - 1.0);
+        // Method 1: viewer count (3-5 digits) in the top 15%, then +40px.
+        if let Some(item) = boxes.iter().filter(|item| valid(item, width, height)
+            && item.text.chars().all(|ch| ch.is_ascii_digit())
+            && (3..=5).contains(&item.text.len())
+            && item.top + item.height / 2.0 < height as f32 * 0.15)
+            .max_by(|a, b| a.confidence.total_cmp(&b.confidence))
+        {
+            let x = (item.left + item.width + 40.0).clamp(0.0, width as f32 - 1.0);
             let y = item.top + item.height / 2.0;
-            if x / width as f32 >= 0.72 && y <= height as f32 * 0.45 {
-                return Some(action(item, "直播间退出区域（关注按钮右侧）", QishuiAdState::LiveCancelPrompt, QishuiActionKind::ExitLiveRoom, x, y));
-            }
+            return Some(action(item, "直播间退出区域（观众数右侧）", QishuiAdState::LiveCancelPrompt, QishuiActionKind::ExitLiveRoom, x, y));
         }
+        // Method 2: follow button right side +200px.
+        if let Some(item) = find(boxes, "关注", width, height) {
+            let x = (item.left + item.width + 200.0).clamp(0.0, width as f32 - 1.0);
+            let y = item.top + item.height / 2.0;
+            return Some(action(item, "直播间退出区域（关注按钮右侧）", QishuiAdState::LiveCancelPrompt, QishuiActionKind::ExitLiveRoom, x, y));
+        }
+        // Method 3: same fallback ratio as the reference watcher.
+        return Some(QishuiAction {
+            state: QishuiAdState::LiveCancelPrompt,
+            kind: QishuiActionKind::ExitLiveRoom,
+            label: "直播间退出区域（右上角兜底）".to_owned(),
+            x: width as f32 * 0.90,
+            y: height as f32 * 0.10,
+            confidence: 0.0,
+        });
     }
 
     if let Some(item) = boxes.iter().filter(|item| valid(item, width, height)
