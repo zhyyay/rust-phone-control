@@ -2345,7 +2345,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 if frame_width == 0 || frame_height == 0 {
                                     anyhow::bail!("OCR 截图尺寸无效：{}×{}", frame_width, frame_height);
                                 }
-                                let homepage_metrics = crate::automation::HomeMetrics::from_ocr(&text);
+                                let homepage_metrics = crate::automation::HomeMetrics::from_ocr_boxes(&boxes);
                                 if homepage_metrics.free_listen_limit_reached() {
                                     return Ok::<_, anyhow::Error>((
                                         backend,
@@ -2550,7 +2550,8 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 let _ = this.update(cx, |app, cx| {
                                     app.task_panel.record_frame();
                                     app.latest_ocr_boxes = update.boxes;
-                                    app.qishui_metrics.update_from(&update.update.metrics);
+                                    let frame_metrics = crate::automation::HomeMetrics::from_ocr_boxes(&update.boxes);
+                                    app.qishui_metrics.update_from(&frame_metrics);
 
                                     // Verify a previous OCR-directed move against a NEW screenshot.
                                     // The screenshot used to issue the move is necessarily stale.
