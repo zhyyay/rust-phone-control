@@ -2418,6 +2418,9 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     let mut previous_cursor_center: Option<(f32, f32)> = None;
                     let mut reward_success_close_clicked = false;
                     let mut last_action_signature: Option<(crate::automation::QishuiActionKind, i32, i32)> = None;
+                    let mut ad_started_at: Option<std::time::Instant> = None;
+                    let mut live_room_started_at: Option<std::time::Instant> = None;
+                    let mut reward_started_at: Option<std::time::Instant> = None;
                     // (expected x, expected y, BLE generation, remaining capture attempts)
                     let mut pending_pointer_verification: Option<(f32, f32, u64, u8)> = None;
                     loop {
@@ -2474,6 +2477,36 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                     &update.boxes,
                                     scheduler.interval().as_millis() as u64,
                                 );
+                                let now = std::time::Instant::now();
+                                let page_summary = update.update.summary.as_str();
+                                let mut flow_timeout_messages = Vec::new();
+                                if page_summary.contains("AdPlaying") {
+                                    let started = ad_started_at.get_or_insert(now);
+                                    if started.elapsed() >= std::time::Duration::from_secs(120) {
+                                        flow_timeout_messages.push("广告播放超时（120 秒），按参考流程返回空闲监控".to_owned());
+                                        ad_started_at = None;
+                                    }
+                                } else {
+                                    ad_started_at = None;
+                                }
+                                if page_summary.contains("LiveRoom") {
+                                    let started = live_room_started_at.get_or_insert(now);
+                                    if started.elapsed() >= std::time::Duration::from_secs(20) {
+                                        flow_timeout_messages.push("直播间退出超时（20 秒），停止本轮直播间处理并继续监控".to_owned());
+                                        live_room_started_at = None;
+                                    }
+                                } else {
+                                    live_room_started_at = None;
+                                }
+                                if page_summary.contains("RewardActionPopup") {
+                                    let started = reward_started_at.get_or_insert(now);
+                                    if started.elapsed() >= std::time::Duration::from_secs(15) {
+                                        flow_timeout_messages.push("奖励弹窗超时（15 秒），返回普通页面监控".to_owned());
+                                        reward_started_at = None;
+                                    }
+                                } else {
+                                    reward_started_at = None;
+                                }
                                 let frame_is_reward_success = update.update.summary.contains("RewardSuccessPopup");
                                 let should_dismiss_reward_success = frame_is_reward_success && !reward_success_close_clicked;
                                 if !frame_is_reward_success {
@@ -2538,6 +2571,9 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                     app.task_panel.set_status(update.update.summary.clone());
                                     app.task_panel.push_log(update.update.summary);
                                     app.task_panel.push_logs(update.update.entries);
+                                    for message in flow_timeout_messages {
+                                        app.task_panel.push_log(message);
+                                    }
                                     if let Some(cursor) = cursor_detection {
                                         app.task_panel.push_log(format!(
                                             "OpenCV 鼠标检测：中心 ({:.1}, {:.1})；半径 {:.1}px；候选评分 {:.2}",
