@@ -805,6 +805,7 @@ mod tests {
             buttons: MouseButtons::LEFT | MouseButtons::MIDDLE,
             modifiers: KeyModifiers::LEFT_ALT | KeyModifiers::LEFT_SHIFT,
             keys: [0x04, 0, 0, 0, 0, 0],
+            absolute_position: None,
         };
         state.reset();
         assert_eq!(state, ControllerInputState::default());
@@ -816,6 +817,7 @@ mod tests {
             buttons: MouseButtons::MIDDLE,
             modifiers: KeyModifiers::LEFT_CTRL,
             keys: [0x04, 0, 0, 0, 0, 0],
+            absolute_position: None,
         };
         state.apply(InputEvent::Scroll {
             horizontal: 0,
@@ -866,6 +868,7 @@ mod tests {
             buttons: MouseButtons::LEFT,
             modifiers: KeyModifiers::LEFT_SHIFT | KeyModifiers::RIGHT_CTRL,
             keys: [0x04, 0x05, 0, 0, 0, 0],
+            absolute_position: None,
         };
         state.apply(InputEvent::ReleaseAll);
         assert_eq!(state, ControllerInputState::default());
@@ -900,6 +903,7 @@ mod tests {
             buttons: MouseButtons::LEFT | MouseButtons::RIGHT,
             modifiers: KeyModifiers::LEFT_SHIFT | KeyModifiers::LEFT_CTRL,
             keys: [0x04, 0, 0, 0, 0, 0],
+            absolute_position: None,
         };
         let mut observed_generation = 4;
 
