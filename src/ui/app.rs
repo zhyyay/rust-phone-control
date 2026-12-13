@@ -2441,6 +2441,9 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     let mut live_room_started_at: Option<std::time::Instant> = None;
                     let mut reward_started_at: Option<std::time::Instant> = None;
                     let mut completed_ads = 0u32;
+                    // After choosing 「领取奖励」 on the retention popup, the app should return
+                    // to an ad-video page. Keep this transition pending until OCR confirms AdPlaying.
+                    let mut retention_claim_waiting_for_ad_page: Option<std::time::Instant> = None;
                     // The main ad workflow may finish at its daily limit; the entry monitor keeps scanning independently.
                     let mut main_task_stopped_for_daily_limit = false;
                     let mut free_listen_limit_logged = false;
@@ -2508,6 +2511,16 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 );
                                 let now = std::time::Instant::now();
                                 let page_summary = update.update.summary.as_str();
+                                let is_ad_video_page = page_summary.contains("AdPlaying");
+                                if let Some(claimed_at) = retention_claim_waiting_for_ad_page {
+                                    if is_ad_video_page {
+                                        tracing::info!("Retention reward claimed; OCR confirmed return to the ad-video page");
+                                        retention_claim_waiting_for_ad_page = None;
+                                    } else if claimed_at.elapsed() >= std::time::Duration::from_secs(20) {
+                                        tracing::warn!(page = %page_summary, "Retention reward was claimed, but the ad-video page was not detected within 20 seconds; keep monitoring without issuing a duplicate claim");
+                                        retention_claim_waiting_for_ad_page = None;
+                                    }
+                                }
                                 let daily_limit_reached = page_summary.contains("DailyLimitReached");
                                 let newly_reached_daily_limit = daily_limit_reached && !main_task_stopped_for_daily_limit;
                                 if daily_limit_reached { main_task_stopped_for_daily_limit = true; }
@@ -2753,9 +2766,14 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                                                     completed_ads = completed_ads.saturating_add(1);
                                                                                     reward_started_at = None;
                                                                                     ad_started_at = Some(std::time::Instant::now());
-                                                                                    app.task_panel.push_log(format!(
-                                                                                        "已完成第 {completed_ads} 个广告，等待下一条广告加载"
-                                                                                    ));
+                                                                                    if action.kind == crate::automation::QishuiActionKind::RetentionClaimReward {
+                                                                                        retention_claim_waiting_for_ad_page = Some(std::time::Instant::now());
+                                                                                        app.task_panel.push_log("已点击挽留弹窗「领取奖励」；等待汽水音乐重新进入广告视频页面，识别确认后继续按广告倒计时流程处理");
+                                                                                    } else {
+                                                                                        app.task_panel.push_log(format!(
+                                                                                            "已完成第 {completed_ads} 个广告，等待下一条广告加载"
+                                                                                        ));
+                                                                                    }
                                                                                 }
                                                                                 crate::automation::QishuiActionKind::EnterAd
                                                                                 | crate::automation::QishuiActionKind::ContinueWatching => {
