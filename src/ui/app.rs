@@ -1167,6 +1167,7 @@ fn render_bluetooth_panel(
     let advertising = ble::desktop::lifecycle_status() == "蓝牙广播中，等待 iPhone HID 订阅";
     let active_name = ble::desktop::connected_device_name();
     let active_id = ble::desktop::connected_device_id();
+    let connected_device_ids = ble::desktop::connected_device_ids();
     let saved_name = app.app_settings.bound_ble_device_name.as_deref().unwrap_or("iPhone");
     let saved_id = app.app_settings.bound_ble_device_id.as_deref().unwrap_or("尚未绑定");
     let has_saved_binding = app.app_settings.bound_ble_device_id.is_some();
@@ -1225,6 +1226,20 @@ fn render_bluetooth_panel(
                             .child(Label::new(status_text))),
                 ),
         );
+
+    if !connected_device_ids.is_empty() {
+        panel = panel.child(
+            div().flex().flex_col().gap_1().pt_2()
+                .border_t_1().border_color(gpui_kit::rgb(0xBFDBFE))
+                .child(Label::new(format!("已发现 {} 台蓝牙设备", connected_device_ids.len())))
+                .children(connected_device_ids.iter().enumerate().map(|(index, id)| {
+                    let suffix = id.chars().rev().take(8).collect::<String>().chars().rev().collect::<String>();
+                    div().text_size(px(12.)).text_color(gpui_kit::rgb(0x475569))
+                        .child(Label::new(format!("iPhone（设备 {}） · ID …{}", index + 1, suffix)))
+                }))
+                .child(Label::new("设备名称可能相同，以上使用 Windows 设备 ID 区分。多设备独立绑定与定向输入尚未启用。"))
+        );
+    }
 
     let direction_label = |value: u8| match value % 4 {
         0 => "上", 1 => "右", 2 => "下", _ => "左",
