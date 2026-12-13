@@ -166,7 +166,7 @@ fn reset_worker_observables_after_disconnect() {
     CONNECTION_STATE.store(0, Ordering::Release);
     *CONNECTED_DEVICE_ID.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner()) = None;
     *CONNECTED_DEVICE_NAME.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner()) = None;
-    *CONNECTED_DEVICE_IDS.get_or_init(|| Mutex::new(Vec::new())).lock().unwrap_or_else(|p| p.into_inner()).clear();
+    CONNECTED_DEVICE_IDS.get_or_init(|| Mutex::new(Vec::new())).lock().unwrap_or_else(|p| p.into_inner()).clear();
     SUBSCRIPTION_GENERATION.store(0, Ordering::Release);
     WORKER_STATE.store(WORKER_ERROR, Ordering::Release);
 }
@@ -381,7 +381,7 @@ fn spawn_worker() -> Result<WorkerSenders> {
                         Command::Stop => {
                             *CONNECTED_DEVICE_NAME.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner()) = None;
                             *CONNECTED_DEVICE_ID.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner()) = None;
-                            *CONNECTED_DEVICE_IDS.get_or_init(|| Mutex::new(Vec::new())).lock().unwrap_or_else(|p| p.into_inner()).clear();
+                            CONNECTED_DEVICE_IDS.get_or_init(|| Mutex::new(Vec::new())).lock().unwrap_or_else(|p| p.into_inner()).clear();
                             WORKER_STATE.store(WORKER_STOPPING, Ordering::Release);
                             if let Some(running) = controller.take() {
                                 let release_result = running
