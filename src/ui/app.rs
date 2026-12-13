@@ -2518,7 +2518,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                         retention_transition_message = Some("挽留奖励领取成功：已通过 OCR 确认重新进入广告视频页面，继续执行视频倒计时与后续领取流程".to_owned());
                                         retention_claim_waiting_for_ad_page = None;
                                     } else if claimed_at.elapsed() >= std::time::Duration::from_secs(20) {
-                                        retention_transition_message = Some(format!("领取奖励后 20 秒内未识别到广告视频页面（当前：{page_summary}）；继续监控，不重复点击领取奖励".to_owned()));
+                                        retention_transition_message = Some(format!("领取奖励后 20 秒内未识别到广告视频页面（当前：{page_summary}）；继续监控，不重复点击领取奖励"));
                                         retention_claim_waiting_for_ad_page = None;
                                     }
                                 }
