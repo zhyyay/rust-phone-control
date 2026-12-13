@@ -282,6 +282,9 @@ mod fallback_result_tests {
 pub struct PhoneControlApp {
     airplay_status: String,
     ble_connection_status: String,
+    /// Windows BLE device selected in the binding panel.
+    #[cfg(windows)]
+    selected_ble_device_id: Option<String>,
     show_connect_panel: bool,
     show_settings: bool,
     /// Selected item in the iPhoneMirror Fluent navigation rail.
@@ -1168,6 +1171,10 @@ fn render_bluetooth_panel(
     let active_name = ble::desktop::connected_device_name();
     let active_id = ble::desktop::connected_device_id();
     let connected_device_ids = ble::desktop::connected_device_ids();
+    let selected_device_id = app.selected_ble_device_id.clone()
+        .or_else(|| app.app_settings.bound_ble_device_id.clone())
+        .or_else(|| active_id.clone())
+        .or_else(|| connected_device_ids.first().cloned());
     let saved_name = app.app_settings.bound_ble_device_name.as_deref().unwrap_or("iPhone");
     let saved_id = app.app_settings.bound_ble_device_id.as_deref().unwrap_or("尚未绑定");
     let has_saved_binding = app.app_settings.bound_ble_device_id.is_some();
@@ -1238,6 +1245,34 @@ fn render_bluetooth_panel(
                         .child(Label::new(format!("iPhone（设备 {}） · ID …{}", index + 1, suffix)))
                 }))
                 .child(Label::new("设备名称可能相同，以上使用 Windows 设备 ID 区分。多设备独立绑定与定向输入尚未启用。"))
+        );
+    }
+
+    if !connected_device_ids.is_empty() {
+        panel = panel.child(
+            div().flex().flex_col().gap_2().pt_2()
+                .border_t_1().border_color(gpui_kit::rgb(0xBFDBFE))
+                .child(Label::new(format!("选择要绑定的蓝牙手机（{} 台）", connected_device_ids.len())))
+                .children(connected_device_ids.iter().enumerate().map(|(index, id)| {
+                    let id_for_click = id.clone();
+                    let suffix = id.chars().rev().take(10).collect::<String>().chars().rev().collect::<String>();
+                    let is_selected = selected_device_id.as_deref() == Some(id.as_str());
+                    let title = format!("{} iPhone（设备 {}） · …{}", if is_selected { "●" } else { "○" }, index + 1, suffix);
+                    Button::new(format!("ble-device-choice-{index}"))
+                        .label(title)
+                        .ghost()
+                        .compact()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.selected_ble_device_id = Some(id_for_click.clone());
+                            cx.notify();
+                        }))
+                }))
+                .child(Label::new("设备名称可能相同，请根据设备 ID 后缀选择正确的手机。"))
+        );
+    } else {
+        panel = panel.child(
+            div().pt_2().border_t_1().border_color(gpui_kit::rgb(0xBFDBFE))
+                .child(Label::new("尚未发现蓝牙 HID 设备，请先连接手机。"))
         );
     }
 
@@ -1349,13 +1384,20 @@ fn render_bluetooth_panel(
                 ))
                 .child(
                     Button::new("right-panel-bind-ble")
-                        .label(if ready { "确认绑定此 iPhone" } else if advertising { "等待 iPhone 连接…" } else { "启动蓝牙 HID" })
+                        .label(if ready { "确认绑定所选手机" } else if advertising { "等待 iPhone 连接…" } else { "启动蓝牙 HID" })
                         .primary()
                         .on_click(cx.listener(|this, _, _, cx| {
                             if ble::desktop::connection_state() == BleConnectionState::Ready {
-                                let device_id = ble::desktop::connected_device_id();
+                                let device_id = this.selected_ble_device_id.clone()
+                                    .or_else(|| ble::desktop::connected_device_id());
+                                let active_id = ble::desktop::connected_device_id();
                                 let device_name = ble::desktop::connected_device_name();
                                 if let Some(device_id) = device_id {
+                                    if active_id.as_deref() != Some(device_id.as_str()) {
+                                        this.ble_connection_status = "已选择该设备，但当前 BLE 输入通道尚不能定向绑定多台手机；为避免控制错设备，暂不授权输入".to_owned();
+                                        cx.notify();
+                                        return;
+                                    }
                                     let previous_id = this.app_settings.bound_ble_device_id.clone();
                                     let previous_name = this.app_settings.bound_ble_device_name.clone();
                                     this.app_settings.bound_ble_device_id = Some(device_id.clone());
@@ -2657,7 +2699,7 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                     .bg(gpui_kit::rgb(0xFFFFFF)).border_1().border_color(gpui_kit::rgb(0xE5E7EB))
                     .child(Label::new("蓝牙 HID"))
                     .child(Label::new(bluetooth_status))
-                    .child(Label::new("先启动蓝牙 HID，在 iPhone 辅助触控中连接电脑。检测到 HID 订阅后，必须手动绑定当前 iPhone 才会开放输入。"))
+                    .child(Label::new("先启动蓝牙 HID，在 iPhone 辅助触控中连接电脑。选择设备后确认绑定；多设备定向输入尚未完成，暂不允许绑定非当前活动通道。"))
                     .child(Label::new(format!("已绑定设备：{}", app.app_settings.bound_ble_device_name.as_deref().unwrap_or("未绑定"))))
                     .child(Button::new("settings-bind-current-ble").label("绑定当前连接的 iPhone")
                         .on_click(cx.listener(|this, _, _, cx| {
