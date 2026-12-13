@@ -1692,21 +1692,42 @@ fn render_bluetooth_panel(_: &PhoneControlApp, _: &Context<PhoneControlApp>) -> 
     div()
 }
 fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("workspace: entered");
     let content = if app.show_settings {
-        render_settings_panel(app, cx).into_any_element()
+        #[cfg(windows)]
+        crate::logging::startup_checkpoint("workspace: before settings panel");
+        let panel = render_settings_panel(app, cx).into_any_element();
+        #[cfg(windows)]
+        crate::logging::startup_checkpoint("workspace: settings panel built");
+        panel
     } else {
+        #[cfg(windows)]
+        crate::logging::startup_checkpoint("workspace: before left sidebar");
         let sidebar = render_left_sidebar(app, cx).into_any_element();
+        #[cfg(windows)]
+        crate::logging::startup_checkpoint("workspace: left sidebar built");
+        #[cfg(windows)]
+        crate::logging::startup_checkpoint("workspace: before preview column");
         let preview = render_preview_column(app, cx).into_any_element();
-        div()
+        #[cfg(windows)]
+        crate::logging::startup_checkpoint("workspace: preview column built");
+        let mut row = div()
             .flex()
             .flex_1()
             .min_w(px(0.))
             .min_h(px(0.))
             .gap_0()
             .child(sidebar)
-            .child(preview)
-            .when(app.show_ocr_console || app.show_task_console, |this| this.child(render_operation_console(app, cx)))
-            .into_any_element()
+            .child(preview);
+        if app.show_ocr_console || app.show_task_console {
+            #[cfg(windows)]
+            crate::logging::startup_checkpoint("workspace: before operation console");
+            row = row.child(render_operation_console(app, cx));
+            #[cfg(windows)]
+            crate::logging::startup_checkpoint("workspace: operation console built");
+        }
+        row.into_any_element()
     };
 
     let mut workspace = div()
@@ -1763,8 +1784,22 @@ fn render_mirroring_actions_panel(
                             .child(Label::new(format!("{source_count} 个来源")))),
                 ),
         )
-        .child(render_iphonemirror_controls(app, cx))
-        .child(render_bluetooth_panel(app, cx))
+        .child({
+            #[cfg(windows)]
+            crate::logging::startup_checkpoint("source panel: before iPhoneMirror controls");
+            let controls = render_iphonemirror_controls(app, cx);
+            #[cfg(windows)]
+            crate::logging::startup_checkpoint("source panel: iPhoneMirror controls built");
+            controls
+        })
+        .child({
+            #[cfg(windows)]
+            crate::logging::startup_checkpoint("source panel: before Bluetooth panel");
+            let bluetooth = render_bluetooth_panel(app, cx);
+            #[cfg(windows)]
+            crate::logging::startup_checkpoint("source panel: Bluetooth panel built");
+            bluetooth
+        })
         .into_any_element()
 }
 
@@ -1865,7 +1900,12 @@ fn render_iphonemirror_status_bar(app: &PhoneControlApp) -> impl IntoElement {
 
 
 fn render_left_sidebar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
-    render_mirroring_actions_panel(app, cx).into_any_element()
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("sidebar: before mirroring actions panel");
+    let panel = render_mirroring_actions_panel(app, cx).into_any_element();
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("sidebar: mirroring actions panel built");
+    panel
 }
 
 fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
