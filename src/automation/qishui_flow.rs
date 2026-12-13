@@ -93,7 +93,16 @@ pub fn plan_qishui_action(boxes: &[OcrTextBox], width: u32, height: u32) -> Opti
         && (item.text.contains("进入直播间") || item.text.contains("直播间")));
     if let Some(prompt) = live_prompt {
         if let Some(cancel) = find(boxes, "取消", width, height) {
-            let (x, y) = center(cancel);
+            let (x, y) = if cancel.text.contains("进入直播间") || cancel.text.contains("后进入") {
+                let chars = cancel.text.chars().count().max(1) as f32;
+                let cancel_pos = cancel.text.rfind("取消").map(|s| cancel.text[..s].chars().count()).unwrap_or(0) as f32;
+                (
+                    cancel.left + cancel.width * (cancel_pos + 1.0) / chars,
+                    cancel.top + cancel.height / 2.0,
+                )
+            } else {
+                center(cancel)
+            };
             return Some(action(cancel, "取消", QishuiAdState::LiveCancelPrompt, QishuiActionKind::CancelLiveEntry, x, y));
         }
         if prompt.text.contains("取消") {
@@ -208,7 +217,9 @@ mod tests {
     #[test]
     fn live_cancel_precedes_reward_success() {
         let boxes = vec![b("5s后进入直播间取消", 100.0), b("领取成功×", 300.0)];
-        assert_eq!(plan_qishui_action(&boxes, 500, 900).unwrap().kind, QishuiActionKind::CancelLiveEntry);
+        let plan = plan_qishui_action(&boxes, 500, 900).unwrap();
+        assert_eq!(plan.kind, QishuiActionKind::CancelLiveEntry);
+        assert!(plan.x > 180.0, "merged cancel target should be on the right side: {}", plan.x);
     }
 
     #[test]
