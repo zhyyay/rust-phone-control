@@ -2393,7 +2393,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     let runner = Arc::new(Mutex::new(crate::automation::TaskRunner::new()));
                     let mut consecutive_failures = 0u32;
                     let mut previous_cursor_center: Option<(f32, f32)> = None;
-                    let mut reward_success_close_clicked = false;
+                    let mut reward_success_close_attempts = 0u8;
                     let mut last_action_signature: Option<(crate::automation::QishuiActionKind, i32, i32)> = None;
                     let mut ad_started_at: Option<std::time::Instant> = None;
                     let mut live_room_started_at: Option<std::time::Instant> = None;
@@ -2479,9 +2479,9 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                     reward_started_at = None;
                                 }
                                 let frame_is_reward_success = update.update.summary.contains("RewardSuccessPopup");
-                                let should_dismiss_reward_success = frame_is_reward_success && !reward_success_close_clicked;
+                                let should_dismiss_reward_success = frame_is_reward_success && reward_success_close_attempts == 0;
                                 if !frame_is_reward_success {
-                                    reward_success_close_clicked = false;
+                                    reward_success_close_attempts = 0;
                                 }
                                 let _ = this.update(cx, |app, cx| {
                                     app.task_panel.record_frame();
@@ -2627,7 +2627,9 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                         action.x.round() as i32,
                                                         action.y.round() as i32,
                                                     );
-                                                    if last_action_signature != Some(signature) {
+                                                    let retry_reward_success = action.kind == crate::automation::QishuiActionKind::CloseRewardSuccess
+                                                        && reward_success_close_attempts < 3;
+                                                    if last_action_signature != Some(signature) || retry_reward_success {
                                                         if cursor_detection.is_none() {
                                                             app.task_panel.push_log(format!(
                                                                 "视觉圆点未检测到：仍尝试绝对定位「{}」，发送后继续校验实际落点",
@@ -2657,7 +2659,11 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                                                 action.x, action.y, generation, 3,
                                                                             ));
                                                                             if action.kind == crate::automation::QishuiActionKind::CloseRewardSuccess {
-                                                                                reward_success_close_clicked = true;
+                                                                                reward_success_close_attempts = reward_success_close_attempts.saturating_add(1);
+                                                                                app.task_panel.push_log(format!(
+                                                                                    "领取成功区域点击尝试：{}/3",
+                                                                                    reward_success_close_attempts
+                                                                                ));
                                                                             }
                                                                             match action.kind {
                                                                                 crate::automation::QishuiActionKind::ClaimReward
