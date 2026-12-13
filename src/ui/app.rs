@@ -2287,7 +2287,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                 let interval_seconds = task_config.interval_seconds;
                 let save_failed_screenshots = task_config.save_failed_screenshots;
                 this.task_panel.set_status("正在执行四角坐标移动校准，完成后识别「领时长」入口");
-                this.task_panel.push_log(format!("已启动 {}；先依次移动到屏幕四角（不点击）→ OCR 定位「领时长」→ 单击进入；随后每 {} 秒监控；失败截图留存 {}", task_config.task_name, interval_seconds, if save_failed_screenshots { "开启" } else { "关闭" }));
+                this.task_panel.push_log(format!("已启动 {}；先依次移动到屏幕四角（不点击）→ OCR 定位「领时长」→ 单击进入；随后普通页面每 {} 秒监控、直播倒计时自动加速到 300ms；失败截图留存 {}", task_config.task_name, interval_seconds, if save_failed_screenshots { "开启" } else { "关闭" }));
                 tracing::info!("OCR page monitor started");
                 let preview_window = Arc::clone(&this.iphonemirror_preview_window);
                 let pause_flag = Arc::new(AtomicBool::new(false));
@@ -2619,6 +2619,12 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                                     match rust_phone_control::input::ble::desktop::left_click() {
                                                                         Ok(()) => {
                                                                             last_action_signature = Some(signature);
+                                                                            pending_pointer_verification = Some((
+                                                                                action.x, action.y, generation, 3,
+                                                                            ));
+                                                                            if action.kind == crate::automation::QishuiActionKind::CloseRewardSuccess {
+                                                                                reward_success_close_clicked = true;
+                                                                            }
                                                                             app.task_panel.push_log(format!(
                                                                                 "汽水自动操作：{:?} · 「{}」置信度 {:.1}% · 目标 ({:.1},{:.1}) / {}×{} · 已发送 BLE 移动并点击",
                                                                                 action.kind, action.label, action.confidence * 100.0,
