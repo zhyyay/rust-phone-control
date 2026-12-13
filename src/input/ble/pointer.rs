@@ -84,9 +84,19 @@ impl RelativePointerCalibration {
         {
             return Err("screen target is outside the decoded phone frame");
         }
-        let normalized_x = x / self.screen_width as f32;
-        let normalized_y = y / self.screen_height as f32;
-        self.plan_normalized_target(normalized_x, normalized_y)
+        let from = self.position.ok_or("pointer is not calibrated")?;
+        let to = PointerPosition {
+            x: x.round() as u32,
+            y: y.round() as u32,
+        };
+        self.validate_position(to)?;
+        Ok(PointerMovePlan {
+            from,
+            to,
+            dx: to.x as i32 - from.x as i32,
+            dy: to.y as i32 - from.y as i32,
+            revision: self.revision,
+        })
     }
 
     /// Convert a normalized OCR target (0..=1) to a relative BLE movement plan.
