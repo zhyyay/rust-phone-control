@@ -1334,6 +1334,9 @@ fn render_bluetooth_panel(
     }));
     #[cfg(windows)]
     crate::logging::startup_checkpoint("bluetooth panel: portrait Button listener completed");
+    let portrait_button = portrait_button.into_any_element();
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: portrait Button type-erased");
     #[cfg(windows)]
     crate::logging::startup_checkpoint("bluetooth panel: before portrait direction row");
     let portrait_direction_row = div().flex().items_center().justify_between();
