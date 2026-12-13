@@ -65,6 +65,7 @@ const POINTER_MOVE_BATCH_LIMIT: i64 = 2_048;
 static CONNECTION_STATE: AtomicU8 = AtomicU8::new(0);
 static CONNECTED_DEVICE_NAME: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 static CONNECTED_DEVICE_ID: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+static CONNECTED_DEVICE_IDS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
 static BOUND_DEVICE_ID: OnceLock<Mutex<Option<String>>> = OnceLock::new();
 static SUBSCRIPTION_GENERATION: AtomicU64 = AtomicU64::new(0);
 static WORKER_STATE: AtomicU8 = AtomicU8::new(0);
@@ -165,6 +166,7 @@ fn reset_worker_observables_after_disconnect() {
     CONNECTION_STATE.store(0, Ordering::Release);
     *CONNECTED_DEVICE_ID.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner()) = None;
     *CONNECTED_DEVICE_NAME.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner()) = None;
+    *CONNECTED_DEVICE_IDS.get_or_init(|| Mutex::new(Vec::new())).lock().unwrap_or_else(|p| p.into_inner()).clear();
     SUBSCRIPTION_GENERATION.store(0, Ordering::Release);
     WORKER_STATE.store(WORKER_ERROR, Ordering::Release);
 }
@@ -199,11 +201,19 @@ fn publish_connection_state(controller: &Option<BleInputController>) {
     CONNECTION_STATE.store(encoded, Ordering::Release);
     let device_id = controller.as_ref().and_then(BleInputController::connected_device_id);
     *CONNECTED_DEVICE_ID.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner()) = device_id;
+    let device_ids = controller.as_ref().map(BleInputController::subscribed_device_ids).unwrap_or_default();
+    *CONNECTED_DEVICE_IDS.get_or_init(|| Mutex::new(Vec::new())).lock().unwrap_or_else(|p| p.into_inner()) = device_ids;
 }
 
 /// Returns the friendly name of the connected BLE host, when available.
 pub fn connected_device_id() -> Option<String> {
     CONNECTED_DEVICE_ID.get_or_init(|| Mutex::new(None))
+        .lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
+
+/// Returns all distinct Windows device IDs observed in HID report subscriptions.
+pub fn connected_device_ids() -> Vec<String> {
+    CONNECTED_DEVICE_IDS.get_or_init(|| Mutex::new(Vec::new()))
         .lock().unwrap_or_else(|p| p.into_inner()).clone()
 }
 
@@ -371,6 +381,7 @@ fn spawn_worker() -> Result<WorkerSenders> {
                         Command::Stop => {
                             *CONNECTED_DEVICE_NAME.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner()) = None;
                             *CONNECTED_DEVICE_ID.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner()) = None;
+                            *CONNECTED_DEVICE_IDS.get_or_init(|| Mutex::new(Vec::new())).lock().unwrap_or_else(|p| p.into_inner()).clear();
                             WORKER_STATE.store(WORKER_STOPPING, Ordering::Release);
                             if let Some(running) = controller.take() {
                                 let release_result = running
