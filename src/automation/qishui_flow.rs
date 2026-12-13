@@ -169,11 +169,11 @@ pub fn plan_qishui_action(boxes: &[OcrTextBox], width: u32, height: u32) -> Opti
         && (item.text.contains("领取成功") || item.text.contains("奖励已到账") || item.text.contains("金币已到账")))
         .max_by(|a, b| a.confidence.total_cmp(&b.confidence))
     {
-        // Reference watcher clicks the close glyph at the right edge of this title.
-        // Do not guess a screen-wide fixed coordinate; derive it from this OCR box.
-        let x = (item.left + item.width - (item.height * 0.18).max(5.0)).clamp(0.0, width as f32 - 1.0);
-        let y = item.top + item.height / 2.0;
-        return Some(action(item, "领取成功关闭区域", QishuiAdState::RewardSuccess, QishuiActionKind::CloseRewardSuccess, x, y));
+        // The user only needs the pointer to land inside the success banner.
+        // Aim at the center of the OCR-detected “领取成功” region rather than
+        // guessing the close glyph position at the edge of the text box.
+        let (x, y) = center(item);
+        return Some(action(item, "领取成功区域", QishuiAdState::RewardSuccess, QishuiActionKind::CloseRewardSuccess, x, y));
     }
 
     if let Some(item) = find(boxes, "领取奖励", width, height) {
