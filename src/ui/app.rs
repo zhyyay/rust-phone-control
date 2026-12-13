@@ -1307,18 +1307,34 @@ fn render_bluetooth_panel(
     let portrait_label = Label::new(portrait_text).into_any_element();
     #[cfg(windows)]
     crate::logging::startup_checkpoint("bluetooth panel: portrait label element ready");
-    let portrait_button = Button::new("ble-portrait-direction").label("切换方向").ghost().compact()
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.app_settings.bluetooth_portrait_direction = (this.app_settings.bluetooth_portrait_direction + 1) % 4;
-            match this.app_settings.save() {
-                Ok(()) => {
-                    apply_mouse_orientation_settings(&this.app_settings);
-                    this.ble_connection_status = "竖屏鼠标方向已保存".to_owned();
-                }
-                Err(error) => this.ble_connection_status = format!("方向设置保存失败：{error}"),
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: before portrait Button::new");
+    let portrait_button = Button::new("ble-portrait-direction");
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: portrait Button::new completed");
+    let portrait_button = portrait_button.label("切换方向");
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: portrait Button label completed");
+    let portrait_button = portrait_button.ghost();
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: portrait Button ghost completed");
+    let portrait_button = portrait_button.compact();
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: portrait Button compact completed");
+    let portrait_button = portrait_button.on_click(cx.listener(|this, _, _, cx| {
+        this.app_settings.bluetooth_portrait_direction = (this.app_settings.bluetooth_portrait_direction + 1) % 4;
+        match this.app_settings.save() {
+            Ok(()) => {
+                apply_mouse_orientation_settings(&this.app_settings);
+                this.ble_connection_status = "竖屏鼠标方向已保存".to_owned();
             }
-            cx.notify();
-        })).into_any_element();
+            Err(error) => this.ble_connection_status = format!("方向设置保存失败：{error}"),
+        }
+        cx.notify();
+    }));
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: portrait Button listener completed");
+    let portrait_button = portrait_button.into_any_element();
     #[cfg(windows)]
     crate::logging::startup_checkpoint("bluetooth panel: portrait button built");
     let portrait_direction_row = div().flex().items_center().justify_between()
