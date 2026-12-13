@@ -2561,6 +2561,14 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 if !frame_is_reward_success {
                                     reward_success_close_attempts = 0;
                                 }
+                                // A page transition invalidates any pointer target from the previous
+                                // screen. In particular, never keep correcting toward the old
+                                // “领取成功 ×” coordinate after the retention offer appears.
+                                if page_summary.contains("ContinueWatchingPopup") {
+                                    if pending_pointer_verification.take().is_some() {
+                                        tracing::info!("Discarded stale pointer verification after entering retention popup");
+                                    }
+                                }
                                 let _ = this.update(cx, |app, cx| {
                                     app.task_panel.record_frame();
                                     let frame_metrics = crate::automation::HomeMetrics::from_ocr_boxes(&update.boxes);
