@@ -2615,11 +2615,9 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                         pointer.current_position().map_or(0, |p| p.y)
                                                     ));
                                                 } else if !should_dismiss_reward_success {
-                                                    app.task_panel.push_log("视觉定位跳过：本帧未检测到可靠鼠标圆点");
-                                                    cx.notify();
-                                                    return;
+                                                    app.task_panel.push_log("本帧未检测到鼠标圆点；仍可使用已绑定 BLE 的绝对坐标执行 OCR 目标定位，随后校验落点");
                                                 } else {
-                                                    app.task_panel.push_log("领取成功弹窗：未检测到鼠标圆点，使用最近一次校准坐标定位文字区域");
+                                                    app.task_panel.push_log("领取成功弹窗：未检测到鼠标圆点，使用已校准 BLE 通道执行绝对坐标定位");
                                                 }
                                                 // One action per OCR frame, following the reference watcher's global priority.
                                                 // All actions are sent only through the explicitly bound BLE HID peer.
@@ -2635,10 +2633,11 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                     if last_action_signature != Some(signature) {
                                                         if cursor_detection.is_none() {
                                                             app.task_panel.push_log(format!(
-                                                                "自动操作暂缓：识别到「{}」，但本帧未检测到鼠标圆点，先不点击",
+                                                                "视觉圆点未检测到：仍尝试绝对定位「{}」，发送后继续校验实际落点",
                                                                 action.label
                                                             ));
-                                                        } else if generation == 0
+                                                        }
+                                                        if generation == 0
                                                             || generation != app.pointer_calibration_generation
                                                             || !input_ready
                                                         {
