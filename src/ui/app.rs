@@ -2416,6 +2416,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 let window = slot.as_ref().ok_or_else(|| anyhow::anyhow!("截图阶段：预览窗口尚未准备好"))?;
                                 anyhow::Context::context(window.capture_for_ocr(), "截图阶段")?
                             };
+                            let cursor_frame = frame.clone();
                             let update = frame_runner
                                 .lock()
                                 .map_err(|_| anyhow::anyhow!("任务执行器状态不可用"))?
@@ -2431,7 +2432,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 None
                             } else {
                                 crate::automation::detect_cursor_in_rgb_image_near(
-                                    &frame,
+                                    &cursor_frame,
                                     if previous_frame_was_final_countdown { None } else { previous_cursor },
                                 ).ok().flatten()
                             };
