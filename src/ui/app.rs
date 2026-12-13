@@ -303,6 +303,7 @@ pub struct PhoneControlApp {
     task_panel: crate::automation::TaskPanelState,
     task_history: Option<crate::automation::TaskHistoryRecord>,
     task_config: crate::automation::TaskConfig,
+    qishui_metrics: crate::automation::HomeMetrics,
     qishui_task: Option<Task<()>>,
     #[cfg(windows)]
     qishui_scheduler: Option<crate::automation::TaskScheduler>,
@@ -1524,6 +1525,26 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
         .when(app.show_task_console, |panel| {
             panel.child(
                 div().flex().flex_col().gap_2().p_2().rounded(px(8.)).border_1()
+                    .border_color(gpui_kit::rgb(0xBFDBFE)).bg(gpui_kit::rgb(0xF8FAFF))
+                    .child(Label::new("主页收益监控"))
+                    .child(div().flex().items_center().gap_2()
+                        .child(div().flex().flex_col().flex_1().gap_1()
+                            .child(Label::new("金币收益值"))
+                            .child(Label::new(app.qishui_metrics.coin_income.as_deref().unwrap_or("未识别"))))
+                        .child(div().flex().flex_col().flex_1().gap_1()
+                            .child(Label::new("现金收益"))
+                            .child(Label::new(app.qishui_metrics.cash_income.as_deref().unwrap_or("未识别"))))
+                        .child(div().flex().flex_col().flex_1().gap_1()
+                            .child(Label::new("免费听时长"))
+                            .child(Label::new(app.qishui_metrics.free_listen_duration.as_deref().unwrap_or("未识别")))))
+                    .child(Label::new(if app.qishui_metrics.free_listen_limit_reached() {
+                        "免费听时长已满 30 天，已跳过「领时长」"
+                    } else {
+                        "数据来自手机主页 OCR，自动保留最近一次识别值"
+                    }))
+            )
+            .child(
+                div().flex().flex_col().gap_2().p_2().rounded(px(8.)).border_1()
                     .border_color(gpui_kit::rgb(0xBFDBFE)).bg(gpui_kit::rgb(0xEFF6FF))
                     .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new(app.task_config.task_name.clone())))
                     .child(Label::new(if app.task_panel.status().is_empty() { "任务尚未启动" } else { app.task_panel.status() }))
@@ -2400,6 +2421,9 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     let mut live_room_started_at: Option<std::time::Instant> = None;
                     let mut reward_started_at: Option<std::time::Instant> = None;
                     let mut completed_ads = 0u32;
+                    // The main ad workflow may finish at its daily limit; the entry monitor keeps scanning independently.
+                    let mut main_task_stopped_for_daily_limit = false;
+                    let mut free_listen_limit_logged = false;
                     // (expected x, expected y, BLE generation, remaining capture attempts)
                     let mut pending_pointer_verification: Option<(f32, f32, u64, u8)> = None;
                     loop {
@@ -2465,6 +2489,11 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 let now = std::time::Instant::now();
                                 let page_summary = update.update.summary.as_str();
                                 let daily_limit_reached = page_summary.contains("DailyLimitReached");
+                                let newly_reached_daily_limit = daily_limit_reached && !main_task_stopped_for_daily_limit;
+                                if daily_limit_reached { main_task_stopped_for_daily_limit = true; }
+                                let free_listen_limit_reached = update.update.metrics.free_listen_limit_reached();
+                                let newly_reached_free_listen_limit = free_listen_limit_reached && !free_listen_limit_logged;
+                                if free_listen_limit_reached { free_listen_limit_logged = true; }
                                 let mut flow_timeout_messages = Vec::new();
                                 if page_summary.contains("AdPlaying") {
                                     let started = ad_started_at.get_or_insert(now);
@@ -2501,6 +2530,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 let _ = this.update(cx, |app, cx| {
                                     app.task_panel.record_frame();
                                     app.latest_ocr_boxes = update.boxes;
+                                    app.qishui_metrics.update_from(&update.update.metrics);
 
                                     // Verify a previous OCR-directed move against a NEW screenshot.
                                     // The screenshot used to issue the move is necessarily stale.
@@ -2635,7 +2665,12 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                 // All actions are sent only through the explicitly bound BLE HID peer.
                                                 let action = crate::automation::plan_qishui_action(
                                                     &app.latest_ocr_boxes, frame_width, frame_height,
-                                                );
+                                                ).filter(|action| {
+                                                    (!main_task_stopped_for_daily_limit
+                                                        || action.kind == crate::automation::QishuiActionKind::EnterAd)
+                                                        && (action.kind != crate::automation::QishuiActionKind::EnterAd
+                                                            || !app.qishui_metrics.free_listen_limit_reached())
+                                                });
                                                 if let Some(action) = action {
                                                     let signature = (
                                                         action.kind,
@@ -2741,15 +2776,18 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                         }
                                     }
                                     if daily_limit_reached {
-                                        app.task_panel.set_status("今日任务已达上限，自动任务停止");
-                                        app.task_panel.push_log("检测到每日任务上限，按参考流程停止继续领取");
+                                        app.task_panel.set_status("主任务今日已达上限；「领时长」独立监控仍在运行");
+                                        if newly_reached_daily_limit {
+                                            app.task_panel.push_log("主广告任务达到每日上限，已停止主任务动作；继续独立扫描「领时长」入口");
+                                        }
+                                    } else if main_task_stopped_for_daily_limit {
+                                        app.task_panel.set_status("主广告任务已因每日上限停止；「领时长」独立监控仍在运行");
+                                    }
+                                    if newly_reached_free_listen_limit {
+                                        app.task_panel.push_log("免费听时长已达到 30 天，停止执行「领时长」入口；其他监控继续运行");
                                     }
                                     cx.notify();
                                 });
-                                if daily_limit_reached {
-                                    scheduler.set_paused(true);
-                                    break;
-                                }
                             }
                             Err(error) => {
                                 consecutive_failures = consecutive_failures.saturating_add(1);
