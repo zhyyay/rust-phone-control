@@ -28,12 +28,12 @@ impl QishuiAnalyzer {
             } else if contains_any(&normalized, &["今日任务已完成", "今日任务完成", "明日再来", "今日收益已领完"]) {
                 evidence.push("检测到今日任务已结束或达到每日上限".to_owned());
                 (PageKind::DailyLimitReached, TaskStatus::DailyLimitReached, 0.96)
-            } else if contains_any(&normalized, &["直播间", "直播中", "进入直播间", "主播正在直播", "直播已开始", "说点什么", "本场点赞"]) {
-                evidence.push("检测到直播间页面".to_owned());
-                (PageKind::LiveRoom, TaskStatus::InProgress, 0.93)
             } else if contains_any(&normalized, &["领取成功", "奖励已到账", "金币已到账", "已成功领取"]) {
                 evidence.push("检测到领取成功/奖励到账提示；与「领取奖励」按钮分开识别".to_owned());
                 (PageKind::RewardSuccessPopup, TaskStatus::AwaitingUserConfirmation, 0.96)
+            } else if contains_any(&normalized, &["直播间", "直播中", "进入直播间", "主播正在直播", "直播已开始", "说点什么", "本场点赞"]) {
+                evidence.push("检测到直播间页面".to_owned());
+                (PageKind::LiveRoom, TaskStatus::InProgress, 0.93)
             } else if contains_any(&normalized, &["领取奖励", "待领取"]) {
                 evidence.push("检测到奖励领取按钮/待领取页面，等待用户确认".to_owned());
                 (PageKind::RewardActionPopup, TaskStatus::AwaitingUserConfirmation, 0.94)
