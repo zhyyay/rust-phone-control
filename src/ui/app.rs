@@ -932,6 +932,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                     button.primary()
                 };
                 button
+                    .primary()
                     .icon(button_icon)
                     .label(button_label)
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1067,7 +1068,7 @@ fn render_iphonemirror_controls(
                 .p_3()
                 .bg(gpui_kit::rgb(0xFFFFFF))
                 .border_1()
-                .border_color(gpui_kit::rgb(0xE5E7EB))
+                .border_color(gpui_kit::rgb(0xE2E8F0))
                 .rounded(px(8.))
                 .child(
                     div()
@@ -1211,7 +1212,7 @@ fn render_bluetooth_panel(
         .p_3()
         .bg(gpui_kit::rgb(0xFFFFFF))
         .border_1()
-        .border_color(gpui_kit::rgb(0xE5E7EB))
+        .border_color(gpui_kit::rgb(0xE2E8F0))
         .rounded(px(8.))
         .child(
             div().flex().items_center().justify_between().h(px(32.))
@@ -1330,9 +1331,26 @@ fn render_bluetooth_panel(
                 .child(detail_row("已绑定设备", saved_name.to_owned()))
                 .child(detail_row("当前连接", active_name.as_deref().unwrap_or("未连接").to_owned()))
                 .child(detail_row("HID 状态", if bound { "鼠标 / 键盘已授权".to_owned() } else if ready { "其他设备，控制已锁定".to_owned() } else { "等待已绑定设备连接".to_owned() }))
-                .child(detail_row("设备标识", active_id.as_deref().unwrap_or(saved_id).to_owned()))
+                .child({
+                    let device_id = active_id.as_deref().unwrap_or(saved_id).to_owned();
+                    let chars: Vec<char> = device_id.chars().collect();
+                    let display_id = if chars.len() > 24 {
+                        format!("{}...{}", chars.iter().take(13).collect::<String>(), chars.iter().rev().take(5).collect::<Vec<_>>().into_iter().rev().collect::<String>())
+                    } else { device_id.clone() };
+                    let copy_id = device_id.clone();
+                    div().flex().items_center().justify_between().gap_2()
+                        .child(div().text_size(px(12.)).text_color(gpui_kit::rgb(0x64748B)).child(Label::new("设备标识")))
+                        .child(div().flex().items_center().gap_1().min_w(px(0.))
+                            .child(div().text_size(px(11.)).text_color(gpui_kit::rgb(0x1F2937)).child(Label::new(display_id)))
+                            .child(Button::new("right-panel-copy-ble-id")
+                                .icon(fluent_icon(include_bytes!("../../assets/fluent/copy-20-regular.svg")))
+                                .tooltip("复制完整设备标识").ghost().compact()
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(copy_id.clone()));
+                                }))))
+                })
                 .child(
-                    Button::new("right-panel-rebind-selected-ble").label("绑定所选手机").ghost()
+                    Button::new("right-panel-rebind-selected-ble").label("绑定所选手机").primary().compact()
                         .on_click(cx.listener(|this, _, _, cx| {
                             let selected_id = this.selected_ble_device_id.clone()
                                 .or_else(|| ble::desktop::connected_device_id());
@@ -1364,7 +1382,7 @@ fn render_bluetooth_panel(
                         })),
                 )
                 .child(
-                    Button::new("right-panel-unbind-ble").label("解除绑定").ghost()
+                    Button::new("right-panel-unbind-ble").label("解除绑定").danger().compact()
                         .on_click(cx.listener(|this, _, _, cx| {
                             let previous_id = this.app_settings.bound_ble_device_id.clone();
                             let previous_name = this.app_settings.bound_ble_device_name.clone();
@@ -1426,7 +1444,7 @@ fn render_bluetooth_panel(
                 .child(
                     Button::new("right-panel-bind-ble")
                         .label(if ready { "确认绑定所选手机" } else if advertising { "等待 iPhone 连接…" } else { "启动蓝牙 HID" })
-                        .primary()
+                        .primary().compact()
                         .on_click(cx.listener(|this, _, _, cx| {
                             if ble::desktop::connection_state() == BleConnectionState::Ready {
                                 let device_id = this.selected_ble_device_id.clone()
@@ -1713,7 +1731,7 @@ fn render_mirroring_actions_panel(
         .overflow_y_scrollbar()
         .gap_3()
         .p_3()
-        .bg(gpui_kit::rgb(0xF4F6F9))
+        .bg(gpui_kit::rgb(0xEEF2F6))
         .border_r_1()
         .border_color(gpui_kit::rgb(0xE5E7EB))
         .child(
@@ -1884,6 +1902,7 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
     let bluetooth_connected = rust_phone_control::input::ble::desktop::connection_state()
         == rust_phone_control::input::ble::BleConnectionState::Ready;
     let bluetooth_bound = rust_phone_control::input::ble::desktop::active_device_is_bound();
+    let preview_ready = app.iphonemirror_active;
     let bluetooth_label = if bluetooth_bound {
         "停止蓝牙"
     } else if bluetooth_connected {
@@ -1923,7 +1942,7 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                 .gap_1()
                 .child(
                     Button::new("preview-task-menu")
-                        .label("任务").tooltip("打开自动化任务列表").ghost().compact()
+                        .label("任务").tooltip("打开自动化任务列表").ghost().compact().disabled(!preview_ready)
                         .on_click(cx.listener(|this, _, _, cx| { this.show_task_menu = !this.show_task_menu; cx.notify(); })),
                 )
                 .child(
@@ -1933,6 +1952,7 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                         .tooltip("截取当前 iPhone 画面并保存为 PNG")
                         .ghost()
                         .compact()
+                        .disabled(!preview_ready)
                         .on_click(cx.listener(|this, _, _, cx| {
                             let result = match this.iphonemirror_preview_window.lock() {
                                 Ok(preview) => match preview.as_ref() {
@@ -1956,6 +1976,7 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                         .tooltip("抓取当前 iPhone 投屏画面并使用 RapidOCR 识别文字")
                         .ghost()
                         .compact()
+                        .disabled(!preview_ready)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.show_ocr_console = true;
                             if !this.iphonemirror_active {
@@ -2048,6 +2069,7 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                         .tooltip("调整投屏画质")
                         .ghost()
                         .compact()
+                        .disabled(!preview_ready)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.show_settings = true;
                             this.active_navigation = 3;
@@ -2062,6 +2084,7 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                         .when(bluetooth_bound, |button| button.primary())
                         .when(!bluetooth_bound, |button| button.ghost())
                         .compact()
+                        .disabled(!preview_ready)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let connected = rust_phone_control::input::ble::desktop::connection_state()
                                 == rust_phone_control::input::ble::BleConnectionState::Ready;
@@ -3354,18 +3377,18 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
                         .items_center()
                         .justify_center()
                         .gap_3()
-                        .w(px(260.))
-                        .h(px(520.))
-                        .max_h(px(520.))
+                        .w(px(240.))
+                        .h(px(490.))
+                        .max_h(px(490.))
                         .rounded(px(38.))
                         .border_2()
                         .border_dashed()
                         .border_color(gpui_kit::rgb(0xCBD5E1))
                         .bg(gpui_kit::rgb(0xF9FAFB))
-                        .p_5()
+                        .p_4()
                         .child(
-                            div().w(px(54.)).h(px(6.)).rounded(px(4.))
-                                .bg(gpui_kit::rgb(0xCBD5E1))
+                            div().w(px(60.)).h(px(7.)).rounded(px(5.))
+                                .bg(gpui_kit::rgb(0x111827))
                         )
                         .child(div().flex_1())
                         .child(
@@ -3375,27 +3398,29 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
                                 .text_color(gpui_kit::rgb(0x2563EB))
                                 .child(fluent_icon(include_bytes!("../../assets/fluent/phone-desktop-24-regular.svg")))
                         )
-                        .child(div().text_color(gpui_kit::rgb(0x111827)).text_size(px(17.))
+                        .child(div().w_full().flex().justify_center()
+                            .text_color(gpui_kit::rgb(0x111827)).text_size(px(17.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(Label::new("等待 iPhone 连接")))
                         .child(
                             div().flex().flex_col().w_full().gap_2()
                                 .child(
-                                    div().w_full().p_2().rounded(px(8.)).bg(gpui_kit::rgb(0xF3F4F6))
+                                    div().w_full().p_2().rounded(px(8.)).bg(gpui_kit::rgb(0xF3F4F6)).flex().justify_center()
                                         .child(div().text_color(gpui_kit::rgb(0x374151)).text_size(px(12.)).child(Label::new("1. 同一 Wi-Fi")))
                                 )
                                 .child(
-                                    div().w_full().p_2().rounded(px(8.)).bg(gpui_kit::rgb(0xF3F4F6))
+                                    div().w_full().p_2().rounded(px(8.)).bg(gpui_kit::rgb(0xF3F4F6)).flex().justify_center()
                                         .child(div().text_color(gpui_kit::rgb(0x374151)).text_size(px(12.)).child(Label::new("2. 点击投屏")))
                                 )
                                 .child(
-                                    div().w_full().p_2().rounded(px(8.)).bg(gpui_kit::rgb(0xF3F4F6))
+                                    div().w_full().p_2().rounded(px(8.)).bg(gpui_kit::rgb(0xF3F4F6)).flex().justify_center()
                                         .child(div().text_color(gpui_kit::rgb(0x374151)).text_size(px(12.)).child(Label::new("3. 打开投屏中心连接")))
                                 )
                         )
                         .child(
-                            div().flex_1()
-                                .child(Label::new("在 iPhone 控制中心打开「屏幕镜像」并选择此电脑"))
+                            div().flex_1().w_full().flex().flex_col().items_center().justify_center()
+                                .child(div().text_size(px(11.)).text_color(gpui_kit::rgb(0x6B7280)).child(Label::new("在 iPhone 控制中心打开")))
+                                .child(div().text_size(px(11.)).text_color(gpui_kit::rgb(0x6B7280)).child(Label::new("「屏幕镜像」并选择此电脑")))
                         )
                         .child(
                             div().w(px(72.)).h(px(5.)).rounded(px(4.))
