@@ -31,6 +31,17 @@ impl HomeMetrics {
     pub fn free_listen_limit_reached(&self) -> bool {
         self.free_listen_days.is_some_and(|days| days >= 30)
     }
+
+    /// Merge only freshly recognized values so the monitor keeps the last homepage snapshot
+    /// while the phone navigates through ads and reward dialogs.
+    pub fn update_from(&mut self, next: &Self) {
+        if next.coin_income.is_some() { self.coin_income = next.coin_income.clone(); }
+        if next.cash_income.is_some() { self.cash_income = next.cash_income.clone(); }
+        if next.free_listen_duration.is_some() {
+            self.free_listen_duration = next.free_listen_duration.clone();
+            self.free_listen_days = next.free_listen_days;
+        }
+    }
 }
 
 fn metric_value(lines: &[&str], labels: &[&str]) -> Option<String> {
