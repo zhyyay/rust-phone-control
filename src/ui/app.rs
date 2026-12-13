@@ -2417,6 +2417,8 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     let mut consecutive_failures = 0u32;
                     let mut previous_cursor_center: Option<(f32, f32)> = None;
                     let mut reward_success_close_clicked = false;
+                    // (expected x, expected y, BLE generation, remaining capture attempts)
+                    let mut pending_pointer_verification: Option<(f32, f32, u64, u8)> = None;
                     loop {
                         if scheduler.is_paused() {
                             cx.background_executor().timer(scheduler.pause_poll_interval()).await;
@@ -2474,6 +2476,35 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 let _ = this.update(cx, |app, cx| {
                                     app.task_panel.record_frame();
                                     app.latest_ocr_boxes = update.boxes;
+
+                                    // Verify a previous OCR-directed move against a NEW screenshot.
+                                    // The screenshot used to issue the move is necessarily stale.
+                                    if let Some((expected_x, expected_y, expected_generation, attempts_left)) =
+                                        pending_pointer_verification.take()
+                                    {
+                                        let current_generation =
+                                            rust_phone_control::input::ble::desktop::subscription_generation();
+                                        if current_generation != expected_generation {
+                                            app.task_panel.push_log("鼠标落点校验取消：蓝牙订阅代次已变化");
+                                        } else if let Some(cursor) = cursor_detection {
+                                            let dx = cursor.center_x - expected_x;
+                                            let dy = cursor.center_y - expected_y;
+                                            let error_px = (dx * dx + dy * dy).sqrt();
+                                            app.task_panel.push_log(format!(
+                                                "鼠标落点校验：目标 ({:.1}, {:.1})，实际 ({:.1}, {:.1})，偏差 Δx={:.1}px、Δy={:.1}px，直线误差 {:.1}px",
+                                                expected_x, expected_y, cursor.center_x, cursor.center_y, dx, dy, error_px
+                                            ));
+                                        } else if attempts_left > 1 {
+                                            pending_pointer_verification =
+                                                Some((expected_x, expected_y, expected_generation, attempts_left - 1));
+                                            app.task_panel.push_log(format!(
+                                                "鼠标落点校验：本帧未检测到圆点，剩余 {} 次截图机会",
+                                                attempts_left - 1
+                                            ));
+                                        } else {
+                                            app.task_panel.push_log("鼠标落点校验失败：连续截图未检测到鼠标圆点");
+                                        }
+                                    }
                                     // Print OCR text boxes with source-frame coordinates for visual verification.
                                     if app.latest_ocr_boxes.is_empty() {
                                         app.task_panel.push_log("OCR 坐标：本帧没有识别到文字框");
@@ -2562,8 +2593,14 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                                             ) {
                                                                 Ok(()) => {
                                                                     reward_success_close_clicked = true;
+                                                                    pending_pointer_verification = Some((
+                                                                        target.source_x,
+                                                                        target.source_y,
+                                                                        generation,
+                                                                        3,
+                                                                    ));
                                                                     app.task_panel.push_log(format!(
-                                                                        "领取成功弹窗：已移动到标题文字区域「{}」中心 ({:.1}, {:.1})，本次只移动、不点击",
+                                                                        "领取成功弹窗：已发送移动到「{}」中心 ({:.1}, {:.1})；等待后续截图校验落点，本次只移动、不点击",
                                                                         target.text, target.source_x, target.source_y
                                                                     ));
                                                                 }
