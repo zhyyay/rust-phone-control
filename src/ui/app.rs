@@ -1336,13 +1336,15 @@ fn render_bluetooth_panel(
     crate::logging::startup_checkpoint("bluetooth panel: portrait Button listener completed");
     #[cfg(windows)]
     crate::logging::startup_checkpoint("bluetooth panel: before portrait direction row");
-    let portrait_direction_row = div().flex().items_center().justify_between()
-        .child(portrait_label)
-        .child(portrait_button);
+    let portrait_direction_row = div().flex().items_center().justify_between();
     #[cfg(windows)]
-    crate::logging::startup_checkpoint("bluetooth panel: portrait direction row built");
+    crate::logging::startup_checkpoint("bluetooth panel: portrait row container built");
+    let portrait_direction_row = portrait_direction_row.child(portrait_label);
     #[cfg(windows)]
-    crate::logging::startup_checkpoint("bluetooth panel: portrait direction row built");
+    crate::logging::startup_checkpoint("bluetooth panel: portrait row label attached");
+    let portrait_direction_row = portrait_direction_row.child(portrait_button);
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: portrait row button attached");
     let landscape_direction_row = div().flex().items_center().justify_between()
         .child(Label::new(format!("横屏：{}", direction_label(app.app_settings.bluetooth_landscape_direction))))
         .child(Button::new("ble-landscape-direction").label("切换方向").ghost().compact()
