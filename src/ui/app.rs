@@ -10,9 +10,6 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-#[cfg(windows)]
-use opencv::prelude::MatTraitConst;
-
 
 #[cfg(windows)]
 use std::{
@@ -1951,18 +1948,16 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                             let started_at = std::time::Instant::now();
                             let task = cx.spawn(async move |this, cx| {
                                 let result = cx.background_executor().spawn(async move {
-                                    let path = {
+                                    let (image, capture_ms) = {
                                         let preview = preview_window.lock()
                                             .map_err(|_| anyhow::anyhow!("iPhone 预览窗口状态暂时不可用"))?;
                                         let preview = preview.as_ref()
                                             .ok_or_else(|| anyhow::anyhow!("iPhone 预览窗口尚未准备好"))?;
                                         preview.capture_for_ocr()?
                                     };
-                                    let (path, capture_ms) = path;
-                                    let recognized = crate::automation::recognize_capture(
-                                        path,
-                                        0,
-                                        |image_path| rust_phone_control::ocr::recognize_path_cached(image_path),
+                                    let recognized = crate::automation::recognize_frame(
+                                        image, 0,
+                                        |frame| rust_phone_control::ocr::recognize_rgb_cached(frame),
                                     );
                                     recognized.map(|(backend, text, performance)| {
                                         (backend, text, performance, capture_ms)
@@ -2168,30 +2163,17 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     this.task_panel.push_log("开始单次文字定位测试：目标「领时长」；只移动鼠标，不执行点击，也不会启动汽水音乐任务");
                     let task = cx.spawn(async move |this, cx| {
                         let result = cx.background_executor().spawn(async move {
-                            let (path, capture_ms) = {
+                            let (captured_image, capture_ms) = {
                                 let preview = preview_window.lock()
                                     .map_err(|_| anyhow::anyhow!("iPhone 预览窗口状态暂时不可用"))?;
                                 let preview = preview.as_ref()
                                     .ok_or_else(|| anyhow::anyhow!("iPhone 预览窗口尚未准备好"))?;
                                 preview.capture_for_ocr()?
                             };
-                            // Use the exact captured image dimensions. The status-bar
-                            // dimensions may describe the decoded stream rather than the
-                            // cropped/scaled preview screenshot used by OCR.
-                            let captured_image = opencv::imgcodecs::imread(
-                                path.to_string_lossy().as_ref(),
-                                opencv::imgcodecs::IMREAD_UNCHANGED,
-                            ).map_err(|error| anyhow::anyhow!("读取 OCR 截图尺寸失败：{error}"))?;
-                            if captured_image.empty() {
-                                let _ = std::fs::remove_file(&path);
-                                anyhow::bail!("OCR 截图为空，无法计算目标坐标");
-                            }
-                            let frame_width = captured_image.cols() as u32;
-                            let frame_height = captured_image.rows() as u32;
-                            drop(captured_image);
-                            let recognized = rust_phone_control::ocr::recognize_path_cached_with_boxes(&path);
-                            let _ = std::fs::remove_file(&path);
-                            let (backend, text, performance, boxes) = recognized?;
+                            let frame_width = captured_image.width();
+                            let frame_height = captured_image.height();
+                            let (backend, text, performance, boxes) =
+                                rust_phone_control::ocr::recognize_rgb_cached_with_boxes(&captured_image)?;
                             if frame_width == 0 || frame_height == 0 {
                                 anyhow::bail!("OCR 截图尺寸无效：{}×{}", frame_width, frame_height);
                             }
@@ -2330,25 +2312,15 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                         let preview = Arc::clone(&preview_window);
                         let (backend, recognized_text, confidence, pixel_x, pixel_y, normalized_x, normalized_y, frame_width, frame_height, capture_ms, inference_ms) =
                             cx.background_executor().spawn(async move {
-                                let (path, capture_ms) = {
+                                let (captured_image, capture_ms) = {
                                     let slot = preview.lock().map_err(|_| anyhow::anyhow!("OCR 截图阶段：预览窗口状态不可用"))?;
                                     let window = slot.as_ref().ok_or_else(|| anyhow::anyhow!("OCR 截图阶段：预览窗口尚未准备好"))?;
                                     anyhow::Context::context(window.capture_for_ocr(), "OCR 截图阶段")?
                                 };
-                                let captured_image = opencv::imgcodecs::imread(
-                                    path.to_string_lossy().as_ref(),
-                                    opencv::imgcodecs::IMREAD_UNCHANGED,
-                                ).map_err(|error| anyhow::anyhow!("读取 OCR 截图尺寸失败：{error}"))?;
-                                if captured_image.empty() {
-                                    let _ = std::fs::remove_file(&path);
-                                    anyhow::bail!("OCR 截图为空，无法计算目标坐标");
-                                }
-                                let frame_width = captured_image.cols() as u32;
-                                let frame_height = captured_image.rows() as u32;
-                                drop(captured_image);
-                                let recognized = rust_phone_control::ocr::recognize_path_cached_with_boxes(&path);
-                                let _ = std::fs::remove_file(&path);
-                                let (backend, text, performance, boxes) = recognized?;
+                                let frame_width = captured_image.width();
+                                let frame_height = captured_image.height();
+                                let (backend, text, performance, boxes) =
+                                    rust_phone_control::ocr::recognize_rgb_cached_with_boxes(&captured_image)?;
                                 if frame_width == 0 || frame_height == 0 {
                                     anyhow::bail!("OCR 截图尺寸无效：{}×{}", frame_width, frame_height);
                                 }
@@ -2438,31 +2410,23 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                         let frame_runner = Arc::clone(&runner);
                         let previous_cursor = previous_cursor_center;
                         let result = cx.background_executor().spawn(async move {
-                            let path = {
+                            let (frame, _capture_ms) = {
                                 let slot = preview.lock().map_err(|_| anyhow::anyhow!("截图阶段：预览窗口状态不可用"))?;
                                 let window = slot.as_ref().ok_or_else(|| anyhow::anyhow!("截图阶段：预览窗口尚未准备好"))?;
-                                anyhow::Context::context(window.capture_for_ocr(), "截图阶段")?.0
+                                anyhow::Context::context(window.capture_for_ocr(), "截图阶段")?
                             };
-                            // Detect the visible iOS pointer from the same source screenshot
-                            // before TaskRunner removes the temporary capture file.
-                            let cursor_detection = crate::automation::detect_cursor_in_file_near(
-                                &path,
-                                previous_cursor,
-                            ).ok().flatten();
+                            let cursor_detection = crate::automation::detect_cursor_in_rgb_image_near(&frame, previous_cursor)
+                                .ok().flatten();
                             let update = frame_runner
                                 .lock()
                                 .map_err(|_| anyhow::anyhow!("任务执行器状态不可用"))?
-                                .process_capture(
-                                path,
-                                save_failed_screenshots,
-                                |image_path| {
-                                    rust_phone_control::ocr::recognize_path_cached_with_boxes(image_path)
-                                        .map(|(backend, text, performance, boxes)| {
-                                            (backend, text, performance.inference_ms, boxes)
-                                        })
-                                },
-                            )
-                            .map_err(|error| anyhow::anyhow!("OCR阶段：{error}"))?;
+                                .process_frame(
+                                    frame,
+                                    save_failed_screenshots,
+                                    |image| rust_phone_control::ocr::recognize_rgb_cached_with_boxes(image)
+                                        .map(|(backend, text, performance, boxes)| (backend, text, performance.inference_ms, boxes)),
+                                )
+                                .map_err(|error| anyhow::anyhow!("OCR阶段：{error}"))?;
                             Ok::<_, anyhow::Error>((update, cursor_detection))
                         }).await;
                         let mut scan_interval_ms = scheduler.interval().as_millis() as u64;
@@ -2914,14 +2878,14 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                 }
                                 // Auto-calibrate from the cursor ring visible in a fresh
                                 // phone screenshot. The user does not need to drag it to (0,0).
-                                let (path, _) = {
+                                let (frame, _) = {
                                     let preview = this.iphonemirror_preview_window.lock()
                                         .map_err(|_| anyhow::anyhow!("iPhone 预览窗口状态暂时不可用"))?;
                                     let preview = preview.as_ref()
                                         .ok_or_else(|| anyhow::anyhow!("iPhone 预览窗口尚未准备好"))?;
                                     preview.capture_for_ocr()?
                                 };
-                                let detection = crate::automation::detect_cursor_in_file(&path)
+                                let detection = crate::automation::detect_cursor_in_rgb_image(&frame)
                                     .map_err(|error| anyhow::anyhow!("鼠标圆点识别失败：{error}"))?
                                     .ok_or_else(|| anyhow::anyhow!("截图中没有可靠识别到鼠标圆点，请确认手机上显示蓝牙鼠标圆点后重试"))?;
                                 let (width, height) = preview_frame_dimensions(&this.iphonemirror_status);
@@ -2929,7 +2893,6 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                     .map_err(anyhow::Error::msg)?;
                                 calibration.observe_position(detection.center_x, detection.center_y)
                                     .map_err(anyhow::Error::msg)?;
-                                let _ = std::fs::remove_file(path);
                                 Ok((calibration, generation, detection))
                             })();
                             match result {
