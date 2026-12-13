@@ -932,7 +932,6 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                     button.primary()
                 };
                 button
-                    .primary()
                     .icon(button_icon)
                     .label(button_label)
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -3598,14 +3597,3 @@ fn stop_airplay_status() -> String {
             "已停止".to_owned()
         }
         Err(error) => {
-            let message = format!("{error:#}");
-            tracing::error!(error = %message, "Could not stop AirPlay receiver");
-            format!("停止失败：{message}")
-        }
-    }
-}
-
-#[cfg(not(windows))]
-fn stop_airplay_status() -> String {
-    "Unavailable · Windows only".to_owned()
-}
