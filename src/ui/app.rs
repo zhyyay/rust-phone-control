@@ -626,6 +626,9 @@ impl Render for PhoneControlApp {
                                                             match activated {
                                                                 Some(Ok(())) => {
                                                                     app.iphonemirror_active = true;
+                                                                    // A new AirPlay session starts a fresh binding choice.
+                                                                    // Do not keep a stale manual selection from the previous phone.
+                                                                    app.selected_ble_device_id = None;
                                                                     app.preview_has_presented_frame = false;
                                                                     app.preview_status = "iPhoneMirror 等待视频帧".to_owned();
                                                                     app.iphonemirror_status = format!("{device_name} 已自动连接，正在等待视频帧");
@@ -1171,9 +1174,11 @@ fn render_bluetooth_panel(
     let active_name = ble::desktop::connected_device_name();
     let active_id = ble::desktop::connected_device_id();
     let connected_device_ids = ble::desktop::connected_device_ids();
+    // Keep an explicit user choice; otherwise prefer the currently active BLE
+    // peer so the binding panel defaults to the phone currently connected for HID.
     let selected_device_id = app.selected_ble_device_id.clone()
-        .or_else(|| app.app_settings.bound_ble_device_id.clone())
         .or_else(|| active_id.clone())
+        .or_else(|| app.app_settings.bound_ble_device_id.clone())
         .or_else(|| connected_device_ids.first().cloned());
     let saved_name = app.app_settings.bound_ble_device_name.as_deref().unwrap_or("iPhone");
     let saved_id = app.app_settings.bound_ble_device_id.as_deref().unwrap_or("尚未绑定");
