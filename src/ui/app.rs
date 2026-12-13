@@ -1323,6 +1323,38 @@ fn render_bluetooth_panel(
                 .child(detail_row("HID 状态", if bound { "鼠标 / 键盘已授权".to_owned() } else if ready { "其他设备，控制已锁定".to_owned() } else { "等待已绑定设备连接".to_owned() }))
                 .child(detail_row("设备标识", active_id.as_deref().unwrap_or(saved_id).to_owned()))
                 .child(
+                    Button::new("right-panel-rebind-selected-ble").label("绑定所选手机").ghost()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let selected_id = this.selected_ble_device_id.clone()
+                                .or_else(|| ble::desktop::connected_device_id());
+                            let active_id = ble::desktop::connected_device_id();
+                            if let Some(selected_id) = selected_id {
+                                if active_id.as_deref() != Some(selected_id.as_str()) {
+                                    this.ble_connection_status = "所选设备不是当前活动 HID 通道。多设备定向输入完成前，为避免误控制其他手机，暂不能切换绑定".to_owned();
+                                } else {
+                                    let previous_id = this.app_settings.bound_ble_device_id.clone();
+                                    let previous_name = this.app_settings.bound_ble_device_name.clone();
+                                    this.app_settings.bound_ble_device_id = Some(selected_id.clone());
+                                    this.app_settings.bound_ble_device_name = ble::desktop::connected_device_name();
+                                    match this.app_settings.save() {
+                                        Ok(()) => {
+                                            ble::desktop::set_bound_device_id(Some(selected_id));
+                                            this.ble_connection_status = "已绑定所选蓝牙手机".to_owned();
+                                        }
+                                        Err(error) => {
+                                            this.app_settings.bound_ble_device_id = previous_id;
+                                            this.app_settings.bound_ble_device_name = previous_name;
+                                            this.ble_connection_status = format!("绑定保存失败：{error}");
+                                        }
+                                    }
+                                }
+                            } else {
+                                this.ble_connection_status = "请先选择一个已连接的蓝牙设备".to_owned();
+                            }
+                            cx.notify();
+                        })),
+                )
+                .child(
                     Button::new("right-panel-unbind-ble").label("解除绑定").ghost()
                         .on_click(cx.listener(|this, _, _, cx| {
                             let previous_id = this.app_settings.bound_ble_device_id.clone();
