@@ -2512,12 +2512,13 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                 let now = std::time::Instant::now();
                                 let page_summary = update.update.summary.as_str();
                                 let is_ad_video_page = page_summary.contains("AdPlaying");
+                                let mut retention_transition_message: Option<String> = None;
                                 if let Some(claimed_at) = retention_claim_waiting_for_ad_page {
                                     if is_ad_video_page {
-                                        tracing::info!("Retention reward claimed; OCR confirmed return to the ad-video page");
+                                        retention_transition_message = Some("挽留奖励领取成功：已通过 OCR 确认重新进入广告视频页面，继续执行视频倒计时与后续领取流程".to_owned());
                                         retention_claim_waiting_for_ad_page = None;
                                     } else if claimed_at.elapsed() >= std::time::Duration::from_secs(20) {
-                                        tracing::warn!(page = %page_summary, "Retention reward was claimed, but the ad-video page was not detected within 20 seconds; keep monitoring without issuing a duplicate claim");
+                                        retention_transition_message = Some(format!("领取奖励后 20 秒内未识别到广告视频页面（当前：{page_summary}）；继续监控，不重复点击领取奖励".to_owned()));
                                         retention_claim_waiting_for_ad_page = None;
                                     }
                                 }
@@ -2649,6 +2650,9 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                                     app.task_panel.push_log(update.update.summary);
                                     app.task_panel.push_logs(update.update.entries);
                                     for message in flow_timeout_messages {
+                                        app.task_panel.push_log(message);
+                                    }
+                                    if let Some(message) = retention_transition_message {
                                         app.task_panel.push_log(message);
                                     }
                                     if let Some(cursor) = cursor_detection {
