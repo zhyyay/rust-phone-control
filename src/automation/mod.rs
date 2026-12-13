@@ -9,6 +9,7 @@ mod qishui_monitor;
 mod task_runner;
 mod task_scheduler;
 mod task_history;
+mod qishui_flow;
 #[cfg(windows)]
 mod pointer;
 
@@ -32,3 +33,5 @@ pub use task_history::{TaskHistoryRecord, TaskHistoryStore};
 
 #[cfg(windows)]
 pub use pointer::{CursorDetection, detect_cursor_in_file, detect_cursor_in_file_near};
+
+pub use qishui_flow::{plan_qishui_action, qishui_scan_interval_ms, QishuiAction, QishuiActionKind, QishuiAdState};
