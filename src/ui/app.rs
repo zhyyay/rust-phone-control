@@ -740,7 +740,7 @@ impl Render for PhoneControlApp {
         let mut root = div()
             .flex()
             .size_full()
-            .bg(gpui_kit::rgb(0xFFFFFF))
+            .bg(gpui_kit::rgb(0xF4F6F9))
             .child(
                 div()
                     .flex()
@@ -748,9 +748,9 @@ impl Render for PhoneControlApp {
                     .size_full()
                     .min_w(px(0.))
                     .min_h(px(0.))
-                    .rounded(px(42.))
+                    .rounded(px(12.))
                     .overflow_hidden()
-                    .bg(gpui_kit::rgb(0xFFFFFF))
+                    .bg(gpui_kit::rgb(0xF4F6F9))
                     .text_color(cx.theme().foreground)
                     .child(header)
                     .child(body),
@@ -883,8 +883,8 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                         .flex()
                         .flex_col()
                         .gap_0()
-                        .child(Label::new("Rust Phone Control"))
-                        .child(Label::new("无线设备连接与屏幕镜像")),
+                        .child(div().text_color(gpui_kit::rgb(0x111827)).text_size(px(16.)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("Rust Phone Control")))
+                        .child(div().text_color(gpui_kit::rgb(0x6B7280)).text_size(px(11.)).child(Label::new("无线设备连接与屏幕镜像"))),
                 ),
         )
         .child(
@@ -893,10 +893,11 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                 .items_center()
                 .gap_2()
                 .px_3()
-                .py_2()
-                .bg(gpui_kit::rgb(0xF8FAFC))
+                .py_1()
+                .rounded(px(16.))
+                .bg(gpui_kit::rgb(0xFFFBEB))
                 .border_1()
-                .border_color(gpui_kit::rgb(0xE2E8F0))
+                .border_color(gpui_kit::rgb(0xFDE68A))
                 .child(
                     div()
                         .w(px(8.))
@@ -1064,9 +1065,10 @@ fn render_iphonemirror_controls(
                 .flex_col()
                 .gap_2()
                 .p_3()
-                .bg(gpui_kit::rgb(0xEFF6FF))
+                .bg(gpui_kit::rgb(0xFFFFFF))
                 .border_1()
-                .border_color(gpui_kit::rgb(0xBFDBFE))
+                .border_color(gpui_kit::rgb(0xE5E7EB))
+                .rounded(px(8.))
                 .child(
                     div()
                         .flex()
@@ -1097,9 +1099,10 @@ fn render_iphonemirror_controls(
                 .flex_col()
                 .gap_2()
                 .p_3()
-                .bg(gpui_kit::rgb(0xF9FAFB))
+                .bg(gpui_kit::rgb(0xFFFFFF))
                 .border_1()
                 .border_color(gpui_kit::rgb(0xE5E7EB))
+                .rounded(px(8.))
                 .child(detail_row(
                     "连接状态",
                     if connected { "已连接".to_owned() } else { "等待连接".to_owned() },
@@ -1206,9 +1209,10 @@ fn render_bluetooth_panel(
         .min_w(px(0.))
         .gap_2()
         .p_3()
-        .bg(gpui_kit::rgb(0xEFF6FF))
+        .bg(gpui_kit::rgb(0xFFFFFF))
         .border_1()
-        .border_color(gpui_kit::rgb(0xBFDBFE))
+        .border_color(gpui_kit::rgb(0xE5E7EB))
+        .rounded(px(8.))
         .child(
             div().flex().items_center().justify_between().h(px(32.))
                 .child(
@@ -1240,7 +1244,7 @@ fn render_bluetooth_panel(
     if !connected_device_ids.is_empty() {
         panel = panel.child(
             div().flex().flex_col().gap_1().pt_2()
-                .border_t_1().border_color(gpui_kit::rgb(0xBFDBFE))
+                .border_t_1().border_color(gpui_kit::rgb(0xE5E7EB))
                 .child(Label::new(format!("已发现 {} 台蓝牙设备", connected_device_ids.len())))
                 .children(connected_device_ids.iter().enumerate().map(|(index, id)| {
                     let suffix = id.chars().rev().take(8).collect::<String>().chars().rev().collect::<String>();
@@ -1254,7 +1258,7 @@ fn render_bluetooth_panel(
     if !connected_device_ids.is_empty() {
         panel = panel.child(
             div().flex().flex_col().gap_2().pt_2()
-                .border_t_1().border_color(gpui_kit::rgb(0xBFDBFE))
+                .border_t_1().border_color(gpui_kit::rgb(0xE5E7EB))
                 .child(Label::new(format!("选择要绑定的蓝牙手机（{} 台）", connected_device_ids.len())))
                 .children(connected_device_ids.iter().enumerate().map(|(index, id)| {
                     let id_for_click = id.clone();
@@ -1274,8 +1278,10 @@ fn render_bluetooth_panel(
         );
     } else {
         panel = panel.child(
-            div().pt_2().border_t_1().border_color(gpui_kit::rgb(0xBFDBFE))
-                .child(Label::new("尚未发现蓝牙 HID 设备，请先连接手机。"))
+            div().p_2().rounded(px(8.)).bg(gpui_kit::rgb(0xFFFBEB))
+                .border_1().border_color(gpui_kit::rgb(0xFDE68A))
+                .child(div().text_color(gpui_kit::rgb(0x92400E)).text_size(px(12.))
+                    .child(Label::new("尚未发现蓝牙 HID 设备，请先连接手机")))
         );
     }
 
@@ -1284,7 +1290,7 @@ fn render_bluetooth_panel(
     };
     panel = panel.child(
         div().flex().flex_col().gap_2().pt_2()
-            .border_t_1().border_color(gpui_kit::rgb(0xBFDBFE))
+            .border_t_1().border_color(gpui_kit::rgb(0xE5E7EB))
             .child(Label::new("鼠标方向校准"))
             .child(div().flex().items_center().justify_between()
                 .child(Label::new(format!("竖屏：{}", direction_label(app.app_settings.bluetooth_portrait_direction))))
@@ -1319,7 +1325,7 @@ fn render_bluetooth_panel(
     if bound || has_saved_binding {
         panel = panel.child(
             div().flex().flex_col().gap_2().pt_2()
-                .border_t_1().border_color(gpui_kit::rgb(0xBFDBFE))
+                .border_t_1().border_color(gpui_kit::rgb(0xE5E7EB))
                 .child(Label::new("设备信息"))
                 .child(detail_row("已绑定设备", saved_name.to_owned()))
                 .child(detail_row("当前连接", active_name.as_deref().unwrap_or("未连接").to_owned()))
@@ -1381,7 +1387,7 @@ fn render_bluetooth_panel(
         let step_color = |done: bool| if done { 0x15803D } else { 0x64748B };
         panel = panel.child(
             div().flex().flex_col().gap_2().pt_2()
-                .border_t_1().border_color(gpui_kit::rgb(0xBFDBFE))
+                .border_t_1().border_color(gpui_kit::rgb(0xE5E7EB))
                 .child(Label::new("首次绑定 · 只需完成一次"))
                 .child(
                     div().flex().items_start().gap_2()
@@ -1525,7 +1531,7 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
         .when(app.show_task_console, |panel| {
             panel.child(
                 div().flex().flex_col().gap_2().p_2().rounded(px(8.)).border_1()
-                    .border_color(gpui_kit::rgb(0xBFDBFE)).bg(gpui_kit::rgb(0xF8FAFF))
+                    .border_color(gpui_kit::rgb(0xE5E7EB)).bg(gpui_kit::rgb(0xF8FAFF))
                     .child(Label::new("主页收益监控"))
                     .child(div().flex().items_center().gap_2()
                         .child(div().flex().flex_col().flex_1().gap_1()
@@ -1545,7 +1551,7 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
             )
             .child(
                 div().flex().flex_col().gap_2().p_2().rounded(px(8.)).border_1()
-                    .border_color(gpui_kit::rgb(0xBFDBFE)).bg(gpui_kit::rgb(0xEFF6FF))
+                    .border_color(gpui_kit::rgb(0xE5E7EB)).bg(gpui_kit::rgb(0xEFF6FF))
                     .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new(app.task_config.task_name.clone())))
                     .child(Label::new(if app.task_panel.status().is_empty() { "任务尚未启动" } else { app.task_panel.status() }))
                     .when_some(app.task_history.as_ref(), |panel, history| {
@@ -1701,13 +1707,13 @@ fn render_mirroring_actions_panel(
     div()
         .flex()
         .flex_col()
-        .w(px(280.))
+        .w(px(300.))
         .h_full()
         .min_h(px(0.))
         .overflow_y_scrollbar()
         .gap_3()
         .p_3()
-        .bg(gpui_kit::rgb(0xFFFFFF))
+        .bg(gpui_kit::rgb(0xF4F6F9))
         .border_r_1()
         .border_color(gpui_kit::rgb(0xE5E7EB))
         .child(
@@ -1850,7 +1856,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .flex_1()
                 .min_w(px(0.))
                 .min_h(px(0.))
-                .bg(gpui_kit::rgb(0xF5F6FA))
+                .bg(gpui_kit::rgb(0xF4F6F9))
                 // CursorStyle has no Hidden variant in this GPUI version.
                 .child(preview_panel_for_app(app))
                 // GPUI owns pointer hit-testing over this embedded native surface.
@@ -3325,9 +3331,6 @@ fn pending_airplay_approval_panel(
 fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
     let preview_surface_bounds = Arc::clone(&app.preview_surface_bounds);
     let preview_window = Arc::clone(&app.iphonemirror_preview_window);
-    // The native preview is a child HWND and is composited above GPUI. Hide it while
-    // the OCR modal is open so the GPUI modal can appear above the mirrored frame.
-    // It is automatically shown again when the modal closes.
     let visible = app.iphonemirror_active;
     let (frame_width, frame_height) = preview_frame_dimensions(&app.iphonemirror_status);
     div()
@@ -3336,26 +3339,71 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
         .justify_center()
         .w_full()
         .h_full()
-        .bg(gpui_kit::rgb(0xFFFFFF))
+        .bg(gpui_kit::rgb(0xF4F6F9))
         .child(
             div()
                 .flex()
-                .flex_col()
-                .w_full()
-                .h_full()
                 .items_center()
                 .justify_center()
-                .gap_3()
-                .text_color(gpui_kit::rgb(0x475569))
-                .when(!visible, |panel| panel
-                    .child(Label::new("等待 iPhone 连接"))
-                    .child(Label::new("在 iPhone 控制中心打开「屏幕镜像」"))),
+                .w_full()
+                .h_full()
+                .when(!visible, |stage| stage.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap_3()
+                        .w(px(260.))
+                        .h(px(520.))
+                        .max_h(px(520.))
+                        .rounded(px(38.))
+                        .border_2()
+                        .border_dashed()
+                        .border_color(gpui_kit::rgb(0xCBD5E1))
+                        .bg(gpui_kit::rgb(0xF9FAFB))
+                        .p_5()
+                        .child(
+                            div().w(px(54.)).h(px(6.)).rounded(px(4.))
+                                .bg(gpui_kit::rgb(0xCBD5E1))
+                        )
+                        .child(div().flex_1())
+                        .child(
+                            div().size(px(68.)).rounded(px(20.))
+                                .flex().items_center().justify_center()
+                                .bg(gpui_kit::rgb(0xDBEAFE))
+                                .text_color(gpui_kit::rgb(0x2563EB))
+                                .child(fluent_icon(include_bytes!("../../assets/fluent/phone-desktop-24-regular.svg")))
+                        )
+                        .child(div().text_color(gpui_kit::rgb(0x111827)).text_size(px(17.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(Label::new("等待 iPhone 连接")))
+                        .child(
+                            div().flex().flex_col().w_full().gap_2()
+                                .child(
+                                    div().w_full().p_2().rounded(px(8.)).bg(gpui_kit::rgb(0xF3F4F6))
+                                        .child(div().text_color(gpui_kit::rgb(0x374151)).text_size(px(12.)).child(Label::new("1. 同一 Wi-Fi")))
+                                )
+                                .child(
+                                    div().w_full().p_2().rounded(px(8.)).bg(gpui_kit::rgb(0xF3F4F6))
+                                        .child(div().text_color(gpui_kit::rgb(0x374151)).text_size(px(12.)).child(Label::new("2. 点击投屏")))
+                                )
+                                .child(
+                                    div().w_full().p_2().rounded(px(8.)).bg(gpui_kit::rgb(0xF3F4F6))
+                                        .child(div().text_color(gpui_kit::rgb(0x374151)).text_size(px(12.)).child(Label::new("3. 打开投屏中心连接")))
+                                )
+                        )
+                        .child(
+                            div().flex_1()
+                                .child(Label::new("在 iPhone 控制中心打开「屏幕镜像」并选择此电脑"))
+                        )
+                        .child(
+                            div().w(px(72.)).h(px(5.)).rounded(px(4.))
+                                .bg(gpui_kit::rgb(0xCBD5E1))
+                        )
+                ))
         )
         .on_children_prepainted(move |children, window, _cx| {
-            tracing::debug!(
-                visible,
-                "Updating native preview bounds from GPUI prepaint callback"
-            );
             let scale = window.scale_factor();
             let stage = children.first().map(|bounds| PreviewSurfaceBounds {
                 x: (bounds.origin.x.as_f32() * scale).round() as i32,
@@ -3363,24 +3411,15 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
                 width: (bounds.size.width.as_f32() * scale).round() as i32,
                 height: (bounds.size.height.as_f32() * scale).round() as i32,
             });
-            let phone_bounds = stage.map(|stage| {
-                fit_phone_preview_bounds(stage, frame_width, frame_height)
-            });
+            let phone_bounds = stage.map(|stage| fit_phone_preview_bounds(stage, frame_width, frame_height));
             if let Ok(mut current) = preview_surface_bounds.lock() {
                 *current = phone_bounds;
             }
             if let Ok(preview) = preview_window.lock() {
                 if let Some(preview) = preview.as_ref() {
                     if let Some(phone) = phone_bounds {
-                        // Keep the native video surface flush with the
-                        // aspect-fitted phone bounds; an extra fixed inset
-                        // creates visible black strips around the image.
                         let _ = preview.set_bounds(
-                            phone.x,
-                            phone.y,
-                            phone.width.max(1),
-                            phone.height.max(1),
-                            visible,
+                            phone.x, phone.y, phone.width.max(1), phone.height.max(1), visible,
                         );
                     } else {
                         let _ = preview.set_bounds(0, 0, 1, 1, false);
@@ -3389,7 +3428,6 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
             }
         })
 }
-
 #[cfg(not(windows))]
 fn preview_panel_for_app(_: &PhoneControlApp) -> impl IntoElement {
     Label::new("实时投屏预览仅支持 Windows")
