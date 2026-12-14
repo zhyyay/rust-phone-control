@@ -25,6 +25,7 @@ enum Command {
     ReleaseAll(u64, u64),
     PointerMove(u64),
     AbsolutePointerMove(f64, f64, u64, u64),
+    AbsolutePointerClick(f64, f64, u64, u64),
     Dispatch(InputEvent, u64, u64),
     LeftClick(u64, u64),
     TypeText(String, u64, u64),
@@ -129,6 +130,22 @@ pub fn move_pointer_to_normalized(x: f64, y: f64) -> Result<()> {
     let generation = SUBSCRIPTION_GENERATION.load(Ordering::Acquire);
     let worker_epoch = WORKER_EPOCH.load(Ordering::Acquire);
     send(Command::AbsolutePointerMove(x.clamp(0.0, 1.0), y.clamp(0.0, 1.0), generation, worker_epoch))
+}
+
+/// Move to an absolute phone-screen position, wait for the pointer to settle, then click.
+pub fn move_pointer_to_normalized_and_click(x: f64, y: f64) -> Result<()> {
+    ensure_input_ready()?;
+    if !x.is_finite() || !y.is_finite() {
+        anyhow::bail!("absolute pointer coordinates must be finite");
+    }
+    let generation = SUBSCRIPTION_GENERATION.load(Ordering::Acquire);
+    let worker_epoch = WORKER_EPOCH.load(Ordering::Acquire);
+    send(Command::AbsolutePointerClick(
+        x.clamp(0.0, 1.0),
+        y.clamp(0.0, 1.0),
+        generation,
+        worker_epoch,
+    ))
 }
 
 fn input_ready() -> bool {
@@ -479,6 +496,34 @@ fn spawn_worker() -> Result<WorkerSenders> {
                                     actual_worker_epoch = WORKER_EPOCH.load(Ordering::Acquire),
                                     "Discarded stale absolute BLE pointer command"
                                 );
+                            }
+                        }
+                        Command::AbsolutePointerClick(x, y, expected_generation, expected_worker_epoch) => {
+                            let running = active(&controller)?;
+                            if input_command_epoch_matches(
+                                &Command::AbsolutePointerClick(x, y, expected_generation, expected_worker_epoch),
+                                WORKER_EPOCH.load(Ordering::Acquire),
+                            ) && running.subscription_generation() == expected_generation {
+                                let move_started_at = Instant::now();
+                                running.move_mouse_absolute(x, y).await?;
+                                tracing::info!(
+                                    target_x = x,
+                                    target_y = y,
+                                    generation = expected_generation,
+                                    elapsed_ms = move_started_at.elapsed().as_millis() as u64,
+                                    "BLE browse click pointer position delivered"
+                                );
+                                // This delay runs on the dedicated BLE worker, not the UI thread.
+                                thread::sleep(Duration::from_millis(250));
+                                running.click_for_generation(MouseButtons::LEFT, expected_generation).await?;
+                                tracing::info!(
+                                    target_x = x,
+                                    target_y = y,
+                                    generation = expected_generation,
+                                    "BLE browse click delivered after pointer settle"
+                                );
+                            } else {
+                                anyhow::bail!("BLE browse click discarded because worker or subscription generation changed");
                             }
                         }
                         Command::Dispatch(event, expected_generation, expected_worker_epoch) => {
