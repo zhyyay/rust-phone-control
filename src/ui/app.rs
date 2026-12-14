@@ -3464,9 +3464,12 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
                         .items_center()
                         .justify_center()
                         .gap_3()
-                        .w(px(240.))
-                        .h(px(490.))
-                        .max_h(px(490.))
+                        .when(frame_height >= frame_width, |phone| {
+                            phone.h_full().aspect_ratio(frame_width as f32 / frame_height.max(1) as f32)
+                        })
+                        .when(frame_width > frame_height, |phone| {
+                            phone.w_full().aspect_ratio(frame_width as f32 / frame_height.max(1) as f32)
+                        })
                         .rounded(px(38.))
                         .border_2()
                         .border_dashed()
