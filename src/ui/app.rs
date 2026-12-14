@@ -1372,14 +1372,26 @@ fn render_bluetooth_panel(
         #[cfg(windows)]
         crate::logging::startup_checkpoint("bluetooth panel: entering bound device details branch");
         crate::logging::startup_checkpoint("bluetooth panel: bound details before container");
-        panel = panel.child(
-            div().flex().flex_col().gap_2().pt_2()
-                .border_t_1().border_color(gpui_kit::rgb(0xE5E7EB))
-                .child(Label::new("设备信息"))
-                .child(detail_row("已绑定设备", saved_name.to_owned()))
-                .child(detail_row("当前连接", active_name.as_deref().unwrap_or("未连接").to_owned()))
-                .child(detail_row("HID 状态", if bound { "鼠标 / 键盘已授权".to_owned() } else if ready { "其他设备，控制已锁定".to_owned() } else { "等待已绑定设备连接".to_owned() }))
-                .child({
+        let mut bound_details = div().flex().flex_col().gap_2().pt_2()
+            .border_t_1().border_color(gpui_kit::rgb(0xE5E7EB));
+        crate::logging::startup_checkpoint("bluetooth panel: bound details base built");
+        bound_details = bound_details.child(Label::new("设备信息"));
+        crate::logging::startup_checkpoint("bluetooth panel: bound details title built");
+        let bound_name_row = detail_row("已绑定设备", saved_name.to_owned());
+        crate::logging::startup_checkpoint("bluetooth panel: bound name row element built");
+        bound_details = bound_details.child(bound_name_row);
+        crate::logging::startup_checkpoint("bluetooth panel: bound name row attached");
+        let active_name_row = detail_row("当前连接", active_name.as_deref().unwrap_or("未连接").to_owned());
+        crate::logging::startup_checkpoint("bluetooth panel: active name row element built");
+        bound_details = bound_details.child(active_name_row);
+        crate::logging::startup_checkpoint("bluetooth panel: active name row attached");
+        let hid_status_text = if bound { "鼠标 / 键盘已授权".to_owned() } else if ready { "其他设备，控制已锁定".to_owned() } else { "等待已绑定设备连接".to_owned() };
+        crate::logging::startup_checkpoint("bluetooth panel: HID status text built");
+        let hid_status_row = detail_row("HID 状态", hid_status_text);
+        crate::logging::startup_checkpoint("bluetooth panel: HID status row element built");
+        bound_details = bound_details.child(hid_status_row);
+        crate::logging::startup_checkpoint("bluetooth panel: HID status row attached");
+        bound_details = bound_details.child({
                     #[cfg(windows)]
                     crate::logging::startup_checkpoint("bluetooth panel: bound details before device id row");
                     #[cfg(windows)]
@@ -1482,8 +1494,9 @@ fn render_bluetooth_panel(
                             cx.notify();
                         })))
                     },
-                ),
-        );
+                );
+        crate::logging::startup_checkpoint("bluetooth panel: bound details controls attached");
+        panel = panel.child(bound_details);
     } else {
         #[cfg(windows)]
         crate::logging::startup_checkpoint("bluetooth panel: entering first-time binding branch");
