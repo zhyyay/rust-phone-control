@@ -3486,10 +3486,10 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                             }
                                         }
                                         crate::automation::BrowseAction::ScrollDown => {
-                                            match ble_desktop::scroll(480) {
+                                            match ble_desktop::drag_pointer_by(0, 480) {
                                                 Ok(()) => {
-                                                    status = Some("去逛逛：浏览中，已向下滚动".to_owned());
-                                                    log = Some("浏览页面已发送向下滚动手势".to_owned());
+                                                    status = Some("去逛逛：浏览中，已按住左键向下拖动".to_owned());
+                                                    log = Some("已发送左键按下 → 向下拖动 480 → 松开左键".to_owned());
                                                 }
                                                 Err(error) => {
                                                     status = Some(format!("去逛逛滚动失败：{error}"));
