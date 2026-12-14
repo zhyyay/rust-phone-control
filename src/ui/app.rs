@@ -3282,11 +3282,6 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                         this.task_panel.set_status("监听任务仅支持 Windows");
                         cx.notify();
                     })))
-                .child(Button::new("task-qishui-claim-duration").label("领时长").primary().compact()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.task_panel.push_log("领时长任务：启动广告领取流程；达到免费听 30 天后停止领时长动作");
-                        cx.notify();
-                    })))
                 .child(Button::new("task-qishui-check-in").label("去签到").ghost().compact()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.show_task_menu = true;
