@@ -742,7 +742,7 @@ impl Render for PhoneControlApp {
         let mut root = div()
             .flex()
             .size_full()
-            .bg(gpui_kit::rgb(0xF4F6F9))
+            .bg(gpui_kit::rgb(0xFFFFFF))
             .child(
                 div()
                     .flex()
@@ -752,7 +752,7 @@ impl Render for PhoneControlApp {
                     .min_h(px(0.))
                     .rounded(px(12.))
                     .overflow_hidden()
-                    .bg(gpui_kit::rgb(0xF4F6F9))
+                    .bg(gpui_kit::rgb(0xFFFFFF))
                     .text_color(cx.theme().foreground)
                     .child(header)
                     .child(body),
@@ -2014,7 +2014,7 @@ fn render_preview_column(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                 .flex_1()
                 .min_w(px(0.))
                 .min_h(px(0.))
-                .bg(gpui_kit::rgb(0xF4F6F9))
+                .bg(gpui_kit::rgb(0xFFFFFF))
                 // CursorStyle has no Hidden variant in this GPUI version.
                 .child(preview_panel_for_app(app))
                 // GPUI owns pointer hit-testing over this embedded native surface.
@@ -3351,7 +3351,7 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                         .child(
                             div().flex().flex_1().min_h(px(0.)).min_w(px(0.))
                                 .overflow_hidden()
-                                .bg(gpui_kit::rgb(0xF8FAFC))
+                                .bg(gpui_kit::rgb(0xFFFFFF))
                                 .child(preview_panel_for_app(app))
                         )
                 )
@@ -3502,7 +3502,7 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
         .justify_center()
         .w_full()
         .h_full()
-        .bg(gpui_kit::rgb(0xF4F6F9))
+        .bg(gpui_kit::rgb(0xFFFFFF))
         .child(
             div()
                 .flex()
