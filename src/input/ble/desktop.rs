@@ -963,6 +963,23 @@ pub fn left_click() -> Result<()> {
     send(Command::LeftClick(generation, worker_epoch))
 }
 
+/// Drag the phone pointer while holding the left mouse button, then always release it.
+/// Positive dy moves the pointer downward on the phone screen.
+pub fn drag_pointer_by(dx: i32, dy: i32) -> Result<()> {
+    ensure_input_ready()?;
+    dispatch_event(InputEvent::PointerButtons(MouseButtons::LEFT))?;
+    let movement = move_pointer_by(dx, dy);
+    let release = dispatch_event(InputEvent::PointerButtons(MouseButtons::NONE));
+    match (movement, release) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(())) => Err(error.context("鼠标拖动失败，已释放左键")),
+        (Ok(()), Err(error)) => Err(error.context("鼠标拖动完成，但释放左键失败")),
+        (Err(move_error), Err(release_error)) => Err(anyhow::anyhow!(
+            "鼠标拖动失败：{move_error:#}；释放左键也失败：{release_error:#}"
+        )),
+    }
+}
+
 /// Scroll vertically. Positive values scroll down; negative values scroll up.
 pub fn scroll(amount: i32) -> Result<()> {
     let mut remaining = amount;
