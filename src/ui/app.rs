@@ -1226,30 +1226,14 @@ fn render_bluetooth_device_id_row(
             cx.write_to_clipboard(ClipboardItem::new_string(copy_id.clone()));
         }));
     crate::logging::startup_checkpoint("bluetooth device id row: copy button built");
-    let id_value = render_bluetooth_device_id_value(id_label, copy_button);
-    crate::logging::startup_checkpoint("bluetooth device id row: value container built");
-    render_bluetooth_device_id_layout(id_value)
+    render_bluetooth_device_id_layout(id_label, copy_button)
 }
 
 #[cfg(windows)]
-fn render_bluetooth_device_id_value(
-    id_label: gpui::Div,
-    copy_button: impl IntoElement,
+fn render_bluetooth_device_id_layout(
+    id_value: gpui::Div,
+    copy_button: Button,
 ) -> gpui::Div {
-    crate::logging::startup_checkpoint("bluetooth device id value: entered");
-    let value = div()
-        .flex()
-        .items_center()
-        .gap_1()
-        .min_w(px(0.))
-        .child(id_label)
-        .child(copy_button);
-    crate::logging::startup_checkpoint("bluetooth device id value: built");
-    value
-}
-
-#[cfg(windows)]
-fn render_bluetooth_device_id_layout(id_value: gpui::Div) -> gpui::Div {
     crate::logging::startup_checkpoint("bluetooth device id layout: entered");
     let label = div()
         .text_size(px(12.))
@@ -1261,7 +1245,8 @@ fn render_bluetooth_device_id_layout(id_value: gpui::Div) -> gpui::Div {
         .justify_between()
         .gap_2()
         .child(label)
-        .child(id_value);
+        .child(id_value)
+        .child(copy_button);
     crate::logging::startup_checkpoint("bluetooth device id layout: built");
     row
 }
