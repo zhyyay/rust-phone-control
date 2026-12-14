@@ -157,7 +157,7 @@ impl QishuiBrowseFlow {
             && b.top < card_bottom
             && b.left + b.width <= width as f32
             && b.top + b.height <= height as f32;
-        let card_boxes: Vec<OcrTextBox> = boxes.iter().filter(|b| in_card(&b)).cloned().collect();
+        let card_boxes: Vec<OcrTextBox> = boxes.iter().filter(in_card).cloned().collect();
         let Some(progress) = parse_daily_browse_progress(&card_boxes) else {
             return if self.awaiting_progress_confirmation { BrowseAction::Wait } else {
                 self.phase = BrowsePhase::NeedsAttention;
@@ -256,7 +256,10 @@ mod tests {
         let boxes = vec![b("每日可完成 14/15", 10.0, 10.0)];
         assert_eq!(parse_daily_browse_progress(&boxes), Some(DailyBrowseProgress { completed: 14, total: 15 }));
         let mut flow = QishuiBrowseFlow::default();
-        assert_eq!(flow.observe_task_center(&[b("每日可完成 15/15", 10.0, 10.0)], 400, 800), BrowseAction::StopDailyLimit);
+        assert_eq!(flow.observe_task_center(&[
+            b("逛街赚金币最高5000", 10.0, 300.0),
+            b("成15/15次", 10.0, 390.0),
+        ], 400, 800), BrowseAction::StopDailyLimit);
     }
 
     #[test]
