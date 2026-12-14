@@ -3226,7 +3226,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
             div().flex().flex_col().gap_2()
                 .child(Button::new("task-qishui-listen").label("监听任务").ghost().compact()
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_task_menu = true;
+                        this.show_task_menu = true; this.show_task_console = false; this.show_ocr_console = false; this.show_quality_panel = false;
                         if !this.iphonemirror_active {
                             this.task_panel.set_status("请先连接 iPhone 并开始投屏");
                             this.task_panel.push_log("监听任务启动失败：当前没有活动的 iPhone 投屏");
