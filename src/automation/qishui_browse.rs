@@ -25,7 +25,7 @@ impl DailyBrowseProgress {
 /// 从 OCR 框中提取 n/15。汽水音乐可能把「每日可完」与「成0/15次」拆成不同框，
 /// 因此不再要求进度数字必须和「每日可完成」处于同一个 OCR 框。
 pub fn parse_daily_browse_progress(boxes: &[OcrTextBox]) -> Option<DailyBrowseProgress> {
-    boxes.iter()
+    let mut candidates = boxes.iter()
         .filter(|item| item.confidence.is_finite() && item.confidence >= 0.50)
         .filter_map(|item| {
             let text: String = item.text.chars().filter(|c| !c.is_whitespace()).collect();
@@ -36,8 +36,27 @@ pub fn parse_daily_browse_progress(boxes: &[OcrTextBox]) -> Option<DailyBrowsePr
             let total = total_text.parse::<u32>().ok()?;
             (total == QISHUI_BROWSE_DAILY_LIMIT && completed <= total)
                 .then_some(DailyBrowseProgress { completed, total })
-        })
-        .next()
+        });
+    if let Some(progress) = candidates.next() {
+        return Some(progress);
+    }
+
+    // 数字本身也可能被 OCR 拆成多框/多行（例如「成0/」+「15次」）。
+    let mut ordered: Vec<&OcrTextBox> = boxes.iter()
+        .filter(|item| item.confidence.is_finite() && item.confidence >= 0.50)
+        .collect();
+    ordered.sort_by(|a, b| a.top.total_cmp(&b.top).then_with(|| a.left.total_cmp(&b.left)));
+    let merged = ordered.iter()
+        .map(|item| item.text.chars().filter(|c| !c.is_whitespace()).collect::<String>())
+        .collect::<String>();
+    let (before_slash, tail) = merged.split_once('/')?;
+    let completed_text = before_slash.chars().rev().take_while(|c| c.is_ascii_digit())
+        .collect::<String>().chars().rev().collect::<String>();
+    let completed = completed_text.parse::<u32>().ok()?;
+    let total_text = tail.chars().take_while(|c| c.is_ascii_digit()).collect::<String>();
+    let total = total_text.parse::<u32>().ok()?;
+    (total == QISHUI_BROWSE_DAILY_LIMIT && completed <= total)
+        .then_some(DailyBrowseProgress { completed, total })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -282,6 +301,17 @@ mod tests {
     #[test]
     fn parses_daily_progress_when_description_is_split_across_ocr_boxes() {
         let boxes = vec![b("每日可完", 10.0, 335.0), b("成0/15次", 10.0, 360.0)];
+        assert_eq!(parse_daily_browse_progress(&boxes), Some(DailyBrowseProgress { completed: 0, total: 15 }));
+    }
+
+    #[test]
+    fn parses_progress_when_counter_itself_is_split_between_ocr_boxes() {
+        let boxes = vec![
+            b("逛街赚金币", 10.0, 300.0),
+            b("每日可完", 10.0, 335.0),
+            b("成0/", 10.0, 360.0),
+            b("15次", 10.0, 385.0),
+        ];
         assert_eq!(parse_daily_browse_progress(&boxes), Some(DailyBrowseProgress { completed: 0, total: 15 }));
     }
 
