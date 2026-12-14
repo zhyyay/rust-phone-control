@@ -3471,17 +3471,50 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                     let mut should_stop = false;
                                     match action {
                                         crate::automation::BrowseAction::TapGoBrowse { x, y } => {
-                                            let nx = (x / width.max(1) as f32).clamp(0.0, 1.0) as f64;
-                                            let ny = (y / height.max(1) as f32).clamp(0.0, 1.0) as f64;
-                                            match ble_desktop::move_pointer_to_normalized(nx, ny)
-                                                .and_then(|_| ble_desktop::left_click()) {
+                                            let frame_width = width.max(1) as f32;
+                                            let frame_height = height.max(1) as f32;
+                                            let nx = (x / frame_width).clamp(0.0, 1.0) as f64;
+                                            let ny = (y / frame_height).clamp(0.0, 1.0) as f64;
+                                            let click_result = (|| -> anyhow::Result<()> {
+                                                ble_desktop::ensure_input_ready()
+                                                    .map_err(|error| anyhow::anyhow!("点击前 BLE 未就绪：{error}"))?;
+                                                if ble_desktop::subscription_generation() != generation {
+                                                    anyhow::bail!("点击前 BLE 订阅代次已变化");
+                                                }
+                                                ble_desktop::move_pointer_to_normalized(nx, ny)
+                                                    .map_err(|error| anyhow::anyhow!("鼠标移动失败：{error}"))?;
+                                                tracing::info!(
+                                                    ocr_x = x, ocr_y = y, frame_width, frame_height, nx, ny,
+                                                    "Qishui 去逛街入口鼠标移动已入队"
+                                                );
+                                                ble_desktop::ensure_input_ready()
+                                                    .map_err(|error| anyhow::anyhow!("左键点击前 BLE 未就绪：{error}"))?;
+                                                if ble_desktop::subscription_generation() != generation {
+                                                    anyhow::bail!("左键点击前 BLE 订阅代次已变化");
+                                                }
+                                                ble_desktop::left_click()
+                                                    .map_err(|error| anyhow::anyhow!("左键点击发送失败：{error}"))?;
+                                                tracing::info!(
+                                                    ocr_x = x, ocr_y = y, nx, ny,
+                                                    "Qishui 去逛街左键点击已入队"
+                                                );
+                                                Ok(())
+                                            })();
+                                            match click_result {
                                                 Ok(()) => {
                                                     flow.entered_browse_page(now_ms);
-                                                    status = Some("去逛街：已识别入口并进入浏览页面".to_owned());
-                                                    log = Some(format!("已点击「去逛街」入口，OCR 坐标 ({x:.0},{y:.0})"));
+                                                    status = Some("去逛街：入口点击指令已发送，等待 2 秒并识别「逛街得金币」".to_owned());
+                                                    log = Some(format!(
+                                                        "去逛街点击已发送：OCR 中心 ({x:.1},{y:.1}) / {}×{}；归一化 ({nx:.4},{ny:.4})；鼠标移动与左键点击均已入队",
+                                                        width, height
+                                                    ));
                                                 }
                                                 Err(error) => {
-                                                    status = Some(format!("去逛街点击入口失败：{error}"));
+                                                    status = Some(format!("去逛街入口点击失败：{error:#}"));
+                                                    log = Some(format!(
+                                                        "点击诊断：OCR 中心 ({x:.1},{y:.1}) / {}×{}；归一化 ({nx:.4},{ny:.4})；错误：{error:#}",
+                                                        width, height
+                                                    ));
                                                     should_stop = true;
                                                 }
                                             }
