@@ -1171,7 +1171,7 @@ fn render_bluetooth_base_card(
     active_name: Option<&str>,
     status_text: &str,
     status_color: u32,
-) -> impl IntoElement {
+) -> gpui::Div {
     let card_status_text = if bound { "● 已绑定" } else if has_saved_binding { "● 绑定已保存" } else { "○ 尚未绑定" };
     let phone_name = if bound { saved_name } else if ready { active_name.unwrap_or("检测到 iPhone") } else { "绑定 iPhone 以启用控制" };
     let card_header = div().flex().items_center().justify_between().h(px(32.))
