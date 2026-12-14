@@ -3007,14 +3007,20 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                             }
                                                 // One action per OCR frame, following the reference watcher's global priority.
                                                 // All actions are sent only through the explicitly bound BLE HID peer.
-                                                let action = crate::automation::plan_qishui_action(
-                                                    &app.latest_ocr_boxes, frame_width, frame_height,
-                                                ).filter(|action| {
-                                                    (!main_task_stopped_for_daily_limit
-                                                        || action.kind == crate::automation::QishuiActionKind::EnterAd)
-                                                        && (action.kind != crate::automation::QishuiActionKind::EnterAd
-                                                            || !app.qishui_metrics.free_listen_limit_reached())
-                                                });
+                                                // 任务一达到免费听 30 天后切换到任务二：只识别「去签到」，
+                                                // 不再触发广告领奖、直播处理或重新进入「领时长」。
+                                                let action = if app.qishui_metrics.free_listen_limit_reached() {
+                                                    crate::automation::plan_qishui_sign_in_action(
+                                                        &app.latest_ocr_boxes, frame_width, frame_height,
+                                                    )
+                                                } else {
+                                                    crate::automation::plan_qishui_action(
+                                                        &app.latest_ocr_boxes, frame_width, frame_height,
+                                                    ).filter(|action| {
+                                                        !main_task_stopped_for_daily_limit
+                                                            || action.kind == crate::automation::QishuiActionKind::EnterAd
+                                                    })
+                                                };
                                                 if let Some(action) = action {
                                                     let signature = (
                                                         action.kind,
@@ -3083,6 +3089,10 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                                                                 | crate::automation::QishuiActionKind::ContinueWatching => {
                                                                                     ad_started_at = Some(std::time::Instant::now());
                                                                                 }
+                                                                                crate::automation::QishuiActionKind::GoSignIn => {
+                                                                                    app.task_panel.set_status("任务一已完成：免费听时长达到 30 天；任务二已点击「去签到」，等待签到页面");
+                                                                                    app.task_panel.push_log("任务二：已识别「去签到」并发送 BLE 点击");
+                                                                                }
                                                                                 _ => {}
                                                                             }
                                                                             app.task_panel.push_log(format!(
@@ -3142,7 +3152,8 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                         app.task_panel.set_status("主广告任务已因每日上限停止；「领时长」独立监控仍在运行");
                                     }
                                     if newly_reached_free_listen_limit {
-                                        app.task_panel.push_log("免费听时长已达到 30 天，停止执行「领时长」入口；其他监控继续运行");
+                                        app.task_panel.set_status("任务一完成：免费听时长已达到 30 天；正在执行任务二，识别「去签到」");
+                                        app.task_panel.push_log("任务一完成：免费听时长达到 30 天，已停止所有领时长/广告动作；任务二开始扫描「去签到」");
                                     }
                                     cx.notify();
                                 });
