@@ -1407,7 +1407,7 @@ fn render_bluetooth_panel(
                         }));
                     #[cfg(windows)]
                     crate::logging::startup_checkpoint("bluetooth panel: device id copy button built");
-                    let id_value = div().flex().items_center().gap_1().min_w(px(0..))
+                    let id_value = div().flex().items_center().gap_1().min_w(px(0.))
                         .child(id_label)
                         .child(copy_button);
                     #[cfg(windows)]
