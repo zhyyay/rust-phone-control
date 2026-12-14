@@ -285,6 +285,8 @@ pub struct PhoneControlApp {
     selected_ble_device_id: Option<String>,
     show_connect_panel: bool,
     show_settings: bool,
+    /// Show the compact quality picker as a right-side drawer over the mirroring workspace.
+    show_quality_panel: bool,
     source_panel_collapsed: bool,
     /// Selected item in the iPhoneMirror Fluent navigation rail.
     active_navigation: u8,
@@ -797,6 +799,7 @@ fn render_navigation_rail(
             .on_click(cx.listener(|this, _, _, cx| {
                 this.active_navigation = 0;
                 this.show_settings = false;
+                this.show_quality_panel = false;
                 this.show_connect_panel = false;
                 cx.notify();
             })),
@@ -1731,6 +1734,47 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
 fn render_bluetooth_panel(_: &PhoneControlApp, _: &Context<PhoneControlApp>) -> impl IntoElement {
     div()
 }
+fn render_quality_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
+    let quality_options = [
+        (0u8, "流畅 720p", "低延迟，适合日常操作"),
+        (1u8, "标准 1080p", "清晰度与流畅度平衡"),
+        (2u8, "高清 1440p", "更高分辨率，对性能要求更高"),
+    ];
+    div().flex().flex_col().w(px(320.)).min_w(px(300.)).h_full().min_h(px(0.)).gap_3().p_3()
+        .bg(gpui_kit::rgb(0xFFFFFF))
+        .border_l_1().border_color(gpui_kit::rgb(0xE5E7EB))
+        .child(div().flex().items_center().justify_between()
+            .child(div().flex().flex_col().gap_1()
+                .child(Label::new("投屏画质"))
+                .child(Label::new("选择 iPhone 投屏接收规格")))
+            .child(Button::new("close-quality-panel").label("关闭").ghost().compact()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_quality_panel = false;
+                    cx.notify();
+                }))))
+        .child(div().flex().flex_col().gap_2()
+            .children(quality_options.into_iter().map(|(value, title, description)| {
+                let selected = app.mirroring_quality == value;
+                Button::new(match value { 0 => "quality-drawer-720p", 1 => "quality-drawer-1080p", _ => "quality-drawer-1440p" })
+                    .w_full()
+                    .when(selected, |button| button.primary())
+                    .when(!selected, |button| button.ghost())
+                    .label(if selected { format!("✓ {title}") } else { title.to_owned() })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.mirroring_quality = value;
+                        this.app_settings.mirroring_quality = value;
+                        crate::airplay::set_mirroring_quality(value);
+                        if let Err(error) = this.app_settings.save() {
+                            tracing::warn!(error = %format!("{error:#}"), "Could not persist mirroring quality");
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element()
+            })))
+        .child(Label::new("画质变更将在下一次镜像协商时生效。"))
+        .child(Label::new("当前投屏画面不会被拉伸或额外处理。"))
+}
+
 fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     #[cfg(windows)]
     crate::logging::startup_checkpoint("workspace: entered");
@@ -1766,6 +1810,9 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
             row = row.child(render_operation_console(app, cx));
             #[cfg(windows)]
             crate::logging::startup_checkpoint("workspace: operation console built");
+        }
+        if app.show_quality_panel {
+            row = row.child(render_quality_panel(app, cx));
         }
         row.into_any_element()
     };
@@ -2211,8 +2258,8 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                         .compact()
                         .disabled(!preview_ready)
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.show_settings = true;
-                            this.active_navigation = 3;
+                            this.show_settings = false;
+                            this.show_quality_panel = true;
                             cx.notify();
                         })),
                 )
