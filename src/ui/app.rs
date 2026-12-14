@@ -1823,7 +1823,12 @@ fn render_mirroring_actions_panel(
                         )
                         .child(
                             Button::new("toggle-source-panel")
-                                .label(if app.source_panel_collapsed { "展开" } else { "折叠" })
+                                .icon(fluent_icon(if app.source_panel_collapsed {
+                                    include_bytes!("../../assets/fluent/chevron-down-20-regular.svg")
+                                } else {
+                                    include_bytes!("../../assets/fluent/chevron-up-20-regular.svg")
+                                }))
+                                .tooltip(if app.source_panel_collapsed { "展开投屏来源" } else { "折叠投屏来源" })
                                 .ghost()
                                 .compact()
                                 .on_click(cx.listener(|this, _, _, cx| {
