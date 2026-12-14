@@ -1,4 +1,4 @@
-use gpui::{InteractiveElement, StatefulInteractiveElement};
+use gpui::{InteractiveElement, MouseButton, StatefulInteractiveElement};
 use gpui_kit::component::{
     ActiveTheme as _,
     Icon,
@@ -1309,7 +1309,7 @@ fn render_bluetooth_panel(
     crate::logging::startup_checkpoint("bluetooth panel: portrait label element ready");
     let portrait_button = div()
         .child(Label::new("切换方向"))
-        .on_click(cx.listener(|this, _, _, cx| {
+        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
             this.app_settings.bluetooth_portrait_direction = (this.app_settings.bluetooth_portrait_direction + 1) % 4;
             match this.app_settings.save() {
                 Ok(()) => {
@@ -1331,7 +1331,7 @@ fn render_bluetooth_panel(
     crate::logging::startup_checkpoint("bluetooth panel: portrait direction row built");
     let landscape_direction_button = div()
         .child(Label::new("切换方向"))
-        .on_click(cx.listener(|this, _, _, cx| {
+        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
             this.app_settings.bluetooth_landscape_direction = (this.app_settings.bluetooth_landscape_direction + 1) % 4;
             match this.app_settings.save() {
                 Ok(()) => {
