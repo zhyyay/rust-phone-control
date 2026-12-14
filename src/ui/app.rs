@@ -1195,6 +1195,60 @@ fn render_bluetooth_base_card(
 }
 
 #[cfg(windows)]
+fn render_bluetooth_device_id_row(
+    device_id: String,
+    cx: &Context<PhoneControlApp>,
+) -> gpui::Div {
+    crate::logging::startup_checkpoint("bluetooth device id row: entered");
+    let chars: Vec<char> = device_id.chars().collect();
+    let display_id = if chars.len() > 24 {
+        format!(
+            "{}...{}",
+            chars.iter().take(13).collect::<String>(),
+            chars.iter().rev().take(5).collect::<Vec<_>>().into_iter().rev().collect::<String>()
+        )
+    } else {
+        device_id.clone()
+    };
+    let copy_id = device_id;
+    crate::logging::startup_checkpoint("bluetooth device id row: strings ready");
+    let id_label = div()
+        .text_size(px(11.))
+        .text_color(gpui_kit::rgb(0x1F2937))
+        .child(Label::new(display_id));
+    crate::logging::startup_checkpoint("bluetooth device id row: label built");
+    let copy_button = Button::new("right-panel-copy-ble-id")
+        .icon(fluent_icon(include_bytes!("../../assets/fluent/copy-20-regular.svg")))
+        .tooltip("复制完整设备标识")
+        .ghost()
+        .compact()
+        .on_click(cx.listener(move |_, _, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(copy_id.clone()));
+        }));
+    crate::logging::startup_checkpoint("bluetooth device id row: copy button built");
+    let id_value = div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .min_w(px(0.))
+        .child(id_label)
+        .child(copy_button);
+    crate::logging::startup_checkpoint("bluetooth device id row: value container built");
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(gpui_kit::rgb(0x64748B))
+                .child(Label::new("设备标识")),
+        )
+        .child(id_value)
+}
+
+#[cfg(windows)]
 fn render_bluetooth_panel(
     app: &PhoneControlApp,
     cx: &Context<PhoneControlApp>,
@@ -1380,43 +1434,9 @@ fn render_bluetooth_panel(
         crate::logging::startup_checkpoint("bluetooth panel: HID status row element built");
         bound_details = bound_details.child(hid_status_row);
         crate::logging::startup_checkpoint("bluetooth panel: HID status row attached");
-        bound_details = bound_details.child({
-                    #[cfg(windows)]
-                    crate::logging::startup_checkpoint("bluetooth panel: bound details before device id row");
-                    #[cfg(windows)]
-                    crate::logging::startup_checkpoint("bluetooth panel: device id row entered");
-                    let device_id = active_id.as_deref().unwrap_or(saved_id).to_owned();
-                    #[cfg(windows)]
-                    crate::logging::startup_checkpoint("bluetooth panel: device id copied");
-                    let chars: Vec<char> = device_id.chars().collect();
-                    #[cfg(windows)]
-                    crate::logging::startup_checkpoint("bluetooth panel: device id chars collected");
-                    let display_id = if chars.len() > 24 {
-                        format!("{}...{}", chars.iter().take(13).collect::<String>(), chars.iter().rev().take(5).collect::<Vec<_>>().into_iter().rev().collect::<String>())
-                    } else { device_id.clone() };
-                    let copy_id = device_id.clone();
-                    #[cfg(windows)]
-                    crate::logging::startup_checkpoint("bluetooth panel: device id strings ready");
-                    let id_label = div().text_size(px(11.)).text_color(gpui_kit::rgb(0x1F2937)).child(Label::new(display_id));
-                    #[cfg(windows)]
-                    crate::logging::startup_checkpoint("bluetooth panel: device id label built");
-                    let copy_button = Button::new("right-panel-copy-ble-id")
-                        .icon(fluent_icon(include_bytes!("../../assets/fluent/copy-20-regular.svg")))
-                        .tooltip("复制完整设备标识").ghost().compact()
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copy_id.clone()));
-                        }));
-                    #[cfg(windows)]
-                    crate::logging::startup_checkpoint("bluetooth panel: device id copy button built");
-                    let id_value = div().flex().items_center().gap_1().min_w(px(0.))
-                        .child(id_label)
-                        .child(copy_button);
-                    #[cfg(windows)]
-                    crate::logging::startup_checkpoint("bluetooth panel: device id value container built");
-                    div().flex().items_center().justify_between().gap_2()
-                        .child(div().text_size(px(12.)).text_color(gpui_kit::rgb(0x64748B)).child(Label::new("设备标识")))
-                        .child(id_value)
-                })
+        let device_id = active_id.as_deref().unwrap_or(saved_id).to_owned();
+        bound_details = bound_details
+            .child(render_bluetooth_device_id_row(device_id, cx))
                 .child(
                     {
                         #[cfg(windows)]
