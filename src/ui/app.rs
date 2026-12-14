@@ -1823,11 +1823,6 @@ fn render_quality_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) ->
                                 1 => "quality-card-1080p",
                                 _ => "quality-card-1440p",
                             };
-                            let title_text = if value == 1 {
-                                format!("{title}  ·  推荐")
-                            } else {
-                                title.to_owned()
-                            };
                             div()
                                 .flex()
                                 .flex_col()
@@ -1841,13 +1836,12 @@ fn render_quality_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) ->
                                     div()
                                         .flex()
                                         .items_center()
-                                        .justify_between()
+                                        .gap_2()
                                         .child(
                                             Button::new(button_id)
-                                                .w_full()
-                                                .when(selected, |button| button.primary())
-                                                .when(!selected, |button| button.ghost())
-                                                .label(title_text)
+                                                .flex_1()
+                                                .ghost()
+                                                .label(title)
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.mirroring_quality = value;
                                                     this.app_settings.mirroring_quality = value;
@@ -1857,6 +1851,35 @@ fn render_quality_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) ->
                                                     }
                                                     cx.notify();
                                                 }))
+                                        )
+                                        .when(value == 1, |row| row.child(
+                                            div()
+                                                .px_2()
+                                                .py_1()
+                                                .rounded(px(8.))
+                                                .bg(gpui_kit::rgb(0xF3F4F6))
+                                                .child(
+                                                    div()
+                                                        .text_color(gpui_kit::rgb(0x6B7280))
+                                                        .text_size(px(10.))
+                                                        .child(Label::new("推荐"))
+                                                )
+                                        ))
+                                        .child(
+                                            div()
+                                                .size(px(20.))
+                                                .rounded(px(10.))
+                                                .border_1()
+                                                .border_color(gpui_kit::rgb(if selected { 0x374151 } else { 0x9CA3AF }))
+                                                .bg(gpui_kit::rgb(if selected { 0x374151 } else { 0xFFFFFF }))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .when(selected, |circle| circle.child(
+                                                    div()
+                                                        .text_color(gpui_kit::rgb(0xFFFFFF))
+                                                        .child(Label::new("✓"))
+                                                ))
                                         )
                                 )
                                 .child(
