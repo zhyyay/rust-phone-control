@@ -3455,7 +3455,8 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
 
                                     let now_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
                                     let action = match flow.phase() {
-                                        crate::automation::BrowsePhase::Browsing
+                                        crate::automation::BrowsePhase::AwaitingBrowsePage
+                                        | crate::automation::BrowsePhase::Browsing
                                         | crate::automation::BrowsePhase::ReadyToReturn =>
                                             flow.observe_browse_page(&boxes, width, height, now_ms),
                                         crate::automation::BrowsePhase::Finished =>
