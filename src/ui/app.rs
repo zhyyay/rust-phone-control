@@ -1371,6 +1371,7 @@ fn render_bluetooth_panel(
     if show_bound_device_details {
         #[cfg(windows)]
         crate::logging::startup_checkpoint("bluetooth panel: entering bound device details branch");
+        crate::logging::startup_checkpoint("bluetooth panel: bound details before container");
         panel = panel.child(
             div().flex().flex_col().gap_2().pt_2()
                 .border_t_1().border_color(gpui_kit::rgb(0xE5E7EB))
@@ -1379,6 +1380,8 @@ fn render_bluetooth_panel(
                 .child(detail_row("当前连接", active_name.as_deref().unwrap_or("未连接").to_owned()))
                 .child(detail_row("HID 状态", if bound { "鼠标 / 键盘已授权".to_owned() } else if ready { "其他设备，控制已锁定".to_owned() } else { "等待已绑定设备连接".to_owned() }))
                 .child({
+                    #[cfg(windows)]
+                    crate::logging::startup_checkpoint("bluetooth panel: bound details before device id row");
                     let device_id = active_id.as_deref().unwrap_or(saved_id).to_owned();
                     let chars: Vec<char> = device_id.chars().collect();
                     let display_id = if chars.len() > 24 {
@@ -1397,7 +1400,10 @@ fn render_bluetooth_panel(
                                 }))))
                 })
                 .child(
-                    div().w_full().h(px(32.)).rounded(px(6.)).bg(gpui_kit::rgb(0xEFF6FF))
+                    {
+                        #[cfg(windows)]
+                        crate::logging::startup_checkpoint("bluetooth panel: bound details before rebind button");
+                        div().w_full().h(px(32.)).rounded(px(6.)).bg(gpui_kit::rgb(0xEFF6FF))
                         .border_1().border_color(gpui_kit::rgb(0xBFDBFE))
                         .flex().items_center().justify_center()
                         .text_color(gpui_kit::rgb(0x2563EB))
@@ -1430,10 +1436,14 @@ fn render_bluetooth_panel(
                                 this.ble_connection_status = "请先选择一个已连接的蓝牙设备".to_owned();
                             }
                             cx.notify();
-                        }))),
+                        })))
+                    },
                 )
                 .child(
-                    div().w_full().h(px(32.)).rounded(px(6.)).bg(gpui_kit::rgb(0xFEF2F2))
+                    {
+                        #[cfg(windows)]
+                        crate::logging::startup_checkpoint("bluetooth panel: bound details before unbind button");
+                        div().w_full().h(px(32.)).rounded(px(6.)).bg(gpui_kit::rgb(0xFEF2F2))
                         .border_1().border_color(gpui_kit::rgb(0xFECACA))
                         .flex().items_center().justify_center()
                         .text_color(gpui_kit::rgb(0xDC2626))
@@ -1453,7 +1463,8 @@ fn render_bluetooth_panel(
                                 tracing::info!("Bluetooth HID device binding removed");
                             }
                             cx.notify();
-                        }))),
+                        })))
+                    },
                 ),
         );
     } else {
