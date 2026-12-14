@@ -2464,7 +2464,13 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                         .compact()
                         .disabled(!preview_ready)
                         .on_click(cx.listener(|this, _, _, cx| {
+                            // Keep the quality workspace exclusive and close other right-side panels.
                             this.show_settings = false;
+                            this.show_connect_panel = false;
+                            this.show_task_menu = false;
+                            this.show_ocr_console = false;
+                            this.show_task_console = false;
+                            this.show_ocr_details = false;
                             this.show_quality_panel = true;
                             cx.notify();
                         })),
