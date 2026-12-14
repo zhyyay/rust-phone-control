@@ -22,26 +22,22 @@ impl DailyBrowseProgress {
     }
 }
 
-/// 解析「每日可完成 0/15」；仅接受同一 OCR 框内明确的完成数/上限格式。
+/// 从 OCR 框中提取 n/15。汽水音乐可能把「每日可完」与「成0/15次」拆成不同框，
+/// 因此不再要求进度数字必须和「每日可完成」处于同一个 OCR 框。
 pub fn parse_daily_browse_progress(boxes: &[OcrTextBox]) -> Option<DailyBrowseProgress> {
-    for item in boxes {
-        if !item.confidence.is_finite() || item.confidence < 0.50 {
-            continue;
-        }
-        let text = item.text.replace(' ', "").replace('：', ":");
-        if !text.contains("每日可完成") && !text.contains("每日完成") {
-            continue;
-        }
-        let tail = text.split_once("每日可完成").map(|(_, v)| v)
-            .or_else(|| text.split_once("每日完成").map(|(_, v)| v))?;
-        let (done, total) = tail.split_once('/')?;
-        let completed = done.trim_matches(|c: char| !c.is_ascii_digit()).parse::<u32>().ok()?;
-        let total = total.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<u32>().ok()?;
-        if total > 0 && completed <= total {
-            return Some(DailyBrowseProgress { completed, total });
-        }
-    }
-    None
+    boxes.iter()
+        .filter(|item| item.confidence.is_finite() && item.confidence >= 0.50)
+        .filter_map(|item| {
+            let text: String = item.text.chars().filter(|c| !c.is_whitespace()).collect();
+            let (done, tail) = text.split_once('/')?;
+            let completed = done.chars().rev().take_while(|c| c.is_ascii_digit())
+                .collect::<String>().chars().rev().collect::<String>().parse::<u32>().ok()?;
+            let total_text = tail.chars().take_while(|c| c.is_ascii_digit()).collect::<String>();
+            let total = total_text.parse::<u32>().ok()?;
+            (total == QISHUI_BROWSE_DAILY_LIMIT && completed <= total)
+                .then_some(DailyBrowseProgress { completed, total })
+        })
+        .next()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -118,6 +114,7 @@ pub struct QishuiBrowseFlow {
     completed_at_start: u32,
     total: u32,
     last_scroll_ms: Option<u64>,
+    awaiting_progress_confirmation: bool,
 }
 
 impl Default for QishuiBrowseFlow {
@@ -127,6 +124,7 @@ impl Default for QishuiBrowseFlow {
             completed_at_start: 0,
             total: QISHUI_BROWSE_DAILY_LIMIT,
             last_scroll_ms: None,
+            awaiting_progress_confirmation: false,
         }
     }
 }
@@ -135,26 +133,54 @@ impl QishuiBrowseFlow {
     pub fn phase(&self) -> BrowsePhase { self.phase }
 
     pub fn observe_task_center(&mut self, boxes: &[OcrTextBox], width: u32, height: u32) -> BrowseAction {
-        let Some(progress) = parse_daily_browse_progress(boxes) else {
-            self.phase = BrowsePhase::NeedsAttention;
-            return BrowseAction::PauseForReview;
+        // 先用任务标题锁定「逛街赚金币」卡片，再只在该卡片的纵向范围内找进度和按钮。
+        let Some(title) = boxes.iter().filter(|b| b.confidence >= 0.50
+            && b.text.replace(' ', "").contains("逛街赚金币")
+            && b.left.is_finite() && b.top.is_finite() && b.width > 0.0 && b.height > 0.0)
+            .min_by(|a, b| a.top.total_cmp(&b.top)) else {
+                return if self.awaiting_progress_confirmation { BrowseAction::Wait } else {
+                    self.phase = BrowsePhase::NeedsAttention;
+                    BrowseAction::PauseForReview
+                };
+            };
+        let card_bottom = boxes.iter()
+            .filter(|b| b.top > title.top
+                && (b.text.contains("看广告赚金币") || b.text.contains("连续刷视频赚金币")))
+            .map(|b| b.top)
+            .min_by(|a, b| a.total_cmp(b))
+            .unwrap_or((title.top + height as f32 * 0.36).min(height as f32));
+        let in_card = |b: &&OcrTextBox| b.confidence.is_finite() && b.confidence >= 0.50
+            && b.left.is_finite() && b.top.is_finite()
+            && b.width.is_finite() && b.height.is_finite()
+            && b.width > 0.0 && b.height > 0.0
+            && b.left >= 0.0 && b.top >= title.top
+            && b.top < card_bottom
+            && b.left + b.width <= width as f32
+            && b.top + b.height <= height as f32;
+        let card_boxes: Vec<OcrTextBox> = boxes.iter().filter(|b| in_card(&b)).cloned().collect();
+        let Some(progress) = parse_daily_browse_progress(&card_boxes) else {
+            return if self.awaiting_progress_confirmation { BrowseAction::Wait } else {
+                self.phase = BrowsePhase::NeedsAttention;
+                BrowseAction::PauseForReview
+            };
         };
-        self.total = progress.total.min(QISHUI_BROWSE_DAILY_LIMIT);
-        self.completed_at_start = progress.completed.min(self.total);
-        if progress.is_complete() || self.completed_at_start >= QISHUI_BROWSE_DAILY_LIMIT {
+        self.total = progress.total;
+        if self.awaiting_progress_confirmation {
+            // 返回任务中心后，必须看到页面进度增加才允许下一轮点击，绝不本地自增。
+            if progress.completed <= self.completed_at_start {
+                return BrowseAction::Wait;
+            }
+            self.awaiting_progress_confirmation = false;
+        }
+        self.completed_at_start = progress.completed;
+        if progress.is_complete() || progress.completed >= QISHUI_BROWSE_DAILY_LIMIT {
             self.phase = BrowsePhase::Finished;
             return BrowseAction::StopDailyLimit;
         }
         if self.phase == BrowsePhase::Browsing || self.phase == BrowsePhase::ReadyToReturn {
             return BrowseAction::Wait;
         }
-        let Some(button) = boxes.iter().filter(|b| b.confidence >= 0.50
-            && b.text.contains("去逛逛")
-            && b.left.is_finite() && b.top.is_finite()
-            && b.width > 0.0 && b.height > 0.0
-            && b.left >= 0.0 && b.top >= 0.0
-            && b.left + b.width <= width as f32
-            && b.top + b.height <= height as f32)
+        let Some(button) = card_boxes.iter().filter(|b| b.text.replace(' ', "").contains("去逛街"))
             .max_by(|a, b| a.confidence.total_cmp(&b.confidence)) else {
                 self.phase = BrowsePhase::NeedsAttention;
                 return BrowseAction::PauseForReview;
@@ -213,6 +239,7 @@ impl QishuiBrowseFlow {
     pub fn returned_to_task_center(&mut self) {
         self.phase = BrowsePhase::WaitingForTaskCenter;
         self.last_scroll_ms = None;
+        self.awaiting_progress_confirmation = true;
     }
 }
 
@@ -236,10 +263,35 @@ mod tests {
     fn enters_only_when_counter_and_button_are_both_visible() {
         let mut flow = QishuiBrowseFlow::default();
         let action = flow.observe_task_center(&[
-            b("每日可完成 0/15", 10.0, 10.0),
-            b("去逛逛", 120.0, 500.0),
+            b("逛街赚金币最高5000", 10.0, 300.0),
+            b("浏览低价商品30秒即得232金币，每日可完", 10.0, 335.0),
+            b("去逛街", 260.0, 365.0),
+            b("成0/15次", 10.0, 390.0),
+            b("看广告赚金币●442", 10.0, 440.0),
+            b("去完成", 260.0, 470.0),
+            b("本次得442金币，已完成0次", 10.0, 500.0),
         ], 400, 800);
-        assert_eq!(action, BrowseAction::TapGoBrowse { x: 155.0, y: 512.0 });
+        assert_eq!(action, BrowseAction::TapGoBrowse { x: 295.0, y: 377.0 });
+    }
+
+    #[test]
+    fn waits_for_page_counter_to_increase_after_return() {
+        let mut flow = QishuiBrowseFlow::default();
+        let initial = [
+            b("逛街赚金币最高5000", 10.0, 300.0),
+            b("去逛街", 260.0, 365.0),
+            b("成0/15次", 10.0, 390.0),
+        ];
+        assert!(matches!(flow.observe_task_center(&initial, 400, 800), BrowseAction::TapGoBrowse { .. }));
+        flow.entered_browse_page(1_000);
+        flow.returned_to_task_center();
+        assert_eq!(flow.observe_task_center(&initial, 400, 800), BrowseAction::Wait);
+        let updated = [
+            b("逛街赚金币最高5000", 10.0, 300.0),
+            b("去逛街", 260.0, 365.0),
+            b("成1/15次", 10.0, 390.0),
+        ];
+        assert!(matches!(flow.observe_task_center(&updated, 400, 800), BrowseAction::TapGoBrowse { .. }));
     }
 
     #[test]
