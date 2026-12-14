@@ -285,6 +285,7 @@ pub struct PhoneControlApp {
     selected_ble_device_id: Option<String>,
     show_connect_panel: bool,
     show_settings: bool,
+    source_panel_collapsed: bool,
     /// Selected item in the iPhoneMirror Fluent navigation rail.
     active_navigation: u8,
     /// Selected subsection in the settings workspace.
@@ -1790,7 +1791,7 @@ fn render_mirroring_actions_panel(
     } else {
         app.iphonemirror_devices.len()
     };
-    div()
+    let mut panel = div()
         .flex()
         .flex_col()
         .w(px(300.))
@@ -1811,31 +1812,49 @@ fn render_mirroring_actions_panel(
                 .child(div().text_color(gpui_kit::rgb(0x111827)).text_size(px(14.))
                     .font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("投屏来源")))
                 .child(
-                    div()
-                        .px_2()
-                        .py_1()
-                        .bg(gpui_kit::rgb(0xF3F4F6))
-                        .child(div().text_color(gpui_kit::rgb(0x6B7280)).text_size(px(12.))
-                            .child(Label::new(format!("{source_count} 个来源")))),
+                    div().flex().items_center().gap_2()
+                        .child(
+                            div()
+                                .px_2()
+                                .py_1()
+                                .bg(gpui_kit::rgb(0xF3F4F6))
+                                .child(div().text_color(gpui_kit::rgb(0x6B7280)).text_size(px(12.))
+                                    .child(Label::new(format!("{source_count} 个来源")))),
+                        )
+                        .child(
+                            Button::new("toggle-source-panel")
+                                .label(if app.source_panel_collapsed { "展开" } else { "折叠" })
+                                .ghost()
+                                .compact()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.source_panel_collapsed = !this.source_panel_collapsed;
+                                    cx.notify();
+                                })),
+                        ),
                 ),
-        )
-        .child({
-            #[cfg(windows)]
-            crate::logging::startup_checkpoint("source panel: before iPhoneMirror controls");
-            let controls = render_iphonemirror_controls(app, cx);
-            #[cfg(windows)]
-            crate::logging::startup_checkpoint("source panel: iPhoneMirror controls built");
-            controls
-        })
-        .child({
-            #[cfg(windows)]
-            crate::logging::startup_checkpoint("source panel: before Bluetooth panel");
-            let bluetooth = render_bluetooth_panel(app, cx);
-            #[cfg(windows)]
-            crate::logging::startup_checkpoint("source panel: Bluetooth panel built");
-            bluetooth
-        })
-        .into_any_element()
+        );
+
+    if !app.source_panel_collapsed {
+        panel = panel
+            .child({
+                #[cfg(windows)]
+                crate::logging::startup_checkpoint("source panel: before iPhoneMirror controls");
+                let controls = render_iphonemirror_controls(app, cx);
+                #[cfg(windows)]
+                crate::logging::startup_checkpoint("source panel: iPhoneMirror controls built");
+                controls
+            })
+            .child({
+                #[cfg(windows)]
+                crate::logging::startup_checkpoint("source panel: before Bluetooth panel");
+                let bluetooth = render_bluetooth_panel(app, cx);
+                #[cfg(windows)]
+                crate::logging::startup_checkpoint("source panel: Bluetooth panel built");
+                bluetooth
+            });
+    }
+
+    panel.into_any_element()
 }
 
 fn iphone_model_name(product_type: &str) -> String {
