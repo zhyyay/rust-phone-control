@@ -318,6 +318,24 @@ mod tests {
     }
 
     #[test]
+    fn sign_in_is_only_planned_for_a_valid_go_sign_in_ocr_box() {
+        let boxes = vec![b("去签到", 180.0)];
+        let action = plan_qishui_sign_in_action(&boxes, 500, 900).unwrap();
+        assert_eq!(action.kind, QishuiActionKind::GoSignIn);
+        assert_eq!(action.label, "去签到");
+        assert_eq!(action.x, 230.0);
+        assert_eq!(action.y, 95.0);
+    }
+
+    #[test]
+    fn sign_in_planner_does_not_click_unrelated_or_out_of_bounds_text() {
+        assert!(plan_qishui_sign_in_action(&[b("签到提醒", 180.0)], 500, 900).is_none());
+        let mut outside = b("去签到", 480.0);
+        outside.width = 100.0;
+        assert!(plan_qishui_sign_in_action(&[outside], 500, 900).is_none());
+    }
+
+    #[test]
     fn final_ad_countdown_suppresses_visual_cursor_tracking_only_at_five_seconds_or_less() {
         assert!(qishui_final_countdown_active(&[b("剩余 5 秒", 0.0)]));
         assert!(qishui_final_countdown_active(&[b("4s", 0.0)]));
