@@ -797,7 +797,8 @@ fn input_command_epoch_matches(command: &Command, actual_epoch: u64) -> bool {
         | Command::TypeText(_, _, expected_epoch) => {
             worker_epoch_matches(*expected_epoch, actual_epoch)
         }
-        Command::AbsolutePointerMove(_, _, _, expected_epoch) => {
+        Command::AbsolutePointerMove(_, _, _, expected_epoch)
+        | Command::AbsolutePointerClick(_, _, _, expected_epoch) => {
             worker_epoch_matches(*expected_epoch, actual_epoch)
         }
         Command::PointerMove(_) => false,
