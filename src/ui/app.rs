@@ -302,6 +302,7 @@ pub struct PhoneControlApp {
     ocr_copy_status: String,
     /// Show the OCR console only after the user requests text recognition.
     show_ocr_console: bool,
+    show_ocr_details: bool,
     show_task_menu: bool,
     show_task_console: bool,
     task_panel: crate::automation::TaskPanelState,
@@ -1551,186 +1552,144 @@ fn render_bluetooth_panel(
 
 fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
     let ocr_text = app.ocr_text.clone();
+    let lines: Vec<String> = ocr_text.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned).collect();
     let copy_text = ocr_text.clone();
     let ocr_status = if app.ocr_status.is_empty() { "尚未开始识别".to_owned() } else { app.ocr_status.clone() };
-    let elapsed = app.ocr_elapsed_ms.map(|value| format!("耗时 {:.2} 秒", value as f64 / 1000.0)).unwrap_or_else(|| "耗时 —".to_owned());
-    let has_text = !ocr_text.trim().is_empty();
-    div().flex().flex_col().w(px(360.)).min_w(px(300.)).h_full().min_h(px(0.)).gap_2().p_3()
+    let elapsed = app.ocr_elapsed_ms.map(|value| format!("{:.2}s", value as f64 / 1000.0)).unwrap_or_else(|| "—".to_owned());
+    let backend = ocr_status.split(" · ").nth(1).filter(|value| !value.contains("ms")).unwrap_or("DirectML").to_owned();
+    let status_summary = if ocr_status.contains("失败") { ocr_status.clone() } else if ocr_status.contains("正在") || ocr_status.contains("抓取") { "正在识别…".to_owned() } else if ocr_status.contains("识别完成") { format!("识别完成 · {elapsed}") } else { ocr_status.clone() };
+    let has_text = !lines.is_empty();
+    div().flex().flex_col().w(px(360.)).min_w(px(300.)).h_full().min_h(px(0.)).gap_3().p_3()
         .bg(gpui_kit::rgb(0xFFFFFF)).border_l_1().border_color(gpui_kit::rgb(0xE5E7EB))
         .child(
-            div().flex().items_center().justify_between().h(px(32.))
-                .child(div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new(if app.show_task_console { "任务执行控制台" } else { "文字识别控制台" })))
-                .child(
-                    Button::new("console-ocr-close")
-                        .icon(fluent_icon(include_bytes!("../../assets/fluent/dismiss-20-regular.svg")))
-                        .tooltip("隐藏文字识别控制台")
-                        .ghost()
-                        .compact()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.show_ocr_console = false;
-                            this.show_task_console = false;
+            div().flex().items_center().justify_between().h(px(36.))
+                .child(div().flex().flex_col().gap_1()
+                    .child(div().text_color(gpui_kit::rgb(0x111827)).text_size(px(15.)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("文字识别")))
+                    .child(div().text_color(gpui_kit::rgb(0x9CA3AF)).text_size(px(11.)).child(Label::new("当前投屏画面"))))
+                .child(div().flex().items_center().gap_1()
+                    .child(Button::new("console-ocr-refresh")
+                        .label("↻ 重新识别").ghost().compact()
+                        .on_click(cx.listener(|this, _, window_cx, cx| {
+                            this.show_ocr_console = true;
+                            if !this.iphonemirror_active {
+                                this.ocr_status = "请先连接 iPhone 并开始投屏".to_owned();
+                                this.ocr_text.clear();
+                                this.ocr_elapsed_ms = None;
+                                cx.notify();
+                                return;
+                            }
+                            this.ocr_status = "正在抓取投屏画面并识别文字…".to_owned();
+                            this.ocr_text.clear();
+                            this.ocr_elapsed_ms = None;
+                            this.ocr_copy_status.clear();
+                            let preview_window = Arc::clone(&this.iphonemirror_preview_window);
+                            let started_at = Instant::now();
+                            let task = cx.spawn(async move |this, cx| {
+                                let result = cx.background_executor().spawn(async move {
+                                    let (image, capture_ms) = {
+                                        let preview = preview_window.lock().map_err(|_| anyhow::anyhow!("iPhone 预览窗口状态暂时不可用"))?;
+                                        let preview = preview.as_ref().ok_or_else(|| anyhow::anyhow!("iPhone 预览窗口尚未准备好"))?;
+                                        preview.capture_for_ocr()?
+                                    };
+                                    let recognized = crate::automation::recognize_frame(image, 0, |frame| rust_phone_control::ocr::recognize_rgb_cached(frame));
+                                    recognized.map(|(backend, text, performance)| (backend, text, performance, capture_ms))
+                                }).await;
+                                let elapsed_ms = started_at.elapsed().as_millis();
+                                let _ = this.update(cx, |app, cx| {
+                                    app.ocr_elapsed_ms = Some(elapsed_ms);
+                                    match result {
+                                        Ok((backend, text, performance, capture_ms)) => {
+                                            app.ocr_status = format!("识别完成 · {backend} · 截图 {} ms · 初始化 {} ms · 解码 {} ms · 检测 {} ms · 识别 {} ms · 推理合计 {} ms", capture_ms, performance.model_init_ms, performance.image_decode_ms, performance.det_inference_ms, performance.rec_inference_ms, performance.inference_ms);
+                                            app.ocr_text = text;
+                                            app.ocr_copy_status.clear();
+                                        }
+                                        Err(error) => {
+                                            app.ocr_status = format!("识别失败：{error:#}");
+                                            app.ocr_text.clear();
+                                        }
+                                    }
+                                    cx.notify();
+                                });
+                            });
+                            this.ocr_task = Some(task);
                             cx.notify();
-                        })),
+                        }))
+                    .child(Button::new("console-ocr-close")
+                        .icon(fluent_icon(include_bytes!("../../assets/fluent/dismiss-20-regular.svg")))
+                        .tooltip("关闭文字识别面板").ghost().compact()
+                        .on_click(cx.listener(|this, _, _, cx| { this.show_ocr_console = false; cx.notify(); }))),
                 ),
         )
         .child(
-            div().flex().flex_col().gap_2().p_2().rounded(px(8.)).border_1()
-                .border_color(gpui_kit::rgb(0xE5E7EB)).bg(gpui_kit::rgb(0xFFFFFF))
-                .child(
-                    div().flex().items_center().justify_between()
-                        .child(div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("文字识别结果")))
-                        .child(
-                            div().flex().items_center().gap_1().text_color(gpui_kit::rgb(0x6B7280)).text_size(px(11.))
-                                .child(Label::new(app.ocr_copy_status.clone()))
-                                .child(Button::new("console-ocr-copy")
+            div().flex().items_center().justify_between().gap_2().p_2().rounded(px(9.))
+                .bg(gpui_kit::rgb(0xF3F4F6))
+                .child(div().flex().items_center().gap_2()
+                    .child(div().size(px(7.)).rounded(px(4.)).bg(if ocr_status.contains("失败") { gpui_kit::rgb(0xEF4444) } else { gpui_kit::rgb(0x22C55E) }))
+                    .child(div().text_color(gpui_kit::rgb(0x374151)).text_size(px(12.)).font_weight(gpui::FontWeight::MEDIUM).child(Label::new(status_summary)))
+                    .child(div().px_2().py_1().rounded(px(5.)).bg(gpui_kit::rgb(0xE5E7EB)).text_color(gpui_kit::rgb(0x4B5563)).text_size(px(10.)).child(Label::new(backend))))
+                .child(Button::new("console-ocr-details").label(if app.show_ocr_details { "耗时详情 ▴" } else { "耗时详情 ▾" }).ghost().compact()
+                    .on_click(cx.listener(|this, _, _, cx| { this.show_ocr_details = !this.show_ocr_details; cx.notify(); })))
+        )
+        .when(app.show_ocr_details, |panel| panel.child(
+            div().p_2().rounded(px(8.)).bg(gpui_kit::rgb(0xF9FAFB)).text_color(gpui_kit::rgb(0x6B7280)).text_size(px(11.)).child(Label::new(ocr_status.clone()))
+        ))
+        .child(
+            div().flex().items_center().justify_between()
+                .child(div().flex().items_center().gap_2()
+                    .child(div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("识别结果")))
+                    .child(div().px_2().py_1().rounded(px(10.)).bg(gpui_kit::rgb(0xF3F4F6)).text_color(gpui_kit::rgb(0x6B7280)).text_size(px(10.)).child(Label::new(format!("{} 条", lines.len())))))
+                .child(div().flex().items_center().gap_1()
+                    .child(Label::new(app.ocr_copy_status.clone()))
+                    .child(Button::new("console-ocr-copy").label("复制全部")
+                        .icon(fluent_icon(include_bytes!("../../assets/fluent/copy-20-regular.svg")))
+                        .ghost().compact().disabled(!has_text)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !copy_text.trim().is_empty() {
+                                cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                                this.ocr_copy_status = "已复制".to_owned();
+                                cx.notify();
+                            }
+                        }))))
+        )
+        .child(
+            div().flex().flex_col().flex_1().min_h(px(0.)).gap_1().overflow_y_scrollbar()
+                .when(!has_text, |list| list.child(
+                    div().p_3().rounded(px(8.)).bg(gpui_kit::rgb(0xF9FAFB)).text_color(gpui_kit::rgb(0x9CA3AF))
+                        .child(Label::new(if ocr_status.contains("正在") || ocr_status.contains("抓取") { "正在识别，请稍候…" } else if ocr_status.contains("失败") { "识别失败，请查看状态详情。" } else { "识别结果会显示在这里。" }))
+                ))
+                .when(has_text, |list| {
+                    let mut list = list;
+                    for (index, line) in lines.iter().enumerate() {
+                        let row_text = line.clone();
+                        list = list.child(
+                            div().flex().items_center().gap_2().p_2().rounded(px(7.))
+                                .bg(gpui_kit::rgb(0xFFFFFF))
+                                .child(div().w(px(22.)).text_color(gpui_kit::rgb(0x9CA3AF)).text_size(px(11.)).child(Label::new(format!("{:02}", index + 1))))
+                                .child(div().flex_1().min_w(px(0.)).text_color(gpui_kit::rgb(0x1F2937)).text_size(px(12.)).child(Label::new(line.clone())))
+                                .child(Button::new(format!("console-ocr-copy-line-{index}"))
                                     .icon(fluent_icon(include_bytes!("../../assets/fluent/copy-20-regular.svg")))
-                                    .tooltip("复制识别出的全部文字").ghost().compact()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if !copy_text.trim().is_empty() {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
-                                            this.ocr_copy_status = "已复制".to_owned();
-                                            cx.notify();
-                                        }
-                                    }))),
-                        ),
-                )
-                .child(div().text_color(gpui_kit::rgb(0x6B7280)).text_size(px(11.)).child(Label::new(format!("{} · {}", ocr_status, elapsed))))
-                .child(
-                    div().min_h(px(72.)).max_h(px(180.)).overflow_y_scrollbar().p_2().rounded(px(6.))
-                        .bg(gpui_kit::rgb(0xF9FAFB)).text_color(gpui_kit::rgb(0x1F2937))
-                        .child(Label::new(if has_text { ocr_text } else if ocr_status.contains("正在") || ocr_status.contains("抓取") { "正在识别，请稍候…".to_owned() } else if ocr_status.contains("失败") { "识别失败，请查看上方状态或操作日志。".to_owned() } else { "识别结果会显示在这里。".to_owned() })),
-                ),
+                                    .tooltip("复制此行").ghost().compact()
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(row_text.clone()));
+                                    })))
+                        );
+                        if index + 1 < lines.len() {
+                            list = list.child(div().h(px(1.)).bg(gpui_kit::rgb(0xF1F5F9)));
+                        }
+                    }
+                    list
+                })
         )
         .when(app.show_task_console, |panel| {
             panel.child(
                 div().flex().flex_col().gap_2().p_2().rounded(px(8.)).border_1()
                     .border_color(gpui_kit::rgb(0xE5E7EB)).bg(gpui_kit::rgb(0xF8FAFF))
                     .child(Label::new("主页收益监控"))
-                    .child(div().flex().items_center().gap_2()
-                        .child(div().flex().flex_col().flex_1().gap_1()
-                            .child(Label::new("金币收益值"))
-                            .child(Label::new(app.qishui_metrics.coin_income.as_deref().unwrap_or("未识别"))))
-                        .child(div().flex().flex_col().flex_1().gap_1()
-                            .child(Label::new("现金收益"))
-                            .child(Label::new(app.qishui_metrics.cash_income.as_deref().unwrap_or("未识别"))))
-                        .child(div().flex().flex_col().flex_1().gap_1()
-                            .child(Label::new("免费听时长"))
-                            .child(Label::new(app.qishui_metrics.free_listen_duration.as_deref().unwrap_or("未识别")))))
-                    .child(Label::new(if app.qishui_metrics.free_listen_limit_reached() {
-                        "免费听时长已满 30 天，已跳过「领时长」"
-                    } else {
-                        "数据来自手机主页 OCR，自动保留最近一次识别值"
-                    }))
-            )
-            .child(
-                div().flex().flex_col().gap_2().p_2().rounded(px(8.)).border_1()
-                    .border_color(gpui_kit::rgb(0xE5E7EB)).bg(gpui_kit::rgb(0xEFF6FF))
-                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new(app.task_config.task_name.clone())))
-                    .child(Label::new(if app.task_panel.status().is_empty() { "任务尚未启动" } else { app.task_panel.status() }))
-                    .when_some(app.task_history.as_ref(), |panel, history| {
-                        panel.child(div().text_size(px(11.)).text_color(gpui_kit::rgb(0x64748B))
-                            .child(Label::new(format!(
-                                "上次执行：{} · {} 帧成功 · {} 次失败 · {:.1} 秒 · {}",
-                                history.state,
-                                history.recognized_frames,
-                                history.failed_frames,
-                                history.elapsed_ms as f64 / 1000.0,
-                                history.summary
-                            ))))
-                    })
-                    .child(div().text_size(px(11.)).text_color(gpui_kit::rgb(0x475569))
-                        .child(Label::new(format!(
-                            "状态 {:?} · 已识别 {} 帧 · 失败 {} 次（截图 {} / OCR {} / 其他 {}）· 运行 {:.1} 秒",
-                            app.task_panel.runtime_state(),
-                            app.task_panel.recognized_frames(),
-                            app.task_panel.failed_frames(),
-                            app.task_panel.capture_failures(),
-                            app.task_panel.ocr_failures(),
-                            app.task_panel.other_failures(),
-                            app.task_panel.elapsed_ms() as f64 / 1000.0
-                        ))))
-                    .child(div().text_size(px(11.)).text_color(gpui_kit::rgb(0x64748B))
-                        .child(Label::new("任务配置（自动保存；识别间隔和截图选项下次启动生效）")))
-                    .child(div().flex().items_center().gap_2().flex_wrap()
-                        .child(Label::new("间隔"))
-                        .child(Button::new("task-interval-1").label(if app.task_config.interval_seconds == 1 { "1 秒 ✓" } else { "1 秒" }).compact()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.task_config.set_interval_seconds(1);
-                                if let Err(error) = this.task_config.save() { this.task_panel.push_log(format!("配置保存失败：{error}")); }
-                                this.task_panel.push_log("已保存：下次启动将每 1 秒识别一次");
-                                cx.notify();
-                            })))
-                        .child(Button::new("task-interval-3").label(if app.task_config.interval_seconds == 3 { "3 秒 ✓" } else { "3 秒" }).compact()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.task_config.set_interval_seconds(3);
-                                if let Err(error) = this.task_config.save() { this.task_panel.push_log(format!("配置保存失败：{error}")); }
-                                this.task_panel.push_log("已保存：下次启动将每 3 秒识别一次");
-                                cx.notify();
-                            })))
-                        .child(Button::new("task-interval-5").label(if app.task_config.interval_seconds == 5 { "5 秒 ✓" } else { "5 秒" }).compact()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.task_config.set_interval_seconds(5);
-                                if let Err(error) = this.task_config.save() { this.task_panel.push_log(format!("配置保存失败：{error}")); }
-                                this.task_panel.push_log("已保存：下次启动将每 5 秒识别一次");
-                                cx.notify();
-                            })))
-                        .child(Button::new("task-log-limit").label(if app.task_config.log_limit == 200 { "日志 200 条" } else { "日志 500 条" }).compact()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let limit = if this.task_config.log_limit == 200 { 500 } else { 200 };
-                                this.task_config.set_log_limit(limit);
-                                this.task_panel.set_log_limit(limit);
-                                if let Err(error) = this.task_config.save() { this.task_panel.push_log(format!("配置保存失败：{error}")); }
-                                this.task_panel.push_log(format!("日志保留上限：{limit} 条"));
-                                cx.notify();
-                            })))
-                        .child(Button::new("task-save-failures").label(if app.task_config.save_failed_screenshots { "保存失败截图：开" } else { "保存失败截图：关" }).compact()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.task_config.save_failed_screenshots = !this.task_config.save_failed_screenshots;
-                                if let Err(error) = this.task_config.save() { this.task_panel.push_log(format!("配置保存失败：{error}")); }
-                                this.task_panel.push_log(if this.task_config.save_failed_screenshots { "已保存：下次启动开启失败截图留存" } else { "已保存：下次启动关闭失败截图留存" });
-                                cx.notify();
-                            }))))
-                    .child(div().flex().items_center().gap_2()
-                        .when(app.task_panel.runtime_state() == phone_automation::RuntimeState::Running, |row| {
-                            row.child(Button::new("task-monitor-pause").label("暂停监控").compact()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(scheduler) = this.qishui_scheduler.as_ref() {
-                                        match this.task_panel.pause() {
-                                            Ok(()) => {
-                                                scheduler.set_paused(true);
-                                                this.task_panel.set_status("监控已暂停；投屏和蓝牙连接保持不变");
-                                                this.task_panel.push_log("已暂停截图与 OCR 识别");
-                                            }
-                                            Err(error) => this.task_panel.push_log(format!("暂停失败：{error}")),
-                                        }
-                                    }
-                                    cx.notify();
-                                })))
-                        })
-                        .when(app.task_panel.runtime_state() == phone_automation::RuntimeState::Paused, |row| {
-                            row.child(Button::new("task-monitor-resume").label("继续监控").primary().compact()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some(scheduler) = this.qishui_scheduler.as_ref() {
-                                        match this.task_panel.resume() {
-                                            Ok(()) => {
-                                                scheduler.set_paused(false);
-                                                this.task_panel.set_status("正在继续监控当前投屏画面");
-                                                this.task_panel.push_log("已恢复截图与 OCR 识别");
-                                            }
-                                            Err(error) => this.task_panel.push_log(format!("继续失败：{error}")),
-                                        }
-                                    }
-                                    cx.notify();
-                                })))
-                        }))
-                    .child(div().max_h(px(360.)).overflow_y_scrollbar().gap_1()
-                        .children(app.task_panel.logs().iter().rev().take(80).map(|line| {
-                            div().text_size(px(11.)).text_color(gpui_kit::rgb(0x475569)).child(Label::new(line.clone()))
-                        })))
+                    .child(Label::new(app.task_panel.status().to_owned()))
             )
         })
 }
-#[cfg(not(windows))]
+
 fn render_bluetooth_panel(_: &PhoneControlApp, _: &Context<PhoneControlApp>) -> impl IntoElement {
     div()
 }
