@@ -1619,6 +1619,7 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
                         .tooltip("关闭文字识别面板").ghost().compact()
                         .on_click(cx.listener(|this, _, _, cx| { this.show_ocr_console = false; cx.notify(); }))),
                 ),
+            ),
         )
         .child(
             div().flex().items_center().justify_between().gap_2().p_2().rounded(px(9.))
