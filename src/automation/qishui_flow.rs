@@ -24,6 +24,7 @@ pub enum QishuiActionKind {
     CloseRewardSuccess,
     ClaimReward,
     EnterAd,
+    GoSignIn,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -199,6 +200,18 @@ pub fn plan_qishui_action(boxes: &[OcrTextBox], width: u32, height: u32) -> Opti
         }
     }
     None
+}
+
+/// 任务一达到免费听 30 天后，只寻找明确的「去签到」按钮；不再执行广告/领时长动作。
+pub fn plan_qishui_sign_in_action(
+    boxes: &[OcrTextBox],
+    width: u32,
+    height: u32,
+) -> Option<QishuiAction> {
+    if width == 0 || height == 0 { return None; }
+    let item = find(boxes, "去签到", width, height)?;
+    let (x, y) = center(item);
+    Some(action(item, "去签到", QishuiAdState::Entry, QishuiActionKind::GoSignIn, x, y))
 }
 
 /// 判断广告最后 5 秒的倒计时。此阶段汽水音乐可能隐藏 iOS 鼠标圆点，
