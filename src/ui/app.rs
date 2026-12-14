@@ -788,49 +788,17 @@ fn render_navigation_rail(
         .p_2()
         .bg(gpui_kit::rgb(0xF7F8FA))
         .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(40.))
-                .bg(gpui_kit::rgb(0x2563EB))
-                .text_color(gpui_kit::rgb(0xFFFFFF))
-                .child(Label::new("R")),
-        )
-        .child(div().w_full().h(px(1.)).bg(gpui_kit::rgb(0xE5E7EB)))
-        .child(
             nav_button(
                 "nav-mirroring",
                 fluent_icon(include_bytes!("../../assets/fluent/phone-desktop-24-regular.svg")),
                 "投屏",
-                app.active_navigation == 0,
+                true,
             )
             .on_click(cx.listener(|this, _, _, cx| {
                 this.active_navigation = 0;
                 this.show_settings = false;
                 this.show_connect_panel = false;
                 cx.notify();
-            })),
-        )
-        .child(div().flex_1())
-        .child(
-            nav_button(
-                "nav-settings",
-                fluent_icon(include_bytes!("../../assets/fluent/settings-24-regular.svg")),
-                "设置",
-                app.active_navigation == 3,
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                tracing::info!(
-                    show_settings_before = this.show_settings,
-                    active_navigation_before = this.active_navigation,
-                    preview_active = this.iphonemirror_active,
-                    "Settings navigation click received"
-                );
-                this.active_navigation = 3;
-                this.show_settings = true;
-                cx.notify();
-                tracing::info!("Settings navigation state updated; GPUI notification queued");
             })),
         )
 }
