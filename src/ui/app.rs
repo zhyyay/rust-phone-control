@@ -1741,185 +1741,163 @@ fn render_quality_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) ->
         (2u8, "高清 1440p", "更高分辨率，对性能要求更高"),
     ];
 
-    // Keep the picker visually compact: the gray stage fills the drawer,
-    // while the actual content is a centered, independently bounded card.
+    // Match the OCR/task console: a 360px right-side workspace panel,
+    // not a centered modal or a separate floating window.
     div()
         .flex()
         .flex_col()
-        .flex_1()
-        .min_w(px(360.))
+        .w(px(360.))
+        .min_w(px(300.))
         .h_full()
-        .items_center()
-        .justify_center()
-        .p_5()
-        .bg(gpui_kit::rgb(0xF3F4F6))
+        .min_h(px(0.))
+        .gap_2()
+        .p_3()
+        .bg(gpui_kit::rgb(0xFFFFFF))
+        .border_l_1()
+        .border_color(gpui_kit::rgb(0xE5E7EB))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .h(px(32.))
+                .child(
+                    div()
+                        .text_color(gpui_kit::rgb(0x111827))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(Label::new("投屏画质"))
+                )
+                .child(
+                    Button::new("close-quality-panel")
+                        .icon(fluent_icon(include_bytes!("../../assets/fluent/dismiss-20-regular.svg")))
+                        .tooltip("关闭画质面板")
+                        .ghost()
+                        .compact()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_quality_panel = false;
+                            cx.notify();
+                        }))
+                )
+        )
+        .child(
+            div()
+                .text_color(gpui_kit::rgb(0x6B7280))
+                .text_size(px(11.))
+                .child(Label::new("选择 iPhone 投屏接收规格"))
+        )
+        .child(
+            div()
+                .h(px(1.))
+                .bg(gpui_kit::rgb(0xF0F1F3))
+        )
         .child(
             div()
                 .flex()
                 .flex_col()
-                .w(px(360.))
-                .gap_3()
-                .p_4()
-                .rounded(px(16.))
-                .bg(gpui_kit::rgb(0xFFFFFF))
-                .border_1()
-                .border_color(gpui_kit::rgb(0xE5E7EB))
-                .child(
+                .gap_2()
+                .children(quality_options.into_iter().map(|(value, title, description)| {
+                    let selected = app.mirroring_quality == value;
+                    let button_id = match value {
+                        0 => "quality-card-720p",
+                        1 => "quality-card-1080p",
+                        _ => "quality-card-1440p",
+                    };
                     div()
                         .flex()
-                        .items_center()
-                        .justify_between()
-                        .pb_3()
-                        .border_b_1()
-                        .border_color(gpui_kit::rgb(0xF0F1F3))
+                        .flex_col()
+                        .gap_1()
+                        .p_3()
+                        .rounded(px(12.))
+                        .border_2()
+                        .border_color(gpui_kit::rgb(if selected { 0x374151 } else { 0xE5E7EB }))
+                        .bg(gpui_kit::rgb(if selected { 0xF9FAFB } else { 0xFFFFFF }))
                         .child(
                             div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .text_color(gpui_kit::rgb(0x111827))
-                                        .text_size(px(18.))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .child(Label::new("投屏画质"))
-                                )
-                                .child(
-                                    div()
-                                        .text_color(gpui_kit::rgb(0x6B7280))
-                                        .text_size(px(12.))
-                                        .child(Label::new("选择 iPhone 投屏接收规格"))
-                                )
-                        )
-                        .child(
-                            div()
-                                .size(px(32.))
-                                .rounded(px(16.))
-                                .bg(gpui_kit::rgb(0xF3F4F6))
                                 .flex()
                                 .items_center()
-                                .justify_center()
+                                .gap_2()
                                 .child(
-                                    Button::new("close-quality-panel")
-                                        .label("×")
+                                    Button::new(button_id)
+                                        .flex_1()
                                         .ghost()
-                                        .compact()
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.show_quality_panel = false;
+                                        .label(title)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.mirroring_quality = value;
+                                            this.app_settings.mirroring_quality = value;
+                                            crate::airplay::set_mirroring_quality(value);
+                                            if let Err(error) = this.app_settings.save() {
+                                                tracing::warn!(error = %format!("{error:#}"), "Could not persist mirroring quality");
+                                            }
                                             cx.notify();
                                         }))
                                 )
+                                .when(value == 1, |row| row.child(
+                                    div()
+                                        .px_2()
+                                        .py_1()
+                                        .rounded(px(8.))
+                                        .bg(gpui_kit::rgb(0xF3F4F6))
+                                        .child(
+                                            div()
+                                                .text_color(gpui_kit::rgb(0x6B7280))
+                                                .text_size(px(10.))
+                                                .child(Label::new("推荐"))
+                                        )
+                                ))
+                                .child(
+                                    div()
+                                        .size(px(20.))
+                                        .rounded(px(10.))
+                                        .border_1()
+                                        .border_color(gpui_kit::rgb(if selected { 0x374151 } else { 0x9CA3AF }))
+                                        .bg(gpui_kit::rgb(if selected { 0x374151 } else { 0xFFFFFF }))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .when(selected, |circle| circle.child(
+                                            div()
+                                                .text_color(gpui_kit::rgb(0xFFFFFF))
+                                                .child(Label::new("✓"))
+                                        ))
+                                )
                         )
+                        .child(
+                            div()
+                                .text_color(gpui_kit::rgb(0x6B7280))
+                                .text_size(px(12.))
+                                .child(Label::new(description))
+                        )
+                        .into_any_element()
+                }))
+        )
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .p_3()
+                .rounded(px(10.))
+                .bg(gpui_kit::rgb(0xF3F4F6))
+                .child(
+                    div()
+                        .text_color(gpui_kit::rgb(0x6B7280))
+                        .child(Label::new("ⓘ"))
                 )
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap_2()
-                        .children(quality_options.into_iter().map(|(value, title, description)| {
-                            let selected = app.mirroring_quality == value;
-                            let button_id = match value {
-                                0 => "quality-card-720p",
-                                1 => "quality-card-1080p",
-                                _ => "quality-card-1440p",
-                            };
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .p_3()
-                                .rounded(px(12.))
-                                .border_2()
-                                .border_color(gpui_kit::rgb(if selected { 0x374151 } else { 0xE5E7EB }))
-                                .bg(gpui_kit::rgb(if selected { 0xF9FAFB } else { 0xFFFFFF }))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            Button::new(button_id)
-                                                .flex_1()
-                                                .ghost()
-                                                .label(title)
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.mirroring_quality = value;
-                                                    this.app_settings.mirroring_quality = value;
-                                                    crate::airplay::set_mirroring_quality(value);
-                                                    if let Err(error) = this.app_settings.save() {
-                                                        tracing::warn!(error = %format!("{error:#}"), "Could not persist mirroring quality");
-                                                    }
-                                                    cx.notify();
-                                                }))
-                                        )
-                                        .when(value == 1, |row| row.child(
-                                            div()
-                                                .px_2()
-                                                .py_1()
-                                                .rounded(px(8.))
-                                                .bg(gpui_kit::rgb(0xF3F4F6))
-                                                .child(
-                                                    div()
-                                                        .text_color(gpui_kit::rgb(0x6B7280))
-                                                        .text_size(px(10.))
-                                                        .child(Label::new("推荐"))
-                                                )
-                                        ))
-                                        .child(
-                                            div()
-                                                .size(px(20.))
-                                                .rounded(px(10.))
-                                                .border_1()
-                                                .border_color(gpui_kit::rgb(if selected { 0x374151 } else { 0x9CA3AF }))
-                                                .bg(gpui_kit::rgb(if selected { 0x374151 } else { 0xFFFFFF }))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .when(selected, |circle| circle.child(
-                                                    div()
-                                                        .text_color(gpui_kit::rgb(0xFFFFFF))
-                                                        .child(Label::new("✓"))
-                                                ))
-                                        )
-                                )
-                                .child(
-                                    div()
-                                        .text_color(gpui_kit::rgb(0x6B7280))
-                                        .text_size(px(12.))
-                                        .child(Label::new(description))
-                                )
-                                .into_any_element()
-                        }))
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .p_3()
-                        .rounded(px(10.))
-                        .bg(gpui_kit::rgb(0xF3F4F6))
+                        .gap_1()
                         .child(
                             div()
                                 .text_color(gpui_kit::rgb(0x6B7280))
-                                .child(Label::new("ⓘ"))
+                                .text_size(px(11.))
+                                .child(Label::new("画质变更将在下一次镜像协商时生效。"))
                         )
                         .child(
                             div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    div()
-                                        .text_color(gpui_kit::rgb(0x6B7280))
-                                        .text_size(px(11.))
-                                        .child(Label::new("画质变更将在下一次镜像协商时生效。"))
-                                )
-                                .child(
-                                    div()
-                                        .text_color(gpui_kit::rgb(0x6B7280))
-                                        .text_size(px(11.))
-                                        .child(Label::new("当前投屏画面不会被拉伸或额外处理。"))
-                                )
+                                .text_color(gpui_kit::rgb(0x6B7280))
+                                .text_size(px(11.))
+                                .child(Label::new("当前投屏画面不会被拉伸或额外处理。"))
                         )
                 )
         )
