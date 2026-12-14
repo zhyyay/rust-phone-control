@@ -951,9 +951,9 @@ pub fn release_all_inputs() -> Result<()> {
 
 /// Send a left mouse click.
 pub fn left_click() -> Result<()> {
-    if !input_ready() {
-        return Ok(());
-    }
+    // Never report a click as successful when the phone is disconnected or
+    // the active HID device is not the one explicitly bound by the user.
+    ensure_input_ready()?;
     let mut queue = pointer_moves()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
