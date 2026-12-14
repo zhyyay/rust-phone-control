@@ -1210,44 +1210,16 @@ fn render_bluetooth_device_id_row(
     } else {
         device_id.clone()
     };
+    crate::logging::startup_checkpoint("bluetooth device id row: display text ready");
     let copy_id = device_id;
-    crate::logging::startup_checkpoint("bluetooth device id row: strings ready");
-    let id_label = div()
+    let row = div()
         .text_size(px(11.))
         .text_color(gpui_kit::rgb(0x1F2937))
-        .child(Label::new(display_id));
-    crate::logging::startup_checkpoint("bluetooth device id row: label built");
-    let copy_button = Button::new("right-panel-copy-ble-id")
-        .icon(fluent_icon(include_bytes!("../../assets/fluent/copy-20-regular.svg")))
-        .tooltip("复制完整设备标识")
-        .ghost()
-        .compact()
+        .child(Label::new(format!("设备标识：{display_id} · 点击复制")))
         .on_click(cx.listener(move |_, _, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(copy_id.clone()));
         }));
-    crate::logging::startup_checkpoint("bluetooth device id row: copy button built");
-    render_bluetooth_device_id_layout(id_label, copy_button)
-}
-
-#[cfg(windows)]
-fn render_bluetooth_device_id_layout(
-    id_value: gpui::Div,
-    copy_button: Button,
-) -> gpui::Div {
-    crate::logging::startup_checkpoint("bluetooth device id layout: entered");
-    let label = div()
-        .text_size(px(12.))
-        .text_color(gpui_kit::rgb(0x64748B))
-        .child(Label::new("设备标识"));
-    let row = div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .child(label)
-        .child(id_value)
-        .child(copy_button);
-    crate::logging::startup_checkpoint("bluetooth device id layout: built");
+    crate::logging::startup_checkpoint("bluetooth device id row: built");
     row
 }
 
