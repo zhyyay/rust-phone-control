@@ -2517,7 +2517,7 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
 }
 
 fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
-    div().flex().flex_col().w(px(360.)).min_w(px(300.)).h_full().min_h(px(0.)).gap_3().p_3()
+    div().flex().flex_col().w(px(360.)).min_w(px(300.)).h_full().min_h(px(0.)).gap_3().p_3().overflow_y_scrollbar()
         .bg(gpui_kit::rgb(0xFFFFFF)).border_l_1().border_color(gpui_kit::rgb(0xE5E7EB))
         .child(
             div().flex().items_center().justify_between().h(px(32.))
