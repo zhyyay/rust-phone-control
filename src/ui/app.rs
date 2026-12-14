@@ -1786,6 +1786,35 @@ fn render_mirroring_actions_panel(
     app: &PhoneControlApp,
     cx: &Context<PhoneControlApp>,
 ) -> AnyElement {
+    // Horizontal accordion: collapse the entire source panel to a slim
+    // icon rail instead of merely hiding its contents.
+    if app.source_panel_collapsed {
+        return div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .w(px(44.))
+            .h_full()
+            .min_h(px(0.))
+            .gap_2()
+            .pt_3()
+            .bg(gpui_kit::rgb(0xEEF2F6))
+            .border_r_1()
+            .border_color(gpui_kit::rgb(0xE5E7EB))
+            .child(
+                Button::new("expand-source-panel")
+                    .icon(fluent_icon(include_bytes!("../../assets/fluent/chevron-right-20-regular.svg")))
+                    .tooltip("展开投屏来源")
+                    .ghost()
+                    .compact()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.source_panel_collapsed = false;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element();
+    }
+
     let source_count = if app.iphonemirror_active {
         app.iphonemirror_devices.len().max(1)
     } else {
@@ -1822,24 +1851,20 @@ fn render_mirroring_actions_panel(
                                     .child(Label::new(format!("{source_count} 个来源")))),
                         )
                         .child(
-                            Button::new("toggle-source-panel")
-                                .icon(fluent_icon(if app.source_panel_collapsed {
-                                    include_bytes!("../../assets/fluent/chevron-down-20-regular.svg")
-                                } else {
-                                    include_bytes!("../../assets/fluent/chevron-up-20-regular.svg")
-                                }))
-                                .tooltip(if app.source_panel_collapsed { "展开投屏来源" } else { "折叠投屏来源" })
+                            Button::new("collapse-source-panel")
+                                .icon(fluent_icon(include_bytes!("../../assets/fluent/chevron-left-20-regular.svg")))
+                                .tooltip("折叠投屏来源")
                                 .ghost()
                                 .compact()
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.source_panel_collapsed = !this.source_panel_collapsed;
+                                    this.source_panel_collapsed = true;
                                     cx.notify();
                                 })),
                         ),
                 ),
         );
 
-    if !app.source_panel_collapsed {
+    {
         panel = panel
             .child({
                 #[cfg(windows)]
