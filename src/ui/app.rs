@@ -1755,20 +1755,22 @@ fn render_quality_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) ->
         .child(div().flex().flex_col().gap_2()
             .children(quality_options.into_iter().map(|(value, title, description)| {
                 let selected = app.mirroring_quality == value;
-                Button::new(match value { 0 => "quality-drawer-720p", 1 => "quality-drawer-1080p", _ => "quality-drawer-1440p" })
-                    .w_full()
-                    .when(selected, |button| button.primary())
-                    .when(!selected, |button| button.ghost())
-                    .label(if selected { format!("✓ {title}") } else { title.to_owned() })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.mirroring_quality = value;
-                        this.app_settings.mirroring_quality = value;
-                        crate::airplay::set_mirroring_quality(value);
-                        if let Err(error) = this.app_settings.save() {
-                            tracing::warn!(error = %format!("{error:#}"), "Could not persist mirroring quality");
-                        }
-                        cx.notify();
-                    }))
+                div().flex().flex_col().gap_1()
+                    .child(Button::new(match value { 0 => "quality-drawer-720p", 1 => "quality-drawer-1080p", _ => "quality-drawer-1440p" })
+                        .w_full()
+                        .when(selected, |button| button.primary())
+                        .when(!selected, |button| button.ghost())
+                        .label(if selected { format!("✓ {title}") } else { title.to_owned() })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.mirroring_quality = value;
+                            this.app_settings.mirroring_quality = value;
+                            crate::airplay::set_mirroring_quality(value);
+                            if let Err(error) = this.app_settings.save() {
+                                tracing::warn!(error = %format!("{error:#}"), "Could not persist mirroring quality");
+                            }
+                            cx.notify();
+                        })))
+                    .child(Label::new(description))
                     .into_any_element()
             })))
         .child(Label::new("画质变更将在下一次镜像协商时生效。"))
