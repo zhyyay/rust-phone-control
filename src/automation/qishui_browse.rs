@@ -115,6 +115,7 @@ pub struct QishuiBrowseFlow {
     completed_at_start: u32,
     total: u32,
     last_scroll_ms: Option<u64>,
+    browse_click_ms: Option<u64>,
     awaiting_progress_confirmation: bool,
 }
 
@@ -125,6 +126,7 @@ impl Default for QishuiBrowseFlow {
             completed_at_start: 0,
             total: QISHUI_BROWSE_DAILY_LIMIT,
             last_scroll_ms: None,
+            browse_click_ms: None,
             awaiting_progress_confirmation: false,
         }
     }
@@ -149,7 +151,7 @@ impl QishuiBrowseFlow {
                 && (b.text.contains("看广告赚金币") || b.text.contains("连续刷视频赚金币")))
             .map(|b| b.top)
             .min_by(|a, b| a.total_cmp(b))
-            .unwrap_or((title.top + height as f32 * 0.36).min(height as f32));
+            .unwrap_or(height as f32);
         let in_card = |b: &&OcrTextBox| b.confidence.is_finite() && b.confidence >= 0.50
             && b.left.is_finite() && b.top.is_finite()
             && b.width.is_finite() && b.height.is_finite()
@@ -190,9 +192,10 @@ impl QishuiBrowseFlow {
         BrowseAction::TapGoBrowse { x: button.left + button.width / 2.0, y: button.top + button.height / 2.0 }
     }
 
-    pub fn entered_browse_page(&mut self, _now_ms: u64) {
-        // 点击「去逛街」不代表页面已切换；必须等 OCR 确认浏览页倒计时后才允许拖动。
+    pub fn entered_browse_page(&mut self, now_ms: u64) {
+        // 点击后先等待 2 秒，再通过「逛街得金币」确认广告浏览页；确认前绝不滑动。
         self.phase = BrowsePhase::AwaitingBrowsePage;
+        self.browse_click_ms = Some(now_ms);
         self.last_scroll_ms = None;
     }
 
@@ -205,16 +208,25 @@ impl QishuiBrowseFlow {
         now_ms: u64,
     ) -> BrowseAction {
         if self.phase == BrowsePhase::AwaitingBrowsePage {
-            let Some(countdown) = detect_browse_countdown(boxes, width, height) else {
-                // 尚未看到浏览页倒计时，可能仍在福利中心或页面正在切换；禁止提前滑动。
+            let clicked_at = self.browse_click_ms.unwrap_or(now_ms);
+            if now_ms.saturating_sub(clicked_at) < 2_000 {
                 return BrowseAction::Wait;
-            };
-            if countdown.seconds_remaining == 0 {
+            }
+            // 「逛街得金币」可能被 OCR 拆成多个框，按 OCR 顺序拼接后再判断。
+            let page_text = boxes.iter().map(|b| b.text.chars()
+                .filter(|c| !c.is_whitespace()).collect::<String>())
+                .collect::<String>();
+            if !page_text.contains("逛街得金币") {
+                return BrowseAction::Wait;
+            }
+            self.phase = BrowsePhase::Browsing;
+            self.browse_click_ms = None;
+            self.last_scroll_ms = Some(now_ms);
+            if detect_browse_countdown(boxes, width, height)
+                .is_some_and(|countdown| countdown.seconds_remaining == 0) {
                 self.phase = BrowsePhase::ReadyToReturn;
                 return self.back_action(boxes, width, height);
             }
-            self.phase = BrowsePhase::Browsing;
-            self.last_scroll_ms = Some(now_ms);
             return BrowseAction::Wait;
         }
         if self.phase != BrowsePhase::Browsing { return BrowseAction::Wait; }
@@ -254,6 +266,7 @@ impl QishuiBrowseFlow {
     pub fn returned_to_task_center(&mut self) {
         self.phase = BrowsePhase::WaitingForTaskCenter;
         self.last_scroll_ms = None;
+        self.browse_click_ms = None;
         self.awaiting_progress_confirmation = true;
     }
 }
@@ -264,6 +277,12 @@ mod tests {
 
     fn b(text: &str, left: f32, top: f32) -> OcrTextBox {
         OcrTextBox { text: text.into(), confidence: 0.96, left, top, width: 70.0, height: 24.0 }
+    }
+
+    #[test]
+    fn parses_daily_progress_when_description_is_split_across_ocr_boxes() {
+        let boxes = vec![b("每日可完", 10.0, 335.0), b("成0/15次", 10.0, 360.0)];
+        assert_eq!(parse_daily_browse_progress(&boxes), Some(DailyBrowseProgress { completed: 0, total: 15 }));
     }
 
     #[test]
@@ -326,15 +345,18 @@ mod tests {
     }
 
     #[test]
-    fn scrolls_at_three_second_intervals_and_waits_for_zero_countdown() {
+    fn waits_two_seconds_and_confirms_browse_ad_page_before_scrolling() {
         let mut flow = QishuiBrowseFlow::default();
         flow.entered_browse_page(1_000);
-        assert_eq!(flow.observe_browse_page(&[], 400, 800, 1_200), BrowseAction::Wait);
+        assert_eq!(flow.observe_browse_page(&[b("逛街得金币", 10.0, 20.0)], 400, 800, 2_999), BrowseAction::Wait);
         assert_eq!(flow.phase(), BrowsePhase::AwaitingBrowsePage);
-        assert_eq!(flow.observe_browse_page(&[b("12秒", 300.0, 700.0)], 400, 800, 1_500), BrowseAction::Wait);
+        assert_eq!(flow.observe_browse_page(&[b("福利中心", 10.0, 20.0)], 400, 800, 3_000), BrowseAction::Wait);
+        assert_eq!(flow.phase(), BrowsePhase::AwaitingBrowsePage);
+        assert_eq!(flow.observe_browse_page(&[
+            b("逛街得", 10.0, 20.0), b("金币", 90.0, 20.0), b("12秒", 300.0, 700.0)
+        ], 400, 800, 3_100), BrowseAction::Wait);
         assert_eq!(flow.phase(), BrowsePhase::Browsing);
-        assert_eq!(flow.observe_browse_page(&[b("9秒", 300.0, 700.0)], 400, 800, 4_499), BrowseAction::Wait);
-        assert_eq!(flow.observe_browse_page(&[b("6秒", 300.0, 700.0)], 400, 800, 4_500), BrowseAction::ScrollDown);
-        assert_eq!(flow.observe_browse_page(&[b("0秒", 300.0, 700.0)], 400, 800, 4_100), BrowseAction::PauseForReview);
+        assert_eq!(flow.observe_browse_page(&[b("9秒", 300.0, 700.0)], 400, 800, 6_099), BrowseAction::Wait);
+        assert_eq!(flow.observe_browse_page(&[b("6秒", 300.0, 700.0)], 400, 800, 6_100), BrowseAction::ScrollDown);
     }
 }
