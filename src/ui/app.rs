@@ -1569,7 +1569,7 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
                 .child(div().flex().items_center().gap_1()
                     .child(Button::new("console-ocr-refresh")
                         .label("↻ 重新识别").ghost().compact()
-                        .on_click(cx.listener(|this, _, window_cx, cx| {
+                        .on_click(cx.listener(|this, _, _window, cx| {
                             this.show_ocr_console = true;
                             if !this.iphonemirror_active {
                                 this.ocr_status = "请先连接 iPhone 并开始投屏".to_owned();
@@ -1685,11 +1685,131 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
                 div().flex().flex_col().gap_2().p_2().rounded(px(8.)).border_1()
                     .border_color(gpui_kit::rgb(0xE5E7EB)).bg(gpui_kit::rgb(0xF8FAFF))
                     .child(Label::new("主页收益监控"))
-                    .child(Label::new(app.task_panel.status().to_owned()))
+                    .child(div().flex().items_center().gap_2()
+                        .child(div().flex().flex_col().flex_1().gap_1()
+                            .child(Label::new("金币收益值"))
+                            .child(Label::new(app.qishui_metrics.coin_income.as_deref().unwrap_or("未识别"))))
+                        .child(div().flex().flex_col().flex_1().gap_1()
+                            .child(Label::new("现金收益"))
+                            .child(Label::new(app.qishui_metrics.cash_income.as_deref().unwrap_or("未识别"))))
+                        .child(div().flex().flex_col().flex_1().gap_1()
+                            .child(Label::new("免费听时长"))
+                            .child(Label::new(app.qishui_metrics.free_listen_duration.as_deref().unwrap_or("未识别")))))
+                    .child(Label::new(if app.qishui_metrics.free_listen_limit_reached() {
+                        "免费听时长已满 30 天，已跳过「领时长」"
+                    } else {
+                        "数据来自手机主页 OCR，自动保留最近一次识别值"
+                    }))
+            )
+            .child(
+                div().flex().flex_col().gap_2().p_2().rounded(px(8.)).border_1()
+                    .border_color(gpui_kit::rgb(0xE5E7EB)).bg(gpui_kit::rgb(0xEFF6FF))
+                    .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new(app.task_config.task_name.clone())))
+                    .child(Label::new(if app.task_panel.status().is_empty() { "任务尚未启动" } else { app.task_panel.status() }))
+                    .when_some(app.task_history.as_ref(), |panel, history| {
+                        panel.child(div().text_size(px(11.)).text_color(gpui_kit::rgb(0x64748B))
+                            .child(Label::new(format!(
+                                "上次执行：{} · {} 帧成功 · {} 次失败 · {:.1} 秒 · {}",
+                                history.state,
+                                history.recognized_frames,
+                                history.failed_frames,
+                                history.elapsed_ms as f64 / 1000.0,
+                                history.summary
+                            ))))
+                    })
+                    .child(div().text_size(px(11.)).text_color(gpui_kit::rgb(0x475569))
+                        .child(Label::new(format!(
+                            "状态 {:?} · 已识别 {} 帧 · 失败 {} 次（截图 {} / OCR {} / 其他 {}）· 运行 {:.1} 秒",
+                            app.task_panel.runtime_state(),
+                            app.task_panel.recognized_frames(),
+                            app.task_panel.failed_frames(),
+                            app.task_panel.capture_failures(),
+                            app.task_panel.ocr_failures(),
+                            app.task_panel.other_failures(),
+                            app.task_panel.elapsed_ms() as f64 / 1000.0
+                        ))))
+                    .child(div().text_size(px(11.)).text_color(gpui_kit::rgb(0x64748B))
+                        .child(Label::new("任务配置（自动保存；识别间隔和截图选项下次启动生效）")))
+                    .child(div().flex().items_center().gap_2().flex_wrap()
+                        .child(Label::new("间隔"))
+                        .child(Button::new("task-interval-1").label(if app.task_config.interval_seconds == 1 { "1 秒 ✓" } else { "1 秒" }).compact()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.task_config.set_interval_seconds(1);
+                                if let Err(error) = this.task_config.save() { this.task_panel.push_log(format!("配置保存失败：{error}")); }
+                                this.task_panel.push_log("已保存：下次启动将每 1 秒识别一次");
+                                cx.notify();
+                            })))
+                        .child(Button::new("task-interval-3").label(if app.task_config.interval_seconds == 3 { "3 秒 ✓" } else { "3 秒" }).compact()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.task_config.set_interval_seconds(3);
+                                if let Err(error) = this.task_config.save() { this.task_panel.push_log(format!("配置保存失败：{error}")); }
+                                this.task_panel.push_log("已保存：下次启动将每 3 秒识别一次");
+                                cx.notify();
+                            })))
+                        .child(Button::new("task-interval-5").label(if app.task_config.interval_seconds == 5 { "5 秒 ✓" } else { "5 秒" }).compact()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.task_config.set_interval_seconds(5);
+                                if let Err(error) = this.task_config.save() { this.task_panel.push_log(format!("配置保存失败：{error}")); }
+                                this.task_panel.push_log("已保存：下次启动将每 5 秒识别一次");
+                                cx.notify();
+                            })))
+                        .child(Button::new("task-log-limit").label(if app.task_config.log_limit == 200 { "日志 200 条" } else { "日志 500 条" }).compact()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let limit = if this.task_config.log_limit == 200 { 500 } else { 200 };
+                                this.task_config.set_log_limit(limit);
+                                this.task_panel.set_log_limit(limit);
+                                if let Err(error) = this.task_config.save() { this.task_panel.push_log(format!("配置保存失败：{error}")); }
+                                this.task_panel.push_log(format!("日志保留上限：{limit} 条"));
+                                cx.notify();
+                            })))
+                        .child(Button::new("task-save-failures").label(if app.task_config.save_failed_screenshots { "保存失败截图：开" } else { "保存失败截图：关" }).compact()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.task_config.save_failed_screenshots = !this.task_config.save_failed_screenshots;
+                                if let Err(error) = this.task_config.save() { this.task_panel.push_log(format!("配置保存失败：{error}")); }
+                                this.task_panel.push_log(if this.task_config.save_failed_screenshots { "已保存：下次启动开启失败截图留存" } else { "已保存：下次启动关闭失败截图留存" });
+                                cx.notify();
+                            }))))
+                    .child(div().flex().items_center().gap_2()
+                        .when(app.task_panel.runtime_state() == phone_automation::RuntimeState::Running, |row| {
+                            row.child(Button::new("task-monitor-pause").label("暂停监控").compact()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(scheduler) = this.qishui_scheduler.as_ref() {
+                                        match this.task_panel.pause() {
+                                            Ok(()) => {
+                                                scheduler.set_paused(true);
+                                                this.task_panel.set_status("监控已暂停；投屏和蓝牙连接保持不变");
+                                                this.task_panel.push_log("已暂停截图与 OCR 识别");
+                                            }
+                                            Err(error) => this.task_panel.push_log(format!("暂停失败：{error}")),
+                                        }
+                                    }
+                                    cx.notify();
+                                })))
+                        })
+                        .when(app.task_panel.runtime_state() == phone_automation::RuntimeState::Paused, |row| {
+                            row.child(Button::new("task-monitor-resume").label("继续监控").primary().compact()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(scheduler) = this.qishui_scheduler.as_ref() {
+                                        match this.task_panel.resume() {
+                                            Ok(()) => {
+                                                scheduler.set_paused(false);
+                                                this.task_panel.set_status("正在继续监控当前投屏画面");
+                                                this.task_panel.push_log("已恢复截图与 OCR 识别");
+                                            }
+                                            Err(error) => this.task_panel.push_log(format!("继续失败：{error}")),
+                                        }
+                                    }
+                                    cx.notify();
+                                })))
+                        }))
+                    .child(div().max_h(px(360.)).overflow_y_scrollbar().gap_1()
+                        .children(app.task_panel.logs().iter().rev().take(80).map(|line| {
+                            div().text_size(px(11.)).text_color(gpui_kit::rgb(0x475569)).child(Label::new(line.clone()))
+                        })))
             )
         })
 }
-
+#[cfg(not(windows))]
 fn render_bluetooth_panel(_: &PhoneControlApp, _: &Context<PhoneControlApp>) -> impl IntoElement {
     div()
 }
