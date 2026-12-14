@@ -1,4 +1,4 @@
-//! 汽水音乐福利中心「去逛逛」任务规划。
+//! 汽水音乐福利中心「去逛街」任务规划。
 //! 本模块只解析 OCR 与生成确定性动作；实际 BLE 手势由 UI 任务循环执行。
 
 use phone_automation::OcrTextBox;
@@ -332,14 +332,15 @@ mod tests {
     }
 
     #[test]
-    fn zero_countdown_returns_only_when_top_left_back_is_detected() {
+    fn zero_countdown_returns_only_after_ad_page_confirmation_and_top_left_back() {
         let mut flow = QishuiBrowseFlow::default();
         flow.entered_browse_page(1_000);
-        let _ = flow.observe_browse_page(&[b("12秒", 300.0, 700.0)], 400, 800, 1_500);
+        let _ = flow.observe_browse_page(&[b("逛街得金币", 10.0, 20.0)], 400, 800, 1_500);
         let action = flow.observe_browse_page(&[
+            b("逛街得金币", 10.0, 20.0),
             b("0秒", 300.0, 700.0),
             b("返回", 8.0, 20.0),
-        ], 400, 800, 4_100);
+        ], 400, 800, 3_100);
         assert_eq!(action, BrowseAction::TapBack { x: 43.0, y: 32.0 });
         assert_eq!(flow.phase(), BrowsePhase::ReadyToReturn);
     }
