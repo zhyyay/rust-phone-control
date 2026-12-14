@@ -1360,8 +1360,15 @@ fn render_bluetooth_panel(
     #[cfg(windows)]
     crate::logging::startup_checkpoint("bluetooth panel: direction controls built");
     #[cfg(windows)]
-    crate::logging::startup_checkpoint("bluetooth panel: before bound device details branch");
-    if bound || has_saved_binding {
+    crate::logging::startup_checkpoint("bluetooth panel: probe A after direction controls");
+    let show_bound_device_details = bound || has_saved_binding;
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint(if show_bound_device_details {
+        "bluetooth panel: probe B bound branch selected"
+    } else {
+        "bluetooth panel: probe B first-time branch selected"
+    });
+    if show_bound_device_details {
         #[cfg(windows)]
         crate::logging::startup_checkpoint("bluetooth panel: entering bound device details branch");
         panel = panel.child(
