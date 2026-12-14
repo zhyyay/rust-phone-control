@@ -1197,7 +1197,7 @@ fn render_bluetooth_base_card(
 #[cfg(windows)]
 fn render_bluetooth_device_id_row(
     device_id: String,
-    cx: &Context<PhoneControlApp>,
+    _cx: &Context<PhoneControlApp>,
 ) -> gpui::Div {
     crate::logging::startup_checkpoint("bluetooth device id row: entered");
     let chars: Vec<char> = device_id.chars().collect();
@@ -1208,17 +1208,13 @@ fn render_bluetooth_device_id_row(
             chars.iter().rev().take(5).collect::<Vec<_>>().into_iter().rev().collect::<String>()
         )
     } else {
-        device_id.clone()
+        device_id
     };
     crate::logging::startup_checkpoint("bluetooth device id row: display text ready");
-    let copy_id = device_id;
     let row = div()
         .text_size(px(11.))
         .text_color(gpui_kit::rgb(0x1F2937))
-        .child(Label::new(format!("设备标识：{display_id} · 点击复制")))
-        .on_click(cx.listener(move |_, _, _, cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(copy_id.clone()));
-        }));
+        .child(Label::new(format!("设备标识：{display_id}")));
     crate::logging::startup_checkpoint("bluetooth device id row: built");
     row
 }
