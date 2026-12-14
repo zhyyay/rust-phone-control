@@ -2538,174 +2538,6 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                 .child(div().text_color(gpui_kit::rgb(0x475569)).text_size(px(12.))
                     .child(Label::new(if app.task_panel.status().is_empty() { "状态：尚未启动" } else { app.task_panel.status() })))
         )
-        .child(Button::new("ble-center-pointer-test").label("测试中心定位").compact()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.show_task_console = true;
-                if !this.iphonemirror_active {
-                    this.task_panel.set_status("测试失败：请先连接 iPhone 并开始投屏");
-                    this.task_panel.push_log("中心定位测试失败：当前没有活动的 iPhone 投屏");
-                    cx.notify();
-                    return;
-                }
-                #[cfg(windows)]
-                {
-                    use rust_phone_control::input::ble::desktop as ble_desktop;
-                    if let Err(error) = ble_desktop::ensure_input_ready() {
-                        let message = format!("中心定位测试失败：蓝牙输入未就绪：{error}");
-                        this.task_panel.set_status(message.clone());
-                        this.task_panel.push_log(message);
-                        cx.notify();
-                        return;
-                    }
-                    let (target_x, target_y) = (0.5_f64, 0.5_f64);
-                    if let Err(error) = ble_desktop::move_pointer_to_normalized(target_x, target_y) {
-                        let message = format!("中心定位测试失败：{error}");
-                        this.task_panel.set_status(message.clone());
-                        this.task_panel.push_log(message);
-                    } else {
-                        this.task_panel.set_status("已发送屏幕中心定位命令");
-                        this.task_panel.push_log("已发送中心定位测试：归一化坐标 (0.5000, 0.5000)；此测试不会启动汽水音乐任务");
-                    }
-                }
-                #[cfg(not(windows))]
-                {
-                    this.task_panel.set_status("中心定位测试仅支持 Windows");
-                    this.task_panel.push_log("中心定位测试仅支持 Windows");
-                }
-                cx.notify();
-            })))
-        .child(Button::new("ble-corners-pointer-test").label("四角定位测试").compact()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.show_task_console = true;
-                if !this.iphonemirror_active {
-                    this.task_panel.set_status("测试失败：请先连接 iPhone 并开始投屏");
-                    this.task_panel.push_log("四角定位测试失败：当前没有活动的 iPhone 投屏");
-                    cx.notify();
-                    return;
-                }
-                #[cfg(windows)]
-                {
-                    use rust_phone_control::input::ble::desktop as ble_desktop;
-                    if let Err(error) = ble_desktop::ensure_input_ready() {
-                        let message = format!("四角定位测试失败：蓝牙输入未就绪：{error}");
-                        this.task_panel.set_status(message.clone());
-                        this.task_panel.push_log(message);
-                        cx.notify();
-                        return;
-                    }
-                    this.task_panel.set_status("四角定位测试已开始：每个位置停留 1 秒");
-                    this.task_panel.push_log("开始四角定位测试：左上 (0.15,0.15) → 右上 (0.85,0.15) → 左下 (0.15,0.85) → 右下 (0.85,0.85)，每点间隔 1 秒；不会启动汽水音乐任务");
-                    std::thread::spawn(|| {
-                        let points = [
-                            ("左上", 0.15_f64, 0.15_f64),
-                            ("右上", 0.85_f64, 0.15_f64),
-                            ("左下", 0.15_f64, 0.85_f64),
-                            ("右下", 0.85_f64, 0.85_f64),
-                        ];
-                        for (name, x, y) in points {
-                            match ble_desktop::move_pointer_to_normalized(x, y) {
-                                Ok(()) => tracing::info!(position = name, target_x = x, target_y = y, "BLE corner calibration point queued"),
-                                Err(error) => tracing::error!(position = name, error = %format!("{error:#}"), "BLE corner calibration point failed"),
-                            }
-                            std::thread::sleep(std::time::Duration::from_secs(1));
-                        }
-                    });
-                }
-                #[cfg(not(windows))]
-                {
-                    this.task_panel.set_status("四角定位测试仅支持 Windows");
-                    this.task_panel.push_log("四角定位测试仅支持 Windows");
-                }
-                cx.notify();
-            })))
-        .child(Button::new("ocr-target-pointer-test").label("定位「领时长」").compact()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.show_task_console = true;
-                if !this.iphonemirror_active {
-                    this.task_panel.set_status("文字定位失败：请先连接 iPhone 并开始投屏");
-                    this.task_panel.push_log("文字定位失败：当前没有活动的 iPhone 投屏");
-                    cx.notify();
-                    return;
-                }
-                #[cfg(windows)]
-                {
-                    use rust_phone_control::input::ble::desktop as ble_desktop;
-                    if let Err(error) = ble_desktop::ensure_input_ready() {
-                        let message = format!("文字定位失败：蓝牙输入未就绪：{error}");
-                        this.task_panel.set_status(message.clone());
-                        this.task_panel.push_log(message);
-                        cx.notify();
-                        return;
-                    }
-                    let preview_window = Arc::clone(&this.iphonemirror_preview_window);
-                    this.task_panel.set_status("正在截图并识别「领时长」…");
-                    this.task_panel.push_log("开始单次文字定位测试：目标「领时长」；只移动鼠标，不执行点击，也不会启动汽水音乐任务");
-                    let task = cx.spawn(async move |this, cx| {
-                        let result = cx.background_executor().spawn(async move {
-                            let (captured_image, capture_ms) = {
-                                let preview = preview_window.lock()
-                                    .map_err(|_| anyhow::anyhow!("iPhone 预览窗口状态暂时不可用"))?;
-                                let preview = preview.as_ref()
-                                    .ok_or_else(|| anyhow::anyhow!("iPhone 预览窗口尚未准备好"))?;
-                                preview.capture_for_ocr()?
-                            };
-                            let frame_width = captured_image.width();
-                            let frame_height = captured_image.height();
-                            let (backend, text, performance, boxes) =
-                                rust_phone_control::ocr::recognize_rgb_cached_with_boxes(&captured_image)?;
-                            if frame_width == 0 || frame_height == 0 {
-                                anyhow::bail!("OCR 截图尺寸无效：{}×{}", frame_width, frame_height);
-                            }
-                            let matched = crate::automation::propose_qishui_entry_target(
-                                &boxes, frame_width, frame_height, 0.60,
-                            )
-                            .map_err(|error| anyhow::anyhow!("领时长目标定位失败：{error}"))?
-                            .ok_or_else(|| anyhow::anyhow!(
-                                "没有识别到「领时长 / 领取时长 / 继续领」。本次识别结果：{}",
-                                if text.trim().is_empty() { "（无文字）".to_owned() } else { text.clone() }
-                            ))?;
-                            let center_x = matched.source_x;
-                            let center_y = matched.source_y;
-                            let target_x = matched.normalized_x as f64;
-                            let target_y = matched.normalized_y as f64;
-                            ble_desktop::move_pointer_to_normalized(target_x, target_y)
-                                .map_err(|error| anyhow::anyhow!("蓝牙鼠标移动失败：{error}"))?;
-                            Ok::<_, anyhow::Error>((
-                                backend, matched.text, matched.confidence, center_x, center_y,
-                                target_x, target_y, frame_width, frame_height, capture_ms,
-                                performance.inference_ms,
-                            ))
-                        }).await;
-                        let _ = this.update(cx, |app, cx| {
-                            match result {
-                                Ok((backend, text, confidence, px, py, nx, ny, fw, fh, capture_ms, inference_ms)) => {
-                                    let message = format!(
-                                        "已定位「{}」：置信度 {:.1}% · OCR截图中心 ({:.1},{:.1}) / {}×{} · 归一化 ({:.4},{:.4}) · {} · 截图 {} ms · OCR 推理 {} ms；只移动，未点击",
-                                        text, confidence * 100.0, px, py, fw, fh, nx, ny, backend, capture_ms, inference_ms
-                                    );
-                                    app.task_panel.set_status("文字目标已定位，鼠标移动命令已发送");
-                                    app.task_panel.push_log(message);
-                                    tracing::info!(target_text = %text, confidence, pixel_x = px, pixel_y = py, normalized_x = nx, normalized_y = ny, frame_width = fw, frame_height = fh, "OCR target pointer move queued");
-                                }
-                                Err(error) => {
-                                    let message = format!("文字定位失败：{error:#}");
-                                    app.task_panel.set_status(message.clone());
-                                    app.task_panel.push_log(message);
-                                    tracing::warn!(error = %format!("{error:#}"), "OCR target pointer test failed");
-                                }
-                            }
-                            cx.notify();
-                        });
-                    });
-                    this.ocr_task = Some(task);
-                }
-                #[cfg(not(windows))]
-                {
-                    this.task_panel.set_status("文字定位测试仅支持 Windows");
-                    this.task_panel.push_log("文字定位测试仅支持 Windows");
-                }
-                cx.notify();
-            })))
         .child(Button::new("task-qishui-start").label("汽水音乐任务").primary().compact()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.show_task_menu = true; this.show_task_console = false; this.show_ocr_console = false; this.show_quality_panel = false;
@@ -3379,6 +3211,175 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                 }
                 this.show_task_menu = true; this.show_task_console = false; cx.notify();
             })))
+        .child(Button::new("ble-center-pointer-test").label("测试中心定位").compact()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.show_task_console = true;
+                if !this.iphonemirror_active {
+                    this.task_panel.set_status("测试失败：请先连接 iPhone 并开始投屏");
+                    this.task_panel.push_log("中心定位测试失败：当前没有活动的 iPhone 投屏");
+                    cx.notify();
+                    return;
+                }
+                #[cfg(windows)]
+                {
+                    use rust_phone_control::input::ble::desktop as ble_desktop;
+                    if let Err(error) = ble_desktop::ensure_input_ready() {
+                        let message = format!("中心定位测试失败：蓝牙输入未就绪：{error}");
+                        this.task_panel.set_status(message.clone());
+                        this.task_panel.push_log(message);
+                        cx.notify();
+                        return;
+                    }
+                    let (target_x, target_y) = (0.5_f64, 0.5_f64);
+                    if let Err(error) = ble_desktop::move_pointer_to_normalized(target_x, target_y) {
+                        let message = format!("中心定位测试失败：{error}");
+                        this.task_panel.set_status(message.clone());
+                        this.task_panel.push_log(message);
+                    } else {
+                        this.task_panel.set_status("已发送屏幕中心定位命令");
+                        this.task_panel.push_log("已发送中心定位测试：归一化坐标 (0.5000, 0.5000)；此测试不会启动汽水音乐任务");
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    this.task_panel.set_status("中心定位测试仅支持 Windows");
+                    this.task_panel.push_log("中心定位测试仅支持 Windows");
+                }
+                cx.notify();
+            })))
+        .child(Button::new("ble-corners-pointer-test").label("四角定位测试").compact()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.show_task_console = true;
+                if !this.iphonemirror_active {
+                    this.task_panel.set_status("测试失败：请先连接 iPhone 并开始投屏");
+                    this.task_panel.push_log("四角定位测试失败：当前没有活动的 iPhone 投屏");
+                    cx.notify();
+                    return;
+                }
+                #[cfg(windows)]
+                {
+                    use rust_phone_control::input::ble::desktop as ble_desktop;
+                    if let Err(error) = ble_desktop::ensure_input_ready() {
+                        let message = format!("四角定位测试失败：蓝牙输入未就绪：{error}");
+                        this.task_panel.set_status(message.clone());
+                        this.task_panel.push_log(message);
+                        cx.notify();
+                        return;
+                    }
+                    this.task_panel.set_status("四角定位测试已开始：每个位置停留 1 秒");
+                    this.task_panel.push_log("开始四角定位测试：左上 (0.15,0.15) → 右上 (0.85,0.15) → 左下 (0.15,0.85) → 右下 (0.85,0.85)，每点间隔 1 秒；不会启动汽水音乐任务");
+                    std::thread::spawn(|| {
+                        let points = [
+                            ("左上", 0.15_f64, 0.15_f64),
+                            ("右上", 0.85_f64, 0.15_f64),
+                            ("左下", 0.15_f64, 0.85_f64),
+                            ("右下", 0.85_f64, 0.85_f64),
+                        ];
+                        for (name, x, y) in points {
+                            match ble_desktop::move_pointer_to_normalized(x, y) {
+                                Ok(()) => tracing::info!(position = name, target_x = x, target_y = y, "BLE corner calibration point queued"),
+                                Err(error) => tracing::error!(position = name, error = %format!("{error:#}"), "BLE corner calibration point failed"),
+                            }
+                            std::thread::sleep(std::time::Duration::from_secs(1));
+                        }
+                    });
+                }
+                #[cfg(not(windows))]
+                {
+                    this.task_panel.set_status("四角定位测试仅支持 Windows");
+                    this.task_panel.push_log("四角定位测试仅支持 Windows");
+                }
+                cx.notify();
+            })))
+        .child(Button::new("ocr-target-pointer-test").label("定位「领时长」").compact()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.show_task_console = true;
+                if !this.iphonemirror_active {
+                    this.task_panel.set_status("文字定位失败：请先连接 iPhone 并开始投屏");
+                    this.task_panel.push_log("文字定位失败：当前没有活动的 iPhone 投屏");
+                    cx.notify();
+                    return;
+                }
+                #[cfg(windows)]
+                {
+                    use rust_phone_control::input::ble::desktop as ble_desktop;
+                    if let Err(error) = ble_desktop::ensure_input_ready() {
+                        let message = format!("文字定位失败：蓝牙输入未就绪：{error}");
+                        this.task_panel.set_status(message.clone());
+                        this.task_panel.push_log(message);
+                        cx.notify();
+                        return;
+                    }
+                    let preview_window = Arc::clone(&this.iphonemirror_preview_window);
+                    this.task_panel.set_status("正在截图并识别「领时长」…");
+                    this.task_panel.push_log("开始单次文字定位测试：目标「领时长」；只移动鼠标，不执行点击，也不会启动汽水音乐任务");
+                    let task = cx.spawn(async move |this, cx| {
+                        let result = cx.background_executor().spawn(async move {
+                            let (captured_image, capture_ms) = {
+                                let preview = preview_window.lock()
+                                    .map_err(|_| anyhow::anyhow!("iPhone 预览窗口状态暂时不可用"))?;
+                                let preview = preview.as_ref()
+                                    .ok_or_else(|| anyhow::anyhow!("iPhone 预览窗口尚未准备好"))?;
+                                preview.capture_for_ocr()?
+                            };
+                            let frame_width = captured_image.width();
+                            let frame_height = captured_image.height();
+                            let (backend, text, performance, boxes) =
+                                rust_phone_control::ocr::recognize_rgb_cached_with_boxes(&captured_image)?;
+                            if frame_width == 0 || frame_height == 0 {
+                                anyhow::bail!("OCR 截图尺寸无效：{}×{}", frame_width, frame_height);
+                            }
+                            let matched = crate::automation::propose_qishui_entry_target(
+                                &boxes, frame_width, frame_height, 0.60,
+                            )
+                            .map_err(|error| anyhow::anyhow!("领时长目标定位失败：{error}"))?
+                            .ok_or_else(|| anyhow::anyhow!(
+                                "没有识别到「领时长 / 领取时长 / 继续领」。本次识别结果：{}",
+                                if text.trim().is_empty() { "（无文字）".to_owned() } else { text.clone() }
+                            ))?;
+                            let center_x = matched.source_x;
+                            let center_y = matched.source_y;
+                            let target_x = matched.normalized_x as f64;
+                            let target_y = matched.normalized_y as f64;
+                            ble_desktop::move_pointer_to_normalized(target_x, target_y)
+                                .map_err(|error| anyhow::anyhow!("蓝牙鼠标移动失败：{error}"))?;
+                            Ok::<_, anyhow::Error>((
+                                backend, matched.text, matched.confidence, center_x, center_y,
+                                target_x, target_y, frame_width, frame_height, capture_ms,
+                                performance.inference_ms,
+                            ))
+                        }).await;
+                        let _ = this.update(cx, |app, cx| {
+                            match result {
+                                Ok((backend, text, confidence, px, py, nx, ny, fw, fh, capture_ms, inference_ms)) => {
+                                    let message = format!(
+                                        "已定位「{}」：置信度 {:.1}% · OCR截图中心 ({:.1},{:.1}) / {}×{} · 归一化 ({:.4},{:.4}) · {} · 截图 {} ms · OCR 推理 {} ms；只移动，未点击",
+                                        text, confidence * 100.0, px, py, fw, fh, nx, ny, backend, capture_ms, inference_ms
+                                    );
+                                    app.task_panel.set_status("文字目标已定位，鼠标移动命令已发送");
+                                    app.task_panel.push_log(message);
+                                    tracing::info!(target_text = %text, confidence, pixel_x = px, pixel_y = py, normalized_x = nx, normalized_y = ny, frame_width = fw, frame_height = fh, "OCR target pointer move queued");
+                                }
+                                Err(error) => {
+                                    let message = format!("文字定位失败：{error:#}");
+                                    app.task_panel.set_status(message.clone());
+                                    app.task_panel.push_log(message);
+                                    tracing::warn!(error = %format!("{error:#}"), "OCR target pointer test failed");
+                                }
+                            }
+                            cx.notify();
+                        });
+                    });
+                    this.ocr_task = Some(task);
+                }
+                #[cfg(not(windows))]
+                {
+                    this.task_panel.set_status("文字定位测试仅支持 Windows");
+                    this.task_panel.push_log("文字定位测试仅支持 Windows");
+                }
+                cx.notify();
+            })))
+
 }
 
 fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
