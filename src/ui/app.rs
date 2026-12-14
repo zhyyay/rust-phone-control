@@ -1359,7 +1359,11 @@ fn render_bluetooth_panel(
 
     #[cfg(windows)]
     crate::logging::startup_checkpoint("bluetooth panel: direction controls built");
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: before bound device details branch");
     if bound || has_saved_binding {
+        #[cfg(windows)]
+        crate::logging::startup_checkpoint("bluetooth panel: entering bound device details branch");
         panel = panel.child(
             div().flex().flex_col().gap_2().pt_2()
                 .border_t_1().border_color(gpui_kit::rgb(0xE5E7EB))
@@ -1446,6 +1450,8 @@ fn render_bluetooth_panel(
                 ),
         );
     } else {
+        #[cfg(windows)]
+        crate::logging::startup_checkpoint("bluetooth panel: entering first-time binding branch");
         let step_color = |done: bool| if done { 0x15803D } else { 0x64748B };
         panel = panel.child(
             div().flex().flex_col().gap_2().pt_2()
@@ -1537,6 +1543,8 @@ fn render_bluetooth_panel(
         );
     }
 
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: before returning completed panel");
     panel
 }
 
