@@ -2502,7 +2502,8 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                             this.show_task_menu = !this.show_task_menu;
                             cx.notify();
                         })),
-                )        )
+                )
+        )
         .when(app.show_task_menu, |toolbar| toolbar.child(render_task_picker(cx)))
 }
 
