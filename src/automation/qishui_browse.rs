@@ -92,6 +92,7 @@ pub fn detect_browse_countdown(
 pub enum BrowsePhase {
     WaitingForTaskCenter,
     ReadyToEnter,
+    AwaitingBrowsePage,
     Browsing,
     ReadyToReturn,
     Finished,
@@ -189,9 +190,10 @@ impl QishuiBrowseFlow {
         BrowseAction::TapGoBrowse { x: button.left + button.width / 2.0, y: button.top + button.height / 2.0 }
     }
 
-    pub fn entered_browse_page(&mut self, now_ms: u64) {
-        self.phase = BrowsePhase::Browsing;
-        self.last_scroll_ms = Some(now_ms);
+    pub fn entered_browse_page(&mut self, _now_ms: u64) {
+        // 点击「去逛街」不代表页面已切换；必须等 OCR 确认浏览页倒计时后才允许拖动。
+        self.phase = BrowsePhase::AwaitingBrowsePage;
+        self.last_scroll_ms = None;
     }
 
     /// 每 3 秒滚动一次；只有右下角倒计时明确归零才准备返回。
@@ -202,6 +204,19 @@ impl QishuiBrowseFlow {
         height: u32,
         now_ms: u64,
     ) -> BrowseAction {
+        if self.phase == BrowsePhase::AwaitingBrowsePage {
+            let Some(countdown) = detect_browse_countdown(boxes, width, height) else {
+                // 尚未看到浏览页倒计时，可能仍在福利中心或页面正在切换；禁止提前滑动。
+                return BrowseAction::Wait;
+            };
+            if countdown.seconds_remaining == 0 {
+                self.phase = BrowsePhase::ReadyToReturn;
+                return self.back_action(boxes, width, height);
+            }
+            self.phase = BrowsePhase::Browsing;
+            self.last_scroll_ms = Some(now_ms);
+            return BrowseAction::Wait;
+        }
         if self.phase != BrowsePhase::Browsing { return BrowseAction::Wait; }
         if let Some(countdown) = detect_browse_countdown(boxes, width, height) {
             if countdown.seconds_remaining == 0 {
@@ -209,7 +224,7 @@ impl QishuiBrowseFlow {
                 return self.back_action(boxes, width, height);
             }
         } else {
-            // 倒计时短暂漏识别时不提前返回，继续等待下一帧。
+            // 浏览过程中倒计时短暂漏识别时不执行拖动，也不提前返回。
             return BrowseAction::Wait;
         }
         if self.last_scroll_ms.is_none_or(|last| now_ms.saturating_sub(last) >= QISHUI_BROWSE_SCROLL_INTERVAL_MS) {
@@ -301,6 +316,7 @@ mod tests {
     fn zero_countdown_returns_only_when_top_left_back_is_detected() {
         let mut flow = QishuiBrowseFlow::default();
         flow.entered_browse_page(1_000);
+        let _ = flow.observe_browse_page(&[b("12秒", 300.0, 700.0)], 400, 800, 1_500);
         let action = flow.observe_browse_page(&[
             b("0秒", 300.0, 700.0),
             b("返回", 8.0, 20.0),
@@ -313,8 +329,12 @@ mod tests {
     fn scrolls_at_three_second_intervals_and_waits_for_zero_countdown() {
         let mut flow = QishuiBrowseFlow::default();
         flow.entered_browse_page(1_000);
-        assert_eq!(flow.observe_browse_page(&[b("12秒", 300.0, 700.0)], 400, 800, 3_999), BrowseAction::Wait);
-        assert_eq!(flow.observe_browse_page(&[b("9秒", 300.0, 700.0)], 400, 800, 4_000), BrowseAction::ScrollDown);
+        assert_eq!(flow.observe_browse_page(&[], 400, 800, 1_200), BrowseAction::Wait);
+        assert_eq!(flow.phase(), BrowsePhase::AwaitingBrowsePage);
+        assert_eq!(flow.observe_browse_page(&[b("12秒", 300.0, 700.0)], 400, 800, 1_500), BrowseAction::Wait);
+        assert_eq!(flow.phase(), BrowsePhase::Browsing);
+        assert_eq!(flow.observe_browse_page(&[b("9秒", 300.0, 700.0)], 400, 800, 4_499), BrowseAction::Wait);
+        assert_eq!(flow.observe_browse_page(&[b("6秒", 300.0, 700.0)], 400, 800, 4_500), BrowseAction::ScrollDown);
         assert_eq!(flow.observe_browse_page(&[b("0秒", 300.0, 700.0)], 400, 800, 4_100), BrowseAction::PauseForReview);
     }
 }
