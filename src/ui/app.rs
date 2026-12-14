@@ -1562,64 +1562,65 @@ fn render_operation_console(app: &PhoneControlApp, cx: &Context<PhoneControlApp>
     div().flex().flex_col().w(px(360.)).min_w(px(300.)).h_full().min_h(px(0.)).gap_3().p_3()
         .bg(gpui_kit::rgb(0xFFFFFF)).border_l_1().border_color(gpui_kit::rgb(0xE5E7EB))
         .child(
-            div().flex().items_center().justify_between().h(px(36.))
-                .child(div().flex().flex_col().gap_1()
-                    .child(div().text_color(gpui_kit::rgb(0x111827)).text_size(px(15.)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("文字识别")))
-                    .child(div().text_color(gpui_kit::rgb(0x9CA3AF)).text_size(px(11.)).child(Label::new("当前投屏画面"))))
-                .child(div().flex().items_center().gap_1()
-                    .child(Button::new("console-ocr-refresh")
-                        .label("↻ 重新识别").ghost().compact()
-                        .on_click(cx.listener(|this, _, _window, cx| {
-                            this.show_ocr_console = true;
-                            if !this.iphonemirror_active {
-                                this.ocr_status = "请先连接 iPhone 并开始投屏".to_owned();
-                                this.ocr_text.clear();
-                                this.ocr_elapsed_ms = None;
-                                cx.notify();
-                                return;
-                            }
-                            this.ocr_status = "正在抓取投屏画面并识别文字…".to_owned();
-                            this.ocr_text.clear();
-                            this.ocr_elapsed_ms = None;
-                            this.ocr_copy_status.clear();
-                            let preview_window = Arc::clone(&this.iphonemirror_preview_window);
-                            let started_at = Instant::now();
-                            let task = cx.spawn(async move |this, cx| {
-                                let result = cx.background_executor().spawn(async move {
-                                    let (image, capture_ms) = {
-                                        let preview = preview_window.lock().map_err(|_| anyhow::anyhow!("iPhone 预览窗口状态暂时不可用"))?;
-                                        let preview = preview.as_ref().ok_or_else(|| anyhow::anyhow!("iPhone 预览窗口尚未准备好"))?;
-                                        preview.capture_for_ocr()?
-                                    };
-                                    let recognized = crate::automation::recognize_frame(image, 0, |frame| rust_phone_control::ocr::recognize_rgb_cached(frame));
-                                    recognized.map(|(backend, text, performance)| (backend, text, performance, capture_ms))
-                                }).await;
-                                let elapsed_ms = started_at.elapsed().as_millis();
-                                let _ = this.update(cx, |app, cx| {
-                                    app.ocr_elapsed_ms = Some(elapsed_ms);
-                                    match result {
-                                        Ok((backend, text, performance, capture_ms)) => {
-                                            app.ocr_status = format!("识别完成 · {backend} · 截图 {} ms · 初始化 {} ms · 解码 {} ms · 检测 {} ms · 识别 {} ms · 推理合计 {} ms", capture_ms, performance.model_init_ms, performance.image_decode_ms, performance.det_inference_ms, performance.rec_inference_ms, performance.inference_ms);
-                                            app.ocr_text = text;
-                                            app.ocr_copy_status.clear();
-                                        }
-                                        Err(error) => {
-                                            app.ocr_status = format!("识别失败：{error:#}");
-                                            app.ocr_text.clear();
-                                        }
-                                    }
-                                    cx.notify();
-                                });
-                            });
-                            this.ocr_task = Some(task);
-                            cx.notify();
-                        }))
-                    .child(Button::new("console-ocr-close")
-                        .icon(fluent_icon(include_bytes!("../../assets/fluent/dismiss-20-regular.svg")))
-                        .tooltip("关闭文字识别面板").ghost().compact()
-                        .on_click(cx.listener(|this, _, _, cx| { this.show_ocr_console = false; cx.notify(); }))),
-                ),
-            ),
+            div().flex().items_center().justify_between().h(px(32.))
+                .child(div().text_color(gpui_kit::rgb(0x111827)).text_size(px(15.)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("文字识别")))
+                .child(Button::new("console-ocr-close")
+                    .icon(fluent_icon(include_bytes!("../../assets/fluent/dismiss-20-regular.svg")))
+                    .tooltip("关闭文字识别面板").ghost().compact()
+                    .on_click(cx.listener(|this, _, _, cx| { this.show_ocr_console = false; cx.notify(); })))
+        )
+        .child(
+            div().flex().items_center().justify_between().h(px(32.))
+                .child(Label::new("当前投屏画面"))
+                .child(
+                    Button::new("console-ocr-refresh")
+                                            .label("↻ 重新识别").ghost().compact()
+                                            .on_click(cx.listener(|this, _, _window, cx| {
+                                                this.show_ocr_console = true;
+                                                if !this.iphonemirror_active {
+                                                    this.ocr_status = "请先连接 iPhone 并开始投屏".to_owned();
+                                                    this.ocr_text.clear();
+                                                    this.ocr_elapsed_ms = None;
+                                                    cx.notify();
+                                                    return;
+                                                }
+                                                this.ocr_status = "正在抓取投屏画面并识别文字…".to_owned();
+                                                this.ocr_text.clear();
+                                                this.ocr_elapsed_ms = None;
+                                                this.ocr_copy_status.clear();
+                                                let preview_window = Arc::clone(&this.iphonemirror_preview_window);
+                                                let started_at = Instant::now();
+                                                let task = cx.spawn(async move |this, cx| {
+                                                    let result = cx.background_executor().spawn(async move {
+                                                        let (image, capture_ms) = {
+                                                            let preview = preview_window.lock().map_err(|_| anyhow::anyhow!("iPhone 预览窗口状态暂时不可用"))?;
+                                                            let preview = preview.as_ref().ok_or_else(|| anyhow::anyhow!("iPhone 预览窗口尚未准备好"))?;
+                                                            preview.capture_for_ocr()?
+                                                        };
+                                                        let recognized = crate::automation::recognize_frame(image, 0, |frame| rust_phone_control::ocr::recognize_rgb_cached(frame));
+                                                        recognized.map(|(backend, text, performance)| (backend, text, performance, capture_ms))
+                                                    }).await;
+                                                    let elapsed_ms = started_at.elapsed().as_millis();
+                                                    let _ = this.update(cx, |app, cx| {
+                                                        app.ocr_elapsed_ms = Some(elapsed_ms);
+                                                        match result {
+                                                            Ok((backend, text, performance, capture_ms)) => {
+                                                                app.ocr_status = format!("识别完成 · {backend} · 截图 {} ms · 初始化 {} ms · 解码 {} ms · 检测 {} ms · 识别 {} ms · 推理合计 {} ms", capture_ms, performance.model_init_ms, performance.image_decode_ms, performance.det_inference_ms, performance.rec_inference_ms, performance.inference_ms);
+                                                                app.ocr_text = text;
+                                                                app.ocr_copy_status.clear();
+                                                            }
+                                                            Err(error) => {
+                                                                app.ocr_status = format!("识别失败：{error:#}");
+                                                                app.ocr_text.clear();
+                                                            }
+                                                        }
+                                                        cx.notify();
+                                                    });
+                                                });
+                                                this.ocr_task = Some(task);
+                                                cx.notify();
+                                            }))
+                )
         )
         .child(
             div().flex().items_center().justify_between().gap_2().p_2().rounded(px(9.))
