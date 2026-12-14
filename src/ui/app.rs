@@ -1206,8 +1206,19 @@ fn render_bluetooth_panel(
 
     #[cfg(windows)]
     crate::logging::startup_checkpoint("bluetooth panel: before base card");
-    let card_title = div().text_color(gpui_kit::rgb(0x111827)).text_size(px(14.))
-        .font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("蓝牙控制"));
+    let card_title_label = Label::new("蓝牙控制");
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: base title label created");
+    let card_title_container = div();
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: base title div created");
+    let card_title_styled = card_title_container
+        .text_color(gpui_kit::rgb(0x111827))
+        .text_size(px(14.))
+        .font_weight(gpui::FontWeight::SEMIBOLD);
+    #[cfg(windows)]
+    crate::logging::startup_checkpoint("bluetooth panel: base title styles applied");
+    let card_title = card_title_styled.child(card_title_label);
     #[cfg(windows)]
     crate::logging::startup_checkpoint("bluetooth panel: base title built");
     let card_status = div().text_color(gpui_kit::rgb(status_color)).text_size(px(12.))
