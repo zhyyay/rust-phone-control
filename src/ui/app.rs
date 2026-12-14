@@ -3357,7 +3357,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                         this.task_panel.set_status("去签到任务仅支持 Windows");
                         cx.notify();
                     })))
-                .child(Button::new("task-qishui-browse").label("去逛逛").ghost().compact()
+                .child(Button::new("task-qishui-browse").label("去逛街").ghost().compact()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.show_task_menu = true;
                         this.show_task_console = false;
@@ -3365,7 +3365,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                         this.show_quality_panel = false;
                         if !this.iphonemirror_active {
                             this.task_panel.set_status("请先连接 iPhone 并开始投屏");
-                            this.task_panel.push_log("去逛逛任务启动失败：当前没有活动的 iPhone 投屏");
+                            this.task_panel.push_log("去逛街任务启动失败：当前没有活动的 iPhone 投屏");
                             cx.notify();
                             return;
                         }
@@ -3378,7 +3378,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                         {
                             use rust_phone_control::input::ble::desktop as ble_desktop;
                             if let Err(error) = ble_desktop::ensure_input_ready() {
-                                let message = format!("去逛逛启动失败：蓝牙输入未就绪：{error}");
+                                let message = format!("去逛街启动失败：蓝牙输入未就绪：{error}");
                                 this.task_panel.set_status(message.clone());
                                 this.task_panel.push_log(message);
                                 cx.notify();
@@ -3386,7 +3386,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                             }
                             let generation = ble_desktop::subscription_generation();
                             if generation == 0 {
-                                this.task_panel.set_status("去逛逛启动失败：HID 订阅尚未就绪");
+                                this.task_panel.set_status("去逛街启动失败：HID 订阅尚未就绪");
                                 cx.notify();
                                 return;
                             }
@@ -3396,15 +3396,15 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                 return;
                             }
                             let preview = Arc::clone(&this.iphonemirror_preview_window);
-                            this.task_panel.set_status("去逛逛：正在识别福利中心每日进度");
-                            this.task_panel.push_log("去逛逛任务已启动：识别每日进度与入口；进入后每 3 秒滚动，倒计时归零并识别到左上角返回后退出");
+                            this.task_panel.set_status("去逛街：正在识别福利中心每日进度");
+                            this.task_panel.push_log("去逛街任务已启动：识别每日进度与入口；进入后每 3 秒滚动，倒计时归零并识别到左上角返回后退出");
                             let task = cx.spawn(async move |this, cx| {
                                 let mut flow = crate::automation::QishuiBrowseFlow::default();
                                 let started = std::time::Instant::now();
                                 let mut failures = 0u8;
                                 loop {
                                     if let Err(error) = ble_desktop::ensure_input_ready() {
-                                        let message = format!("去逛逛已暂停：蓝牙输入不可用：{error}");
+                                        let message = format!("去逛街已暂停：蓝牙输入不可用：{error}");
                                         let _ = this.update(cx, |app, cx| {
                                             app.task_panel.set_status(message.clone());
                                             app.task_panel.push_log(message);
@@ -3414,7 +3414,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                     }
                                     if ble_desktop::subscription_generation() != generation {
                                         let _ = this.update(cx, |app, cx| {
-                                            app.task_panel.set_status("去逛逛已停止：BLE 设备连接发生变化");
+                                            app.task_panel.set_status("去逛街已停止：BLE 设备连接发生变化");
                                             app.task_panel.push_log("安全保护：BLE 订阅代数变化，未继续向其他设备发送操作");
                                             cx.notify();
                                         });
@@ -3441,7 +3441,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                             Ok(value) => { failures = 0; value }
                                             Err(error) => {
                                                 failures = failures.saturating_add(1);
-                                                let message = format!("去逛逛截图/OCR 失败（{failures}/5）：{error:#}");
+                                                let message = format!("去逛街截图/OCR 失败（{failures}/5）：{error:#}");
                                                 let _ = this.update(cx, |app, cx| {
                                                     app.task_panel.set_status(message.clone());
                                                     app.task_panel.push_log(message);
@@ -3477,11 +3477,11 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                                 .and_then(|_| ble_desktop::left_click()) {
                                                 Ok(()) => {
                                                     flow.entered_browse_page(now_ms);
-                                                    status = Some("去逛逛：已识别入口并进入浏览页面".to_owned());
-                                                    log = Some(format!("已点击「去逛逛」入口，OCR 坐标 ({x:.0},{y:.0})"));
+                                                    status = Some("去逛街：已识别入口并进入浏览页面".to_owned());
+                                                    log = Some(format!("已点击「去逛街」入口，OCR 坐标 ({x:.0},{y:.0})"));
                                                 }
                                                 Err(error) => {
-                                                    status = Some(format!("去逛逛点击入口失败：{error}"));
+                                                    status = Some(format!("去逛街点击入口失败：{error}"));
                                                     should_stop = true;
                                                 }
                                             }
@@ -3489,11 +3489,11 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                         crate::automation::BrowseAction::ScrollDown => {
                                             match ble_desktop::drag_pointer_by(0, 480) {
                                                 Ok(()) => {
-                                                    status = Some("去逛逛：浏览中，已按住左键向下拖动".to_owned());
+                                                    status = Some("去逛街：浏览中，已按住左键向下拖动".to_owned());
                                                     log = Some("已发送左键按下 → 向下拖动 480 → 松开左键".to_owned());
                                                 }
                                                 Err(error) => {
-                                                    status = Some(format!("去逛逛滚动失败：{error}"));
+                                                    status = Some(format!("去逛街滚动失败：{error}"));
                                                     should_stop = true;
                                                 }
                                             }
@@ -3505,22 +3505,22 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                                 .and_then(|_| ble_desktop::left_click()) {
                                                 Ok(()) => {
                                                     flow.returned_to_task_center();
-                                                    status = Some("去逛逛：浏览倒计时结束，已返回任务中心".to_owned());
+                                                    status = Some("去逛街：浏览倒计时结束，已返回任务中心".to_owned());
                                                     log = Some(format!("已识别左上角返回并点击，坐标 ({x:.0},{y:.0})"));
                                                 }
                                                 Err(error) => {
-                                                    status = Some(format!("去逛逛返回失败：{error}"));
+                                                    status = Some(format!("去逛街返回失败：{error}"));
                                                     should_stop = true;
                                                 }
                                             }
                                         }
                                         crate::automation::BrowseAction::StopDailyLimit => {
-                                            status = Some("去逛逛已完成：今日次数已达到上限".to_owned());
-                                            log = Some("每日去逛逛次数已完成，任务自动结束".to_owned());
+                                            status = Some("去逛街已完成：今日次数已达到上限".to_owned());
+                                            log = Some("每日去逛街次数已完成，任务自动结束".to_owned());
                                             should_stop = true;
                                         }
                                         crate::automation::BrowseAction::PauseForReview => {
-                                            status = Some("去逛逛已暂停：未能可靠识别每日进度、入口或返回按钮，请检查手机画面".to_owned());
+                                            status = Some("去逛街已暂停：未能可靠识别每日进度、入口或返回按钮，请检查手机画面".to_owned());
                                             log = Some(format!("OCR 后端：{backend}；截图 {capture_ms} ms；推理 {inference_ms} ms；识别文本：{}", recognized_text.lines().collect::<Vec<_>>().join(" | ")));
                                             should_stop = true;
                                         }
@@ -3540,14 +3540,14 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                     if matches!(app.task_panel.runtime_state(), phone_automation::RuntimeState::Running | phone_automation::RuntimeState::Paused) {
                                         let _ = app.task_panel.stop();
                                     }
-                                    app.task_panel.push_log("去逛逛任务循环已结束");
+                                    app.task_panel.push_log("去逛街任务循环已结束");
                                     cx.notify();
                                 });
                             });
                             this.qishui_task = Some(task);
                         }
                         #[cfg(not(windows))]
-                        this.task_panel.set_status("去逛逛任务仅支持 Windows");
+                        this.task_panel.set_status("去逛街任务仅支持 Windows");
                         cx.notify();
                     })))
         )
