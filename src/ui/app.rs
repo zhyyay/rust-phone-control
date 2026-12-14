@@ -3481,22 +3481,11 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                                 if ble_desktop::subscription_generation() != generation {
                                                     anyhow::bail!("点击前 BLE 订阅代次已变化");
                                                 }
-                                                ble_desktop::move_pointer_to_normalized(nx, ny)
-                                                    .map_err(|error| anyhow::anyhow!("鼠标移动失败：{error}"))?;
+                                                ble_desktop::move_pointer_to_normalized_and_click(nx, ny)
+                                                    .map_err(|error| anyhow::anyhow!("鼠标定位并点击失败：{error}"))?;
                                                 tracing::info!(
                                                     ocr_x = x, ocr_y = y, frame_width, frame_height, nx, ny,
-                                                    "Qishui 去逛街入口鼠标移动已入队"
-                                                );
-                                                ble_desktop::ensure_input_ready()
-                                                    .map_err(|error| anyhow::anyhow!("左键点击前 BLE 未就绪：{error}"))?;
-                                                if ble_desktop::subscription_generation() != generation {
-                                                    anyhow::bail!("左键点击前 BLE 订阅代次已变化");
-                                                }
-                                                ble_desktop::left_click()
-                                                    .map_err(|error| anyhow::anyhow!("左键点击发送失败：{error}"))?;
-                                                tracing::info!(
-                                                    ocr_x = x, ocr_y = y, nx, ny,
-                                                    "Qishui 去逛街左键点击已入队"
+                                                    "Qishui 去逛街定位并点击命令已提交（BLE 工作线程先移动、等待250ms、再点击）"
                                                 );
                                                 Ok(())
                                             })();
@@ -3505,7 +3494,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                                     flow.entered_browse_page(now_ms);
                                                     status = Some("去逛街：入口点击指令已发送，等待 2 秒并识别「逛街得金币」".to_owned());
                                                     log = Some(format!(
-                                                        "去逛街点击已发送：OCR 中心 ({x:.1},{y:.1}) / {}×{}；归一化 ({nx:.4},{ny:.4})；鼠标移动与左键点击均已入队",
+                                                        "去逛街点击已发送：OCR 中心 ({x:.1},{y:.1}) / {}×{}；归一化 ({nx:.4},{ny:.4})；BLE 工作线程按顺序完成定位、等待250ms、左键点击",
                                                         width, height
                                                     ));
                                                 }
