@@ -2336,11 +2336,6 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                 .items_center()
                 .gap_1()
                 .child(
-                    Button::new("preview-task-menu")
-                        .label("任务").tooltip("打开自动化任务列表").ghost().compact().disabled(!preview_ready)
-                        .on_click(cx.listener(|this, _, _, cx| { this.show_task_menu = !this.show_task_menu; cx.notify(); })),
-                )
-                .child(
                     Button::new("preview-screenshot")
                         .icon(fluent_icon(include_bytes!("../../assets/fluent/camera-20-regular.svg")))
                         .label("截图")
@@ -2496,7 +2491,18 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                             cx.notify();
                         })),
                 )
-        )
+                .child(
+                    Button::new("preview-task-menu")
+                        .icon(fluent_icon(include_bytes!("../../assets/fluent/task-list-20-regular.svg")))
+                        .tooltip("任务：打开自动化任务列表")
+                        .ghost()
+                        .compact()
+                        .disabled(!preview_ready)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_task_menu = !this.show_task_menu;
+                            cx.notify();
+                        })),
+                )        )
         .when(app.show_task_menu, |toolbar| toolbar.child(render_task_picker(cx)))
 }
 
