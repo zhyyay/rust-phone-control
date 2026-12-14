@@ -1163,6 +1163,38 @@ fn apply_mouse_orientation_settings(settings: &crate::app_settings::AppSettings)
 }
 
 #[cfg(windows)]
+fn render_bluetooth_base_card(
+    bound: bool,
+    has_saved_binding: bool,
+    ready: bool,
+    saved_name: &str,
+    active_name: Option<&str>,
+    status_text: &str,
+    status_color: u32,
+) -> impl IntoElement {
+    let card_status_text = if bound { "● 已绑定" } else if has_saved_binding { "● 绑定已保存" } else { "○ 尚未绑定" };
+    let phone_name = if bound { saved_name } else if ready { active_name.unwrap_or("检测到 iPhone") } else { "绑定 iPhone 以启用控制" };
+    let card_header = div().flex().items_center().justify_between().h(px(32.))
+        .child(div().text_color(gpui_kit::rgb(0x111827)).text_size(px(14.))
+            .font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("蓝牙控制")))
+        .child(div().text_color(gpui_kit::rgb(status_color)).text_size(px(12.))
+            .child(Label::new(card_status_text)));
+    let phone_summary = div().flex().items_center().gap_2()
+        .child(div().size(px(36.)).flex().items_center().justify_center()
+            .rounded(px(8.)).bg(gpui_kit::rgb(0xDBEAFE))
+            .child(fluent_icon(include_bytes!("../../assets/fluent/phone-desktop-24-regular.svg"))))
+        .child(div().flex().flex_col().gap_1().flex_1().min_w(px(0.))
+            .child(div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(Label::new(phone_name.to_owned())))
+            .child(div().text_color(gpui_kit::rgb(status_color)).text_size(px(12.))
+                .child(Label::new(status_text.to_owned()))));
+    div().flex().flex_col().w_full().min_w(px(0.)).gap_2().p_3()
+        .bg(gpui_kit::rgb(0xFFFFFF)).border_1()
+        .border_color(gpui_kit::rgb(0xE2E8F0)).rounded(px(8.))
+        .child(card_header).child(phone_summary)
+}
+
+#[cfg(windows)]
 fn render_bluetooth_panel(
     app: &PhoneControlApp,
     cx: &Context<PhoneControlApp>,
@@ -1206,73 +1238,17 @@ fn render_bluetooth_panel(
 
     #[cfg(windows)]
     crate::logging::startup_checkpoint("bluetooth panel: before base card");
-    let card_title_label = Label::new("蓝牙控制");
-    #[cfg(windows)]
-    crate::logging::startup_checkpoint("bluetooth panel: base title label created");
-    let card_title_container = div();
-    #[cfg(windows)]
-    crate::logging::startup_checkpoint("bluetooth panel: base title div created");
-    let card_title_styled = card_title_container
-        .text_color(gpui_kit::rgb(0x111827))
-        .text_size(px(14.))
-        .font_weight(gpui::FontWeight::SEMIBOLD);
-    #[cfg(windows)]
-    crate::logging::startup_checkpoint("bluetooth panel: base title styles applied");
-    let card_title = card_title_styled.child(card_title_label);
-    #[cfg(windows)]
-    crate::logging::startup_checkpoint("bluetooth panel: base title built");
-    let card_status = div().text_color(gpui_kit::rgb(status_color)).text_size(px(12.))
-        .child(Label::new(if bound { "● 已绑定" } else if has_saved_binding { "● 绑定已保存" } else { "○ 尚未绑定" }));
-    #[cfg(windows)]
-    crate::logging::startup_checkpoint("bluetooth panel: base status built");
-    let card_header = div().flex().items_center().justify_between().h(px(32.))
-        .child(card_title).child(card_status);
-    #[cfg(windows)]
-    crate::logging::startup_checkpoint("bluetooth panel: base header built");
-    let phone_icon = div().size(px(36.)).flex().items_center().justify_center()
-        .rounded(px(8.)).bg(gpui_kit::rgb(0xDBEAFE))
-        .child(fluent_icon(include_bytes!("../../assets/fluent/phone-desktop-24-regular.svg")));
-    #[cfg(windows)]
-    crate::logging::startup_checkpoint("bluetooth panel: phone icon built");
-    let phone_name = Label::new(if bound { saved_name.to_owned() } else if ready { active_name.clone().unwrap_or_else(|| "检测到 iPhone".to_owned()) } else { "绑定 iPhone 以启用控制".to_owned() });
-    let phone_name_element = div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD)
-        .child(phone_name);
-    #[cfg(windows)]
-    crate::logging::startup_checkpoint("bluetooth panel: phone name built");
-    let phone_status = div().text_color(gpui_kit::rgb(status_color)).text_size(px(12.))
-        .child(Label::new(status_text));
-    #[cfg(windows)]
-    crate::logging::startup_checkpoint("bluetooth panel: phone status built");
-    let phone_summary_text = div().flex().flex_col().gap_1().flex_1().min_w(px(0.))
-        .child(phone_name_element).child(phone_status);
-    #[cfg(windows)]
-    crate::logging::startup_checkpoint("bluetooth panel: phone summary text built");
-    let phone_summary = div().flex().items_center().gap_2()
-        .child(phone_icon).child(phone_summary_text);
-    #[cfg(windows)]
-    crate::logging::startup_checkpoint("bluetooth panel: phone summary built");
-    let mut panel = div().flex().flex_col().w_full().min_w(px(0.)).gap_2().p_3()
-        .bg(gpui_kit::rgb(0xFFFFFF)).border_1()
-        .border_color(gpui_kit::rgb(0xE2E8F0)).rounded(px(8.))
-        .child(card_header).child(phone_summary);
+    let mut panel = render_bluetooth_base_card(
+        bound,
+        has_saved_binding,
+        ready,
+        saved_name,
+        active_name.as_deref(),
+        status_text,
+        status_color,
+    );
     #[cfg(windows)]
     crate::logging::startup_checkpoint("bluetooth panel: base card built");
-
-    #[cfg(windows)]
-    crate::logging::startup_checkpoint("bluetooth panel: base card built");
-    if !connected_device_ids.is_empty() {
-        panel = panel.child(
-            div().flex().flex_col().gap_1().pt_2()
-                .border_t_1().border_color(gpui_kit::rgb(0xE5E7EB))
-                .child(Label::new(format!("已发现 {} 台蓝牙设备", connected_device_ids.len())))
-                .children(connected_device_ids.iter().enumerate().map(|(index, id)| {
-                    let suffix = id.chars().rev().take(8).collect::<String>().chars().rev().collect::<String>();
-                    div().text_size(px(12.)).text_color(gpui_kit::rgb(0x475569))
-                        .child(Label::new(format!("iPhone（设备 {}） · ID …{}", index + 1, suffix)))
-                }))
-                .child(Label::new("设备名称可能相同，以上使用 Windows 设备 ID 区分。多设备独立绑定与定向输入尚未启用。"))
-        );
-    }
 
     #[cfg(windows)]
     crate::logging::startup_checkpoint("bluetooth panel: device summary built");
