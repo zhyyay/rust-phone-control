@@ -2012,6 +2012,9 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
             .gap_0()
             .child(sidebar)
             .child(preview);
+        if app.show_task_menu {
+            row = row.child(render_task_picker(app, cx));
+        }
         if app.show_ocr_console || app.show_task_console {
             #[cfg(windows)]
             crate::logging::startup_checkpoint("workspace: before operation console");
@@ -2499,18 +2502,42 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                         .compact()
                         .disabled(!preview_ready)
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.show_task_menu = !this.show_task_menu;
+                            let open = !this.show_task_menu;
+                            this.show_task_menu = open;
+                            if open {
+                                this.show_ocr_console = false;
+                                this.show_task_console = false;
+                                this.show_quality_panel = false;
+                            }
                             cx.notify();
                         })),
                 )
         )
-        .when(app.show_task_menu, |toolbar| toolbar.child(render_task_picker(cx)))
+        
 }
 
-fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
-    div().flex().items_center().gap_2().px_3().py_2()
-        .bg(gpui_kit::rgb(0xEFF6FF)).border_1().border_color(gpui_kit::rgb(0xBFDBFE))
-        .child(Label::new("可用任务"))
+fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
+    div().flex().flex_col().w(px(360.)).min_w(px(300.)).h_full().min_h(px(0.)).gap_3().p_3()
+        .bg(gpui_kit::rgb(0xFFFFFF)).border_l_1().border_color(gpui_kit::rgb(0xE5E7EB))
+        .child(
+            div().flex().items_center().justify_between().h(px(32.))
+                .child(div().text_color(gpui_kit::rgb(0x111827)).text_size(px(15.)).font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(Label::new("自动化任务")))
+                .child(Button::new("task-panel-close")
+                    .icon(fluent_icon(include_bytes!("../../assets/fluent/dismiss-20-regular.svg")))
+                    .tooltip("关闭任务面板").ghost().compact()
+                    .on_click(cx.listener(|this, _, _, cx| { this.show_task_menu = false; cx.notify(); })))
+        )
+        .child(
+            div().flex().flex_col().gap_2().p_3().rounded(px(9.))
+                .bg(gpui_kit::rgb(0xF8FAFC)).border_1().border_color(gpui_kit::rgb(0xE5E7EB))
+                .child(div().text_color(gpui_kit::rgb(0x111827)).font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(Label::new("汽水音乐任务")))
+                .child(div().text_color(gpui_kit::rgb(0x64748B)).text_size(px(12.))
+                    .child(Label::new("自动识别任务入口、广告流程与领奖状态；启动后持续监控投屏画面。")))
+                .child(div().text_color(gpui_kit::rgb(0x475569)).text_size(px(12.))
+                    .child(Label::new(if app.task_panel.status().is_empty() { "状态：尚未启动" } else { app.task_panel.status() })))
+        )
         .child(Button::new("ble-center-pointer-test").label("测试中心定位").compact()
             .on_click(cx.listener(|this, _, _, cx| {
                 this.show_task_console = true;
@@ -2681,7 +2708,7 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
             })))
         .child(Button::new("task-qishui-start").label("汽水音乐任务").primary().compact()
             .on_click(cx.listener(|this, _, _, cx| {
-                this.show_task_menu = false; this.show_task_console = true; this.show_ocr_console = false;
+                this.show_task_menu = true; this.show_task_console = false; this.show_ocr_console = false; this.show_quality_panel = false;
                 if !this.iphonemirror_active {
                     this.task_panel.set_status("请先连接 iPhone 并开始投屏");
                     this.task_panel.push_log("启动失败：当前没有活动的 iPhone 投屏");
@@ -3350,10 +3377,8 @@ fn render_task_picker(cx: &Context<PhoneControlApp>) -> impl IntoElement {
                     }
                     tracing::info!("Qishui Music task monitor stopped");
                 }
-                this.show_task_console = true; cx.notify();
+                this.show_task_menu = true; this.show_task_console = false; cx.notify();
             })))
-        .child(Button::new("task-picker-close").label("关闭").ghost().compact()
-            .on_click(cx.listener(|this, _, _, cx| { this.show_task_menu = false; cx.notify(); })))
 }
 
 fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl IntoElement {
