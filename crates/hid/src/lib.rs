@@ -133,10 +133,12 @@ pub trait HidBackend: Send + Sync {
 pub struct HidController<B: HidBackend> {
     backend: B,
     mouse_buttons: std::sync::Mutex<MouseButtons>,
+    /// Serializes complete HID operations (not merely individual BLE reports).
+    operation_lock: std::sync::Mutex<()>,
 }
 
 impl<B: HidBackend> HidController<B> {
-    pub fn new(backend: B) -> Self { Self { backend, mouse_buttons: std::sync::Mutex::new(MouseButtons::NONE) } }
+    pub fn new(backend: B) -> Self { Self { backend, mouse_buttons: std::sync::Mutex::new(MouseButtons::NONE), operation_lock: std::sync::Mutex::new(()) } }
     pub fn backend(&self) -> &B { &self.backend }
     pub fn is_ready(&self) -> bool { self.backend.is_ready() }
     pub fn capabilities(&self) -> HidCapabilities { self.backend.capabilities() }
@@ -149,11 +151,21 @@ impl<B: HidBackend> HidController<B> {
     }
 
     pub fn mouse_move(&self, dx: i32, dy: i32) -> anyhow::Result<()> {
+        let _operation = self.operation_lock.lock().unwrap_or_else(|p| p.into_inner());
+        self.mouse_move_unlocked(dx, dy)
+    }
+
+    fn mouse_move_unlocked(&self, dx: i32, dy: i32) -> anyhow::Result<()> {
         if !self.backend.is_ready() { anyhow::bail!("HID 输入设备未就绪或尚未绑定"); }
         self.backend.move_pointer(dx, dy)
     }
 
     pub fn mouse_down(&self, button: MouseButtons) -> anyhow::Result<()> {
+        let _operation = self.operation_lock.lock().unwrap_or_else(|p| p.into_inner());
+        self.mouse_down_unlocked(button)
+    }
+
+    fn mouse_down_unlocked(&self, button: MouseButtons) -> anyhow::Result<()> {
         let mut state = self.mouse_buttons.lock().unwrap_or_else(|p| p.into_inner());
         let next = MouseButtons::from_bits_truncate(state.bits() | button.bits());
         self.send(InputEvent::PointerButtons(next))?;
@@ -162,6 +174,11 @@ impl<B: HidBackend> HidController<B> {
     }
 
     pub fn mouse_up(&self, button: MouseButtons) -> anyhow::Result<()> {
+        let _operation = self.operation_lock.lock().unwrap_or_else(|p| p.into_inner());
+        self.mouse_up_unlocked(button)
+    }
+
+    fn mouse_up_unlocked(&self, button: MouseButtons) -> anyhow::Result<()> {
         let mut state = self.mouse_buttons.lock().unwrap_or_else(|p| p.into_inner());
         let next = MouseButtons::from_bits_truncate(state.bits() & !button.bits());
         self.send(InputEvent::PointerButtons(next))?;
@@ -170,14 +187,16 @@ impl<B: HidBackend> HidController<B> {
     }
 
     pub fn click(&self, button: MouseButtons) -> anyhow::Result<()> {
+        let _operation = self.operation_lock.lock().unwrap_or_else(|p| p.into_inner());
         if !self.backend.is_ready() { anyhow::bail!("HID 输入设备未就绪或尚未绑定"); }
         self.backend.click(button)
     }
 
     pub fn drag(&self, dx: i32, dy: i32) -> anyhow::Result<()> {
-        self.mouse_down(MouseButtons::LEFT)?;
-        let movement = self.mouse_move(dx, dy);
-        let release = self.mouse_up(MouseButtons::LEFT);
+        let _operation = self.operation_lock.lock().unwrap_or_else(|p| p.into_inner());
+        self.mouse_down_unlocked(MouseButtons::LEFT)?;
+        let movement = self.mouse_move_unlocked(dx, dy);
+        let release = self.mouse_up_unlocked(MouseButtons::LEFT);
         match (movement, release) {
             (Ok(()), Ok(())) => Ok(()),
             (Err(e), Ok(())) => Err(e.context("鼠标拖动失败，已释放按键")),
@@ -187,39 +206,45 @@ impl<B: HidBackend> HidController<B> {
     }
 
     pub fn scroll(&self, horizontal: i32, vertical: i32) -> anyhow::Result<()> {
+        let _operation = self.operation_lock.lock().unwrap_or_else(|p| p.into_inner());
         if !self.backend.is_ready() { anyhow::bail!("HID 输入设备未就绪或尚未绑定"); }
         self.backend.scroll(horizontal, vertical)
     }
 
     /// Press and hold one USB HID keyboard usage. Pair with `key_up` or `release_all`.
     pub fn key_down(&self, usage: u8) -> anyhow::Result<()> {
+        let _operation = self.operation_lock.lock().unwrap_or_else(|p| p.into_inner());
         if usage == 0 { anyhow::bail!("HID 键值 0 表示无按键，不能按下"); }
         self.send(InputEvent::KeyState { usage, pressed: true })
     }
 
     /// Release one previously pressed USB HID keyboard usage.
     pub fn key_up(&self, usage: u8) -> anyhow::Result<()> {
+        let _operation = self.operation_lock.lock().unwrap_or_else(|p| p.into_inner());
         if usage == 0 { anyhow::bail!("HID 键值 0 表示无按键，不能释放"); }
         self.send(InputEvent::KeyState { usage, pressed: false })
     }
 
     /// Send a short key press.
     pub fn key_tap(&self, usage: u8) -> anyhow::Result<()> {
+        let _operation = self.operation_lock.lock().unwrap_or_else(|p| p.into_inner());
         if usage == 0 { anyhow::bail!("HID 键值 0 表示无按键，不能点击"); }
         self.send(InputEvent::KeyUsage(usage))
     }
 
     /// Set modifier keys (Ctrl/Shift/Alt/GUI) without changing the ordinary key.
     pub fn set_modifiers(&self, modifiers: KeyModifiers) -> anyhow::Result<()> {
+        let _operation = self.operation_lock.lock().unwrap_or_else(|p| p.into_inner());
         self.send(InputEvent::KeyModifiers(modifiers))
     }
 
     /// Send a modifier + key combination, then always attempt to clear modifiers.
     pub fn key_combo(&self, modifiers: KeyModifiers, usage: u8) -> anyhow::Result<()> {
+        let _operation = self.operation_lock.lock().unwrap_or_else(|p| p.into_inner());
         if usage == 0 { anyhow::bail!("HID 键值 0 表示无按键，不能组成快捷键"); }
-        self.set_modifiers(modifiers)?;
-        let key_result = self.key_tap(usage);
-        let clear_result = self.set_modifiers(KeyModifiers::NONE);
+        self.send(InputEvent::KeyModifiers(modifiers))?;
+        let key_result = self.send(InputEvent::KeyUsage(usage));
+        let clear_result = self.send(InputEvent::KeyModifiers(KeyModifiers::NONE));
         match (key_result, clear_result) {
             (Ok(()), Ok(())) => Ok(()),
             (Err(error), Ok(())) => Err(error.context("快捷键发送失败，修饰键已清除")),
@@ -232,6 +257,7 @@ impl<B: HidBackend> HidController<B> {
 
     /// Release every held mouse button and keyboard key.
     pub fn release_all(&self) -> anyhow::Result<()> {
+        let _operation = self.operation_lock.lock().unwrap_or_else(|p| p.into_inner());
         self.backend.release_all()?;
         *self.mouse_buttons.lock().unwrap_or_else(|p| p.into_inner()) = MouseButtons::NONE;
         Ok(())
