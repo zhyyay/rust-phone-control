@@ -26,6 +26,9 @@ impl HidBackend for DesktopBleBackend {
     }
 
     fn dispatch(&self, event: InputEvent) -> Result<()> {
+        if !matches!(event, InputEvent::ReleaseAll) {
+            super::desktop::ensure_input_ready()?;
+        }
         super::desktop::dispatch_event(event)
     }
 
