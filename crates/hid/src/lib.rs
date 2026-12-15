@@ -1,0 +1,119 @@
+//! Platform-independent HID input contract shared by automation and transports.
+//!
+//! This crate owns input vocabulary and the backend abstraction. It deliberately has
+//! no dependency on BLE, Windows, GPUI, or a particular phone transport.
+
+use std::ops::{BitOr, BitOrAssign, BitAnd, BitAndAssign, Not};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct MouseButtons(u8);
+
+impl MouseButtons {
+    pub const NONE: Self = Self(0);
+    pub const LEFT: Self = Self(1 << 0);
+    pub const RIGHT: Self = Self(1 << 1);
+    pub const MIDDLE: Self = Self(1 << 2);
+    pub const BACK: Self = Self(1 << 3);
+    pub const FORWARD: Self = Self(1 << 4);
+    pub const fn bits(self) -> u8 { self.0 }
+    pub const fn from_bits_truncate(bits: u8) -> Self { Self(bits & 0x1f) }
+}
+impl BitOr for MouseButtons { type Output=Self; fn bitor(self, rhs:Self)->Self { Self(self.0|rhs.0) } }
+impl BitOrAssign for MouseButtons { fn bitor_assign(&mut self, rhs:Self) { self.0|=rhs.0; } }
+impl BitAnd for MouseButtons { type Output=Self; fn bitand(self, rhs:Self)->Self { Self(self.0&rhs.0) } }
+impl BitAndAssign for MouseButtons { fn bitand_assign(&mut self, rhs:Self) { self.0&=rhs.0; } }
+impl Not for MouseButtons { type Output=Self; fn not(self)->Self { Self(!self.0 & 0x1f) } }
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct KeyModifiers(u8);
+
+impl KeyModifiers {
+    pub const NONE: Self = Self(0);
+    pub const LEFT_CTRL: Self = Self(1 << 0);
+    pub const LEFT_SHIFT: Self = Self(1 << 1);
+    pub const LEFT_ALT: Self = Self(1 << 2);
+    pub const LEFT_META: Self = Self(1 << 3);
+    pub const RIGHT_CTRL: Self = Self(1 << 4);
+    pub const RIGHT_SHIFT: Self = Self(1 << 5);
+    pub const RIGHT_ALT: Self = Self(1 << 6);
+    pub const RIGHT_META: Self = Self(1 << 7);
+    pub const fn bits(self) -> u8 { self.0 }
+    pub const fn from_bits_truncate(bits: u8) -> Self { Self(bits) }
+}
+impl BitOr for KeyModifiers { type Output=Self; fn bitor(self, rhs:Self)->Self { Self(self.0|rhs.0) } }
+impl BitOrAssign for KeyModifiers { fn bitor_assign(&mut self, rhs:Self) { self.0|=rhs.0; } }
+impl BitAnd for KeyModifiers { type Output=Self; fn bitand(self, rhs:Self)->Self { Self(self.0&rhs.0) } }
+impl BitAndAssign for KeyModifiers { fn bitand_assign(&mut self, rhs:Self) { self.0&=rhs.0; } }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputEvent {
+    PointerMove { dx: i16, dy: i16 },
+    PointerButtons(MouseButtons),
+    Scroll { horizontal: i16, vertical: i16 },
+    KeyModifiers(KeyModifiers),
+    KeyUsage(u8),
+    KeyState { usage: u8, pressed: bool },
+    ReleaseAll,
+}
+
+/// Capabilities advertised by a connected input backend.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HidCapabilities {
+    pub relative_pointer: bool,
+    pub absolute_pointer: bool,
+    pub mouse_buttons: bool,
+    pub wheel: bool,
+    pub keyboard: bool,
+    pub text: bool,
+}
+
+/// Transport-independent interface. A backend must reject ordinary input unless its
+/// target is authorized/bound and the transport is ready.
+pub trait HidBackend: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn is_ready(&self) -> bool;
+    fn capabilities(&self) -> HidCapabilities;
+    fn dispatch(&self, event: InputEvent) -> anyhow::Result<()>;
+
+    fn move_pointer(&self, dx: i32, dy: i32) -> anyhow::Result<()> {
+        let mut x=dx; let mut y=dy;
+        while x != 0 || y != 0 {
+            let sx=x.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+            let sy=y.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+            self.dispatch(InputEvent::PointerMove { dx:sx, dy:sy })?;
+            x-=sx as i32; y-=sy as i32;
+        }
+        Ok(())
+    }
+    fn click(&self, button: MouseButtons) -> anyhow::Result<()> {
+        if button.bits().count_ones()!=1 { anyhow::bail!("click requires exactly one mouse button"); }
+        self.dispatch(InputEvent::PointerButtons(button))?;
+        self.dispatch(InputEvent::PointerButtons(MouseButtons::NONE))
+    }
+    fn scroll(&self, horizontal: i32, vertical: i32) -> anyhow::Result<()> {
+        let mut x=horizontal; let mut y=vertical;
+        while x!=0 || y!=0 {
+            let sx=x.clamp(i16::MIN as i32,i16::MAX as i32) as i16;
+            let sy=y.clamp(i16::MIN as i32,i16::MAX as i32) as i16;
+            self.dispatch(InputEvent::Scroll { horizontal:sx, vertical:sy })?;
+            x-=sx as i32; y-=sy as i32;
+        }
+        Ok(())
+    }
+    fn release_all(&self) -> anyhow::Result<()> { self.dispatch(InputEvent::ReleaseAll) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn mouse_buttons_combine_and_keep_known_bits() {
+        assert_eq!((MouseButtons::LEFT | MouseButtons::RIGHT).bits(), 3);
+        assert_eq!(MouseButtons::from_bits_truncate(0xff).bits(), 0x1f);
+    }
+    #[test]
+    fn modifier_bits_match_usb_hid_modifier_order() {
+        assert_eq!((KeyModifiers::LEFT_CTRL | KeyModifiers::LEFT_SHIFT).bits(), 3);
+        assert_eq!(KeyModifiers::RIGHT_META.bits(), 0x80);
+    }
+}
