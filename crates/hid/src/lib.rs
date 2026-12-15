@@ -220,36 +220,36 @@ impl<B: HidBackend> HidController<B> {
     pub fn key_down(&self, usage: u8) -> anyhow::Result<()> {
         let _operation = self.operation_lock.lock().unwrap_or_else(|p| p.into_inner());
         if usage == 0 { anyhow::bail!("HID 键值 0 表示无按键，不能按下"); }
-        self.send(InputEvent::KeyState { usage, pressed: true })
+        self.send_unlocked(InputEvent::KeyState { usage, pressed: true })
     }
 
     /// Release one previously pressed USB HID keyboard usage.
     pub fn key_up(&self, usage: u8) -> anyhow::Result<()> {
         let _operation = self.operation_lock.lock().unwrap_or_else(|p| p.into_inner());
         if usage == 0 { anyhow::bail!("HID 键值 0 表示无按键，不能释放"); }
-        self.send(InputEvent::KeyState { usage, pressed: false })
+        self.send_unlocked(InputEvent::KeyState { usage, pressed: false })
     }
 
     /// Send a short key press.
     pub fn key_tap(&self, usage: u8) -> anyhow::Result<()> {
         let _operation = self.operation_lock.lock().unwrap_or_else(|p| p.into_inner());
         if usage == 0 { anyhow::bail!("HID 键值 0 表示无按键，不能点击"); }
-        self.send(InputEvent::KeyUsage(usage))
+        self.send_unlocked(InputEvent::KeyUsage(usage))
     }
 
     /// Set modifier keys (Ctrl/Shift/Alt/GUI) without changing the ordinary key.
     pub fn set_modifiers(&self, modifiers: KeyModifiers) -> anyhow::Result<()> {
         let _operation = self.operation_lock.lock().unwrap_or_else(|p| p.into_inner());
-        self.send(InputEvent::KeyModifiers(modifiers))
+        self.send_unlocked(InputEvent::KeyModifiers(modifiers))
     }
 
     /// Send a modifier + key combination, then always attempt to clear modifiers.
     pub fn key_combo(&self, modifiers: KeyModifiers, usage: u8) -> anyhow::Result<()> {
         let _operation = self.operation_lock.lock().unwrap_or_else(|p| p.into_inner());
         if usage == 0 { anyhow::bail!("HID 键值 0 表示无按键，不能组成快捷键"); }
-        self.send(InputEvent::KeyModifiers(modifiers))?;
-        let key_result = self.send(InputEvent::KeyUsage(usage));
-        let clear_result = self.send(InputEvent::KeyModifiers(KeyModifiers::NONE));
+        self.send_unlocked(InputEvent::KeyModifiers(modifiers))?;
+        let key_result = self.send_unlocked(InputEvent::KeyUsage(usage));
+        let clear_result = self.send_unlocked(InputEvent::KeyModifiers(KeyModifiers::NONE));
         match (key_result, clear_result) {
             (Ok(()), Ok(())) => Ok(()),
             (Err(error), Ok(())) => Err(error.context("快捷键发送失败，修饰键已清除")),
