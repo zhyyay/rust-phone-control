@@ -48,6 +48,7 @@ impl HidBackend for DesktopBleBackend {
     }
 
     fn scroll(&self, horizontal: i32, vertical: i32) -> Result<()> {
+        super::desktop::ensure_input_ready()?;
         super::desktop::scroll_horizontal(horizontal)?;
         super::desktop::scroll(vertical)
     }
