@@ -493,7 +493,12 @@ impl BleInputController {
             "BLE mouse click press GATT notification completed"
         );
 
-        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        // iOS may acknowledge the GATT notification before its HID event loop
+        // has delivered the press to the foreground app. Keep the automated
+        // press long enough to be observed reliably; physical preview clicks
+        // still use the user's actual mouse-down/up duration.
+        const CLICK_HOLD_MS: u64 = 120;
+        tokio::time::sleep(std::time::Duration::from_millis(CLICK_HOLD_MS)).await;
 
         if !self.subscription_generation_matches(operation_generation) {
             bail!("mouse click release skipped because HID subscription changed after press");
