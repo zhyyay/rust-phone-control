@@ -3515,7 +3515,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                             }
                                         }
                                         crate::automation::BrowseAction::ScrollDown => {
-                                            match ble_desktop::drag_pointer_by(0, 480) {
+                                            match rust_phone_control::input::ble::hid_backend::controller().drag(0, 480) {
                                                 Ok(()) => {
                                                     status = Some("去逛街：浏览中，已按住左键向下拖动".to_owned());
                                                     log = Some("已发送左键按下 → 向下拖动 480 → 松开左键".to_owned());
@@ -4121,7 +4121,7 @@ fn queue_ble(_: ()) {}
 
 #[cfg(windows)]
 fn send_text_ble(text: String) -> bool {
-    match rust_phone_control::input::ble::desktop::type_text(text) {
+    match rust_phone_control::input::ble::hid_backend::type_text(text) {
         Ok(()) => true,
         Err(error) => {
             tracing::error!(error = %format!("{error:#}"), "Could not queue BLE keyboard text");
