@@ -2619,7 +2619,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                             if ble_desktop::subscription_generation() != generation {
                                 anyhow::bail!("四角校准期间 BLE 订阅发生变化，已中止");
                             }
-                            ble_desktop::move_pointer_to_normalized(x, y)
+                            rust_phone_control::input::ble::hid_backend::move_to_normalized(x, y)
                                 .map_err(|error| anyhow::anyhow!("{name}角移动失败：{error}"))?;
                             cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
                             tracing::info!(corner = name, x, y, "Qishui startup corner calibration move sent");
@@ -2672,7 +2672,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                             if ble_desktop::subscription_generation() != generation {
                                 anyhow::bail!("OCR 定位后 BLE 订阅发生变化，已取消点击");
                             }
-                            ble_desktop::move_pointer_to_normalized(normalized_x, normalized_y)
+                            rust_phone_control::input::ble::hid_backend::move_to_normalized(normalized_x, normalized_y)
                                 .map_err(|error| anyhow::anyhow!("移动到「领时长」失败：{error}"))?;
                             cx.background_executor().timer(std::time::Duration::from_millis(450)).await;
                             ble_desktop::ensure_input_ready()
@@ -2680,7 +2680,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                             if ble_desktop::subscription_generation() != generation {
                                 anyhow::bail!("点击前 BLE 订阅发生变化，已取消点击");
                             }
-                            ble_desktop::left_click()
+                            rust_phone_control::input::ble::hid_backend::controller().click(rust_phone_control::input::MouseButtons::LEFT)
                                 .map_err(|error| anyhow::anyhow!("点击「领时长」失败：{error}"))?;
                         }
                         Ok((
@@ -2895,7 +2895,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                             {
                                                 let nx = (expected_x / frame_width.max(1) as f32).clamp(0.0, 1.0);
                                                 let ny = (expected_y / frame_height.max(1) as f32).clamp(0.0, 1.0);
-                                                match rust_phone_control::input::ble::desktop::move_pointer_to_normalized(nx as f64, ny as f64) {
+                                                match rust_phone_control::input::ble::hid_backend::move_to_normalized(nx as f64, ny as f64) {
                                                     Ok(()) => {
                                                         pending_pointer_verification = Some((
                                                             expected_x, expected_y, expected_generation, attempts_left - 1,
@@ -3056,7 +3056,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                                         } else {
                                                             let nx = (action.x / frame_width.max(1) as f32).clamp(0.0, 1.0);
                                                             let ny = (action.y / frame_height.max(1) as f32).clamp(0.0, 1.0);
-                                                            match rust_phone_control::input::ble::desktop::move_pointer_to_normalized(
+                                                            match rust_phone_control::input::ble::hid_backend::move_to_normalized(
                                                                 nx as f64, ny as f64,
                                                             ) {
                                                                 Ok(()) => {
@@ -3334,9 +3334,9 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                         } else {
                                             let nx = (action.x / width.max(1) as f32).clamp(0.0, 1.0) as f64;
                                             let ny = (action.y / height.max(1) as f32).clamp(0.0, 1.0) as f64;
-                                            ble_desktop::move_pointer_to_normalized(nx, ny)
+                                            rust_phone_control::input::ble::hid_backend::move_to_normalized(nx, ny)
                                                 .map_err(|error| anyhow::anyhow!("移动到去签到入口失败：{error}"))
-                                                .and_then(|_| ble_desktop::left_click().map_err(|error| anyhow::anyhow!("点击去签到失败：{error}")))
+                                                .and_then(|_| rust_phone_control::input::ble::hid_backend::controller().click(rust_phone_control::input::MouseButtons::LEFT).map_err(|error| anyhow::anyhow!("点击去签到失败：{error}")))
                                                 .map(|_| format!("已识别并点击「去签到」：OCR 坐标 ({:.0},{:.0})", action.x, action.y))
                                         }
                                     }
@@ -3487,7 +3487,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                                 if ble_desktop::subscription_generation() != generation {
                                                     anyhow::bail!("点击前 BLE 订阅代次已变化");
                                                 }
-                                                ble_desktop::move_pointer_to_normalized_and_click(nx, ny)
+                                                rust_phone_control::input::ble::hid_backend::click_at_normalized(nx, ny)
                                                     .map_err(|error| anyhow::anyhow!("鼠标定位并点击失败：{error}"))?;
                                                 tracing::info!(
                                                     ocr_x = x, ocr_y = y, frame_width, frame_height, nx, ny,
@@ -3529,8 +3529,8 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                         crate::automation::BrowseAction::TapBack { x, y } => {
                                             let nx = (x / width.max(1) as f32).clamp(0.0, 1.0) as f64;
                                             let ny = (y / height.max(1) as f32).clamp(0.0, 1.0) as f64;
-                                            match ble_desktop::move_pointer_to_normalized(nx, ny)
-                                                .and_then(|_| ble_desktop::left_click()) {
+                                            match rust_phone_control::input::ble::hid_backend::move_to_normalized(nx, ny)
+                                                .and_then(|_| rust_phone_control::input::ble::hid_backend::controller().click(rust_phone_control::input::MouseButtons::LEFT)) {
                                                 Ok(()) => {
                                                     flow.returned_to_task_center();
                                                     status = Some("去逛街：浏览倒计时结束，已返回任务中心".to_owned());
