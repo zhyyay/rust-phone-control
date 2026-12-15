@@ -17,6 +17,7 @@ impl MouseButtons {
     pub const FORWARD: Self = Self(1 << 4);
     pub const fn bits(self) -> u8 { self.0 }
     pub const fn from_bits_truncate(bits: u8) -> Self { Self(bits & 0x1f) }
+    pub const fn contains(self, other: Self) -> bool { (self.0 & other.0) == other.0 }
 }
 impl BitOr for MouseButtons { type Output=Self; fn bitor(self, rhs:Self)->Self { Self(self.0|rhs.0) } }
 impl BitOrAssign for MouseButtons { fn bitor_assign(&mut self, rhs:Self) { self.0|=rhs.0; } }
@@ -32,13 +33,13 @@ impl KeyModifiers {
     pub const LEFT_CTRL: Self = Self(1 << 0);
     pub const LEFT_SHIFT: Self = Self(1 << 1);
     pub const LEFT_ALT: Self = Self(1 << 2);
-    pub const LEFT_META: Self = Self(1 << 3);
+    pub const LEFT_GUI: Self = Self(1 << 3);
     pub const RIGHT_CTRL: Self = Self(1 << 4);
     pub const RIGHT_SHIFT: Self = Self(1 << 5);
     pub const RIGHT_ALT: Self = Self(1 << 6);
-    pub const RIGHT_META: Self = Self(1 << 7);
+    pub const RIGHT_GUI: Self = Self(1 << 7);
     pub const fn bits(self) -> u8 { self.0 }
-    pub const fn from_bits_truncate(bits: u8) -> Self { Self(bits) }
+    pub const fn from_bits(bits: u8) -> Self { Self(bits) }
 }
 impl BitOr for KeyModifiers { type Output=Self; fn bitor(self, rhs:Self)->Self { Self(self.0|rhs.0) } }
 impl BitOrAssign for KeyModifiers { fn bitor_assign(&mut self, rhs:Self) { self.0|=rhs.0; } }
@@ -114,6 +115,6 @@ mod tests {
     #[test]
     fn modifier_bits_match_usb_hid_modifier_order() {
         assert_eq!((KeyModifiers::LEFT_CTRL | KeyModifiers::LEFT_SHIFT).bits(), 3);
-        assert_eq!(KeyModifiers::RIGHT_META.bits(), 0x80);
+        assert_eq!(KeyModifiers::RIGHT_GUI.bits(), 0x80);
     }
 }
