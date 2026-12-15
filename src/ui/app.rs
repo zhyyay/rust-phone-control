@@ -3496,11 +3496,16 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                                 if ble_desktop::subscription_generation() != generation {
                                                     anyhow::bail!("点击前 BLE 订阅代次已变化");
                                                 }
-                                                rust_phone_control::input::ble::hid_backend::click_at_normalized(nx, ny)
-                                                    .map_err(|error| anyhow::anyhow!("鼠标定位并点击失败：{error}"))?;
+                                                rust_phone_control::input::ble::hid_backend::move_to_normalized(nx, ny)
+                                                    .map_err(|error| anyhow::anyhow!("鼠标定位失败：{error}"))?;
+                                                if ble_desktop::subscription_generation() != generation {
+                                                    anyhow::bail!("鼠标定位后 BLE 订阅代次已变化，取消点击");
+                                                }
+                                                ble_desktop::left_click()
+                                                    .map_err(|error| anyhow::anyhow!("鼠标左键点击失败：{error}"))?;
                                                 tracing::info!(
                                                     ocr_x = x, ocr_y = y, frame_width, frame_height, nx, ny,
-                                                    "Qishui 去逛街定位并点击命令已提交（BLE 工作线程先移动、等待250ms、再点击）"
+                                                    "Qishui 去逛街复用手动点击路径：先定位，再发送左键点击"
                                                 );
                                                 Ok(())
                                             })();
