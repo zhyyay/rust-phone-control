@@ -143,6 +143,16 @@ impl<B: HidBackend> HidController<B> {
     pub fn is_ready(&self) -> bool { self.backend.is_ready() }
     pub fn capabilities(&self) -> HidCapabilities { self.backend.capabilities() }
 
+    /// Run a lifecycle operation while no input transaction can be in flight.
+    /// Use this for binding changes and other target-identity transitions.
+    pub fn with_exclusive<F>(&self, operation: F) -> anyhow::Result<()>
+    where
+        F: FnOnce(&B) -> anyhow::Result<()>,
+    {
+        let _guard = self.operation_lock.lock().unwrap_or_else(|p| p.into_inner());
+        operation(&self.backend)
+    }
+
     pub fn send(&self, event: InputEvent) -> anyhow::Result<()> {
         let _operation = self.operation_lock.lock().unwrap_or_else(|p| p.into_inner());
         self.send_unlocked(event)
