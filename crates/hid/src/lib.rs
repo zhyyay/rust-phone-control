@@ -57,6 +57,29 @@ pub enum InputEvent {
     ReleaseAll,
 }
 
+/// Common USB HID keyboard usage IDs (Keyboard/Keypad page 0x07).
+/// Letters use the standard usage values, not ASCII character codes.
+pub mod keycode {
+    pub const A: u8 = 0x04; pub const B: u8 = 0x05; pub const C: u8 = 0x06;
+    pub const D: u8 = 0x07; pub const E: u8 = 0x08; pub const F: u8 = 0x09;
+    pub const G: u8 = 0x0a; pub const H: u8 = 0x0b; pub const I: u8 = 0x0c;
+    pub const J: u8 = 0x0d; pub const K: u8 = 0x0e; pub const L: u8 = 0x0f;
+    pub const M: u8 = 0x10; pub const N: u8 = 0x11; pub const O: u8 = 0x12;
+    pub const P: u8 = 0x13; pub const Q: u8 = 0x14; pub const R: u8 = 0x15;
+    pub const S: u8 = 0x16; pub const T: u8 = 0x17; pub const U: u8 = 0x18;
+    pub const V: u8 = 0x19; pub const W: u8 = 0x1a; pub const X: u8 = 0x1b;
+    pub const Y: u8 = 0x1c; pub const Z: u8 = 0x1d;
+    pub const ENTER: u8 = 0x28;
+    pub const ESCAPE: u8 = 0x29;
+    pub const BACKSPACE: u8 = 0x2a;
+    pub const TAB: u8 = 0x2b;
+    pub const SPACE: u8 = 0x2c;
+    pub const ARROW_RIGHT: u8 = 0x4f;
+    pub const ARROW_LEFT: u8 = 0x50;
+    pub const ARROW_DOWN: u8 = 0x51;
+    pub const ARROW_UP: u8 = 0x52;
+}
+
 /// Capabilities advertised by a connected input backend.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HidCapabilities {
