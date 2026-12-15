@@ -186,7 +186,7 @@ impl<B: HidBackend> HidController<B> {
     fn mouse_up_unlocked(&self, button: MouseButtons) -> anyhow::Result<()> {
         let mut state = self.mouse_buttons.lock().unwrap_or_else(|p| p.into_inner());
         let next = MouseButtons::from_bits_truncate(state.bits() & !button.bits());
-        self.send(InputEvent::PointerButtons(next))?;
+        self.send_unlocked(InputEvent::PointerButtons(next))?;
         *state = next;
         Ok(())
     }
