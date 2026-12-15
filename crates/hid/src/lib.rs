@@ -168,18 +168,46 @@ impl<B: HidBackend> HidController<B> {
         self.backend.scroll(horizontal, vertical)
     }
 
+    /// Press and hold one USB HID keyboard usage. Pair with `key_up` or `release_all`.
     pub fn key_down(&self, usage: u8) -> anyhow::Result<()> {
+        if usage == 0 { anyhow::bail!("HID 键值 0 表示无按键，不能按下"); }
         self.send(InputEvent::KeyState { usage, pressed: true })
     }
+
+    /// Release one previously pressed USB HID keyboard usage.
     pub fn key_up(&self, usage: u8) -> anyhow::Result<()> {
+        if usage == 0 { anyhow::bail!("HID 键值 0 表示无按键，不能释放"); }
         self.send(InputEvent::KeyState { usage, pressed: false })
     }
+
+    /// Send a short key press.
     pub fn key_tap(&self, usage: u8) -> anyhow::Result<()> {
+        if usage == 0 { anyhow::bail!("HID 键值 0 表示无按键，不能点击"); }
         self.send(InputEvent::KeyUsage(usage))
     }
+
+    /// Set modifier keys (Ctrl/Shift/Alt/GUI) without changing the ordinary key.
     pub fn set_modifiers(&self, modifiers: KeyModifiers) -> anyhow::Result<()> {
         self.send(InputEvent::KeyModifiers(modifiers))
     }
+
+    /// Send a modifier + key combination, then always attempt to clear modifiers.
+    pub fn key_combo(&self, modifiers: KeyModifiers, usage: u8) -> anyhow::Result<()> {
+        if usage == 0 { anyhow::bail!("HID 键值 0 表示无按键，不能组成快捷键"); }
+        self.set_modifiers(modifiers)?;
+        let key_result = self.key_tap(usage);
+        let clear_result = self.set_modifiers(KeyModifiers::NONE);
+        match (key_result, clear_result) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(error), Ok(())) => Err(error.context("快捷键发送失败，修饰键已清除")),
+            (Ok(()), Err(error)) => Err(error.context("快捷键已发送，但清除修饰键失败")),
+            (Err(key_error), Err(clear_error)) => anyhow::bail!(
+                "快捷键发送失败：{key_error:#}；清除修饰键失败：{clear_error:#}"
+            ),
+        }
+    }
+
+    /// Release every held mouse button and keyboard key.
     pub fn release_all(&self) -> anyhow::Result<()> {
         self.backend.release_all()?;
         *self.mouse_buttons.lock().unwrap_or_else(|p| p.into_inner()) = MouseButtons::NONE;
