@@ -456,41 +456,66 @@ impl BleInputController {
         self.refresh_subscription_state();
         let operation_generation = self.service.subscription_generation();
         if !queued_event_generation_matches(expected_generation, operation_generation) {
-            return Ok(());
+            bail!(
+                "mouse click rejected: HID subscription changed before click (expected generation {}, actual {})",
+                expected_generation,
+                operation_generation
+            );
         }
+        if self.service.is_stopped() {
+            bail!("mouse click rejected: BLE HID controller has stopped");
+        }
+        if self.service.is_suspended() {
+            bail!("mouse click rejected: iPhone HID input is suspended");
+        }
+
         let previous_buttons = self
             .input_state
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .buttons;
-        let press_result = self
-            .dispatch_locked_for_generation(
-                InputEvent::PointerButtons(previous_buttons | button),
-                Some(operation_generation),
-            )
-            .await;
-        if press_result.is_ok() {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let pressed_buttons = previous_buttons | button;
+        self.dispatch_locked_for_generation(
+            InputEvent::PointerButtons(pressed_buttons),
+            Some(operation_generation),
+        )
+        .await
+        .context("sending mouse click press")?;
+        if !self.subscription_generation_matches(operation_generation) {
+            bail!("mouse click press was interrupted by an HID subscription change");
         }
-        let restore_result = if self.subscription_generation_matches(operation_generation) {
-            self.dispatch_locked_for_generation(
-                InputEvent::PointerButtons(previous_buttons),
-                Some(operation_generation),
-            )
-            .await
-        } else {
-            // A new HID subscription starts with neutral state; never restore buttons
-            // captured from the previous connection into the new one.
-            Ok(())
-        };
-        match (press_result, restore_result) {
-            (Ok(()), Ok(())) => Ok(()),
-            (Err(error), Ok(())) => Err(error.context("sending mouse click press")),
-            (Ok(()), Err(error)) => Err(error.context("restoring mouse buttons after click")),
-            (Err(press), Err(restore)) => Err(anyhow::anyhow!(
-                "mouse click failed: {press:#}; restoring buttons also failed: {restore:#}"
-            )),
+        if self.service.is_suspended() {
+            bail!("mouse click press was interrupted because iPhone HID input became suspended");
         }
+        tracing::info!(
+            generation = operation_generation,
+            buttons = pressed_buttons.bits(),
+            "BLE mouse click press GATT notification completed"
+        );
+
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+
+        if !self.subscription_generation_matches(operation_generation) {
+            bail!("mouse click release skipped because HID subscription changed after press");
+        }
+        if self.service.is_suspended() {
+            bail!("mouse click release skipped because iPhone HID input became suspended after press");
+        }
+        self.dispatch_locked_for_generation(
+            InputEvent::PointerButtons(previous_buttons),
+            Some(operation_generation),
+        )
+        .await
+        .context("restoring mouse buttons after click")?;
+        if !self.subscription_generation_matches(operation_generation) {
+            bail!("mouse click release was interrupted by an HID subscription change");
+        }
+        tracing::info!(
+            generation = operation_generation,
+            buttons = previous_buttons.bits(),
+            "BLE mouse click release GATT notification completed"
+        );
+        Ok(())
     }
 
     /// Sends vertical wheel movement, splitting values larger than one HID report.
