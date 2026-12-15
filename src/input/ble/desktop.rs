@@ -515,6 +515,20 @@ fn spawn_worker() -> Result<WorkerSenders> {
                                 );
                                 // This delay runs on the dedicated BLE worker, not the UI thread.
                                 thread::sleep(Duration::from_millis(250));
+                                // A task may be stopped while the pointer is settling. Re-check
+                                // the input epoch before pressing so stale clicks never execute.
+                                if expected_worker_epoch != WORKER_EPOCH.load(Ordering::Acquire)
+                                    || running.subscription_generation() != expected_generation
+                                {
+                                    tracing::debug!(
+                                        expected_worker_epoch,
+                                        actual_worker_epoch = WORKER_EPOCH.load(Ordering::Acquire),
+                                        expected_generation,
+                                        actual_generation = running.subscription_generation(),
+                                        "Cancelled BLE click after task input epoch changed"
+                                    );
+                                    return Ok(());
+                                }
                                 running.click_for_generation(MouseButtons::LEFT, expected_generation).await?;
                                 tracing::info!(
                                     target_x = x,
@@ -807,7 +821,8 @@ fn input_command_epoch_matches(command: &Command, actual_epoch: u64) -> bool {
 }
 
 fn is_control_command(command: &Command) -> bool {
-    matches!(command, Command::Start | Command::Stop)
+    // ReleaseAll must bypass queued input so teardown cannot sit behind stale motion.
+    matches!(command, Command::Start | Command::Stop | Command::ReleaseAll(_, _))
 }
 
 fn command_survives_worker_restart(command: &Command) -> bool {
@@ -990,9 +1005,24 @@ pub fn tap_key_usage(usage: u8) -> Result<()> {
     dispatch_event(InputEvent::KeyUsage(usage))
 }
 
-/// Release every held mouse button and keyboard key.
+/// Release every held mouse button and keyboard key without invalidating queued input.
 pub fn release_all_inputs() -> Result<()> {
     dispatch_event(InputEvent::ReleaseAll)
+}
+
+/// Invalidate every input command queued by the previous automation run, then release
+/// all held HID state on the worker's priority control lane. BLE stays connected.
+pub fn invalidate_pending_inputs_and_release_all() -> Result<()> {
+    let new_epoch = WORKER_EPOCH.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+    clear_pointer_moves();
+    let generation = SUBSCRIPTION_GENERATION.load(Ordering::Acquire);
+    tracing::info!(
+        input_epoch = new_epoch,
+        generation,
+        "Invalidated queued HID input and requested ReleaseAll"
+    );
+    send(Command::ReleaseAll(generation, new_epoch))
+        .context("queue HID release after invalidating pending input")
 }
 
 /// Send a left mouse click.
@@ -1135,7 +1165,7 @@ mod tests {
     fn lifecycle_commands_use_unbounded_control_lane_but_release_all_uses_normal_lane() {
         assert!(super::is_control_command(&Command::Start));
         assert!(super::is_control_command(&Command::Stop));
-        assert!(!super::is_control_command(&Command::ReleaseAll(7, 0)));
+        assert!(super::is_control_command(&Command::ReleaseAll(7, 0)));
         assert!(!super::is_control_command(&Command::PointerMove(1)));
     }
 
