@@ -228,4 +228,52 @@ mod tests {
         assert_eq!((KeyModifiers::LEFT_CTRL | KeyModifiers::LEFT_SHIFT).bits(), 3);
         assert_eq!(KeyModifiers::RIGHT_GUI.bits(), 0x80);
     }
+
+    #[derive(Default)]
+    struct RecordingBackend {
+        events: std::sync::Mutex<Vec<InputEvent>>,
+        ready: bool,
+    }
+
+    impl HidBackend for RecordingBackend {
+        fn name(&self) -> &'static str { "test" }
+        fn is_ready(&self) -> bool { self.ready }
+        fn capabilities(&self) -> HidCapabilities { HidCapabilities { keyboard: true, ..Default::default() } }
+        fn dispatch(&self, event: InputEvent) -> anyhow::Result<()> {
+            self.events.lock().unwrap().push(event);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn key_combo_clears_modifiers_after_tapping_key() {
+        let backend = RecordingBackend { ready: true, ..Default::default() };
+        let controller = HidController::new(backend);
+        controller.key_combo(KeyModifiers::LEFT_CTRL | KeyModifiers::LEFT_SHIFT, 0x04).unwrap();
+        let events = controller.backend().events.lock().unwrap();
+        assert_eq!(events.as_slice(), &[
+            InputEvent::KeyModifiers(KeyModifiers::LEFT_CTRL | KeyModifiers::LEFT_SHIFT),
+            InputEvent::KeyUsage(0x04),
+            InputEvent::KeyModifiers(KeyModifiers::NONE),
+        ]);
+    }
+
+    #[test]
+    fn zero_is_not_a_valid_keyboard_usage() {
+        let backend = RecordingBackend { ready: true, ..Default::default() };
+        let controller = HidController::new(backend);
+        assert!(controller.key_down(0).is_err());
+        assert!(controller.key_up(0).is_err());
+        assert!(controller.key_tap(0).is_err());
+        assert!(controller.backend().events.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn ordinary_input_is_rejected_when_backend_is_not_ready() {
+        let backend = RecordingBackend::default();
+        let controller = HidController::new(backend);
+        assert!(controller.key_tap(0x04).is_err());
+        assert!(controller.click(MouseButtons::LEFT).is_err());
+        assert!(controller.backend().events.lock().unwrap().is_empty());
+    }
 }
