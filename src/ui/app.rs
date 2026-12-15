@@ -3210,7 +3210,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                     // so a drag/click cannot leave a button held for the next run.
                     drop(task);
                     #[cfg(windows)]
-                    if let Err(error) = rust_phone_control::input::ble::desktop::release_all_inputs() {
+                    if let Err(error) = rust_phone_control::input::ble::desktop::invalidate_pending_inputs_and_release_all() {
                         this.task_panel.push_log(format!("停止任务时释放 HID 输入失败：{error:#}"));
                     } else {
                         this.task_panel.push_log("停止任务：已请求释放鼠标按键和键盘状态");
@@ -3576,7 +3576,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                 // The browse loop may end automatically (daily limit, OCR
                                 // review, or an error). Always release any held HID buttons.
                                 #[cfg(windows)]
-                                if let Err(error) = ble_desktop::release_all_inputs() {
+                                if let Err(error) = ble_desktop::invalidate_pending_inputs_and_release_all() {
                                     tracing::warn!(error = %format!("{error:#}"), "Could not release HID inputs after Qishui browse loop");
                                 }
                                 let _ = this.update(cx, |app, cx| {
