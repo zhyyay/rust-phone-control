@@ -10,6 +10,9 @@ pub mod text_protocol;
 pub mod text_session;
 pub mod trust_store;
 
+/// Unified transport-independent HID contract.
+pub use ::hid;
+
 pub use event::{InputEvent, KeyModifiers, MouseButtons};
 pub use text::{
     UnicodeTextCapability, UnicodeTextError, UnicodeTextTransport, UnsupportedUnicodeTextTransport,
