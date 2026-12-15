@@ -68,6 +68,15 @@ pub fn controller() -> &'static HidController<DesktopBleBackend> {
     HID_CONTROLLER.get_or_init(|| HidController::new(DesktopBleBackend))
 }
 
+/// Change the bound phone without allowing an input operation to overlap the transition.
+/// The BLE adapter releases held reports before the old authorization is revoked.
+pub fn set_bound_device_id(device_id: Option<String>) {
+    let _ = controller().with_exclusive(|_| {
+        super::desktop::set_bound_device_id(device_id);
+        Ok(())
+    });
+}
+
 /// Move the pointer to normalized phone-screen coordinates through the HID boundary.
 pub fn move_to_normalized(x: f64, y: f64) -> Result<()> {
     if !controller().is_ready() {
