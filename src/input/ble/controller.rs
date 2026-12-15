@@ -265,17 +265,21 @@ impl BleInputController {
                 if !self.subscription_generation_matches(operation_generation) {
                     return Ok(());
                 }
-                self.service.send_mouse_report_for_generation(
-                    MouseReport::new(buttons, 0, 0, 0, 0), operation_generation
-                ).await?;
+                // Once an absolute position has been established, the button transition
+                // must travel in that absolute report. Sending a relative mouse report
+                // first can make the host process the click at the previous pointer
+                // position before it receives the updated absolute coordinates.
                 let absolute_position = self.input_state.lock()
                     .unwrap_or_else(|p| p.into_inner()).absolute_position;
                 if let Some((x, y)) = absolute_position {
                     self.service.send_absolute_mouse_report_for_generation(
                         AbsoluteMouseReport::new(buttons, x, y), operation_generation
-                    ).await?;
+                    ).await
+                } else {
+                    self.service.send_mouse_report_for_generation(
+                        MouseReport::new(buttons, 0, 0, 0, 0), operation_generation
+                    ).await
                 }
-                Ok(())
             }
             InputEvent::Scroll {
                 horizontal,
