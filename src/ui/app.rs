@@ -3205,7 +3205,16 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
         .child(Button::new("task-qishui-stop").label("停止任务").ghost().compact()
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(task) = this.qishui_task.take() {
+                    // Cancelling the OCR loop does not cancel HID reports already queued
+                    // on the BLE worker. Queue neutral reports after the task is dropped
+                    // so a drag/click cannot leave a button held for the next run.
                     drop(task);
+                    #[cfg(windows)]
+                    if let Err(error) = rust_phone_control::input::ble::desktop::release_all_inputs() {
+                        this.task_panel.push_log(format!("停止任务时释放 HID 输入失败：{error:#}"));
+                    } else {
+                        this.task_panel.push_log("停止任务：已请求释放鼠标按键和键盘状态");
+                    }
                     if let Some(scheduler) = this.qishui_scheduler.take() {
                         scheduler.set_paused(false);
                     }
@@ -3563,6 +3572,12 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                     }
                                     if should_stop { break; }
                                     cx.background_executor().timer(std::time::Duration::from_millis(700)).await;
+                                }
+                                // The browse loop may end automatically (daily limit, OCR
+                                // review, or an error). Always release any held HID buttons.
+                                #[cfg(windows)]
+                                if let Err(error) = ble_desktop::release_all_inputs() {
+                                    tracing::warn!(error = %format!("{error:#}"), "Could not release HID inputs after Qishui browse loop");
                                 }
                                 let _ = this.update(cx, |app, cx| {
                                     if matches!(app.task_panel.runtime_state(), phone_automation::RuntimeState::Running | phone_automation::RuntimeState::Paused) {
