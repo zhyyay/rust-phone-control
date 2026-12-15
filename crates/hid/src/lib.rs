@@ -144,6 +144,11 @@ impl<B: HidBackend> HidController<B> {
     pub fn capabilities(&self) -> HidCapabilities { self.backend.capabilities() }
 
     pub fn send(&self, event: InputEvent) -> anyhow::Result<()> {
+        let _operation = self.operation_lock.lock().unwrap_or_else(|p| p.into_inner());
+        self.send_unlocked(event)
+    }
+
+    fn send_unlocked(&self, event: InputEvent) -> anyhow::Result<()> {
         if !matches!(event, InputEvent::ReleaseAll) && !self.backend.is_ready() {
             anyhow::bail!("HID 输入设备未就绪或尚未绑定");
         }
@@ -168,7 +173,7 @@ impl<B: HidBackend> HidController<B> {
     fn mouse_down_unlocked(&self, button: MouseButtons) -> anyhow::Result<()> {
         let mut state = self.mouse_buttons.lock().unwrap_or_else(|p| p.into_inner());
         let next = MouseButtons::from_bits_truncate(state.bits() | button.bits());
-        self.send(InputEvent::PointerButtons(next))?;
+        self.send_unlocked(InputEvent::PointerButtons(next))?;
         *state = next;
         Ok(())
     }
