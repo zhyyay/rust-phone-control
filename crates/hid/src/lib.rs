@@ -109,10 +109,11 @@ pub trait HidBackend: Send + Sync {
 /// this type and never reaches into a concrete transport module.
 pub struct HidController<B: HidBackend> {
     backend: B,
+    mouse_buttons: std::sync::Mutex<MouseButtons>,
 }
 
 impl<B: HidBackend> HidController<B> {
-    pub const fn new(backend: B) -> Self { Self { backend } }
+    pub fn new(backend: B) -> Self { Self { backend, mouse_buttons: std::sync::Mutex::new(MouseButtons::NONE) } }
     pub fn backend(&self) -> &B { &self.backend }
     pub fn is_ready(&self) -> bool { self.backend.is_ready() }
     pub fn capabilities(&self) -> HidCapabilities { self.backend.capabilities() }
@@ -130,16 +131,19 @@ impl<B: HidBackend> HidController<B> {
     }
 
     pub fn mouse_down(&self, button: MouseButtons) -> anyhow::Result<()> {
-        self.send(InputEvent::PointerButtons(button))
+        let mut state = self.mouse_buttons.lock().unwrap_or_else(|p| p.into_inner());
+        let next = MouseButtons::from_bits_truncate(state.bits() | button.bits());
+        self.send(InputEvent::PointerButtons(next))?;
+        *state = next;
+        Ok(())
     }
 
     pub fn mouse_up(&self, button: MouseButtons) -> anyhow::Result<()> {
-        if button == MouseButtons::NONE {
-            return self.send(InputEvent::PointerButtons(MouseButtons::NONE));
-        }
-        // HID button state is a bitmask; release the requested button while retaining others
-        // is handled by the backend's persistent input state.
-        self.send(InputEvent::PointerButtons(MouseButtons::NONE))
+        let mut state = self.mouse_buttons.lock().unwrap_or_else(|p| p.into_inner());
+        let next = MouseButtons::from_bits_truncate(state.bits() & !button.bits());
+        self.send(InputEvent::PointerButtons(next))?;
+        *state = next;
+        Ok(())
     }
 
     pub fn click(&self, button: MouseButtons) -> anyhow::Result<()> {
@@ -150,7 +154,7 @@ impl<B: HidBackend> HidController<B> {
     pub fn drag(&self, dx: i32, dy: i32) -> anyhow::Result<()> {
         self.mouse_down(MouseButtons::LEFT)?;
         let movement = self.mouse_move(dx, dy);
-        let release = self.send(InputEvent::PointerButtons(MouseButtons::NONE));
+        let release = self.mouse_up(MouseButtons::LEFT);
         match (movement, release) {
             (Ok(()), Ok(())) => Ok(()),
             (Err(e), Ok(())) => Err(e.context("鼠标拖动失败，已释放按键")),
@@ -176,7 +180,11 @@ impl<B: HidBackend> HidController<B> {
     pub fn set_modifiers(&self, modifiers: KeyModifiers) -> anyhow::Result<()> {
         self.send(InputEvent::KeyModifiers(modifiers))
     }
-    pub fn release_all(&self) -> anyhow::Result<()> { self.backend.release_all() }
+    pub fn release_all(&self) -> anyhow::Result<()> {
+        self.backend.release_all()?;
+        *self.mouse_buttons.lock().unwrap_or_else(|p| p.into_inner()) = MouseButtons::NONE;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
