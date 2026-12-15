@@ -1,7 +1,8 @@
 //! Adapter exposing the existing desktop BLE HID worker through the shared `hid` API.
 
 use anyhow::Result;
-use hid::{HidBackend, HidCapabilities, InputEvent};
+use hid::{HidBackend, HidCapabilities, HidController, InputEvent, MouseButtons};
+use std::sync::OnceLock;
 
 /// The currently supported HID backend: the bound and subscribed iPhone over BLE.
 #[derive(Debug, Default, Clone, Copy)]
@@ -36,14 +37,14 @@ impl HidBackend for DesktopBleBackend {
         super::desktop::move_pointer_by(dx, dy)
     }
 
-    fn click(&self, button: hid::MouseButtons) -> Result<()> {
+    fn click(&self, button: MouseButtons) -> Result<()> {
         // Keep the worker's atomic click path for left click; other buttons use
         // explicit press/release reports through the generic event dispatcher.
-        if button == hid::MouseButtons::LEFT {
+        if button == MouseButtons::LEFT {
             super::desktop::left_click()
         } else {
             self.dispatch(InputEvent::PointerButtons(button))?;
-            self.dispatch(InputEvent::PointerButtons(hid::MouseButtons::NONE))
+            self.dispatch(InputEvent::PointerButtons(MouseButtons::NONE))
         }
     }
 
@@ -58,6 +59,39 @@ impl HidBackend for DesktopBleBackend {
     }
 }
 
+/// One shared controller for all application and automation callers.
+/// This prevents different features from maintaining independent button state.
+static HID_CONTROLLER: OnceLock<HidController<DesktopBleBackend>> = OnceLock::new();
+
+/// Returns the application's single HID entry point.
+pub fn controller() -> &'static HidController<DesktopBleBackend> {
+    HID_CONTROLLER.get_or_init(|| HidController::new(DesktopBleBackend))
+}
+
+/// Move the pointer to normalized phone-screen coordinates through the HID boundary.
+pub fn move_to_normalized(x: f64, y: f64) -> Result<()> {
+    if !controller().is_ready() {
+        anyhow::bail!("HID 输入设备未就绪或尚未绑定");
+    }
+    controller().backend().move_to_normalized(x, y)
+}
+
+/// Move and click as one serialized BLE-worker operation.
+pub fn click_at_normalized(x: f64, y: f64) -> Result<()> {
+    if !controller().is_ready() {
+        anyhow::bail!("HID 输入设备未就绪或尚未绑定");
+    }
+    controller().backend().move_to_normalized_and_click(x, y)
+}
+
+/// Unicode text remains a backend capability because it is not a USB HID key usage.
+pub fn type_text(text: impl Into<String>) -> Result<()> {
+    if !controller().is_ready() {
+        anyhow::bail!("HID 输入设备未就绪或尚未绑定");
+    }
+    super::desktop::type_text(text)
+}
+
 impl DesktopBleBackend {
     /// Move the pointer to a normalized phone-screen coordinate.
     pub fn move_to_normalized(&self, x: f64, y: f64) -> Result<()> {
@@ -67,9 +101,5 @@ impl DesktopBleBackend {
     /// Move to a normalized phone-screen coordinate and click atomically on the BLE worker.
     pub fn move_to_normalized_and_click(&self, x: f64, y: f64) -> Result<()> {
         super::desktop::move_pointer_to_normalized_and_click(x, y)
-    }
-
-    pub fn type_text(&self, text: impl Into<String>) -> Result<()> {
-        super::desktop::type_text(text)
     }
 }
