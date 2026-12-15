@@ -398,7 +398,7 @@ impl PhoneControlApp {
             app.mirroring_quality = app.app_settings.mirroring_quality;
             app.show_debug_details = app.app_settings.show_debug_details;
             apply_mouse_orientation_settings(&app.app_settings);
-            rust_phone_control::input::ble::desktop::set_bound_device_id(
+            rust_phone_control::input::ble::hid_backend::set_bound_device_id(
                 app.app_settings.bound_ble_device_id.clone(),
             );
             crate::airplay::set_mirroring_quality(app.mirroring_quality);
@@ -1403,7 +1403,7 @@ fn render_bluetooth_panel(
                                     this.app_settings.bound_ble_device_name = ble::desktop::connected_device_name();
                                     match this.app_settings.save() {
                                         Ok(()) => {
-                                            ble::desktop::set_bound_device_id(Some(selected_id));
+                                            ble::hid_backend::set_bound_device_id(Some(selected_id));
                                             this.ble_connection_status = "已绑定所选蓝牙手机".to_owned();
                                         }
                                         Err(error) => {
@@ -1439,7 +1439,7 @@ fn render_bluetooth_panel(
                                 this.app_settings.bound_ble_device_name = previous_name;
                                 this.ble_connection_status = format!("解除绑定未保存：{error}");
                             } else {
-                                ble::desktop::set_bound_device_id(None);
+                                ble::hid_backend::set_bound_device_id(None);
                                 this.ble_connection_status = "蓝牙设备已解除绑定".to_owned();
                                 tracing::info!("Bluetooth HID device binding removed");
                             }
@@ -1517,7 +1517,7 @@ fn render_bluetooth_panel(
                                     this.app_settings.bound_ble_device_name = device_name;
                                     match this.app_settings.save() {
                                         Ok(()) => {
-                                            ble::desktop::set_bound_device_id(Some(device_id));
+                                            ble::hid_backend::set_bound_device_id(Some(device_id));
                                             this.ble_connection_status = "iPhone 已绑定，蓝牙输入已授权".to_owned();
                                             tracing::info!(device = %this.app_settings.bound_ble_device_name.as_deref().unwrap_or("iPhone"), "Bluetooth HID device bound and authorized");
                                         }
@@ -3624,7 +3624,7 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                 this.app_settings.bound_ble_device_name = device_name;
                                 match this.app_settings.save() {
                                     Ok(()) => {
-                                        rust_phone_control::input::ble::desktop::set_bound_device_id(Some(device_id));
+                                        rust_phone_control::input::ble::hid_backend::set_bound_device_id(Some(device_id));
                                         this.pointer_calibration = None;
                                         this.pointer_calibration_generation = 0;
                                         this.pointer_calibration_status = "设备已绑定，请重新校准鼠标起点".to_owned();
@@ -3713,7 +3713,7 @@ fn render_settings_panel(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -
                                 this.app_settings.bound_ble_device_name = previous_name;
                                 this.ble_connection_status = format!("解除绑定未保存：{error}");
                             } else {
-                                rust_phone_control::input::ble::desktop::set_bound_device_id(None);
+                                rust_phone_control::input::ble::hid_backend::set_bound_device_id(None);
                                 this.pointer_calibration = None;
                                 this.pointer_calibration_generation = 0;
                                 this.pointer_calibration_status = "未绑定设备，校准已失效".to_owned();
