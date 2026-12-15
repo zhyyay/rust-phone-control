@@ -5,6 +5,8 @@
 
 pub mod capability;
 #[cfg(windows)]
+pub mod hid_backend;
+#[cfg(windows)]
 pub mod controller;
 pub mod descriptor;
 pub mod orientation;
@@ -18,6 +20,8 @@ pub mod service;
 pub mod windows;
 
 pub use capability::{BleCapability, BleCapabilityStatus};
+#[cfg(windows)]
+pub use hid_backend::DesktopBleBackend;
 #[cfg(windows)]
 pub use controller::BleInputController;
 pub use descriptor::{
