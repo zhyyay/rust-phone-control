@@ -3514,7 +3514,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                                     flow.entered_browse_page(now_ms);
                                                     status = Some("去逛街：入口点击指令已发送，等待 2 秒并识别「逛街得金币」".to_owned());
                                                     log = Some(format!(
-                                                        "去逛街点击已发送：OCR 中心 ({x:.1},{y:.1}) / {}×{}；归一化 ({nx:.4},{ny:.4})；BLE 工作线程按顺序完成定位、等待250ms、左键点击",
+                                                        "去逛街点击已发送：OCR 中心 ({x:.1},{y:.1}) / {}×{}；归一化 ({nx:.4},{ny:.4})；BLE 工作线程已完成定位与左键点击（按下保持 120ms）",
                                                         width, height
                                                     ));
                                                 }
