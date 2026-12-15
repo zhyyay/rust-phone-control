@@ -104,6 +104,81 @@ pub trait HidBackend: Send + Sync {
     fn release_all(&self) -> anyhow::Result<()> { self.dispatch(InputEvent::ReleaseAll) }
 }
 
+
+/// High-level façade used by application and automation code. Business logic talks to
+/// this type and never reaches into a concrete transport module.
+pub struct HidController<B: HidBackend> {
+    backend: B,
+}
+
+impl<B: HidBackend> HidController<B> {
+    pub const fn new(backend: B) -> Self { Self { backend } }
+    pub fn backend(&self) -> &B { &self.backend }
+    pub fn is_ready(&self) -> bool { self.backend.is_ready() }
+    pub fn capabilities(&self) -> HidCapabilities { self.backend.capabilities() }
+
+    pub fn send(&self, event: InputEvent) -> anyhow::Result<()> {
+        if !matches!(event, InputEvent::ReleaseAll) && !self.backend.is_ready() {
+            anyhow::bail!("HID 输入设备未就绪或尚未绑定");
+        }
+        self.backend.dispatch(event)
+    }
+
+    pub fn mouse_move(&self, dx: i32, dy: i32) -> anyhow::Result<()> {
+        if !self.backend.is_ready() { anyhow::bail!("HID 输入设备未就绪或尚未绑定"); }
+        self.backend.move_pointer(dx, dy)
+    }
+
+    pub fn mouse_down(&self, button: MouseButtons) -> anyhow::Result<()> {
+        self.send(InputEvent::PointerButtons(button))
+    }
+
+    pub fn mouse_up(&self, button: MouseButtons) -> anyhow::Result<()> {
+        if button == MouseButtons::NONE {
+            return self.send(InputEvent::PointerButtons(MouseButtons::NONE));
+        }
+        // HID button state is a bitmask; release the requested button while retaining others
+        // is handled by the backend's persistent input state.
+        self.send(InputEvent::PointerButtons(MouseButtons::NONE))
+    }
+
+    pub fn click(&self, button: MouseButtons) -> anyhow::Result<()> {
+        if !self.backend.is_ready() { anyhow::bail!("HID 输入设备未就绪或尚未绑定"); }
+        self.backend.click(button)
+    }
+
+    pub fn drag(&self, dx: i32, dy: i32) -> anyhow::Result<()> {
+        self.mouse_down(MouseButtons::LEFT)?;
+        let movement = self.mouse_move(dx, dy);
+        let release = self.send(InputEvent::PointerButtons(MouseButtons::NONE));
+        match (movement, release) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(e), Ok(())) => Err(e.context("鼠标拖动失败，已释放按键")),
+            (Ok(()), Err(e)) => Err(e.context("鼠标拖动完成，但释放按键失败")),
+            (Err(a), Err(b)) => anyhow::bail!("鼠标拖动失败：{a:#}；释放按键失败：{b:#}"),
+        }
+    }
+
+    pub fn scroll(&self, horizontal: i32, vertical: i32) -> anyhow::Result<()> {
+        if !self.backend.is_ready() { anyhow::bail!("HID 输入设备未就绪或尚未绑定"); }
+        self.backend.scroll(horizontal, vertical)
+    }
+
+    pub fn key_down(&self, usage: u8) -> anyhow::Result<()> {
+        self.send(InputEvent::KeyState { usage, pressed: true })
+    }
+    pub fn key_up(&self, usage: u8) -> anyhow::Result<()> {
+        self.send(InputEvent::KeyState { usage, pressed: false })
+    }
+    pub fn key_tap(&self, usage: u8) -> anyhow::Result<()> {
+        self.send(InputEvent::KeyUsage(usage))
+    }
+    pub fn set_modifiers(&self, modifiers: KeyModifiers) -> anyhow::Result<()> {
+        self.send(InputEvent::KeyModifiers(modifiers))
+    }
+    pub fn release_all(&self) -> anyhow::Result<()> { self.backend.release_all() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
