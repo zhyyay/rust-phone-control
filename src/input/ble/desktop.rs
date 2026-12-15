@@ -1162,7 +1162,7 @@ mod tests {
     }
 
     #[test]
-    fn lifecycle_commands_use_unbounded_control_lane_but_release_all_uses_normal_lane() {
+    fn lifecycle_and_release_commands_use_unbounded_control_lane() {
         assert!(super::is_control_command(&Command::Start));
         assert!(super::is_control_command(&Command::Stop));
         assert!(super::is_control_command(&Command::ReleaseAll(7, 0)));
