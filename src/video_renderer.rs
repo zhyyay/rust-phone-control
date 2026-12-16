@@ -1294,7 +1294,8 @@ unsafe extern "system" fn native_preview_overlay_wndproc(
             let _ = unsafe { FillRect(hdc, &rect, key) };
             let _ = unsafe { DeleteObject(key.into()) };
             if width > 0 && height > 0 {
-                let corner_radius = ((height as f32) * 0.080)
+                let radius_ratio = if width > height { 0.025 } else { 0.080 };
+                let corner_radius = ((width.min(height) as f32) * radius_ratio)
                     .round()
                     .clamp(1.0, (width.min(height) / 2).max(1) as f32) as i32;
                 let full = unsafe { CreateRectRgn(0, 0, width, height) };
@@ -3596,11 +3597,15 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         ({5} * y + {1} * cb + {2} * cr) / 255.0,
         ({5} * y + {3} * cb) / 255.0
     );
-    // Measure the SDF in portrait-frame space so the radius stays circular
-    // in pixels instead of becoming a wide ellipse in normalized UV space.
-    float2 frame_position = (input.uv - 0.5) * float2(0.46, 1.0);
-    float2 half_size = float2(0.23, 0.5);
-    const float corner_radius = 0.080;
+    // Keep the corner mask orientation-aware: landscape uses a much
+    // smaller radius so the rounded mask does not cover useful screen content.
+    uint source_width, source_height;
+    luma_plane.GetDimensions(source_width, source_height);
+    bool is_landscape = source_width > source_height;
+    float2 frame_scale = is_landscape ? float2(1.0, 0.46) : float2(0.46, 1.0);
+    float2 half_size = is_landscape ? float2(0.5, 0.23) : float2(0.23, 0.5);
+    float corner_radius = is_landscape ? 0.025 : 0.080;
+    float2 frame_position = (input.uv - 0.5) * frame_scale;
     float2 q = abs(frame_position) - (half_size - corner_radius);
     float outside = length(max(q, 0.0))
         + min(max(q.x, q.y), 0.0) - corner_radius;
@@ -3608,8 +3613,6 @@ float4 PSMain(VertexOutput input) : SV_Target {{
     // Crop exactly three encoded pixels from each edge. Keep this in pixel
     // units rather than a percentage: a percentage crop removes far too much
     // content on high-resolution iPhone frames.
-    uint source_width, source_height;
-    luma_plane.GetDimensions(source_width, source_height);
     float2 source_inset = float2(3.0 / max((float)source_width, 1.0),
                                  3.0 / max((float)source_height, 1.0));
     float2 sample_uv = lerp(source_inset, 1.0 - source_inset, input.uv);
@@ -4162,21 +4165,21 @@ VertexOutput VSMain(uint vertex_id : SV_VertexID) {
 Texture2D<float4> video_frame : register(t0);
 SamplerState video_sampler : register(s0);
 float4 PSMain(VertexOutput input) : SV_Target {
-    // Portrait iPhone frame: a 0.08-height corner radius (about 90 px
-    // on a 1170 px frame) removes the square black corners in the source.
-    // Measure the SDF in portrait-frame space so the radius stays circular
-    // in pixels instead of becoming a wide ellipse in normalized UV space.
-    float2 frame_position = (input.uv - 0.5) * float2(0.46, 1.0);
-    float2 half_size = float2(0.23, 0.5);
-    const float corner_radius = 0.080;
+    // Use a compact corner radius in landscape so the mask preserves
+    // more of the usable screen area; portrait keeps its existing radius.
+    uint source_width, source_height;
+    video_frame.GetDimensions(source_width, source_height);
+    bool is_landscape = source_width > source_height;
+    float2 frame_scale = is_landscape ? float2(1.0, 0.46) : float2(0.46, 1.0);
+    float2 half_size = is_landscape ? float2(0.5, 0.23) : float2(0.23, 0.5);
+    float corner_radius = is_landscape ? 0.025 : 0.080;
+    float2 frame_position = (input.uv - 0.5) * frame_scale;
     float2 q = abs(frame_position) - (half_size - corner_radius);
     float outside = length(max(q, 0.0))
         + min(max(q.x, q.y), 0.0) - corner_radius;
     if (outside > 0.0) return float4(1.0, 1.0, 1.0, 1.0);
     // Crop exactly three encoded pixels from each edge, independent of
     // the negotiated frame resolution.
-    uint source_width, source_height;
-    video_frame.GetDimensions(source_width, source_height);
     float2 source_inset = float2(3.0 / max((float)source_width, 1.0),
                                  3.0 / max((float)source_height, 1.0));
     float2 sample_uv = lerp(source_inset, 1.0 - source_inset, input.uv);
