@@ -3236,12 +3236,10 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                                                             ));
                                                                         }
                                                                         crate::automation::QishuiActionKind::RetentionClaimReward => {
-                                                                            // This is a retention offer, not a completed ad.
-                                                                            // Do not increment completed_ads until the next ad is actually claimed.
                                                                             reward_started_at = None;
                                                                             ad_started_at = Some(std::time::Instant::now());
                                                                             retention_claim_waiting_for_ad_page = Some(std::time::Instant::now());
-                                                                            app.task_panel.push_log("已点击挽留弹窗「领取奖励」；该动作不计入已完成广告数，等待 OCR 确认重新进入广告视频页面后继续倒计时流程");
+                                                                            app.task_panel.push_log("已点击挽留弹窗「领取奖励」；等待 OCR 确认重新进入广告视频页面");
                                                                         }
                                                                         crate::automation::QishuiActionKind::EnterAd
                                                                         | crate::automation::QishuiActionKind::ContinueWatching => {
@@ -3254,7 +3252,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                                                         _ => {}
                                                                     }
                                                                     app.task_panel.push_log(format!(
-                                                                        "汽水自动操作：{:?} · 「{}」置信度 {:.1}% · 目标 ({:.1},{:.1}) / {}×{} · 已发送 BLE 移动并点击",
+                                                                        "汽水自动操作：{:?} · 「{}」置信度 {:.1}% · 目标 ({:.1},{:.1}) / {}×{} · 已通过 BLE 原子定位点击入队",
                                                                         action.kind, action.label, action.confidence * 100.0,
                                                                         action.x, action.y, frame_width, frame_height
                                                                     ));
@@ -3264,19 +3262,14 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                                                         confidence = action.confidence,
                                                                         x = action.x,
                                                                         y = action.y,
-                                                                        "Qishui state-machine BLE click queued"
+                                                                        "Qishui atomic BLE click queued"
                                                                     );
-                                                                        }
-                                                                        Err(error) => app.task_panel.push_log(format!(
-                                                                    "汽水自动操作失败：已移动到「{}」，但 BLE 点击失败：{error}",
-                                                                    action.label
-                                                                        )),
                                                                 }
                                                                 Err(error) => app.task_panel.push_log(format!(
                                                                     "汽水自动操作失败：「{}」的 BLE 定位点击未能入队：{error}",
                                                                     action.label
                                                                 )),
-                                                        }
+                                                            }
                                                     } else {
                                                         app.task_panel.push_log(format!(
                                                             "汽水状态机：当前「{}」动作已发送，等待页面状态变化，不重复点击",
