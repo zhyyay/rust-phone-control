@@ -3211,76 +3211,71 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                                         } else {
                                                             let nx = (action.x / frame_width.max(1) as f32).clamp(0.0, 1.0);
                                                             let ny = (action.y / frame_height.max(1) as f32).clamp(0.0, 1.0);
-                                                            match rust_phone_control::input::ble::hid_backend::move_to_normalized(
+                                                            match rust_phone_control::input::ble::hid_backend::click_at_normalized(
                                                                 nx as f64, ny as f64,
                                                             ) {
                                                                 Ok(()) => {
-                                                                    // Movement and click are queued in order on the BLE worker.
-                                                                    match rust_phone_control::input::ble::desktop::left_click() {
-                                                                        Ok(()) => {
-                                                                            last_action_signature = Some(signature);
-                                                                            pending_pointer_verification = Some((
-                                                                                action.x, action.y, generation, 3,
-                                                                            ));
-                                                                            if action.kind == crate::automation::QishuiActionKind::CloseRewardSuccess {
-                                                                                reward_success_close_attempts = reward_success_close_attempts.saturating_add(1);
-                                                                                app.task_panel.push_log(format!(
-                                                                                    "领取成功区域点击尝试：{}/3",
-                                                                                    reward_success_close_attempts
-                                                                                ));
-                                                                            }
-                                                                            match action.kind {
-                                                                                crate::automation::QishuiActionKind::ClaimReward => {
-                                                                                    completed_ads = completed_ads.saturating_add(1);
-                                                                                    reward_started_at = None;
-                                                                                    ad_started_at = Some(std::time::Instant::now());
-                                                                                    app.task_panel.push_log(format!(
-                                                                                        "已完成第 {completed_ads} 个广告，等待下一条广告加载"
-                                                                                    ));
-                                                                                }
-                                                                                crate::automation::QishuiActionKind::RetentionClaimReward => {
-                                                                                    // This is a retention offer, not a completed ad.
-                                                                                    // Do not increment completed_ads until the next ad is actually claimed.
-                                                                                    reward_started_at = None;
-                                                                                    ad_started_at = Some(std::time::Instant::now());
-                                                                                    retention_claim_waiting_for_ad_page = Some(std::time::Instant::now());
-                                                                                    app.task_panel.push_log("已点击挽留弹窗「领取奖励」；该动作不计入已完成广告数，等待 OCR 确认重新进入广告视频页面后继续倒计时流程");
-                                                                                }
-                                                                                crate::automation::QishuiActionKind::EnterAd
-                                                                                | crate::automation::QishuiActionKind::ContinueWatching => {
-                                                                                    ad_started_at = Some(std::time::Instant::now());
-                                                                                }
-                                                                                crate::automation::QishuiActionKind::GoSignIn => {
-                                                                                    app.task_panel.set_status("任务一已完成：免费听时长达到 30 天；任务二已点击「去签到」，等待签到页面");
-                                                                                    app.task_panel.push_log("任务二：已识别「去签到」并发送 BLE 点击");
-                                                                                }
-                                                                                _ => {}
-                                                                            }
+                                                                    last_action_signature = Some(signature);
+                                                                    pending_pointer_verification = Some((
+                                                                        action.x, action.y, generation, 3,
+                                                                    ));
+                                                                    if action.kind == crate::automation::QishuiActionKind::CloseRewardSuccess {
+                                                                        reward_success_close_attempts = reward_success_close_attempts.saturating_add(1);
+                                                                        app.task_panel.push_log(format!(
+                                                                            "领取成功区域点击尝试：{}/3",
+                                                                            reward_success_close_attempts
+                                                                        ));
+                                                                    }
+                                                                    match action.kind {
+                                                                        crate::automation::QishuiActionKind::ClaimReward => {
+                                                                            completed_ads = completed_ads.saturating_add(1);
+                                                                            reward_started_at = None;
+                                                                            ad_started_at = Some(std::time::Instant::now());
                                                                             app.task_panel.push_log(format!(
-                                                                                "汽水自动操作：{:?} · 「{}」置信度 {:.1}% · 目标 ({:.1},{:.1}) / {}×{} · 已发送 BLE 移动并点击",
-                                                                                action.kind, action.label, action.confidence * 100.0,
-                                                                                action.x, action.y, frame_width, frame_height
+                                                                                "已完成第 {completed_ads} 个广告，等待下一条广告加载"
                                                                             ));
-                                                                            tracing::info!(
-                                                                                action = ?action.kind,
-                                                                                label = %action.label,
-                                                                                confidence = action.confidence,
-                                                                                x = action.x,
-                                                                                y = action.y,
-                                                                                "Qishui state-machine BLE click queued"
-                                                                            );
+                                                                        }
+                                                                        crate::automation::QishuiActionKind::RetentionClaimReward => {
+                                                                            // This is a retention offer, not a completed ad.
+                                                                            // Do not increment completed_ads until the next ad is actually claimed.
+                                                                            reward_started_at = None;
+                                                                            ad_started_at = Some(std::time::Instant::now());
+                                                                            retention_claim_waiting_for_ad_page = Some(std::time::Instant::now());
+                                                                            app.task_panel.push_log("已点击挽留弹窗「领取奖励」；该动作不计入已完成广告数，等待 OCR 确认重新进入广告视频页面后继续倒计时流程");
+                                                                        }
+                                                                        crate::automation::QishuiActionKind::EnterAd
+                                                                        | crate::automation::QishuiActionKind::ContinueWatching => {
+                                                                            ad_started_at = Some(std::time::Instant::now());
+                                                                        }
+                                                                        crate::automation::QishuiActionKind::GoSignIn => {
+                                                                            app.task_panel.set_status("任务一已完成：免费听时长达到 30 天；任务二已点击「去签到」，等待签到页面");
+                                                                            app.task_panel.push_log("任务二：已识别「去签到」并发送 BLE 点击");
+                                                                        }
+                                                                        _ => {}
+                                                                    }
+                                                                    app.task_panel.push_log(format!(
+                                                                        "汽水自动操作：{:?} · 「{}」置信度 {:.1}% · 目标 ({:.1},{:.1}) / {}×{} · 已发送 BLE 移动并点击",
+                                                                        action.kind, action.label, action.confidence * 100.0,
+                                                                        action.x, action.y, frame_width, frame_height
+                                                                    ));
+                                                                    tracing::info!(
+                                                                        action = ?action.kind,
+                                                                        label = %action.label,
+                                                                        confidence = action.confidence,
+                                                                        x = action.x,
+                                                                        y = action.y,
+                                                                        "Qishui state-machine BLE click queued"
+                                                                    );
                                                                         }
                                                                         Err(error) => app.task_panel.push_log(format!(
-                                                                            "汽水自动操作失败：已移动到「{}」，但 BLE 点击失败：{error}",
-                                                                            action.label
+                                                                    "汽水自动操作失败：已移动到「{}」，但 BLE 点击失败：{error}",
+                                                                    action.label
                                                                         )),
-                                                                    }
                                                                 }
                                                                 Err(error) => app.task_panel.push_log(format!(
-                                                                    "汽水自动操作失败：移动到「{}」失败：{error}",
+                                                                    "汽水自动操作失败：「{}」的 BLE 定位点击未能入队：{error}",
                                                                     action.label
                                                                 )),
-                                                            }
                                                         }
                                                     } else {
                                                         app.task_panel.push_log(format!(
