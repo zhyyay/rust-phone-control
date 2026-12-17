@@ -26,7 +26,7 @@ enum Command {
     ReleaseAll(u64, u64),
     PointerMove(u64),
     AbsolutePointerMove(f64, f64, u64, u64),
-    AbsolutePointerClick(f64, f64, u64, u64),
+    AbsolutePointerClick(f64, f64, u64, u64, SyncSender<std::result::Result<(), String>>),
     Dispatch(InputEvent, u64, u64),
     LeftClick(u64, u64),
     TypeText(String, u64, u64),
@@ -141,12 +141,20 @@ pub fn move_pointer_to_normalized_and_click(x: f64, y: f64) -> Result<()> {
     }
     let generation = SUBSCRIPTION_GENERATION.load(Ordering::Acquire);
     let worker_epoch = WORKER_EPOCH.load(Ordering::Acquire);
+    let (completion_tx, completion_rx) = mpsc::sync_channel(1);
     send(Command::AbsolutePointerClick(
         x.clamp(0.0, 1.0),
         y.clamp(0.0, 1.0),
         generation,
         worker_epoch,
-    ))
+        completion_tx,
+    ))?;
+    match completion_rx.recv_timeout(Duration::from_secs(10)) {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => Err(anyhow::anyhow!(error)).context("执行 BLE 定位点击"),
+        Err(RecvTimeoutError::Timeout) => Err(anyhow::anyhow!("等待 BLE 点击完成超时（10 秒）")),
+        Err(RecvTimeoutError::Disconnected) => Err(anyhow::anyhow!("BLE 工作线程未返回点击执行结果")),
+    }
 }
 
 fn input_ready() -> bool {
@@ -510,12 +518,21 @@ fn spawn_worker() -> Result<WorkerSenders> {
                                 );
                             }
                         }
-                        Command::AbsolutePointerClick(x, y, expected_generation, expected_worker_epoch) => {
-                            let running = active(&controller)?;
-                            if input_command_epoch_matches(
-                                &Command::AbsolutePointerClick(x, y, expected_generation, expected_worker_epoch),
-                                WORKER_EPOCH.load(Ordering::Acquire),
-                            ) && running.subscription_generation() == expected_generation {
+                        Command::AbsolutePointerClick(x, y, expected_generation, expected_worker_epoch, completion) => {
+                            let click_result: Result<()> = async {
+                                let running = active(&controller)?;
+                                if !input_command_epoch_matches(
+                                    &Command::AbsolutePointerClick(
+                                        x,
+                                        y,
+                                        expected_generation,
+                                        expected_worker_epoch,
+                                        completion.clone(),
+                                    ),
+                                    WORKER_EPOCH.load(Ordering::Acquire),
+                                ) || running.subscription_generation() != expected_generation {
+                                    anyhow::bail!("BLE browse click discarded because worker or subscription generation changed");
+                                }
                                 let move_started_at = Instant::now();
                                 running.move_mouse_absolute(x, y).await?;
                                 tracing::info!(
@@ -525,32 +542,29 @@ fn spawn_worker() -> Result<WorkerSenders> {
                                     elapsed_ms = move_started_at.elapsed().as_millis() as u64,
                                     "BLE browse click pointer position delivered"
                                 );
-                                // This delay runs on the dedicated BLE worker, not the UI thread.
+                                // Keep the pointer stable before pressing, then await the
+                                // complete press-and-release GATT sequence before reporting success.
                                 thread::sleep(Duration::from_millis(250));
-                                // A task may be stopped while the pointer is settling. Re-check
-                                // the input epoch before pressing so stale clicks never execute.
                                 if expected_worker_epoch != WORKER_EPOCH.load(Ordering::Acquire)
                                     || running.subscription_generation() != expected_generation
                                 {
-                                    tracing::debug!(
-                                        expected_worker_epoch,
-                                        actual_worker_epoch = WORKER_EPOCH.load(Ordering::Acquire),
-                                        expected_generation,
-                                        actual_generation = running.subscription_generation(),
-                                        "Cancelled BLE click after task input epoch changed"
-                                    );
-                                    return Ok(());
+                                    anyhow::bail!("BLE click cancelled because the task or HID subscription changed");
                                 }
                                 running.click_for_generation(MouseButtons::LEFT, expected_generation).await?;
                                 tracing::info!(
                                     target_x = x,
                                     target_y = y,
                                     generation = expected_generation,
-                                    "BLE browse click delivered after pointer settle"
+                                    "BLE browse click press and release completed"
                                 );
-                            } else {
-                                anyhow::bail!("BLE browse click discarded because worker or subscription generation changed");
-                            }
+                                Ok(())
+                            }.await;
+                            let completion_result = click_result
+                                .as_ref()
+                                .map(|_| ())
+                                .map_err(|error| format!("{error:#}"));
+                            let _ = completion.send(completion_result);
+                            click_result?;
                         }
                         Command::Dispatch(event, expected_generation, expected_worker_epoch) => {
                             let running = active(&controller)?;
@@ -824,7 +838,7 @@ fn input_command_epoch_matches(command: &Command, actual_epoch: u64) -> bool {
             worker_epoch_matches(*expected_epoch, actual_epoch)
         }
         Command::AbsolutePointerMove(_, _, _, expected_epoch)
-        | Command::AbsolutePointerClick(_, _, _, expected_epoch) => {
+        | Command::AbsolutePointerClick(_, _, _, expected_epoch, _) => {
             worker_epoch_matches(*expected_epoch, actual_epoch)
         }
         Command::PointerMove(_) => false,
