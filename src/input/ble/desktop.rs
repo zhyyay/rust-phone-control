@@ -22,7 +22,8 @@ use anyhow::{Context, Result};
 enum Command {
     Start,
     Stop,
-    ReleaseAll(u64, u64),
+    SetBoundDevice(Option<String>),
+    ReleaseAll(u64, u64)
     PointerMove(u64),
     AbsolutePointerMove(f64, f64, u64, u64),
     AbsolutePointerClick(f64, f64, u64, u64),
@@ -243,11 +244,14 @@ pub fn bound_device_id() -> Option<String> {
 /// Updates the trusted HID peer. Input remains blocked unless the active peer matches.
 pub fn set_bound_device_id(device_id: Option<String>) {
     let previous = bound_device_id();
-    if previous.is_some() && previous != device_id {
-        // Queue neutral reports for the old peer before revoking its authorization.
-        let _ = release_all_inputs();
+    if previous != device_id {
+        if previous.is_some() { let _ = release_all_inputs(); }
+        *BOUND_DEVICE_ID.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner()) = device_id.clone();
+        if let Err(error) = send(Command::SetBoundDevice(device_id)) {
+            tracing::error!(error = %format!("{error:#}"), "Could not apply selected BLE HID target");
+            CONNECTION_STATE.store(0, Ordering::Release);
+        }
     }
-    *BOUND_DEVICE_ID.get_or_init(|| Mutex::new(None)).lock().unwrap_or_else(|p| p.into_inner()) = device_id;
 }
 
 /// Returns whether the currently connected HID host is the explicitly bound device.
@@ -351,7 +355,7 @@ fn spawn_worker() -> Result<WorkerSenders> {
                 publish_connection_state(&controller);
                 // A queued event can outlive a UI unbind action. Re-check the
                 // explicitly bound peer on the worker immediately before dispatch.
-                if !matches!(&command, Command::Start | Command::Stop | Command::ReleaseAll(_, _)) && !input_ready() {
+                if !matches!(&command, Command::Start | Command::Stop | Command::SetBoundDevice(_) | Command::ReleaseAll(_, _)) && !input_ready() {
                     continue;
                 }
                 let result: Result<()> = runtime.block_on(async {
@@ -377,12 +381,20 @@ fn spawn_worker() -> Result<WorkerSenders> {
                                     return Err(error).context("reading BLE advertising status after start");
                                 }
                             };
+                            let initial_target = bound_device_id();
+                            started.set_target_device_id(initial_target.clone());
                             controller = Some(started);
                             WORKER_STATE.store(WORKER_ADVERTISING, Ordering::Release);
                             tracing::info!(
                                 status = %status,
                                 "BLE HID controller started; connect from iPhone AssistiveTouch"
                             );
+                        }
+                        Command::SetBoundDevice(device_id) => {
+                            if let Some(running) = controller.as_ref() {
+                                running.set_target_device_id(device_id.clone());
+                                tracing::info!(target_device_id = ?device_id, "BLE HID target phone selection updated");
+                            }
                         }
                         Command::ReleaseAll(expected_generation, expected_worker_epoch) => {
                             if let Some(running) = controller.as_ref() {
@@ -816,20 +828,20 @@ fn input_command_epoch_matches(command: &Command, actual_epoch: u64) -> bool {
             worker_epoch_matches(*expected_epoch, actual_epoch)
         }
         Command::PointerMove(_) => false,
-        Command::Start | Command::Stop => true,
+        Command::Start | Command::Stop | Command::SetBoundDevice(_) => true,
     }
 }
 
 fn is_control_command(command: &Command) -> bool {
     // ReleaseAll must bypass queued input so teardown cannot sit behind stale motion.
-    matches!(command, Command::Start | Command::Stop | Command::ReleaseAll(_, _))
+    matches!(command, Command::Start | Command::Stop | Command::SetBoundDevice(_) | Command::ReleaseAll(_, _))
 }
 
 fn command_survives_worker_restart(command: &Command) -> bool {
     // Input commands carry a subscription generation local to their service instance.
     // Replaying one into a replacement worker could accidentally match a new instance's
     // generation (an ABA collision), so only lifecycle intent may cross worker restart.
-    matches!(command, Command::Start | Command::Stop)
+    matches!(command, Command::Start | Command::Stop | Command::SetBoundDevice(_))
 }
 
 fn send(command: Command) -> Result<()> {
