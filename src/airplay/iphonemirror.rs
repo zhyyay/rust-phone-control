@@ -215,6 +215,13 @@ pub struct IPhoneMirrorCore {
     preview_hwnd: Option<usize>,
 }
 
+fn receiver_readiness(running: bool, ready: bool) -> Result<bool> {
+    if !running {
+        bail!("iPhoneMirror WirelessHost exited before the receiver became ready");
+    }
+    Ok(ready)
+}
+
 impl IPhoneMirrorCore {
     /// Load the pinned iPhoneMirror Core DLL and initialize its C ABI.
     ///
@@ -342,12 +349,12 @@ impl IPhoneMirrorCore {
         loop {
             let (running, ready) = self.receiver_status()?;
             tracing::debug!(running, ready, "iPhoneMirror receiver readiness poll");
+            if !running {
+                bail!("iPhoneMirror WirelessHost exited before the receiver became ready");
+            }
             if ready {
                 tracing::info!(running, "iPhoneMirror AirPlay receiver is ready");
                 return Ok(());
-            }
-            if !running {
-                bail!("iPhoneMirror WirelessHost exited before the receiver became ready");
             }
             if Instant::now() >= deadline {
                 bail!("timed out waiting for iPhoneMirror AirPlay receiver readiness");
@@ -501,7 +508,12 @@ impl IPhoneMirrorCore {
     }
 
     fn shutdown(&mut self) {
-        let _ = self.stop_session();
+        if let Err(error) = self.stop_session() {
+            tracing::error!(
+                error = %format!("{error:#}"),
+                "Failed to stop iPhoneMirror wireless session during shutdown"
+            );
+        }
         self.stop_receiver();
         if self.initialized {
             unsafe { (self.api.shutdown)() };
@@ -744,6 +756,14 @@ unsafe fn last_error_text(last_error: ImLastError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn receiver_readiness_requires_process_to_be_running() {
+        assert!(receiver_readiness(false, false).is_err());
+        assert!(receiver_readiness(false, true).is_err());
+        assert!(!receiver_readiness(true, false).unwrap());
+        assert!(receiver_readiness(true, true).unwrap());
+    }
 
     #[test]
     fn runtime_paths_use_executable_directory_and_wireless_subdirectory() {
