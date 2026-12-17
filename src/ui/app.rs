@@ -682,9 +682,9 @@ impl Render for PhoneControlApp {
 
                                                 if session_started && activation_succeeded {
                                                     let mut consecutive_status_errors = 0u8;
-                                                    let session_started_at = Instant::now();
                                                     let mut last_video_frames = 0u64;
-                                                    let mut last_frame_progress_at = session_started_at;
+                                                    let mut last_frame_progress_at = Instant::now();
+                                                    let mut streaming_started_at: Option<Instant> = None;
                                                     loop {
                                                         cx.background_executor().timer(Duration::from_millis(500)).await;
                                                         let status = cx.background_executor().spawn(async move {
@@ -693,24 +693,37 @@ impl Render for PhoneControlApp {
                                                         let status = match status {
                                                             Ok(status) => {
                                                                 consecutive_status_errors = 0;
+                                                                let now = Instant::now();
                                                                 if status.video_frames > last_video_frames {
                                                                     last_video_frames = status.video_frames;
-                                                                    last_frame_progress_at = Instant::now();
+                                                                    last_frame_progress_at = now;
                                                                 }
 
-                                                                // Core status can succeed even after capture has stopped. Also
-                                                                // detect a stream that never produces its first frame or stops
-                                                                // advancing while the session API remains responsive.
-                                                                let frame_stalled = if last_video_frames == 0 {
-                                                                    session_started_at.elapsed() >= Duration::from_secs(15)
+                                                                // Only judge frame progress while Core explicitly reports
+                                                                // Streaming. Handshake, reconnect and temporary transport
+                                                                // transitions must not tear down an otherwise live session.
+                                                                if status.state == 4 {
+                                                                    if streaming_started_at.is_none() {
+                                                                        streaming_started_at = Some(now);
+                                                                        last_frame_progress_at = now;
+                                                                    }
                                                                 } else {
-                                                                    last_frame_progress_at.elapsed() >= Duration::from_secs(6)
-                                                                };
+                                                                    streaming_started_at = None;
+                                                                }
+                                                                let frame_stalled = streaming_started_at.is_some_and(|streaming_at| {
+                                                                    if last_video_frames == 0 {
+                                                                        streaming_at.elapsed() >= Duration::from_secs(30)
+                                                                    } else {
+                                                                        last_frame_progress_at.elapsed() >= Duration::from_secs(15)
+                                                                    }
+                                                                });
                                                                 if status.is_terminal() || frame_stalled {
                                                                     let reason = if status.is_terminal() {
                                                                         format!("iPhoneMirror 会话{}", status.state_label())
+                                                                    } else if last_video_frames == 0 {
+                                                                        "视频流已进入传输状态，但 30 秒内没有收到首帧".to_owned()
                                                                     } else {
-                                                                        "视频帧连续 6 秒没有更新".to_owned()
+                                                                        "视频帧连续 15 秒没有更新".to_owned()
                                                                     };
                                                                     tracing::warn!(
                                                                         state = status.state,
@@ -758,11 +771,14 @@ impl Render for PhoneControlApp {
                                                                     error = %format!("{error:#}"),
                                                                     "iPhoneMirror session status poll failed"
                                                                 );
-                                                                if consecutive_status_errors < 3 {
+                                                                if consecutive_status_errors < 8 {
+                                                                    // Status IPC can briefly fail while the native decoder or
+                                                                    // wireless host is busy. Allow 4 seconds of retries before
+                                                                    // retiring the session.
                                                                     continue;
                                                                 }
 
-                                                                // A single failed status query can be transient. After three
+                                                                // A single failed status query can be transient. After eight
                                                                 // consecutive failures, retire the stale session so discovery
                                                                 // polling can create a fresh session when the phone reconnects.
                                                                 let cleanup = cx.background_executor().spawn(async move {
