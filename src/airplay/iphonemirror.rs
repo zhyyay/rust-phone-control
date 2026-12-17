@@ -118,6 +118,8 @@ struct CaptureStatus {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct WirelessSessionStatus {
+    /// CoreApi.h CaptureState: 0=Idle, 1=ActivatingUsb, 2=WaitingForDevice,
+    /// 3=Handshaking, 4=Streaming, 5=Stopping, 6=Stopped, 7=Error.
     pub state: i32,
     pub width: u32,
     pub height: u32,
@@ -128,6 +130,57 @@ pub struct WirelessSessionStatus {
     pub audio_sample_rate: u32,
     pub audio_channels: u32,
     pub message: String,
+}
+
+impl WirelessSessionStatus {
+    /// Terminal states are defined by the pinned iPhoneMirror Core API 18 ABI.
+    pub fn is_terminal(&self) -> bool {
+        matches!(self.state, 6 | 7)
+    }
+
+    pub fn state_label(&self) -> &'static str {
+        match self.state {
+            0 => "空闲",
+            1 => "正在初始化 USB",
+            2 => "等待设备",
+            3 => "正在握手",
+            4 => "正在传输",
+            5 => "正在停止",
+            6 => "已停止",
+            7 => "错误",
+            _ => "未知状态",
+        }
+    }
+}
+
+#[cfg(test)]
+mod wireless_session_status_tests {
+    use super::WirelessSessionStatus;
+
+    fn status(state: i32) -> WirelessSessionStatus {
+        WirelessSessionStatus {
+            state, width: 0, height: 0, fps: 0.0, latency_ms: 0.0,
+            video_frames: 0, audio_packets: 0, audio_sample_rate: 0,
+            audio_channels: 0, message: String::new(),
+        }
+    }
+
+    #[test]
+    fn only_stopped_and_error_states_are_terminal() {
+        for state in 0..=5 {
+            assert!(!status(state).is_terminal(), "state {state} must remain recoverable");
+        }
+        assert!(status(6).is_terminal());
+        assert!(status(7).is_terminal());
+    }
+
+    #[test]
+    fn state_labels_match_pinned_core_api_18() {
+        assert_eq!(status(4).state_label(), "正在传输");
+        assert_eq!(status(6).state_label(), "已停止");
+        assert_eq!(status(7).state_label(), "错误");
+        assert_eq!(status(99).state_label(), "未知状态");
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
