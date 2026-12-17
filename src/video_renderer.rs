@@ -1340,12 +1340,29 @@ pub(crate) fn update_native_preview_hover_dot() -> bool {
         hide_native_preview_hover_dot();
         return false;
     }
-    NATIVE_PREVIEW_OVERLAY_POINT.with(|slot| slot.set(Some((point.x, point.y))));
+    let previous = NATIVE_PREVIEW_OVERLAY_POINT.with(|slot| slot.replace(Some((point.x, point.y))));
+    invalidate_preview_dot_region(previous, Some((point.x, point.y)));
     true
 }
 
+fn invalidate_preview_dot_region(previous: Option<(i32, i32)>, current: Option<(i32, i32)>) {
+    let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
+    if overlay_raw == 0 { return; }
+    let Some((first_x, first_y)) = previous.or(current) else { return; };
+    let (left, top, right, bottom) = match (previous, current) {
+        (Some((ax, ay)), Some((bx, by))) => (
+            ax.min(bx) - 12, ay.min(by) - 12, ax.max(bx) + 13, ay.max(by) + 13,
+        ),
+        _ => (first_x - 12, first_y - 12, first_x + 13, first_y + 13),
+    };
+    let rect = RECT { left, top, right, bottom };
+    let overlay = HWND(overlay_raw as *mut c_void);
+    let _ = unsafe { InvalidateRect(Some(overlay), Some(&rect), false) };
+}
+
 pub(crate) fn hide_native_preview_hover_dot() {
-    NATIVE_PREVIEW_OVERLAY_POINT.with(|slot| slot.set(None));
+    let previous = NATIVE_PREVIEW_OVERLAY_POINT.with(|slot| slot.replace(None));
+    invalidate_preview_dot_region(previous, None);
 }
 
 fn resize_native_preview_overlay(_parent: HWND) {
@@ -1497,6 +1514,32 @@ unsafe extern "system" fn native_preview_overlay_wndproc(
                 if !rounded.is_invalid() { let _ = unsafe { DeleteObject(rounded.into()) }; }
                 if !outside.is_invalid() { let _ = unsafe { DeleteObject(outside.into()) }; }
             }
+
+            // Draw the desktop hover position as a small touch-style dot.
+            // The layered window's color-key center remains transparent;
+            // only the two concentric circles are painted.
+            if let Some((dot_x, dot_y)) = NATIVE_PREVIEW_OVERLAY_POINT.with(Cell::get) {
+                let outer = RECT { left: dot_x - 8, top: dot_y - 8, right: dot_x + 9, bottom: dot_y + 9 };
+                let inner = RECT { left: dot_x - 5, top: dot_y - 5, right: dot_x + 6, bottom: dot_y + 6 };
+                let intersects = |r: &RECT| {
+                    r.right > paint_rect.left && r.left < paint_rect.right
+                        && r.bottom > paint_rect.top && r.top < paint_rect.bottom
+                };
+                if intersects(&outer) {
+                    let black = unsafe { CreateSolidBrush(COLORREF(0x00181818)) };
+                    let old = unsafe { SelectObject(hdc, black.into()) };
+                    let _ = unsafe { Ellipse(hdc, outer.left, outer.top, outer.right, outer.bottom) };
+                    unsafe { SelectObject(hdc, old); }
+                    let _ = unsafe { DeleteObject(black.into()) };
+
+                    let white = unsafe { CreateSolidBrush(COLORREF(0x00ffffff)) };
+                    let old = unsafe { SelectObject(hdc, white.into()) };
+                    let _ = unsafe { Ellipse(hdc, inner.left, inner.top, inner.right, inner.bottom) };
+                    unsafe { SelectObject(hdc, old); }
+                    let _ = unsafe { DeleteObject(white.into()) };
+                }
+            }
+
             let paint_count = NATIVE_PREVIEW_OVERLAY_PAINT_MESSAGES.fetch_add(1, Ordering::Relaxed) + 1;
             if paint_count == 1 || paint_count % 120 == 0 {
                 tracing::info!(
