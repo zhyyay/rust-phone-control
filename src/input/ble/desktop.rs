@@ -364,6 +364,9 @@ fn spawn_worker() -> Result<WorkerSenders> {
                 // A queued event can outlive a UI unbind action. Re-check the
                 // explicitly bound peer on the worker immediately before dispatch.
                 if !matches!(&command, Command::Start | Command::Stop | Command::SetBoundDevice(_) | Command::ReleaseAll(_, _)) && !input_ready() {
+                    if let Command::AbsolutePointerClick(_, _, _, _, completion) = &command {
+                        let _ = completion.send(Err("蓝牙连接或 HID 订阅已失效，点击未执行".to_owned()));
+                    }
                     continue;
                 }
                 let result: Result<()> = runtime.block_on(async {
