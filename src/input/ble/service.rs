@@ -14,7 +14,7 @@ use windows_062::{
     Devices::Bluetooth::{
         BluetoothError, BluetoothLEDevice,
         GenericAttributeProfile::{
-            GattCharacteristicProperties, GattCommunicationStatus, GattLocalCharacteristic,
+            GattCharacteristicProperties, GattCommunicationStatus, GattLocalCharacteristic, GattSubscribedClient,
             GattLocalCharacteristicParameters, GattLocalDescriptorParameters, GattLocalService,
             GattProtectionLevel, GattReadRequestedEventArgs, GattServiceProvider,
             GattServiceProviderAdvertisementStatusChangedEventArgs,
@@ -63,6 +63,7 @@ pub struct BleHidService {
     mouse_connected_device_id: Arc<Mutex<Option<String>>>,
     absolute_mouse_connected_device_id: Arc<Mutex<Option<String>>>,
     keyboard_connected_device_id: Arc<Mutex<Option<String>>>,
+    target_device_id: Arc<Mutex<Option<String>>>,
 }
 
 impl BleHidService {
@@ -103,6 +104,7 @@ impl BleHidService {
         let mouse_connected_device_id = Arc::new(Mutex::new(None));
         let absolute_mouse_connected_device_id = Arc::new(Mutex::new(None));
         let keyboard_connected_device_id = Arc::new(Mutex::new(None));
+        let target_device_id = Arc::new(Mutex::new(None));
         let control_point = create_characteristic(
             &hid_service,
             HID_CONTROL_POINT,
@@ -394,6 +396,7 @@ impl BleHidService {
             mouse_connected_device_id,
             absolute_mouse_connected_device_id,
             keyboard_connected_device_id,
+            target_device_id,
         })
     }
 
@@ -421,7 +424,8 @@ impl BleHidService {
             *self.mouse_state.lock().unwrap_or_else(|p| p.into_inner()) = report_bytes.to_vec();
             // Start the native operation while transitions are excluded. The lock is
             // released before awaiting so WinRT callbacks can make progress.
-            self.mouse_report.NotifyValueAsync(&buffer)?
+            let client = self.target_subscribed_client(&self.mouse_report)?;
+            self.mouse_report.NotifyValueAsync(&buffer, &client)?
         };
         let results = match notification.await {
             Ok(results) => results,
@@ -438,19 +442,10 @@ impl BleHidService {
             return Ok(());
         }
 
-        for index in 0..results.Size()? {
-            if !self.delivery_generation_is_current(expected_generation) {
-                return Ok(());
-            }
-            let result = results.GetAt(index)?;
-            let status = result.Status()?;
-            if status != GattCommunicationStatus::Success {
-                bail!(
-                    "mouse HID notification failed for a subscribed client: {status:?} \
-                     (protocol error: {:?})",
-                    result.ProtocolError()
-                );
-            }
+        if !self.delivery_generation_is_current(expected_generation) { return Ok(()); }
+        let status = results.Status()?;
+        if status != GattCommunicationStatus::Success {
+            bail!("mouse HID notification failed for selected client: {status:?} (protocol error: {:?})", results.ProtocolError());
         }
         let sent = MOUSE_REPORTS_SENT.fetch_add(1, Ordering::Relaxed) + 1;
         if sent == 1 || sent % 100 == 0 {
@@ -482,7 +477,8 @@ impl BleHidService {
             }
             *self.absolute_mouse_state.lock().unwrap_or_else(|p| p.into_inner()) =
                 report_bytes.to_vec();
-            self.absolute_mouse_report.NotifyValueAsync(&buffer)?
+            let client = self.target_subscribed_client(&self.absolute_mouse_report)?;
+            self.absolute_mouse_report.NotifyValueAsync(&buffer, &client)?
         };
         let results = match notification.await {
             Ok(results) => results,
@@ -498,19 +494,10 @@ impl BleHidService {
         if !self.delivery_generation_is_current(expected_generation) {
             return Ok(());
         }
-        for index in 0..results.Size()? {
-            if !self.delivery_generation_is_current(expected_generation) {
-                return Ok(());
-            }
-            let result = results.GetAt(index)?;
-            let status = result.Status()?;
-            if status != GattCommunicationStatus::Success {
-                bail!(
-                    "absolute mouse HID notification failed for a subscribed client: {status:?} \
-                     (protocol error: {:?})",
-                    result.ProtocolError()
-                );
-            }
+        if !self.delivery_generation_is_current(expected_generation) { return Ok(()); }
+        let status = results.Status()?;
+        if status != GattCommunicationStatus::Success {
+            bail!("absolute mouse HID notification failed for selected client: {status:?} (protocol error: {:?})", results.ProtocolError());
         }
         Ok(())
     }
@@ -535,7 +522,8 @@ impl BleHidService {
                 .keyboard_state
                 .lock()
                 .unwrap_or_else(|p| p.into_inner()) = report_bytes.to_vec();
-            self.keyboard_report.NotifyValueAsync(&buffer)?
+            let client = self.target_subscribed_client(&self.keyboard_report)?;
+            self.keyboard_report.NotifyValueAsync(&buffer, &client)?
         };
         let results = match notification.await {
             Ok(results) => results,
@@ -552,19 +540,10 @@ impl BleHidService {
             return Ok(());
         }
 
-        for index in 0..results.Size()? {
-            if !self.delivery_generation_is_current(expected_generation) {
-                return Ok(());
-            }
-            let result = results.GetAt(index)?;
-            let status = result.Status()?;
-            if status != GattCommunicationStatus::Success {
-                bail!(
-                    "keyboard HID notification failed for a subscribed client: {status:?} \
-                     (protocol error: {:?})",
-                    result.ProtocolError()
-                );
-            }
+        if !self.delivery_generation_is_current(expected_generation) { return Ok(()); }
+        let status = results.Status()?;
+        if status != GattCommunicationStatus::Success {
+            bail!("keyboard HID notification failed for selected client: {status:?} (protocol error: {:?})", results.ProtocolError());
         }
         Ok(())
     }
@@ -608,55 +587,46 @@ impl BleHidService {
         self.stopped.load(Ordering::Acquire)
     }
 
-    /// Reports whether the iPhone subscribed to the mouse and keyboard input reports.
-    pub fn connection_state(&self) -> BleConnectionState {
-        let mouse_count = self.mouse_subscribers.load(Ordering::Acquire);
-        let absolute_mouse_count = self.absolute_mouse_subscribers.load(Ordering::Acquire);
-        let keyboard_count = self.keyboard_subscribers.load(Ordering::Acquire);
-        let mouse_id = self
-            .mouse_connected_device_id
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        let absolute_mouse_id = self
-            .absolute_mouse_connected_device_id
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        let keyboard_id = self
-            .keyboard_connected_device_id
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-
-        if self.stopped.load(Ordering::Acquire) || (mouse_count == 0 && absolute_mouse_count == 0 && keyboard_count == 0) {
-            return BleConnectionState::Disconnected;
-        }
-        if self.suspended.load(Ordering::Acquire) {
-            return BleConnectionState::Suspended;
-        }
-
-        let same_single_peer = mouse_count == 1
-            && absolute_mouse_count == 1
-            && keyboard_count == 1
-            && mouse_id.is_some()
-            && mouse_id.as_ref() == absolute_mouse_id.as_ref()
-            && mouse_id.as_ref() == keyboard_id.as_ref();
-        if same_single_peer {
-            BleConnectionState::Ready
-        } else {
-            // Multiple subscribers or different hosts on the two HID reports are
-            // deliberately treated as not-ready. Never send input in this state.
-            BleConnectionState::PartiallySubscribed
+    /// Selects the only phone that is authorized to receive HID input.
+    pub fn set_target_device_id(&self, device_id: Option<String>) {
+        let mut target = self.target_device_id.lock().unwrap_or_else(|p| p.into_inner());
+        if *target != device_id {
+            *target = device_id;
+            self.subscription_generation.fetch_add(1, Ordering::AcqRel);
+            *self.mouse_state.lock().unwrap_or_else(|p| p.into_inner()) = vec![0; MOUSE_REPORT_LEN];
+            *self.absolute_mouse_state.lock().unwrap_or_else(|p| p.into_inner()) = vec![0; ABSOLUTE_MOUSE_REPORT_LEN];
+            *self.keyboard_state.lock().unwrap_or_else(|p| p.into_inner()) = vec![0; KEYBOARD_REPORT_LEN];
         }
     }
 
-    /// Returns the Windows device ID of the subscribed BLE host.
-    pub fn connected_device_id(&self) -> Option<String> {
-        if self.connection_state() != BleConnectionState::Ready {
-            return None;
+    fn target_subscribed_client(&self, characteristic: &GattLocalCharacteristic) -> Result<GattSubscribedClient> {
+        let target = self.target_device_id.lock().unwrap_or_else(|p| p.into_inner()).clone()
+            .context("蓝牙尚未绑定目标手机")?;
+        find_subscribed_client(characteristic, &target)?
+            .context("已绑定手机未订阅此 HID 输入通道")
+    }
+
+    /// Readiness is evaluated for the explicitly selected phone, not by requiring
+    /// it to be the only phone subscribed to the Windows HID service.
+    pub fn connection_state(&self) -> BleConnectionState {
+        if self.stopped.load(Ordering::Acquire) { return BleConnectionState::Disconnected; }
+        if self.suspended.load(Ordering::Acquire) { return BleConnectionState::Suspended; }
+        let Some(target) = self.target_device_id.lock().unwrap_or_else(|p| p.into_inner()).clone() else {
+            return BleConnectionState::Disconnected;
+        };
+        let mouse = find_subscribed_client(&self.mouse_report, &target).ok().flatten().is_some();
+        let absolute = find_subscribed_client(&self.absolute_mouse_report, &target).ok().flatten().is_some();
+        let keyboard = find_subscribed_client(&self.keyboard_report, &target).ok().flatten().is_some();
+        if mouse && absolute && keyboard { BleConnectionState::Ready } else {
+            let any = self.subscribed_device_ids().contains(&target);
+            if any { BleConnectionState::PartiallySubscribed } else { BleConnectionState::Disconnected }
         }
-        self.mouse_connected_device_id
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone()
+    }
+
+    /// Returns the explicitly selected Windows device ID when all its HID reports are ready.
+    pub fn connected_device_id(&self) -> Option<String> {
+        if self.connection_state() != BleConnectionState::Ready { return None; }
+        self.target_device_id.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
     /// Returns every distinct Windows device ID currently subscribed to any HID input report.
@@ -770,6 +740,16 @@ impl Drop for BleHidService {
             }
         }
     }
+}
+
+fn find_subscribed_client(characteristic: &GattLocalCharacteristic, target_id: &str) -> Result<Option<GattSubscribedClient>> {
+    let clients = characteristic.SubscribedClients()?;
+    for index in 0..clients.Size()? {
+        let client = clients.GetAt(index)?;
+        let id = client.Session()?.DeviceId()?.Id()?.to_string();
+        if id == target_id { return Ok(Some(client)); }
+    }
+    Ok(None)
 }
 
 fn append_subscribed_device_ids(characteristic: &GattLocalCharacteristic, ids: &mut Vec<String>) {
