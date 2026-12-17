@@ -2815,7 +2815,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                 app.task_panel.push_log(message);
                                 if should_click_entry {
                                     app.task_panel.set_status("已点击「领时长」，开始页面监控");
-                                    app.task_panel.push_log("入口点击已发送一次；后续只进行页面识别与状态监控");
+                                    app.task_panel.push_log("入口点击的 BLE 按下/释放报告已完成；后续只进行页面识别与状态监控");
                                 } else {
                                     app.task_panel.set_status("免费听时长已达 30 天，跳过「领时长」，继续监控");
                                     app.task_panel.push_log("达到 30 天阈值：本次启动不点击「领时长」");
@@ -3202,12 +3202,12 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                                                         }
                                                                         crate::automation::QishuiActionKind::GoSignIn => {
                                                                             app.task_panel.set_status("任务一已完成：免费听时长达到 30 天；任务二已点击「去签到」，等待签到页面");
-                                                                            app.task_panel.push_log("任务二：已识别「去签到」并发送 BLE 点击");
+                                                                            app.task_panel.push_log("任务二：已识别「去签到」，BLE 点击报告已完成，等待页面确认");
                                                                         }
                                                                         _ => {}
                                                                     }
                                                                     app.task_panel.push_log(format!(
-                                                                        "汽水自动操作：{:?} · 「{}」置信度 {:.1}% · 目标 ({:.1},{:.1}) / {}×{} · 已通过 BLE 原子定位点击入队",
+                                                                        "汽水自动操作：{:?} · 「{}」置信度 {:.1}% · 目标 ({:.1},{:.1}) / {}×{} · BLE 原子定位点击的按下/释放报告已完成，等待页面确认",
                                                                         action.kind, action.label, action.confidence * 100.0,
                                                                         action.x, action.y, frame_width, frame_height
                                                                     ));
@@ -3217,11 +3217,11 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                                                         confidence = action.confidence,
                                                                         x = action.x,
                                                                         y = action.y,
-                                                                        "Qishui atomic BLE click queued"
+                                                                        "Qishui atomic BLE click reports completed"
                                                                     );
                                                                 }
                                                                 Err(error) => app.task_panel.push_log(format!(
-                                                                    "汽水自动操作失败：「{}」的 BLE 定位点击未能入队：{error}",
+                                                                    "汽水自动操作失败：「{}」的 BLE 定位点击未能完成：{error}",
                                                                     action.label
                                                                 )),
                                                             }
