@@ -682,9 +682,6 @@ impl Render for PhoneControlApp {
 
                                                 if session_started && activation_succeeded {
                                                     let mut consecutive_status_errors = 0u8;
-                                                    let mut last_video_frames = 0u64;
-                                                    let mut last_frame_progress_at = Instant::now();
-                                                    let mut streaming_started_at: Option<Instant> = None;
                                                     loop {
                                                         cx.background_executor().timer(Duration::from_millis(500)).await;
                                                         let status = cx.background_executor().spawn(async move {
@@ -693,38 +690,17 @@ impl Render for PhoneControlApp {
                                                         let status = match status {
                                                             Ok(status) => {
                                                                 consecutive_status_errors = 0;
-                                                                let now = Instant::now();
                                                                 if status.video_frames > last_video_frames {
                                                                     last_video_frames = status.video_frames;
-                                                                    last_frame_progress_at = now;
                                                                 }
 
-                                                                // Only judge frame progress while Core explicitly reports
-                                                                // Streaming. Handshake, reconnect and temporary transport
-                                                                // transitions must not tear down an otherwise live session.
-                                                                if status.state == 4 {
-                                                                    if streaming_started_at.is_none() {
-                                                                        streaming_started_at = Some(now);
-                                                                        last_frame_progress_at = now;
-                                                                    }
-                                                                } else {
-                                                                    streaming_started_at = None;
-                                                                }
-                                                                let frame_stalled = streaming_started_at.is_some_and(|streaming_at| {
-                                                                    if last_video_frames == 0 {
-                                                                        streaming_at.elapsed() >= Duration::from_secs(30)
-                                                                    } else {
-                                                                        last_frame_progress_at.elapsed() >= Duration::from_secs(15)
-                                                                    }
-                                                                });
-                                                                if status.is_terminal() || frame_stalled {
-                                                                    let reason = if status.is_terminal() {
-                                                                        format!("iPhoneMirror 会话{}", status.state_label())
-                                                                    } else if last_video_frames == 0 {
-                                                                        "视频流已进入传输状态，但 30 秒内没有收到首帧".to_owned()
-                                                                    } else {
-                                                                        "视频帧连续 15 秒没有更新".to_owned()
-                                                                    };
+                                                                // A stalled frame counter is a preview/decoder symptom, not
+                                                                // proof that the AirPlay transport is disconnected. OCR and
+                                                                // screenshot work can temporarily delay frame publication.
+                                                                // Only a terminal state reported by iPhoneMirror Core may
+                                                                // retire the session; never stop a live session from this watchdog.
+                                                                if status.is_terminal() {
+                                                                    let reason = format!("iPhoneMirror 会话{}", status.state_label());
                                                                     tracing::warn!(
                                                                         state = status.state,
                                                                         state_label = status.state_label(),
@@ -771,39 +747,17 @@ impl Render for PhoneControlApp {
                                                                     error = %format!("{error:#}"),
                                                                     "iPhoneMirror session status poll failed"
                                                                 );
-                                                                if consecutive_status_errors < 8 {
-                                                                    // Status IPC can briefly fail while the native decoder or
-                                                                    // wireless host is busy. Allow 4 seconds of retries before
-                                                                    // retiring the session.
-                                                                    continue;
-                                                                }
-
-                                                                // A single failed status query can be transient. After eight
-                                                                // consecutive failures, retire the stale session so discovery
-                                                                // polling can create a fresh session when the phone reconnects.
-                                                                let cleanup = cx.background_executor().spawn(async move {
-                                                                    crate::airplay::stop_iphonemirror_session()
-                                                                }).await;
-                                                                if let Err(error) = cleanup {
-                                                                    tracing::error!(
-                                                                        error = %format!("{error:#}"),
-                                                                        "Could not clean up disconnected iPhoneMirror session"
+                                                                if consecutive_status_errors == 8 {
+                                                                    // IPC failures do not establish that the AirPlay session
+                                                                    // has ended. Keep the native session and retry; Core's
+                                                                    // terminal state is the sole teardown signal.
+                                                                    tracing::warn!(
+                                                                        device_name,
+                                                                        consecutive_status_errors,
+                                                                        "iPhoneMirror status IPC is temporarily unavailable; keeping session alive"
                                                                     );
                                                                 }
-                                                                let _ = this.update(cx, |app, cx| {
-                                                                    app.iphonemirror_active = false;
-                                                                    app.iphonemirror_busy = false;
-                                                                    app.iphonemirror_preview_claimed = false;
-                                                                    app.preview_has_presented_frame = false;
-                                                                    app.preview_status = "iPhoneMirror 连接中断".to_owned();
-                                                                    app.iphonemirror_status = "连接中断，正在等待 iPhone 重新连接".to_owned();
-                                                                    cx.notify();
-                                                                });
-                                                                tracing::warn!(
-                                                                    device_name,
-                                                                    "iPhoneMirror session retired after repeated status failures"
-                                                                );
-                                                                break;
+                                                                continue;
                                                             }
                                                         };
                                                         let _ = this.update(cx, |app, cx| {
