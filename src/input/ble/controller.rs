@@ -676,6 +676,13 @@ impl BleInputController {
         self.service.subscription_generation()
     }
 
+    /// Changes the selected phone that receives HID input notifications.
+    pub fn set_target_device_id(&self, device_id: Option<String>) {
+        self.service.set_target_device_id(device_id);
+        self.input_state.lock().unwrap_or_else(|p| p.into_inner()).reset();
+        *self.observed_subscription_generation.lock().unwrap_or_else(|p| p.into_inner()) = self.service.subscription_generation();
+    }
+
     /// Returns all distinct Windows device IDs currently subscribing to HID reports.
     pub fn subscribed_device_ids(&self) -> Vec<String> {
         self.service.subscribed_device_ids()
