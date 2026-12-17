@@ -2040,7 +2040,7 @@ impl IPhoneMirrorPreviewWindow {
         // White backdrop first, so the preview child created next sits above
         // it and its clipped corners reveal white instead of black.
         let backdrop_hwnd = create_native_preview_backdrop(parent)?;
-        let created = unsafe {
+        let created = match unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 PCWSTR(STATIC_CLASS.as_ptr()),
@@ -2055,8 +2055,15 @@ impl IPhoneMirrorPreviewWindow {
                 None,
                 None,
             )
-        }
-        .context("CreateWindowExW failed for the iPhoneMirror preview child")?;
+        } {
+            Ok(hwnd) => hwnd,
+            Err(error) => {
+                // The backdrop was created first; release it if the preview
+                // child cannot be created so partial construction owns nothing.
+                unsafe { DestroyWindow(HWND(backdrop_hwnd as *mut c_void)) };
+                return Err(error).context("CreateWindowExW failed for the iPhoneMirror preview child");
+            }
+        };
 
         // The corner-mask overlay must be a child of the GPUI parent, above
         // the preview sibling: as a child of the D3D preview surface it is
@@ -2065,6 +2072,7 @@ impl IPhoneMirrorPreviewWindow {
             Ok(hwnd) => hwnd,
             Err(error) => {
                 unsafe { DestroyWindow(created) };
+                unsafe { DestroyWindow(HWND(backdrop_hwnd as *mut c_void)) };
                 return Err(error);
             }
         };
@@ -2072,6 +2080,7 @@ impl IPhoneMirrorPreviewWindow {
             if let Err(error) = install_native_preview_input(created) {
                 unsafe { DestroyWindow(HWND(overlay_hwnd as *mut c_void)) };
                 unsafe { DestroyWindow(created) };
+                unsafe { DestroyWindow(HWND(backdrop_hwnd as *mut c_void)) };
                 return Err(error).context("install BLE input forwarding on iPhoneMirror preview");
             }
         }
