@@ -1518,7 +1518,10 @@ unsafe extern "system" fn native_preview_overlay_wndproc(
             // Draw the desktop hover position as a small touch-style dot.
             // The layered window's color-key center remains transparent;
             // only the two concentric circles are painted.
-            if let Some((dot_x, dot_y)) = NATIVE_PREVIEW_OVERLAY_POINT.with(Cell::get) {
+            // Diagnostic isolation: keep the transparent overlay and corner masks,
+            // but temporarily suppress the touch-dot drawing. If the preview no
+            // longer blacks out on click, the dot paint path is the trigger.
+            if let Some((dot_x, dot_y)) = NATIVE_PREVIEW_OVERLAY_POINT.with(Cell::get).filter(|_| false) {
                 let outer = RECT { left: dot_x - 8, top: dot_y - 8, right: dot_x + 9, bottom: dot_y + 9 };
                 let inner = RECT { left: dot_x - 5, top: dot_y - 5, right: dot_x + 6, bottom: dot_y + 6 };
                 let intersects = |r: &RECT| {
