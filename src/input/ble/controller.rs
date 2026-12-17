@@ -52,9 +52,12 @@ impl ControllerInputState {
                 self.modifiers = KeyModifiers::NONE;
                 self.keys = [0; 6];
             }
-            InputEvent::PointerMove { .. }
-            | InputEvent::Scroll { .. }
-            | InputEvent::KeyUsage(_) => {}
+            // Relative desktop movement changes the pointer position outside the
+            // absolute-coordinate cache. Clear that cache so a later physical
+            // mouse-button event is sent through the same relative HID report
+            // channel instead of clicking at an old absolute coordinate.
+            InputEvent::PointerMove { .. } => self.absolute_position = None,
+            InputEvent::Scroll { .. } | InputEvent::KeyUsage(_) => {}
         }
     }
 }
@@ -848,6 +851,32 @@ mod tests {
 
         state.reset();
         assert_eq!(state, ControllerInputState::default());
+    }
+
+    #[test]
+    fn relative_pointer_motion_invalidates_stale_absolute_click_position() {
+        let mut state = ControllerInputState {
+            buttons: MouseButtons::NONE,
+            modifiers: KeyModifiers::NONE,
+            keys: [0; 6],
+            absolute_position: Some((12_000, 24_000)),
+        };
+
+        state.apply(InputEvent::PointerMove { dx: 20, dy: -8 });
+
+        assert_eq!(state.absolute_position, None);
+    }
+
+    #[test]
+    fn absolute_pointer_position_is_retained_until_relative_motion_occurs() {
+        let mut state = ControllerInputState::default();
+        state.absolute_position = Some((12_000, 24_000));
+
+        state.apply(InputEvent::PointerButtons(MouseButtons::LEFT));
+        assert_eq!(state.absolute_position, Some((12_000, 24_000)));
+
+        state.apply(InputEvent::PointerMove { dx: 1, dy: 0 });
+        assert_eq!(state.absolute_position, None);
     }
 
     #[test]
