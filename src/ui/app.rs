@@ -1628,12 +1628,13 @@ fn render_bluetooth_panel(
                         .flex().items_center().justify_center()
                         .text_color(gpui_kit::rgb(0x2563EB))
                         .child(Button::new("right-panel-bind-ble")
-                        .label(if ready { "确认绑定所选手机" } else if advertising { "等待 iPhone 连接…" } else { "启动蓝牙 HID" })
+                        .label(if !connected_device_ids.is_empty() { "确认绑定所选手机" } else if advertising { "等待 iPhone 连接…" } else { "启动蓝牙 HID" })
                         .ghost().compact()
                         .on_click(cx.listener(|this, _, _, cx| {
-                            if ble::desktop::connection_state() == BleConnectionState::Ready {
+                            if !ble::desktop::connected_device_ids().is_empty() {
                                 let device_id = this.selected_ble_device_id.clone()
-                                    .or_else(|| ble::desktop::connected_device_id());
+                                    .or_else(|| ble::desktop::connected_device_id())
+                                    .or_else(|| ble::desktop::connected_device_ids().first().cloned());
                                 let device_name = ble::desktop::connected_device_name();
                                 if let Some(device_id) = device_id {
                                     if !ble::desktop::connected_device_ids().contains(&device_id) {
