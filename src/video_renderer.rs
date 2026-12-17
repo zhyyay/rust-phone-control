@@ -2011,6 +2011,8 @@ pub(crate) struct IPhoneMirrorPreviewWindow {
     hwnd: isize,
     overlay_hwnd: isize,
     backdrop_hwnd: isize,
+    // Cache clipping per window instance; HWNDs can be recreated at the same size.
+    clip_size: Cell<Option<(i32, i32)>>,
 }
 
 impl IPhoneMirrorPreviewWindow {
@@ -2081,7 +2083,12 @@ impl IPhoneMirrorPreviewWindow {
             "Created iPhoneMirror native preview child HWND"
         );
         NATIVE_VIDEO_CHILD_HWND.with(|slot| slot.set(hwnd));
-        Ok(Self { hwnd, overlay_hwnd, backdrop_hwnd })
+        Ok(Self {
+            hwnd,
+            overlay_hwnd,
+            backdrop_hwnd,
+            clip_size: Cell::new(None),
+        })
     }
 
     pub(crate) fn hwnd(&self) -> *mut c_void {
@@ -2176,11 +2183,11 @@ impl IPhoneMirrorPreviewWindow {
         // black source corners are cut away entirely and the white GPUI
         // panel behind shows through. The overlay's white corner mask alone
         // did not reliably cover the D3D-presented corners.
-        // set_bounds runs on every GPUI frame; only re-clip on size change.
-        static LAST_CLIP_SIZE: AtomicU64 = AtomicU64::new(0);
-        let clip_key = ((width as u64) << 32) | (height as u32 as u64);
+        // set_bounds runs on every GPUI frame; cache only this window's last
+        // successfully applied size. A recreated HWND starts with an empty cache.
+        let clip_size = (width, height);
         if visible && width > 1 && height > 1
-            && LAST_CLIP_SIZE.swap(clip_key, Ordering::Relaxed) != clip_key
+            && self.clip_size.get() != Some(clip_size)
         {
             let outline = preview_squircle_outline(
                 width,
@@ -2189,8 +2196,27 @@ impl IPhoneMirrorPreviewWindow {
             );
             let region = unsafe { CreatePolygonRgn(&outline, WINDING) };
             if !region.is_invalid() {
-                // The system owns the region after a successful call.
-                let _ = unsafe { SetWindowRgn(hwnd, Some(region), true) };
+                // SetWindowRgn transfers region ownership only on success.
+                match unsafe { SetWindowRgn(hwnd, Some(region), true) } {
+                    Ok(()) => self.clip_size.set(Some(clip_size)),
+                    Err(error) => {
+                        let _ = unsafe { DeleteObject(region.into()) };
+                        tracing::warn!(
+                            hwnd = format!("{:#x}", self.hwnd),
+                            width,
+                            height,
+                            error = %error,
+                            "Could not apply native preview rounded clipping region"
+                        );
+                    }
+                }
+            } else {
+                tracing::warn!(
+                    hwnd = format!("{:#x}", self.hwnd),
+                    width,
+                    height,
+                    "Could not create native preview clipping region"
+                );
             }
         }
         if self.backdrop_hwnd != 0 {
