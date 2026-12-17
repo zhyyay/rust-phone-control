@@ -621,15 +621,15 @@ impl Render for PhoneControlApp {
                                                     Ok::<(), anyhow::Error>(())
                                                 }).await;
                                                 let session_started = result.is_ok();
-                                                let _ = this.update(cx, |app, cx| {
+                                                let activation_succeeded = this.update(cx, |app, cx| {
                                                     app.iphonemirror_busy = false;
-                                                    match result {
+                                                    let activated = match result {
                                                         Ok(()) => {
-                                                            app.iphonemirror_preview_claimed = true;
                                                             let activated = app.iphonemirror_preview_window.lock().ok()
                                                                 .and_then(|slot| slot.as_ref().map(|preview| preview.activate_input()));
                                                             match activated {
                                                                 Some(Ok(())) => {
+                                                                    app.iphonemirror_preview_claimed = true;
                                                                     app.iphonemirror_active = true;
                                                                     // A new AirPlay session starts a fresh binding choice.
                                                                     // Do not keep a stale manual selection from the previous phone.
@@ -637,24 +637,50 @@ impl Render for PhoneControlApp {
                                                                     app.preview_has_presented_frame = false;
                                                                     app.preview_status = "iPhoneMirror 等待视频帧".to_owned();
                                                                     app.iphonemirror_status = format!("{device_name} 已自动连接，正在等待视频帧");
+                                                                    true
                                                                 }
                                                                 Some(Err(error)) => {
+                                                                    app.iphonemirror_preview_claimed = false;
+                                                                    app.iphonemirror_active = false;
                                                                     app.iphonemirror_status = format!("预览输入切换失败：{error:#}");
+                                                                    false
                                                                 }
                                                                 None => {
+                                                                    app.iphonemirror_preview_claimed = false;
+                                                                    app.iphonemirror_active = false;
                                                                     app.iphonemirror_status = "预览窗口不可用".to_owned();
+                                                                    false
                                                                 }
                                                             }
                                                         }
                                                         Err(error) => {
+                                                            app.iphonemirror_preview_claimed = false;
+                                                            app.iphonemirror_active = false;
                                                             app.iphonemirror_status = format!("自动连接失败：{error:#}");
                                                             tracing::error!(error = %error, "Automatic iPhoneMirror session start failed");
+                                                            false
                                                         }
-                                                    }
+                                                    };
                                                     cx.notify();
-                                                });
+                                                    activated
+                                                }).unwrap_or(false);
 
-                                                if session_started {
+                                                // A session is not usable until the preview input subclass
+                                                // has been activated. Do not leave a hidden session attached
+                                                // to the HWND when that final hand-off fails.
+                                                if session_started && !activation_succeeded {
+                                                    let cleanup = cx.background_executor().spawn(async move {
+                                                        crate::airplay::stop_iphonemirror_session()
+                                                    }).await;
+                                                    if let Err(error) = cleanup {
+                                                        tracing::error!(
+                                                            error = %format!("{error:#}"),
+                                                            "Could not stop iPhoneMirror session after preview input activation failed"
+                                                        );
+                                                    }
+                                                }
+
+                                                if session_started && activation_succeeded {
                                                     for _ in 0..240 {
                                                         cx.background_executor().timer(Duration::from_millis(500)).await;
                                                         let status = cx.background_executor().spawn(async move {
