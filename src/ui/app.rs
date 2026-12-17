@@ -2161,17 +2161,16 @@ fn render_workspace(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> imp
             .gap_0()
             .child(sidebar)
             .child(preview);
+        // Right-side workspace is exclusive: render only the most recently selected page.
         if app.show_task_menu {
             row = row.child(render_task_picker(app, cx));
-        }
-        if app.show_ocr_console || app.show_task_console {
+        } else if app.show_ocr_console || app.show_task_console {
             #[cfg(windows)]
             crate::logging::startup_checkpoint("workspace: before operation console");
             row = row.child(render_operation_console(app, cx));
             #[cfg(windows)]
             crate::logging::startup_checkpoint("workspace: operation console built");
-        }
-        if app.show_quality_panel {
+        } else if app.show_quality_panel {
             row = row.child(render_quality_panel(app, cx));
         }
         row.into_any_element()
@@ -2646,6 +2645,13 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                             if bound {
                                 stop_ble();
                             } else if connected {
+                                // Connection settings replace every other workspace page.
+                                this.show_connect_panel = false;
+                                this.show_task_menu = false;
+                                this.show_ocr_console = false;
+                                this.show_task_console = false;
+                                this.show_quality_panel = false;
+                                this.show_ocr_details = false;
                                 this.show_settings = true;
                                 this.active_navigation = 3;
                                 this.active_settings_section = 1;
@@ -2666,6 +2672,8 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                             let open = !this.show_task_menu;
                             this.show_task_menu = open;
                             if open {
+                                this.show_settings = false;
+                                this.show_connect_panel = false;
                                 this.show_ocr_console = false;
                                 this.show_task_console = false;
                                 this.show_quality_panel = false;
