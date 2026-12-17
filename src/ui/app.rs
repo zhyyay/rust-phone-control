@@ -3225,6 +3225,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                                                     action.label
                                                                 )),
                                                             }
+                                                        }
                                                     } else {
                                                         app.task_panel.push_log(format!(
                                                             "汽水状态机：当前「{}」动作已发送，等待页面状态变化，不重复点击",
