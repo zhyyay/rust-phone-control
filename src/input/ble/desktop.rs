@@ -23,7 +23,7 @@ enum Command {
     Start,
     Stop,
     SetBoundDevice(Option<String>),
-    ReleaseAll(u64, u64)
+    ReleaseAll(u64, u64),
     PointerMove(u64),
     AbsolutePointerMove(f64, f64, u64, u64),
     AbsolutePointerClick(f64, f64, u64, u64),
