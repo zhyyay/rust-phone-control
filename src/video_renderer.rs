@@ -2196,19 +2196,20 @@ impl IPhoneMirrorPreviewWindow {
             );
             let region = unsafe { CreatePolygonRgn(&outline, WINDING) };
             if !region.is_invalid() {
-                // SetWindowRgn transfers region ownership only on success.
-                match unsafe { SetWindowRgn(hwnd, Some(region), true) } {
-                    Ok(()) => self.clip_size.set(Some(clip_size)),
-                    Err(error) => {
-                        let _ = unsafe { DeleteObject(region.into()) };
-                        tracing::warn!(
-                            hwnd = format!("{:#x}", self.hwnd),
-                            width,
-                            height,
-                            error = %error,
-                            "Could not apply native preview rounded clipping region"
-                        );
-                    }
+                // SetWindowRgn returns nonzero on success and zero on failure.
+                // The system takes ownership of the region only on success.
+                let result = unsafe { SetWindowRgn(hwnd, Some(region), true) };
+                if result != 0 {
+                    self.clip_size.set(Some(clip_size));
+                } else {
+                    let _ = unsafe { DeleteObject(region.into()) };
+                    tracing::warn!(
+                        hwnd = format!("{:#x}", self.hwnd),
+                        width,
+                        height,
+                        result,
+                        "Could not apply native preview rounded clipping region"
+                    );
                 }
             } else {
                 tracing::warn!(
