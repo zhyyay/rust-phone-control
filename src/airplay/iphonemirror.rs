@@ -349,10 +349,7 @@ impl IPhoneMirrorCore {
         loop {
             let (running, ready) = self.receiver_status()?;
             tracing::debug!(running, ready, "iPhoneMirror receiver readiness poll");
-            if !running {
-                bail!("iPhoneMirror WirelessHost exited before the receiver became ready");
-            }
-            if ready {
+            if receiver_readiness(running, ready)? {
                 tracing::info!(running, "iPhoneMirror AirPlay receiver is ready");
                 return Ok(());
             }
