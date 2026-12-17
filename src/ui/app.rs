@@ -1651,7 +1651,7 @@ fn render_bluetooth_panel(
                                     match this.app_settings.save() {
                                         Ok(()) => {
                                             ble::hid_backend::set_bound_device_id(Some(device_id));
-                                            this.ble_connection_status = "iPhone 已绑定，蓝牙输入已授权".to_owned();
+                                            this.ble_connection_status = "已绑定所选手机，正在等待该手机完整 HID 订阅".to_owned();
                                             tracing::info!(device = %this.app_settings.bound_ble_device_name.as_deref().unwrap_or("iPhone"), "Bluetooth HID device bound and authorized");
                                         }
                                         Err(error) => {
