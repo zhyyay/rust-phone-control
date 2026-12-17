@@ -682,7 +682,10 @@ impl Render for PhoneControlApp {
 
                                                 if session_started && activation_succeeded {
                                                     let mut consecutive_status_errors = 0u8;
-                                                    for _ in 0..240 {
+                                                    let session_started_at = Instant::now();
+                                                    let mut last_video_frames = 0u64;
+                                                    let mut last_frame_progress_at = session_started_at;
+                                                    loop {
                                                         cx.background_executor().timer(Duration::from_millis(500)).await;
                                                         let status = cx.background_executor().spawn(async move {
                                                             crate::airplay::iphonemirror_session_status()
@@ -690,6 +693,62 @@ impl Render for PhoneControlApp {
                                                         let status = match status {
                                                             Ok(status) => {
                                                                 consecutive_status_errors = 0;
+                                                                if status.video_frames > last_video_frames {
+                                                                    last_video_frames = status.video_frames;
+                                                                    last_frame_progress_at = Instant::now();
+                                                                }
+
+                                                                // Core status can succeed even after capture has stopped. Also
+                                                                // detect a stream that never produces its first frame or stops
+                                                                // advancing while the session API remains responsive.
+                                                                let frame_stalled = if last_video_frames == 0 {
+                                                                    session_started_at.elapsed() >= Duration::from_secs(15)
+                                                                } else {
+                                                                    last_frame_progress_at.elapsed() >= Duration::from_secs(6)
+                                                                };
+                                                                if status.is_terminal() || frame_stalled {
+                                                                    let reason = if status.is_terminal() {
+                                                                        format!("iPhoneMirror 会话{}", status.state_label())
+                                                                    } else {
+                                                                        "视频帧连续 6 秒没有更新".to_owned()
+                                                                    };
+                                                                    tracing::warn!(
+                                                                        state = status.state,
+                                                                        state_label = status.state_label(),
+                                                                        video_frames = status.video_frames,
+                                                                        %reason,
+                                                                        "iPhoneMirror session is no longer making progress; recovering"
+                                                                    );
+
+                                                                    let cleanup = cx.background_executor().spawn(async move {
+                                                                        crate::airplay::stop_iphonemirror_session()
+                                                                    }).await;
+                                                                    if let Err(error) = cleanup {
+                                                                        tracing::error!(
+                                                                            error = %format!("{error:#}"),
+                                                                            "Could not clean up stalled iPhoneMirror session"
+                                                                        );
+                                                                    }
+                                                                    let input_cleanup = cx.background_executor().spawn(async move {
+                                                                        rust_phone_control::input::ble::desktop::invalidate_pending_inputs_and_release_all()
+                                                                    }).await;
+                                                                    if let Err(error) = input_cleanup {
+                                                                        tracing::warn!(
+                                                                            error = %format!("{error:#}"),
+                                                                            "Could not release held BLE input after AirPlay session loss"
+                                                                        );
+                                                                    }
+                                                                    let _ = this.update(cx, |app, cx| {
+                                                                        app.iphonemirror_active = false;
+                                                                        app.iphonemirror_busy = false;
+                                                                        app.iphonemirror_preview_claimed = false;
+                                                                        app.preview_has_presented_frame = false;
+                                                                        app.preview_status = "iPhoneMirror 连接中断".to_owned();
+                                                                        app.iphonemirror_status = format!("{reason}，正在等待 iPhone 重新连接");
+                                                                        cx.notify();
+                                                                    });
+                                                                    break;
+                                                                }
                                                                 status
                                                             }
                                                             Err(error) => {
