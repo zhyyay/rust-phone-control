@@ -1026,24 +1026,41 @@ fn map_preview_delta_with_remainder(
 /// Packed as four u16s: surface width/height, frame width/height.
 static NATIVE_PREVIEW_GEOMETRY: AtomicU64 = AtomicU64::new(0);
 
+fn reset_native_preview_geometry() {
+    NATIVE_PREVIEW_GEOMETRY.store(0, Ordering::Release);
+    NATIVE_PREVIEW_DELTA_REMAINDER.with(|cell| cell.set((0.0, 0.0)));
+}
+
 pub(crate) fn update_native_preview_geometry(
     surface_width: i32,
     surface_height: i32,
     frame_width: u32,
     frame_height: u32,
 ) {
-    if surface_width <= 0 || surface_height <= 0 || frame_width == 0 || frame_height == 0 {
+    if surface_width <= 0
+        || surface_height <= 0
+        || frame_width == 0
+        || frame_height == 0
+        || surface_width > u16::MAX as i32
+        || surface_height > u16::MAX as i32
+        || frame_width > u16::MAX as u32
+        || frame_height > u16::MAX as u32
+    {
+        reset_native_preview_geometry();
         return;
     }
-    let packed = ((surface_width as u64 & 0xffff) << 48)
-        | ((surface_height as u64 & 0xffff) << 32)
-        | ((frame_width as u64 & 0xffff) << 16)
-        | (frame_height as u64 & 0xffff);
-    NATIVE_PREVIEW_GEOMETRY.store(packed, Ordering::Relaxed);
+    let packed = ((surface_width as u64) << 48)
+        | ((surface_height as u64) << 32)
+        | ((frame_width as u64) << 16)
+        | frame_height as u64;
+    let previous = NATIVE_PREVIEW_GEOMETRY.swap(packed, Ordering::AcqRel);
+    if previous != packed {
+        NATIVE_PREVIEW_DELTA_REMAINDER.with(|cell| cell.set((0.0, 0.0)));
+    }
 }
 
 fn native_preview_geometry() -> Option<(u32, u32, u32, u32)> {
-    let packed = NATIVE_PREVIEW_GEOMETRY.load(Ordering::Relaxed);
+    let packed = NATIVE_PREVIEW_GEOMETRY.load(Ordering::Acquire);
     if packed == 0 {
         return None;
     }
@@ -2737,6 +2754,7 @@ fn ensure_swap_chain_with_recovery(hwnd: HWND, width: u32, height: u32) -> anyho
 /// resources. On restore, sync_native_video_surface reuses the child and
 /// ensure_swap_chain creates a fresh chain for the new non-zero dimensions.
 fn suspend_native_video_surface() {
+    reset_native_preview_geometry();
     NATIVE_VIDEO_CHILD_HWND.with(|child_cell| {
         let child_raw = child_cell.get();
         NATIVE_VIDEO_CHILD_BOUNDS.with(|bounds| bounds.set(None));
@@ -2782,6 +2800,7 @@ pub(crate) fn hide_native_video_surface() {
 /// Destroy only the native child owned by this module; the GPUI parent is borrowed.
 pub(crate) fn destroy_native_video_surface() -> bool {
     reset_recovery_lifecycle_state();
+    reset_native_preview_geometry();
     NATIVE_VIDEO_CHILD_HWND.with(|child_cell| {
         let child_raw = child_cell.get();
 
