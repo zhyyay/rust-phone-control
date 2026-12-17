@@ -4426,6 +4426,22 @@ float4 PSMain(VertexOutput input) : SV_Target {{
     }
 }
 
+/// Clear context-held COM references before the device's owned resources are dropped.
+///
+/// The immediate context can retain references to bound render targets and shader
+/// resources even after the corresponding Rust fields are set to None. Clearing
+/// the context here makes teardown and device replacement release those bindings
+/// deterministically on the device-owning thread.
+impl Drop for D3d11Device {
+    fn drop(&mut self) {
+        // SAFETY: this renderer is !Send/!Sync and is dropped on its owning thread.
+        unsafe {
+            self.immediate_context.ClearState();
+        }
+        tracing::debug!("D3D11 immediate context state cleared before device teardown");
+    }
+}
+
 /// Shared full-screen triangle shader. Texture V is inverted because D3D's
 /// clip-space Y axis points upward while decoded video rows are top-down.
 const VIDEO_VERTEX_PIXEL_SHADER_SOURCE: &[u8] = br#"
