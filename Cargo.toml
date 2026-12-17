@@ -58,6 +58,11 @@ debug = 1
 lto = "thin"
 codegen-units = 1
 
+[target.'cfg(windows)'.build-dependencies]
+# Embeds assets/mirrordesk-v3.ico into the .exe so the Windows taskbar,
+# Alt+Tab and Explorer show the 投屏 MirrorDesk logo.
+winres = "0.1"
+
 [target.'cfg(windows)'.dependencies]
 image = "0.25"
 opencv = { version = "0.102.0", default-features = false, features = ["imgcodecs", "imgproc"] }

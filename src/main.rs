@@ -42,11 +42,19 @@ fn main() -> Result<()> {
         logging::startup_checkpoint("gpui: window-close observer registered");
 
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(size(px(1540.), px(900.)), cx)),
+            // Open large (but not maximized) so the mirrored screen fills
+            // as much of the window as possible.
+            window_bounds: Some(WindowBounds::centered(size(px(1440.), px(880.)), cx)),
+            icon: window_icon(),
             ..Default::default()
         };
         logging::startup_checkpoint("gpui: opening window");
         open_window(options, cx, |window, cx| {
+            // Give the HWND a real title without touching the titlebar chrome:
+            // an untitled GPUI window is invisible to window enumeration /
+            // screen capture tooling, but TitlebarOptions with
+            // appears_transparent would hide the Windows caption buttons.
+            window.set_window_title("投屏 MirrorDesk");
             // Record whether the OS/user explicitly requested this window to close.
             window.on_window_should_close(cx, |_, _| {
                 tracing::warn!("GPUI main-window close requested");
@@ -70,4 +78,19 @@ fn main() -> Result<()> {
         tracing::info!("Process shutdown: AirPlay receiver stop completed");
     }
     Ok(())
+}
+
+/// The app logo as a window icon. On Windows the taskbar button takes its
+/// icon from the executable resource embedded by build.rs; this covers the
+/// window itself and other platforms.
+#[cfg(windows)]
+fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
+    image::load_from_memory(include_bytes!("../assets/mirrordesk-logo-v4-256.png"))
+        .ok()
+        .map(|logo| std::sync::Arc::new(logo.to_rgba8()))
+}
+
+#[cfg(not(windows))]
+fn window_icon() -> Option<std::sync::Arc<gpui::RgbaImage>> {
+    None
 }

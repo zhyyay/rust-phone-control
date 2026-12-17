@@ -154,11 +154,13 @@ fn fit_phone_preview_bounds(
 ) -> PreviewSurfaceBounds {
     let source_width = frame_width.max(1) as f32;
     let source_height = frame_height.max(1) as f32;
-    // Use the full available preview stage. A fixed 420x820 DIP cap made the
-    // phone image look artificially small in the main workspace on larger
-    // windows; aspect-fit alone is enough to prevent stretching or cropping.
-    let available_width = stage.width.max(1) as f32;
-    let available_height = stage.height.max(1) as f32;
+    // Aspect-fit inside the stage with a margin on every side, so the phone
+    // image never touches the panel borders (in landscape it used to sit
+    // flush against the left/right border lines, which looked cramped and
+    // made the corners hard to judge).
+    const PREVIEW_MARGIN: i32 = 12;
+    let available_width = (stage.width - PREVIEW_MARGIN * 2).max(1) as f32;
+    let available_height = (stage.height - PREVIEW_MARGIN * 2).max(1) as f32;
     let fit_scale = (available_width / source_width)
         .min(available_height / source_height);
     let width = (source_width * fit_scale).round().max(1.0) as i32;
@@ -843,21 +845,20 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                 .items_center()
                 .gap_2()
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(32.))
-                        .h(px(32.))
-                        .bg(gpui_kit::rgb(0x2563EB))
-                        .child(Label::new("i")),
+                    gpui::img(std::sync::Arc::new(gpui::Image::from_bytes(
+                        gpui::ImageFormat::Png,
+                        include_bytes!("../../assets/mirrordesk-logo-v4-256.png").to_vec(),
+                    )))
+                    .w(px(36.))
+                    .h(px(36.))
+                    .rounded(px(8.)),
                 )
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .gap_0()
-                        .child(div().text_color(gpui_kit::rgb(0x111827)).text_size(px(16.)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("Rust Phone Control")))
+                        .child(div().text_color(gpui_kit::rgb(0x111827)).text_size(px(16.)).font_weight(gpui::FontWeight::SEMIBOLD).child(Label::new("投屏 MirrorDesk")))
                         .child(div().text_color(gpui_kit::rgb(0x6B7280)).text_size(px(11.)).child(Label::new("无线设备连接与屏幕镜像"))),
                 ),
         )
@@ -2320,7 +2321,7 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
         .items_center()
         .justify_between()
         .gap_2()
-        .h(px(42.))
+        .h(px(38.))
         .px_3()
         .bg(gpui_kit::rgb(0xFFFFFF))
         .border_b_1()
@@ -4094,6 +4095,12 @@ fn preview_panel_for_app(app: &PhoneControlApp) -> impl IntoElement {
             if let Ok(preview) = preview_window.lock() {
                 if let Some(preview) = preview.as_ref() {
                     if let Some(phone) = phone_bounds {
+                        crate::video_renderer::update_native_preview_geometry(
+                            phone.width,
+                            phone.height,
+                            frame_width,
+                            frame_height,
+                        );
                         let _ = preview.set_bounds(
                             phone.x, phone.y, phone.width.max(1), phone.height.max(1), visible,
                         );

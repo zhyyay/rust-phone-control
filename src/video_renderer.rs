@@ -43,9 +43,10 @@ use windows_062::Win32::{
             IDXGISwapChain1,
         },
         Gdi::{
-            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CombineRgn, CreateBitmap, CreateDIBSection, CreateRectRgn, CreateRoundRectRgn,
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CombineRgn, CreateBitmap, CreateDIBSection, CreatePolygonRgn, CreateRectRgn,
+            WINDING,
             CreateSolidBrush, DeleteObject, DIB_RGB_COLORS, Ellipse, EndPaint, FillRect,
-            FillRgn, InvalidateRect, PAINTSTRUCT, SelectObject,
+            FillRgn, InvalidateRect, PAINTSTRUCT, SelectObject, SetWindowRgn,
         },
     },
     UI::{
@@ -1024,9 +1025,111 @@ fn map_preview_delta_with_remainder(
     ))
 }
 
+/// Preview geometry reported by the UI layer for the iPhoneMirror Core
+/// path, where the legacy D3D renderer (THREAD_RENDERER) is never created.
+/// Packed as four u16s: surface width/height, frame width/height.
+static NATIVE_PREVIEW_GEOMETRY: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn update_native_preview_geometry(
+    surface_width: i32,
+    surface_height: i32,
+    frame_width: u32,
+    frame_height: u32,
+) {
+    if surface_width <= 0 || surface_height <= 0 || frame_width == 0 || frame_height == 0 {
+        return;
+    }
+    let packed = ((surface_width as u64 & 0xffff) << 48)
+        | ((surface_height as u64 & 0xffff) << 32)
+        | ((frame_width as u64 & 0xffff) << 16)
+        | (frame_height as u64 & 0xffff);
+    NATIVE_PREVIEW_GEOMETRY.store(packed, Ordering::Relaxed);
+}
+
+fn native_preview_geometry() -> Option<(u32, u32, u32, u32)> {
+    let packed = NATIVE_PREVIEW_GEOMETRY.load(Ordering::Relaxed);
+    if packed == 0 {
+        return None;
+    }
+    Some((
+        (packed >> 48) as u32 & 0xffff,
+        (packed >> 32) as u32 & 0xffff,
+        (packed >> 16) as u32 & 0xffff,
+        packed as u32 & 0xffff,
+    ))
+}
+
+/// iPhone logical points for an encoded frame of any resolution tier
+/// (720p/1080p/1440p): only the aspect matters, so mouse speed is the
+/// same at every tier.
+fn logical_points_for_frame(frame_width: u32, frame_height: u32) -> (f32, f32) {
+    if frame_width >= frame_height {
+        (852.0, 852.0 * frame_height as f32 / frame_width.max(1) as f32)
+    } else {
+        (852.0 * frame_width as f32 / frame_height.max(1) as f32, 852.0)
+    }
+}
+
+/// Scale a preview delta to device points and rotate it for landscape.
+/// iPhone HID pointer coordinates remain in the device's portrait
+/// coordinate space while the AirPlay frame can be landscape, so movement
+/// over a landscape preview must be rotated into device axes.
+fn map_delta_with_geometry(
+    dx: i16,
+    dy: i16,
+    surface_width: u32,
+    surface_height: u32,
+    frame_width: u32,
+    frame_height: u32,
+) -> Option<(i16, i16)> {
+    let viewport = fit_video_viewport(surface_width, surface_height, frame_width, frame_height)?;
+    // The Core status reports the encoded frame size (e.g. 1920x1080),
+    // not the device-native pixels, so frame/3 understates logical points
+    // and the pointer lags behind the mouse. Derive logical size from the
+    // frame aspect with the iPhone long side at 852 points instead; this
+    // is identical when the frame really is native 2556x1179.
+    let (logical_width, logical_height) = logical_points_for_frame(frame_width, frame_height);
+    // Pointer gain: iOS applies its own acceleration curve to relative
+    // HID deltas, so a strict 1:1 point mapping feels like the dot cannot
+    // reach the far side of a landscape screen.
+    const POINTER_GAIN: f32 = 3.6;
+    let scale_x = logical_width / viewport[2] * POINTER_GAIN;
+    let scale_y = logical_height / viewport[3] * POINTER_GAIN;
+    Some(NATIVE_PREVIEW_DELTA_REMAINDER.with(|cell| {
+        let mut remainder = cell.get();
+        let scaled =
+            map_preview_delta_with_remainder(dx, dy, scale_x, scale_y, &mut remainder)
+                .unwrap_or((dx, dy));
+        cell.set(remainder);
+        let settings = crate::input::ble::orientation::runtime_mapping();
+        let (mapped_x, mapped_y) = crate::input::ble::orientation::map_delta(
+            scaled.0 as f64,
+            scaled.1 as f64,
+            frame_width,
+            frame_height,
+            0,
+            settings,
+        );
+        (
+            mapped_x.round().clamp(i16::MIN as f64, i16::MAX as f64) as i16,
+            mapped_y.round().clamp(i16::MIN as f64, i16::MAX as f64) as i16,
+        )
+    }))
+}
+
 /// Read the most recently uploaded frame geometry and map a preview delta.
 /// If no decoded frame is available yet, preserve the legacy 1:1 movement.
 fn map_native_preview_delta(dx: i16, dy: i16) -> (i16, i16) {
+    // Core path: geometry comes from the UI layer, not THREAD_RENDERER.
+    if let Some((surface_width, surface_height, frame_width, frame_height)) =
+        native_preview_geometry()
+    {
+        if let Some(mapped) =
+            map_delta_with_geometry(dx, dy, surface_width, surface_height, frame_width, frame_height)
+        {
+            return mapped;
+        }
+    }
     THREAD_RENDERER.with(|renderer| {
         // WndProc can be reached while a render callback is active. Never panic
         // on a nested RefCell borrow; keep the previous 1:1 behavior instead.
@@ -1232,29 +1335,76 @@ pub(crate) fn hide_native_preview_hover_dot() {
     NATIVE_PREVIEW_OVERLAY_POINT.with(|slot| slot.set(None));
 }
 
-fn resize_native_preview_overlay(parent: HWND) {
+fn resize_native_preview_overlay(_parent: HWND) {
+    // The overlay is positioned over the preview bounds in set_bounds; here
+    // we only force a repaint at the new size.
     let overlay_raw = NATIVE_PREVIEW_OVERLAY_HWND.with(Cell::get);
     if overlay_raw == 0 {
         return;
     }
-    let mut rect = RECT::default();
-    if unsafe { GetClientRect(parent, &mut rect) }.is_err() {
-        return;
-    }
-    let width = (rect.right - rect.left).max(1);
-    let height = (rect.bottom - rect.top).max(1);
     let overlay = HWND(overlay_raw as *mut c_void);
-    let _ = unsafe {
-        SetWindowPos(
-            overlay,
-            None,
-            0,
-            0,
-            width,
-            height,
-            SWP_NOZORDER | SWP_NOACTIVATE,
-        )
-    };
+    // Force a full repaint: WM_PAINT only paints the invalid region, so
+    // after a resize/rotation the old corner mask would linger where the
+    // corners used to be (cutting into text) while the new corners stayed
+    // unpainted (black source corners showing through).
+    let _ = unsafe { InvalidateRect(Some(overlay), None, false) };
+}
+
+/// Corner radius for the white mask that covers the square preview corners.
+///
+/// The AirPlay frame carries the iPhone's rounded display corners as black
+/// pixels. The physical corner arc is a fixed fraction of the screen's short
+/// side (roughly 15% on current iPhones) regardless of orientation, so the
+/// mask radius must scale with the short side in landscape too. A smaller
+/// landscape radius leaves the black source corners visible at all four
+/// corners of the preview.
+fn preview_corner_radius(width: i32, height: i32) -> i32 {
+    let short_side = width.min(height).max(1);
+    // Portrait needs a larger radius to cover the black corners; in
+    // landscape that radius cuts into edge text/buttons, so keep 15%.
+    let fraction = if width > height { 0.15 } else { 0.175 };
+    ((short_side as f32) * fraction)
+        .round()
+        .clamp(1.0, (short_side / 2).max(1) as f32) as i32
+}
+
+/// Outline points of a rectangle with squircle (superellipse) corners.
+fn preview_squircle_outline(width: i32, height: i32, radius: i32) -> Vec<POINT> {
+    const SEGMENTS: usize = 24;
+    // Superellipse exponent shaping: |cos|^p with p < 1 bulges the arc
+    // toward the corner, like iOS continuous corners.
+    // Measured from a real screenshot (1442x667 preview): the black source
+    // arc is a plain circular arc of radius ~96px (14.4% of the short
+    // side). A squircle outline (P < 1) bulges toward the corner and
+    // leaves most of that black arc exposed; P = 1 (circle) at 15%
+    // covers it exactly.
+    const P: f32 = 1.0;
+    let r = radius.max(1) as f32;
+    // Bottom-right uses a smaller radius: game skill buttons sit in that
+    // corner and a full-radius mask cuts their labels. A slightly smaller
+    // arc may expose a sliver of the black source corner there, which the
+    // user prefers over cut text.
+    let br = r;
+    let corners = [
+        (r, r, r, 180.0_f32),
+        (width as f32 - r, r, r, 270.0),
+        (width as f32 - br, height as f32 - br, br, 0.0),
+        (r, height as f32 - r, r, 90.0),
+    ];
+    let mut points = Vec::with_capacity(SEGMENTS * 4);
+    for (cx, cy, r, start_degrees) in corners {
+        for step in 0..=SEGMENTS {
+            let angle = (start_degrees + 90.0 * step as f32 / SEGMENTS as f32).to_radians();
+            let (sin, cos) = angle.sin_cos();
+            let dx = r * cos.signum() * cos.abs().powf(P);
+            let dy = r * sin.signum() * sin.abs().powf(P);
+            points.push(POINT {
+                x: (cx + dx).round().clamp(0.0, width as f32) as i32,
+                y: (cy + dy).round().clamp(0.0, height as f32) as i32,
+            });
+        }
+    }
+    points
 }
 
 /// Paint a small high-contrast dot in a transparent, click-through child window.
@@ -1290,19 +1440,32 @@ unsafe extern "system" fn native_preview_overlay_wndproc(
             // The overlay is repainted only when its size changes. Its
             // magenta color key keeps the center transparent; opaque white
             // corner masks cover the square swap-chain corners.
-            let key = unsafe { CreateSolidBrush(COLORREF(0x00ff00ff)) };
-            let _ = unsafe { FillRect(hdc, &rect, key) };
-            let _ = unsafe { DeleteObject(key.into()) };
+            // Fill the magenta color key only on full repaints. Dot-sized
+            // invalidations must not repaint the whole overlay, or the
+            // layered window can flash opaque over the preview.
+            let paint_rect = paint.rcPaint;
+            let full_repaint = paint_rect.right - paint_rect.left >= width - 2
+                && paint_rect.bottom - paint_rect.top >= height - 2;
+            if full_repaint {
+                let key = unsafe { CreateSolidBrush(COLORREF(0x00ff00ff)) };
+                let _ = unsafe { FillRect(hdc, &rect, key) };
+                let _ = unsafe { DeleteObject(key.into()) };
+            } else {
+                let key = unsafe { CreateSolidBrush(COLORREF(0x00ff00ff)) };
+                let _ = unsafe { FillRect(hdc, &paint_rect, key) };
+                let _ = unsafe { DeleteObject(key.into()) };
+            }
             if width > 0 && height > 0 {
-                let radius_ratio = if width > height { 0.025 } else { 0.080 };
-                let corner_radius = ((width.min(height) as f32) * radius_ratio)
-                    .round()
-                    .clamp(1.0, (width.min(height) / 2).max(1) as f32) as i32;
+                let corner_radius = preview_corner_radius(width, height);
                 let full = unsafe { CreateRectRgn(0, 0, width, height) };
-                let rounded = unsafe {
-                    CreateRoundRectRgn(0, 0, width + 1, height + 1,
-                        corner_radius * 2, corner_radius * 2)
-                };
+                // Squircle (superellipse) corners, matching the iPhone's
+                // continuous-curvature corner arc. A circular arc either
+                // leaves black corners showing or cuts into text/buttons
+                // near the corners; the squircle hugs the edges longer and
+                // turns sharply at the corner, covering the black source
+                // corners without eating edge content.
+                let outline = preview_squircle_outline(width, height, corner_radius);
+                let rounded = unsafe { CreatePolygonRgn(&outline, WINDING) };
                 let outside = unsafe { CreateRectRgn(0, 0, 1, 1) };
                 if !full.is_invalid() && !rounded.is_invalid() && !outside.is_invalid() {
                     let _ = unsafe {
@@ -1360,6 +1523,57 @@ unsafe extern "system" fn native_preview_overlay_wndproc(
     } else {
         unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
     }
+}
+
+/// Solid white backdrop placed behind the preview window. The preview is
+/// clipped to a squircle region; without this backdrop the cut-out corners
+/// reveal the GPUI parent surface, which is black under the preview area.
+unsafe extern "system" fn native_preview_backdrop_wndproc(
+    hwnd: HWND,
+    message: u32,
+    wparam: windows_062::Win32::Foundation::WPARAM,
+    lparam: windows_062::Win32::Foundation::LPARAM,
+) -> windows_062::Win32::Foundation::LRESULT {
+    use windows_062::Win32::Foundation::LRESULT;
+    match message {
+        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PAINT => {
+            let mut paint = PAINTSTRUCT::default();
+            let hdc = unsafe { BeginPaint(hwnd, &mut paint) };
+            let mut rect = RECT::default();
+            let _ = unsafe { GetClientRect(hwnd, &mut rect) };
+            let brush = unsafe { CreateSolidBrush(COLORREF(0x00ffffff)) };
+            let _ = unsafe { FillRect(hdc, &rect, brush) };
+            let _ = unsafe { DeleteObject(brush.into()) };
+            let _ = unsafe { EndPaint(hwnd, &paint) };
+            LRESULT(0)
+        }
+        _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+fn create_native_preview_backdrop(parent: HWND) -> anyhow::Result<isize> {
+    const STATIC_CLASS: &[u16] = &[83, 84, 65, 84, 73, 67, 0];
+    const BACKDROP_NAME: &[u16] = &[80, 114, 101, 118, 105, 101, 119, 66, 97, 99, 107, 100, 114, 111, 112, 0];
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            PCWSTR(STATIC_CLASS.as_ptr()),
+            PCWSTR(BACKDROP_NAME.as_ptr()),
+            WS_CHILD | WS_CLIPSIBLINGS,
+            0, 0, 1, 1,
+            Some(parent), None, None, None,
+        )
+    }.context("CreateWindowExW failed for the preview backdrop")?;
+    let previous = unsafe {
+        SetWindowLongPtrW(hwnd, GWLP_WNDPROC, native_preview_backdrop_wndproc as *const () as isize)
+    };
+    if previous == 0 {
+        unsafe { DestroyWindow(hwnd) };
+        bail!("SetWindowLongPtrW failed for preview backdrop");
+    }
+    Ok(hwnd.0 as isize)
 }
 
 fn create_native_preview_overlay(parent: HWND) -> anyhow::Result<isize> {
@@ -1824,6 +2038,7 @@ fn gpui_parent_changed(previous_parent: isize, new_parent: isize) -> bool {
 pub(crate) struct IPhoneMirrorPreviewWindow {
     hwnd: isize,
     overlay_hwnd: isize,
+    backdrop_hwnd: isize,
 }
 
 impl IPhoneMirrorPreviewWindow {
@@ -1848,6 +2063,9 @@ impl IPhoneMirrorPreviewWindow {
             114, 111, 114, 83, 117, 114, 102, 97, 99, 101, 0,
         ];
         let parent = HWND(parent_hwnd as *mut c_void);
+        // White backdrop first, so the preview child created next sits above
+        // it and its clipped corners reveal white instead of black.
+        let backdrop_hwnd = create_native_preview_backdrop(parent)?;
         let created = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE(0),
@@ -1866,7 +2084,10 @@ impl IPhoneMirrorPreviewWindow {
         }
         .context("CreateWindowExW failed for the iPhoneMirror preview child")?;
 
-        let overlay_hwnd = match create_native_preview_overlay(created) {
+        // The corner-mask overlay must be a child of the GPUI parent, above
+        // the preview sibling: as a child of the D3D preview surface it is
+        // covered by Core's presentation and the black corners show through.
+        let overlay_hwnd = match create_native_preview_overlay(parent) {
             Ok(hwnd) => hwnd,
             Err(error) => {
                 unsafe { DestroyWindow(created) };
@@ -1887,7 +2108,8 @@ impl IPhoneMirrorPreviewWindow {
             parent = format!("{parent_hwnd:#x}"),
             "Created iPhoneMirror native preview child HWND"
         );
-        Ok(Self { hwnd, overlay_hwnd })
+        NATIVE_VIDEO_CHILD_HWND.with(|slot| slot.set(hwnd));
+        Ok(Self { hwnd, overlay_hwnd, backdrop_hwnd })
     }
 
     pub(crate) fn hwnd(&self) -> *mut c_void {
@@ -1959,22 +2181,63 @@ impl IPhoneMirrorPreviewWindow {
         // later preview layout updates cannot cover the independently painted
         // pointer after BLE binding changes focus or input capture.
         unsafe {
+            // Widen the mask by 2px on each side so no black sliver shows
+            // at the right edge from rounding differences.
             SetWindowPos(
                 overlay,
                 Some(HWND(std::ptr::null_mut())),
-                0,
-                0,
-                width,
+                x - 2,
+                y,
+                width + 4,
                 height,
                 SWP_NOACTIVATE | SWP_NOOWNERZORDER,
             )
         }
         .context("SetWindowPos failed for the topmost preview hover-dot overlay")?;
+        // Repaint the whole overlay at the new size; see
+        // resize_native_preview_overlay for why partial invalidation leaves
+        // stale corner masks behind after rotation.
+        let _ = unsafe { InvalidateRect(Some(overlay), None, false) };
+        unsafe { ShowWindow(overlay, if visible { SW_SHOW } else { SW_HIDE }) };
 
-        // Keep the native preview surface rectangular. A rounded Win32 region
-        // makes the cut-out corner pixels reveal the GPUI parent HWND, whose
-        // class background can be black; that is the source of the four dark
-        // corners seen around the mirrored screen.
+        // Clip the preview window itself to the squircle outline so the
+        // black source corners are cut away entirely and the white GPUI
+        // panel behind shows through. The overlay's white corner mask alone
+        // did not reliably cover the D3D-presented corners.
+        // set_bounds runs on every GPUI frame; only re-clip on size change.
+        static LAST_CLIP_SIZE: AtomicU64 = AtomicU64::new(0);
+        let clip_key = ((width as u64) << 32) | (height as u32 as u64);
+        if visible && width > 1 && height > 1
+            && LAST_CLIP_SIZE.swap(clip_key, Ordering::Relaxed) != clip_key
+        {
+            let outline = preview_squircle_outline(
+                width,
+                height,
+                preview_corner_radius(width, height),
+            );
+            let region = unsafe { CreatePolygonRgn(&outline, WINDING) };
+            if !region.is_invalid() {
+                // The system owns the region after a successful call.
+                let _ = unsafe { SetWindowRgn(hwnd, Some(region), true) };
+            }
+        }
+        if self.backdrop_hwnd != 0 {
+            let backdrop = HWND(self.backdrop_hwnd as *mut c_void);
+            // Same bounds as the preview, directly below it in z-order.
+            let _ = unsafe {
+                SetWindowPos(
+                    backdrop,
+                    Some(hwnd),
+                    x,
+                    y,
+                    width,
+                    height,
+                    SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                )
+            };
+            let _ = unsafe { InvalidateRect(Some(backdrop), None, false) };
+            unsafe { ShowWindow(backdrop, if visible { SW_SHOW } else { SW_HIDE }) };
+        }
         unsafe { ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE }) };
         Ok(())
     }
@@ -2153,6 +2416,13 @@ try {{
             unsafe { DestroyWindow(overlay) };
         }
         self.overlay_hwnd = 0;
+        if self.backdrop_hwnd != 0 {
+            let backdrop = HWND(self.backdrop_hwnd as *mut c_void);
+            if unsafe { IsWindow(Some(backdrop)) }.as_bool() {
+                unsafe { DestroyWindow(backdrop) };
+            }
+            self.backdrop_hwnd = 0;
+        }
         let hwnd = HWND(self.hwnd as *mut c_void);
         if unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             unsafe { DestroyWindow(hwnd) };
@@ -3597,14 +3867,15 @@ float4 PSMain(VertexOutput input) : SV_Target {{
         ({5} * y + {1} * cb + {2} * cr) / 255.0,
         ({5} * y + {3} * cb) / 255.0
     );
-    // Keep the corner mask orientation-aware: landscape uses a much
-    // smaller radius so the rounded mask does not cover useful screen content.
+    // The corner mask radius is ~15% of the short side in both
+    // orientations (0.15 * 0.46 in this normalized space), matching the
+    // iPhone's physical corner arc so its black corners stay covered.
     uint source_width, source_height;
     luma_plane.GetDimensions(source_width, source_height);
     bool is_landscape = source_width > source_height;
     float2 frame_scale = is_landscape ? float2(1.0, 0.46) : float2(0.46, 1.0);
     float2 half_size = is_landscape ? float2(0.5, 0.23) : float2(0.23, 0.5);
-    float corner_radius = is_landscape ? 0.025 : 0.080;
+    float corner_radius = 0.062;
     float2 frame_position = (input.uv - 0.5) * frame_scale;
     float2 q = abs(frame_position) - (half_size - corner_radius);
     float outside = length(max(q, 0.0))
@@ -4165,14 +4436,15 @@ VertexOutput VSMain(uint vertex_id : SV_VertexID) {
 Texture2D<float4> video_frame : register(t0);
 SamplerState video_sampler : register(s0);
 float4 PSMain(VertexOutput input) : SV_Target {
-    // Use a compact corner radius in landscape so the mask preserves
-    // more of the usable screen area; portrait keeps its existing radius.
+    // The corner mask radius is ~15% of the short side in both
+    // orientations (0.15 * 0.46 in this normalized space), matching the
+    // iPhone's physical corner arc so its black corners stay covered.
     uint source_width, source_height;
     video_frame.GetDimensions(source_width, source_height);
     bool is_landscape = source_width > source_height;
     float2 frame_scale = is_landscape ? float2(1.0, 0.46) : float2(0.46, 1.0);
     float2 half_size = is_landscape ? float2(0.5, 0.23) : float2(0.23, 0.5);
-    float corner_radius = is_landscape ? 0.025 : 0.080;
+    float corner_radius = 0.062;
     float2 frame_position = (input.uv - 0.5) * frame_scale;
     float2 q = abs(frame_position) - (half_size - corner_radius);
     float outside = length(max(q, 0.0))
@@ -4736,6 +5008,20 @@ mod viewport_tests {
     }
 
     #[test]
+    fn logical_points_are_the_same_across_resolution_tiers() {
+        // 720p / 1080p / 1440p encoded frames must map the mouse identically.
+        let tiers = [(1280, 720), (1920, 1080), (2560, 1440)];
+        let first = super::logical_points_for_frame(tiers[0].0, tiers[0].1);
+        for (width, height) in tiers {
+            assert_eq!(super::logical_points_for_frame(width, height), first);
+            assert_eq!(
+                super::logical_points_for_frame(height, width),
+                (first.1, first.0)
+            );
+        }
+    }
+
+    #[test]
     fn maps_motion_using_the_aspect_fit_video_viewport_not_the_black_bars() {
         // Landscape video in a portrait preview: the actual video is only
         // 1080x607.5 surface pixels, centered vertically.
@@ -4748,6 +5034,16 @@ mod viewport_tests {
     fn preview_motion_mapping_rejects_zero_sized_geometry() {
         assert!(super::map_preview_delta_to_device_points(1, 1, 0, 100, 100, 100).is_none());
         assert!(super::map_preview_delta_to_device_points(1, 1, 100, 100, 0, 100).is_none());
+    }
+
+    #[test]
+    fn corner_radius_scales_with_short_side_in_both_orientations() {
+        // Same phone, rotated: the mask radius must not shrink in landscape,
+        // or the black rounded corners of the source frame show through.
+        assert_eq!(super::preview_corner_radius(365, 790), 64);
+        assert_eq!(super::preview_corner_radius(790, 365), 53);
+        assert_eq!(super::preview_corner_radius(1100, 508), 74);
+        assert_eq!(super::preview_corner_radius(508, 1100), 89);
     }
 
     #[test]

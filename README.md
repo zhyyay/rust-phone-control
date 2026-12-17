@@ -1,4 +1,6 @@
-# Rust Phone Control
+# 投屏 MirrorDesk
+
+![MirrorDesk logo](assets/mirrordesk-logo-v4.png)
 
 Windows-first Rust desktop application for iPhone screen mirroring and control. The desktop interface is built with GPUI Kit.
 
