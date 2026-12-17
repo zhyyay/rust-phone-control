@@ -682,6 +682,7 @@ impl Render for PhoneControlApp {
 
                                                 if session_started && activation_succeeded {
                                                     let mut consecutive_status_errors = 0u8;
+                                                    let mut last_video_frames = 0u64;
                                                     loop {
                                                         cx.background_executor().timer(Duration::from_millis(500)).await;
                                                         let status = cx.background_executor().spawn(async move {
