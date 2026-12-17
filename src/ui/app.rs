@@ -681,12 +681,56 @@ impl Render for PhoneControlApp {
                                                 }
 
                                                 if session_started && activation_succeeded {
+                                                    let mut consecutive_status_errors = 0u8;
                                                     for _ in 0..240 {
                                                         cx.background_executor().timer(Duration::from_millis(500)).await;
                                                         let status = cx.background_executor().spawn(async move {
                                                             crate::airplay::iphonemirror_session_status()
                                                         }).await;
-                                                        let Ok(status) = status else { break; };
+                                                        let status = match status {
+                                                            Ok(status) => {
+                                                                consecutive_status_errors = 0;
+                                                                status
+                                                            }
+                                                            Err(error) => {
+                                                                consecutive_status_errors = consecutive_status_errors.saturating_add(1);
+                                                                tracing::warn!(
+                                                                    consecutive_status_errors,
+                                                                    error = %format!("{error:#}"),
+                                                                    "iPhoneMirror session status poll failed"
+                                                                );
+                                                                if consecutive_status_errors < 3 {
+                                                                    continue;
+                                                                }
+
+                                                                // A single failed status query can be transient. After three
+                                                                // consecutive failures, retire the stale session so discovery
+                                                                // polling can create a fresh session when the phone reconnects.
+                                                                let cleanup = cx.background_executor().spawn(async move {
+                                                                    crate::airplay::stop_iphonemirror_session()
+                                                                }).await;
+                                                                if let Err(error) = cleanup {
+                                                                    tracing::error!(
+                                                                        error = %format!("{error:#}"),
+                                                                        "Could not clean up disconnected iPhoneMirror session"
+                                                                    );
+                                                                }
+                                                                let _ = this.update(cx, |app, cx| {
+                                                                    app.iphonemirror_active = false;
+                                                                    app.iphonemirror_busy = false;
+                                                                    app.iphonemirror_preview_claimed = false;
+                                                                    app.preview_has_presented_frame = false;
+                                                                    app.preview_status = "iPhoneMirror 连接中断".to_owned();
+                                                                    app.iphonemirror_status = "连接中断，正在等待 iPhone 重新连接".to_owned();
+                                                                    cx.notify();
+                                                                });
+                                                                tracing::warn!(
+                                                                    device_name,
+                                                                    "iPhoneMirror session retired after repeated status failures"
+                                                                );
+                                                                break;
+                                                            }
+                                                        };
                                                         let _ = this.update(cx, |app, cx| {
                                                             if app.iphonemirror_active {
                                                                 app.preview_status = if status.video_frames > 0 {
