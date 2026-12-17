@@ -425,7 +425,7 @@ impl BleHidService {
             // Start the native operation while transitions are excluded. The lock is
             // released before awaiting so WinRT callbacks can make progress.
             let client = self.target_subscribed_client(&self.mouse_report)?;
-            self.mouse_report.NotifyValueAsync(&buffer, &client)?
+            self.mouse_report.NotifyValueForSubscribedClientAsync(&buffer, &client)?
         };
         let results = match notification.await {
             Ok(results) => results,
@@ -478,7 +478,7 @@ impl BleHidService {
             *self.absolute_mouse_state.lock().unwrap_or_else(|p| p.into_inner()) =
                 report_bytes.to_vec();
             let client = self.target_subscribed_client(&self.absolute_mouse_report)?;
-            self.absolute_mouse_report.NotifyValueAsync(&buffer, &client)?
+            self.absolute_mouse_report.NotifyValueForSubscribedClientAsync(&buffer, &client)?
         };
         let results = match notification.await {
             Ok(results) => results,
@@ -523,7 +523,7 @@ impl BleHidService {
                 .lock()
                 .unwrap_or_else(|p| p.into_inner()) = report_bytes.to_vec();
             let client = self.target_subscribed_client(&self.keyboard_report)?;
-            self.keyboard_report.NotifyValueAsync(&buffer, &client)?
+            self.keyboard_report.NotifyValueForSubscribedClientAsync(&buffer, &client)?
         };
         let results = match notification.await {
             Ok(results) => results,
