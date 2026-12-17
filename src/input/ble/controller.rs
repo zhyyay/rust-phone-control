@@ -469,14 +469,25 @@ impl BleInputController {
             bail!("mouse click rejected: iPhone HID input is suspended");
         }
 
-        let previous_buttons = self
-            .input_state
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .buttons;
-        let pressed_buttons = previous_buttons | button;
+        // Automation clicks must always create a fresh button-down edge. If a prior
+        // drag or interrupted click left the controller's cached state as LEFT,
+        // computing previous_buttons | button would resend LEFT without a transition.
+        // Send a neutral report at the current absolute position before pressing.
         self.dispatch_locked_for_generation(
-            InputEvent::PointerButtons(pressed_buttons),
+            InputEvent::PointerButtons(MouseButtons::NONE),
+            Some(operation_generation),
+        )
+        .await
+        .context("sending neutral mouse report before click")?;
+        if !self.subscription_generation_matches(operation_generation) {
+            bail!("mouse click cancelled after neutral report because HID subscription changed");
+        }
+        if self.service.is_suspended() {
+            bail!("mouse click cancelled after neutral report because iPhone HID input became suspended");
+        }
+
+        self.dispatch_locked_for_generation(
+            InputEvent::PointerButtons(button),
             Some(operation_generation),
         )
         .await
@@ -489,15 +500,14 @@ impl BleInputController {
         }
         tracing::info!(
             generation = operation_generation,
-            buttons = pressed_buttons.bits(),
+            buttons = button.bits(),
             "BLE mouse click press GATT notification completed"
         );
 
         // iOS may acknowledge the GATT notification before its HID event loop
         // has delivered the press to the foreground app. Keep the automated
-        // press long enough to be observed reliably; physical preview clicks
-        // still use the user's actual mouse-down/up duration.
-        const CLICK_HOLD_MS: u64 = 120;
+        // press long enough to be observed reliably.
+        const CLICK_HOLD_MS: u64 = 180;
         tokio::time::sleep(std::time::Duration::from_millis(CLICK_HOLD_MS)).await;
 
         if !self.subscription_generation_matches(operation_generation) {
@@ -507,17 +517,17 @@ impl BleInputController {
             bail!("mouse click release skipped because iPhone HID input became suspended after press");
         }
         self.dispatch_locked_for_generation(
-            InputEvent::PointerButtons(previous_buttons),
+            InputEvent::PointerButtons(MouseButtons::NONE),
             Some(operation_generation),
         )
         .await
-        .context("restoring mouse buttons after click")?;
+        .context("sending mouse click release")?;
         if !self.subscription_generation_matches(operation_generation) {
             bail!("mouse click release was interrupted by an HID subscription change");
         }
         tracing::info!(
             generation = operation_generation,
-            buttons = previous_buttons.bits(),
+            buttons = MouseButtons::NONE.bits(),
             "BLE mouse click release GATT notification completed"
         );
         Ok(())
