@@ -2520,6 +2520,12 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                         .compact()
                         .disabled(!preview_ready)
                         .on_click(cx.listener(|this, _, _, cx| {
+                            // The most recently selected workspace is the only right-side page.
+                            this.show_settings = false;
+                            this.show_connect_panel = false;
+                            this.show_task_menu = false;
+                            this.show_task_console = false;
+                            this.show_quality_panel = false;
                             this.show_ocr_console = true;
                             if !this.iphonemirror_active {
                                 this.ocr_status = "请先连接 iPhone 并开始投屏".to_owned();
