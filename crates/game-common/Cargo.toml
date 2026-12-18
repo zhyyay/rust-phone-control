@@ -1,0 +1,9 @@
+[package]
+name = "game-common"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Reusable frame, color, OCR geometry, and coordinate utilities for game automation"
+
+[dependencies]
+image = "0.25"

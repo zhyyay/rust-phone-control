@@ -1,0 +1,10 @@
+[package]
+name = "mir"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Legend of Mir game automation logic"
+
+[dependencies]
+game-common = { path = "../game-common" }
+phone-automation = { path = "../phone-automation" }
