@@ -2091,9 +2091,13 @@ impl IPhoneMirrorPreviewWindow {
             105, 80, 104, 111, 110, 101, 77, 105, 114, 114, 111, 114,
             77, 97, 105, 110, 80, 114, 101, 118, 105, 101, 119, 0,
         ];
-        if !unsafe {
-            SetPropW(created, PCWSTR(MAIN_PREVIEW_PROPERTY.as_ptr()), HANDLE(1usize as *mut c_void))
-        }.as_bool() {
+        if unsafe {
+            SetPropW(
+                created,
+                PCWSTR(MAIN_PREVIEW_PROPERTY.as_ptr()),
+                HANDLE(1usize as *mut c_void),
+            )
+        }.is_err() {
             unsafe {
                 DestroyWindow(created);
                 DestroyWindow(HWND(backdrop_hwnd as *mut c_void));
