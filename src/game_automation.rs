@@ -6,7 +6,7 @@ pub fn find_zhenghao_mafa_secret() -> anyhow::Result<mir::games::zhenghao::npc::
     use game_common::{find_green_regions, Rect};
     use mir::games::zhenghao::npc::find_target_npc;
 
-    let mut confirmed = None;
+    let mut confirmed: Option<mir::games::zhenghao::npc::NpcCandidate> = None;
     for pass in 0..2 {
         let rgba = crate::airplay::iphonemirror_latest_video_frame()?;
         let rgb = image::DynamicImage::ImageRgba8(rgba).to_rgb8();
