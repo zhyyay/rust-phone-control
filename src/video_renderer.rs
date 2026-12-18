@@ -2379,12 +2379,12 @@ $dialog.FileName = '{suggested_name}'
 Add-Type -TypeDefinition @'
 using System;
 using System.Windows.Forms;
-public sealed class RustPhoneControlDialogOwner : IWin32Window {
-    public IntPtr Handle { get; private set; }
-    public RustPhoneControlDialogOwner(IntPtr handle) { Handle = handle; }
-}
+public sealed class RustPhoneControlDialogOwner : IWin32Window {{
+    public IntPtr Handle {{ get; private set; }}
+    public RustPhoneControlDialogOwner(IntPtr handle) {{ Handle = handle; }}
+}}
 '@
-$owner = New-Object RustPhoneControlDialogOwner([IntPtr]::new({owner_hwnd}))
+$owner = New-Object -TypeName RustPhoneControlDialogOwner -ArgumentList ([IntPtr]::new({owner_hwnd}))
 if ($dialog.ShowDialog($owner) -ne [System.Windows.Forms.DialogResult]::OK) {{
     [Console]::WriteLine('CANCELLED')
     exit 0
