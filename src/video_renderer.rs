@@ -17,7 +17,7 @@ use std::{
 };
 use windows_062::Win32::Graphics::Direct3D::ID3DBlob;
 use windows_062::Win32::{
-    Foundation::{COLORREF, HMODULE, HWND, POINT, RECT},
+    Foundation::{COLORREF, HANDLE, HMODULE, HWND, POINT, RECT},
     Graphics::{
         Direct3D::{
             D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL,
@@ -54,14 +54,14 @@ use windows_062::Win32::{
         WindowsAndMessaging::{
             CallWindowProcW, CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyCursor, GetCursorPos, GetClientRect,
             DestroyWindow, GWLP_WNDPROC, HCURSOR, HTCLIENT, HTTRANSPARENT, ICONINFO, IsWindow,
-            LWA_COLORKEY, LoadCursorW, SetLayeredWindowAttributes, SW_HIDE, SW_SHOW, SWP_NOACTIVATE,
+            LWA_COLORKEY, LoadCursorW, SetLayeredWindowAttributes, SetPropW, SW_HIDE, SW_SHOW, SWP_NOACTIVATE,
             SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOZORDER, SetCursor, SetWindowLongPtrW,
             SetWindowPos, ShowCursor, ShowWindow, WINDOW_EX_STYLE, WM_CAPTURECHANGED, WM_ERASEBKGND,
             WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN,
             WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
             WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN,
             WM_RBUTTONUP, WM_SETCURSOR, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN, WM_XBUTTONUP,
-            WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_LAYERED, IDC_ARROW,
+            WNDPROC, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP, IDC_ARROW,
             WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
         },
     },
@@ -2059,8 +2059,10 @@ impl IPhoneMirrorPreviewWindow {
         // it and its clipped corners reveal white instead of black.
         let backdrop_hwnd = create_native_preview_backdrop(parent)?;
         let created = match unsafe {
+            // Match iPhoneMirror's NativePreviewHost: DirectComposition owns
+            // the preview surface, rather than a redirected child bitmap.
             CreateWindowExW(
-                WINDOW_EX_STYLE(0),
+                WS_EX_NOREDIRECTIONBITMAP,
                 PCWSTR(STATIC_CLASS.as_ptr()),
                 PCWSTR(SURFACE_NAME.as_ptr()),
                 WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN,
@@ -2083,9 +2085,25 @@ impl IPhoneMirrorPreviewWindow {
             }
         };
 
-        // The corner-mask overlay must be a child of the GPUI parent, above
-        // the preview sibling: as a child of the D3D preview surface it is
-        // covered by Core's presentation and the black corners show through.
+        // iPhoneMirror's Core detects this marker to enable its main-preview
+        // DirectComposition path, DPI handling, and native rounded composition.
+        const MAIN_PREVIEW_PROPERTY: &[u16] = &[
+            105, 80, 104, 111, 110, 101, 77, 105, 114, 114, 111, 114,
+            77, 97, 105, 110, 80, 114, 101, 118, 105, 101, 119, 0,
+        ];
+        if !unsafe {
+            SetPropW(created, PCWSTR(MAIN_PREVIEW_PROPERTY.as_ptr()), HANDLE(1))
+        }.as_bool() {
+            unsafe {
+                DestroyWindow(created);
+                DestroyWindow(HWND(backdrop_hwnd as *mut c_void));
+            }
+            bail!("SetPropW failed for iPhoneMirror main preview marker");
+        }
+
+        // This independent, click-through sibling draws only the pointer dot.
+        // All video pixels, orientation, scaling, and rounded composition stay
+        // inside iPhoneMirror Core's D3D11/DirectComposition renderer.
         let overlay_hwnd = match create_native_preview_overlay(parent) {
             Ok(hwnd) => hwnd,
             Err(error) => {
