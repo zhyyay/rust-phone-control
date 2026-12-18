@@ -2375,7 +2375,6 @@ impl IPhoneMirrorPreviewWindow {
                 .collect();
         let title: Vec<u16> = "保存 iPhone 截图\0".encode_utf16().collect();
         let initial_directory: Vec<u16> = directory.to_string_lossy().encode_utf16().chain([0]).collect();
-        let default_extension: Vec<u16> = "png\0".encode_utf16().collect();
 
         let mut dialog = OPENFILENAMEW::default();
         dialog.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
@@ -2385,7 +2384,7 @@ impl IPhoneMirrorPreviewWindow {
         dialog.nMaxFile = file_buffer.len() as u32;
         dialog.lpstrInitialDir = PCWSTR(initial_directory.as_ptr());
         dialog.lpstrTitle = PCWSTR(title.as_ptr());
-        dialog.lpstrDefExt = PCWSTR(default_extension.as_ptr());
+        dialog.nFilterIndex = 1;
         // OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_EXPLORER.
         dialog.Flags = OPEN_FILENAME_FLAGS(0x0000_0002 | 0x0000_0008 | 0x0000_0800 | 0x0008_0000);
 
@@ -2413,6 +2412,11 @@ impl IPhoneMirrorPreviewWindow {
         if selected_path.as_os_str().is_empty() {
             bail!("Windows 保存对话框没有返回文件路径");
         }
+        let selected_path = if selected_path.extension().is_none() {
+            selected_path.with_extension(if dialog.nFilterIndex == 2 { "jpg" } else { "png" })
+        } else {
+            selected_path
+        };
 
         // Capture only after the modal dialog closes, so the dialog itself is
         // never included in the screenshot.
