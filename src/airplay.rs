@@ -487,16 +487,6 @@ pub fn iphonemirror_latest_video_frame() -> anyhow::Result<image::RgbaImage> {
     Ok(image)
 }
 
-#[cfg(windows)]
-pub fn iphonemirror_session_status() -> anyhow::Result<iphonemirror::WirelessSessionStatus> {
-    let slot = iphonemirror_runtime_slot()
-        .lock()
-        .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
-    slot.as_ref()
-        .ok_or_else(|| anyhow::anyhow!("iPhoneMirror receiver is not running"))?
-        .session_status()
-}
-
 /// Read live state for the currently selected iPhoneMirror session.
 #[cfg(windows)]
 pub fn iphonemirror_session_status() -> anyhow::Result<iphonemirror::WirelessSessionStatus> {
