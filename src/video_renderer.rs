@@ -2324,26 +2324,34 @@ impl IPhoneMirrorPreviewWindow {
         Ok((image, capture_ms))
     }
 
-    /// Save the currently visible iPhoneMirror preview surface as a PNG screenshot.
-    /// Use the Win32 common Save dialog with the GPUI top-level window as owner.
-    pub(crate) fn save_screenshot(&self) -> anyhow::Result<Option<std::path::PathBuf>> {
+    /// Copy native window handles while the preview state is locked, then release the lock
+    /// before showing the modal Save dialog or waiting for the iPhoneMirror runtime.
+    pub(crate) fn screenshot_window_handles(&self) -> (isize, isize) {
+        (self.hwnd, self.parent_hwnd)
+    }
+
+    /// Save a screenshot using copied HWND values; this function must run off the GPUI thread.
+    pub(crate) fn save_screenshot_with_handles(
+        preview_hwnd: isize,
+        parent_hwnd: isize,
+    ) -> anyhow::Result<Option<std::path::PathBuf>> {
         use std::time::{SystemTime, UNIX_EPOCH};
         use windows_062::Win32::UI::Controls::Dialogs::{
             GetSaveFileNameW, OPENFILENAMEW, OPEN_FILENAME_FLAGS,
         };
         use windows_062::core::{PCWSTR, PWSTR};
 
-        if self.hwnd == 0 {
+        if preview_hwnd == 0 {
             bail!("iPhone 预览窗口尚未创建");
         }
-        let hwnd = HWND(self.hwnd as *mut c_void);
+        let hwnd = HWND(preview_hwnd as *mut c_void);
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             bail!("iPhone 预览窗口已经关闭");
         }
-        if self.parent_hwnd == 0 {
+        if parent_hwnd == 0 {
             bail!("无法获取投屏软件主窗口句柄，不能显示保存对话框");
         }
-        let owner = HWND(self.parent_hwnd as *mut c_void);
+        let owner = HWND(parent_hwnd as *mut c_void);
         if !unsafe { IsWindow(Some(owner)) }.as_bool() {
             bail!("投屏软件主窗口已经关闭，不能显示保存对话框");
         }
@@ -2389,8 +2397,8 @@ impl IPhoneMirrorPreviewWindow {
         dialog.Flags = OPEN_FILENAME_FLAGS(0x0000_0002 | 0x0000_0008 | 0x0000_0800 | 0x0008_0000);
 
         tracing::info!(
-            owner_hwnd = format!("{:#x}", self.parent_hwnd),
-            preview_hwnd = format!("{:#x}", self.hwnd),
+            owner_hwnd = format!("{:#x}", parent_hwnd),
+            preview_hwnd = format!("{:#x}", preview_hwnd),
             "Opening native Windows screenshot save dialog"
         );
         let accepted = unsafe { GetSaveFileNameW(&mut dialog) }.as_bool();
