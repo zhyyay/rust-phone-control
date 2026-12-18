@@ -2420,7 +2420,10 @@ impl IPhoneMirrorPreviewWindow {
 
         // Capture only after the modal dialog closes, so the dialog itself is
         // never included in the screenshot.
-        let (frame, capture_ms) = self.capture_for_ocr()?;
+        let capture_started = std::time::Instant::now();
+        let frame = crate::airplay::iphonemirror_latest_video_frame()
+            .context("从 iPhoneMirror Core 读取最新解码帧失败")?;
+        let capture_ms = capture_started.elapsed().as_millis();
         let extension = selected_path
             .extension()
             .and_then(|value| value.to_str())
