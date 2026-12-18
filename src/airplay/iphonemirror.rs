@@ -911,6 +911,11 @@ mod tests {
     }
 
     #[test]
+    fn video_frame_info_matches_pinned_core_abi_size() {
+        assert_eq!(size_of::<VideoFrameInfo>(), 32);
+    }
+
+    #[test]
     fn capture_options_match_pinned_core_abi_size() {
         assert_eq!(size_of::<CaptureOptions>(), 48);
     }
