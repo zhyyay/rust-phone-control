@@ -2249,7 +2249,10 @@ impl IPhoneMirrorPreviewWindow {
         // resize_native_preview_overlay for why partial invalidation leaves
         // stale corner masks behind after rotation.
         let _ = unsafe { InvalidateRect(Some(overlay), None, false) };
-        unsafe { ShowWindow(overlay, if visible { SW_SHOW } else { SW_HIDE }) };
+        // Diagnostic isolation: hide the visual overlay entirely while keeping
+        // mouse input on the native preview HWND. This separates corner-mask/
+        // layered-child composition from the D3D11 preview surface.
+        unsafe { ShowWindow(overlay, SW_HIDE) };
 
         // Clip the preview window itself to the squircle outline so the
         // black source corners are cut away entirely and the white GPUI
