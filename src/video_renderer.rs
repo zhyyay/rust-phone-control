@@ -2325,11 +2325,13 @@ impl IPhoneMirrorPreviewWindow {
     }
 
     /// Save the currently visible iPhoneMirror preview surface as a PNG screenshot.
-    /// Capture the on-screen child rectangle so the Core-owned D3D swap chain is
-    /// captured as presented, rather than trying to read back a foreign device.
-    /// Show a Windows Save As dialog, then capture the visible preview surface as PNG.
+    /// Use the Win32 common Save dialog with the GPUI top-level window as owner.
     pub(crate) fn save_screenshot(&self) -> anyhow::Result<Option<std::path::PathBuf>> {
-        use std::{process::Command, time::{SystemTime, UNIX_EPOCH}};
+        use std::time::{SystemTime, UNIX_EPOCH};
+        use windows_062::Win32::UI::Controls::Dialogs::{
+            GetSaveFileNameW, OPENFILENAMEW, OPEN_FILENAME_FLAGS,
+        };
+        use windows_062::core::{PCWSTR, PWSTR};
 
         if self.hwnd == 0 {
             bail!("iPhone 预览窗口尚未创建");
@@ -2338,15 +2340,12 @@ impl IPhoneMirrorPreviewWindow {
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             bail!("iPhone 预览窗口已经关闭");
         }
-
-        let mut rect = RECT::default();
-        unsafe {
-            windows_062::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rect)
-        }.context("读取 iPhone 预览窗口位置失败")?;
-        let width = rect.right - rect.left;
-        let height = rect.bottom - rect.top;
-        if width < 16 || height < 16 {
-            bail!("当前没有可截图的 iPhone 画面，请先连接并开始投屏");
+        if self.parent_hwnd == 0 {
+            bail!("无法获取投屏软件主窗口句柄，不能显示保存对话框");
+        }
+        let owner = HWND(self.parent_hwnd as *mut c_void);
+        if !unsafe { IsWindow(Some(owner)) }.as_bool() {
+            bail!("投屏软件主窗口已经关闭，不能显示保存对话框");
         }
 
         let pictures = std::env::var_os("USERPROFILE")
@@ -2357,80 +2356,73 @@ impl IPhoneMirrorPreviewWindow {
         let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)
             .context("读取系统时间失败")?.as_millis();
         let suggested_path = directory.join(format!("iPhone-{timestamp}.png"));
-        let escaped_directory = directory.to_string_lossy().replace('\'', "''");
-        let suggested_name = suggested_path.file_name()
-            .and_then(|name| name.to_str()).unwrap_or("iPhone.png");
 
-        // Use the native Windows Save As dialog so the user chooses the
-        // destination and filename. Capture only after the dialog is accepted.
-        let script = format!(
-            r#"$ErrorActionPreference='Stop'
-[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-$dialog = New-Object System.Windows.Forms.SaveFileDialog
-$dialog.Title = '保存 iPhone 截图'
-$dialog.Filter = 'PNG 图片 (*.png)|*.png'
-$dialog.DefaultExt = 'png'
-$dialog.AddExtension = $true
-$dialog.OverwritePrompt = $true
-$dialog.InitialDirectory = '{escaped_directory}'
-$dialog.FileName = '{suggested_name}'
-Add-Type -TypeDefinition @'
-using System;
-using System.Windows.Forms;
-public sealed class RustPhoneControlDialogOwner : IWin32Window {{
-    public IntPtr Handle {{ get; private set; }}
-    public RustPhoneControlDialogOwner(IntPtr handle) {{ Handle = handle; }}
-}}
-public static class RustPhoneControlWindowActivation {{
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    public static extern bool SetForegroundWindow(IntPtr hWnd);
-}}
-'@
-$owner = [RustPhoneControlDialogOwner]::new([IntPtr]::new({owner_hwnd}))
-[RustPhoneControlWindowActivation]::SetForegroundWindow($owner.Handle) | Out-Null
-$dialog.ShowInTaskbar = $true
-if ($dialog.ShowDialog($owner) -ne [System.Windows.Forms.DialogResult]::OK) {{
-    [Console]::WriteLine('CANCELLED')
-    exit 0
-}}
-$bitmap = New-Object System.Drawing.Bitmap({width}, {height})
-$graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-try {{
-    $graphics.CopyFromScreen({left}, {top}, 0, 0, $bitmap.Size)
-    $bitmap.Save($dialog.FileName, [System.Drawing.Imaging.ImageFormat]::Png)
-    [Console]::WriteLine('SAVED:' + $dialog.FileName)
-}} finally {{
-    $graphics.Dispose()
-    $bitmap.Dispose()
-    $dialog.Dispose()
-}}"#,
-            left = rect.left,
-            top = rect.top,
-            owner_hwnd = self.parent_hwnd,
-        );
-        let output = Command::new("powershell.exe")
-            .args(["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", &script])
-            .output()
-            .context("启动 Windows 截图与保存对话框失败")?;
-        if !output.status.success() {
-            let message = String::from_utf8_lossy(&output.stderr);
-            bail!("截图失败：{}", message.trim());
+        let mut file_buffer = vec![0u16; 32_768];
+        let suggested = suggested_path.to_string_lossy();
+        let suggested_utf16: Vec<u16> = suggested.encode_utf16().collect();
+        if suggested_utf16.len() >= file_buffer.len() {
+            bail!("默认截图路径过长");
         }
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let output_line = stdout.trim();
-        if output_line == "CANCELLED" {
+        file_buffer[..suggested_utf16.len()].copy_from_slice(&suggested_utf16);
+
+        // Each filter entry is a NUL-terminated description/pattern pair;
+        // the final extra NUL terminates the complete filter list.
+        let filter: Vec<u16> = "PNG 图片 (*.png)\0*.png\0\0".encode_utf16().collect();
+        let title: Vec<u16> = "保存 iPhone 截图\0".encode_utf16().collect();
+        let initial_directory: Vec<u16> = directory.to_string_lossy().encode_utf16().chain([0]).collect();
+        let default_extension: Vec<u16> = "png\0".encode_utf16().collect();
+
+        let mut dialog = OPENFILENAMEW::default();
+        dialog.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+        dialog.hwndOwner = owner;
+        dialog.lpstrFilter = PCWSTR(filter.as_ptr());
+        dialog.lpstrFile = PWSTR(file_buffer.as_mut_ptr());
+        dialog.nMaxFile = file_buffer.len() as u32;
+        dialog.lpstrInitialDir = PCWSTR(initial_directory.as_ptr());
+        dialog.lpstrTitle = PCWSTR(title.as_ptr());
+        dialog.lpstrDefExt = PCWSTR(default_extension.as_ptr());
+        // OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_EXPLORER.
+        dialog.Flags = OPEN_FILENAME_FLAGS(0x0000_0002 | 0x0000_0008 | 0x0000_0800 | 0x0008_0000);
+
+        tracing::info!(
+            owner_hwnd = format!("{:#x}", self.parent_hwnd),
+            preview_hwnd = format!("{:#x}", self.hwnd),
+            "Opening native Windows screenshot save dialog"
+        );
+        let accepted = unsafe { GetSaveFileNameW(&mut dialog) }.as_bool();
+        if !accepted {
+            // A zero return is the documented result for both cancellation and
+            // common-dialog errors. CommDlgExtendedError distinguishes them.
+            let code = unsafe {
+                windows_062::Win32::UI::Controls::Dialogs::CommDlgExtendedError()
+            };
+            if code.0 != 0 {
+                bail!("Windows 保存对话框创建失败，错误代码：{:#x}", code.0);
+            }
             tracing::info!("User cancelled the screenshot save dialog");
             return Ok(None);
         }
-        let Some(saved_path) = output_line.strip_prefix("SAVED:") else {
-            let message = String::from_utf8_lossy(&output.stderr);
-            bail!("截图保存失败：{}", message.trim());
-        };
-        let path = std::path::PathBuf::from(saved_path.trim());
-        tracing::info!(path = %path.display(), width, height, "iPhone preview screenshot saved");
-        Ok(Some(path))
+
+        let end = file_buffer.iter().position(|unit| *unit == 0).unwrap_or(file_buffer.len());
+        let selected_path = std::path::PathBuf::from(String::from_utf16_lossy(&file_buffer[..end]));
+        if selected_path.as_os_str().is_empty() {
+            bail!("Windows 保存对话框没有返回文件路径");
+        }
+
+        // Capture only after the modal dialog closes, so the dialog itself is
+        // never included in the screenshot.
+        let (frame, capture_ms) = self.capture_for_ocr()?;
+        frame.save(&selected_path).with_context(|| {
+            format!("保存 PNG 截图失败：{}", selected_path.display())
+        })?;
+        tracing::info!(
+            path = %selected_path.display(),
+            width = frame.width(),
+            height = frame.height(),
+            capture_ms,
+            "iPhone preview screenshot saved"
+        );
+        Ok(Some(selected_path))
     }
 
     pub(crate) fn destroy(&mut self) {
