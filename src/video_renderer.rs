@@ -1467,61 +1467,18 @@ unsafe extern "system" fn native_preview_overlay_wndproc(
             let _ = unsafe { GetClientRect(hwnd, &mut rect) };
             let width = rect.right - rect.left;
             let height = rect.bottom - rect.top;
-            // The overlay is repainted only when its size changes. Its
-            // magenta color key keeps the center transparent; opaque white
-            // corner masks cover the square swap-chain corners.
-            // Fill the magenta color key only on full repaints. Dot-sized
-            // invalidations must not repaint the whole overlay, or the
-            // layered window can flash opaque over the preview.
+            // This window is only a pointer indicator. The video surface and
+            // its rotation, scaling, and corner treatment belong to iPhoneMirror
+            // Core's D3D11 renderer; do not paint a second corner mask here.
+            // Magenta is the color key, so the entire overlay stays transparent
+            // except for the pointer marker.
             let paint_rect = paint.rcPaint;
-            let full_repaint = paint_rect.right - paint_rect.left >= width - 2
-                && paint_rect.bottom - paint_rect.top >= height - 2;
-            if full_repaint {
-                let key = unsafe { CreateSolidBrush(COLORREF(0x00ff00ff)) };
-                let _ = unsafe { FillRect(hdc, &rect, key) };
-                let _ = unsafe { DeleteObject(key.into()) };
-            } else {
-                let key = unsafe { CreateSolidBrush(COLORREF(0x00ff00ff)) };
-                let _ = unsafe { FillRect(hdc, &paint_rect, key) };
-                let _ = unsafe { DeleteObject(key.into()) };
-            }
-            if width > 0 && height > 0 {
-                let corner_radius = preview_corner_radius(width, height);
-                let full = unsafe { CreateRectRgn(0, 0, width, height) };
-                // Squircle (superellipse) corners, matching the iPhone's
-                // continuous-curvature corner arc. A circular arc either
-                // leaves black corners showing or cuts into text/buttons
-                // near the corners; the squircle hugs the edges longer and
-                // turns sharply at the corner, covering the black source
-                // corners without eating edge content.
-                let outline = preview_squircle_outline(width, height, corner_radius);
-                let rounded = unsafe { CreatePolygonRgn(&outline, WINDING) };
-                let outside = unsafe { CreateRectRgn(0, 0, 1, 1) };
-                if !full.is_invalid() && !rounded.is_invalid() && !outside.is_invalid() {
-                    let _ = unsafe {
-                        CombineRgn(
-                            Some(outside),
-                            Some(full),
-                            Some(rounded),
-                            windows_062::Win32::Graphics::Gdi::RGN_DIFF,
-                        )
-                    };
-                    let corner_brush = unsafe { CreateSolidBrush(COLORREF(0x00ffffff)) };
-                    let _ = unsafe { FillRgn(hdc, outside, corner_brush) };
-                    let _ = unsafe { DeleteObject(corner_brush.into()) };
-                }
-                if !full.is_invalid() { let _ = unsafe { DeleteObject(full.into()) }; }
-                if !rounded.is_invalid() { let _ = unsafe { DeleteObject(rounded.into()) }; }
-                if !outside.is_invalid() { let _ = unsafe { DeleteObject(outside.into()) }; }
-            }
+            let key = unsafe { CreateSolidBrush(COLORREF(0x00ff00ff)) };
+            let _ = unsafe { FillRect(hdc, &paint_rect, key) };
+            let _ = unsafe { DeleteObject(key.into()) };
 
             // Draw the desktop hover position as a small touch-style dot.
-            // The layered window's color-key center remains transparent;
-            // only the two concentric circles are painted.
-            // Diagnostic isolation: keep the transparent overlay and corner masks,
-            // but temporarily suppress the touch-dot drawing. If the preview no
-            // longer blacks out on click, the dot paint path is the trigger.
-            if let Some((dot_x, dot_y)) = NATIVE_PREVIEW_OVERLAY_POINT.with(Cell::get).filter(|_| false) {
+            if let Some((dot_x, dot_y)) = NATIVE_PREVIEW_OVERLAY_POINT.with(Cell::get) {
                 let outer = RECT { left: dot_x - 8, top: dot_y - 8, right: dot_x + 9, bottom: dot_y + 9 };
                 let inner = RECT { left: dot_x - 5, top: dot_y - 5, right: dot_x + 6, bottom: dot_y + 6 };
                 let intersects = |r: &RECT| {
@@ -2074,8 +2031,6 @@ pub(crate) struct IPhoneMirrorPreviewWindow {
     hwnd: isize,
     overlay_hwnd: isize,
     backdrop_hwnd: isize,
-    // Cache clipping per window instance; HWNDs can be recreated at the same size.
-    clip_size: Cell<Option<(i32, i32)>>,
 }
 
 impl IPhoneMirrorPreviewWindow {
@@ -2159,7 +2114,6 @@ impl IPhoneMirrorPreviewWindow {
             hwnd,
             overlay_hwnd,
             backdrop_hwnd,
-            clip_size: Cell::new(None),
         })
     }
 
@@ -2249,52 +2203,10 @@ impl IPhoneMirrorPreviewWindow {
         // resize_native_preview_overlay for why partial invalidation leaves
         // stale corner masks behind after rotation.
         let _ = unsafe { InvalidateRect(Some(overlay), None, false) };
-        // Diagnostic isolation: hide the visual overlay entirely while keeping
-        // mouse input on the native preview HWND. This separates corner-mask/
-        // layered-child composition from the D3D11 preview surface.
-        unsafe { ShowWindow(overlay, SW_HIDE) };
-
-        // Clip the preview window itself to the squircle outline so the
-        // black source corners are cut away entirely and the white GPUI
-        // panel behind shows through. The overlay's white corner mask alone
-        // did not reliably cover the D3D-presented corners.
-        // set_bounds runs on every GPUI frame; cache only this window's last
-        // successfully applied size. A recreated HWND starts with an empty cache.
-        let clip_size = (width, height);
-        if visible && width > 1 && height > 1
-            && self.clip_size.get() != Some(clip_size)
-        {
-            let outline = preview_squircle_outline(
-                width,
-                height,
-                preview_corner_radius(width, height),
-            );
-            let region = unsafe { CreatePolygonRgn(&outline, WINDING) };
-            if !region.is_invalid() {
-                // SetWindowRgn returns nonzero on success and zero on failure.
-                // The system takes ownership of the region only on success.
-                let result = unsafe { SetWindowRgn(hwnd, Some(region), true) };
-                if result != 0 {
-                    self.clip_size.set(Some(clip_size));
-                } else {
-                    let _ = unsafe { DeleteObject(region.into()) };
-                    tracing::warn!(
-                        hwnd = format!("{:#x}", self.hwnd),
-                        width,
-                        height,
-                        result,
-                        "Could not apply native preview rounded clipping region"
-                    );
-                }
-            } else {
-                tracing::warn!(
-                    hwnd = format!("{:#x}", self.hwnd),
-                    width,
-                    height,
-                    "Could not create native preview clipping region"
-                );
-            }
-        }
+        // Keep the overlay visible only as an independent, click-through
+        // pointer indicator. The native video HWND is never region-clipped
+        // by the Rust host: iPhoneMirror Core owns video composition and resize.
+        unsafe { ShowWindow(overlay, if visible { SW_SHOW } else { SW_HIDE }) };
         if self.backdrop_hwnd != 0 {
             let backdrop = HWND(self.backdrop_hwnd as *mut c_void);
             // Same bounds as the preview, directly below it in z-order.
