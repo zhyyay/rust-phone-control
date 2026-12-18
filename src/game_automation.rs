@@ -57,6 +57,32 @@ pub fn find_zhenghao_mafa_secret() -> anyhow::Result<mir::games::zhenghao::npc::
     confirmed.ok_or_else(|| anyhow::anyhow!("NPC 定位未得到连续帧确认"))
 }
 
+/// Locate the NPC on two consecutive decoded frames, then issue one atomic HID click.
+/// This is an explicit action entry point; it is never started automatically on mirror connect.
+#[cfg(windows)]
+pub fn click_zhenghao_mafa_secret() -> anyhow::Result<mir::games::zhenghao::npc::NpcCandidate> {
+    let candidate = find_zhenghao_mafa_secret()?;
+    let x = candidate.click_point.x as f64;
+    let y = candidate.click_point.y as f64;
+    anyhow::ensure!(x.is_finite() && y.is_finite() && (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y),
+        "NPC 点击坐标超出有效屏幕范围，已取消点击");
+
+    tracing::info!(
+        npc = %candidate.name,
+        normalized_x = x,
+        normalized_y = y,
+        "Legend of Mir NPC located; sending one HID click"
+    );
+    rust_phone_control::input::ble::hid_backend::click_at_normalized(x, y)?;
+    tracing::info!(npc = %candidate.name, "Legend of Mir NPC HID click dispatched");
+    Ok(candidate)
+}
+
+#[cfg(not(windows))]
+pub fn click_zhenghao_mafa_secret() -> anyhow::Result<mir::games::zhenghao::npc::NpcCandidate> {
+    anyhow::bail!("Legend of Mir HID clicking is currently supported on Windows only")
+}
+
 #[cfg(not(windows))]
 pub fn find_zhenghao_mafa_secret() -> anyhow::Result<mir::games::zhenghao::npc::NpcCandidate> {
     anyhow::bail!("Legend of Mir live-frame recognition is currently supported on Windows only")
