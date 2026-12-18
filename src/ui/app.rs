@@ -2467,13 +2467,22 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                             let preview_window = Arc::clone(&this.iphonemirror_preview_window);
                             let task = cx.spawn(async move |this, cx| {
                                 let result = cx.background_executor().spawn(async move {
-                                    let preview = preview_window
-                                        .lock()
-                                        .map_err(|_| anyhow::anyhow!("iPhone 预览窗口状态暂时不可用"))?;
-                                    let preview = preview
-                                        .as_ref()
-                                        .ok_or_else(|| anyhow::anyhow!("iPhone 预览窗口尚未准备好"))?;
-                                    preview.save_screenshot()
+                                    // Hold the preview mutex only long enough to copy HWNDs.
+                                    // Never keep it locked while the native modal dialog is open:
+                                    // GPUI rendering also needs this mutex and would otherwise hang.
+                                    let (preview_hwnd, parent_hwnd) = {
+                                        let preview = preview_window
+                                            .lock()
+                                            .map_err(|_| anyhow::anyhow!("iPhone 预览窗口状态暂时不可用"))?;
+                                        let preview = preview
+                                            .as_ref()
+                                            .ok_or_else(|| anyhow::anyhow!("iPhone 预览窗口尚未准备好"))?;
+                                        preview.screenshot_window_handles()
+                                    };
+                                    crate::video_renderer::IPhoneMirrorPreviewWindow::save_screenshot_with_handles(
+                                        preview_hwnd,
+                                        parent_hwnd,
+                                    )
                                 }).await;
 
                                 let _ = this.update(cx, |app, cx| {
