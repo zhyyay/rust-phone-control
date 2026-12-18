@@ -2029,6 +2029,7 @@ fn gpui_parent_changed(previous_parent: isize, new_parent: isize) -> bool {
 /// HWND before this owner is dropped.
 pub(crate) struct IPhoneMirrorPreviewWindow {
     hwnd: isize,
+    parent_hwnd: isize,
     overlay_hwnd: isize,
     backdrop_hwnd: isize,
 }
@@ -2134,6 +2135,7 @@ impl IPhoneMirrorPreviewWindow {
         NATIVE_VIDEO_CHILD_HWND.with(|slot| slot.set(hwnd));
         Ok(Self {
             hwnd,
+            parent_hwnd,
             overlay_hwnd,
             backdrop_hwnd,
         })
@@ -2374,7 +2376,16 @@ $dialog.AddExtension = $true
 $dialog.OverwritePrompt = $true
 $dialog.InitialDirectory = '{escaped_directory}'
 $dialog.FileName = '{suggested_name}'
-if ($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) {{
+Add-Type -TypeDefinition @'
+using System;
+using System.Windows.Forms;
+public sealed class RustPhoneControlDialogOwner : IWin32Window {
+    public IntPtr Handle { get; private set; }
+    public RustPhoneControlDialogOwner(IntPtr handle) { Handle = handle; }
+}
+'@
+$owner = New-Object RustPhoneControlDialogOwner([IntPtr]::new({owner_hwnd}))
+if ($dialog.ShowDialog($owner) -ne [System.Windows.Forms.DialogResult]::OK) {{
     [Console]::WriteLine('CANCELLED')
     exit 0
 }}
@@ -2391,6 +2402,7 @@ try {{
 }}"#,
             left = rect.left,
             top = rect.top,
+            owner_hwnd = self.parent_hwnd,
         );
         let output = Command::new("powershell.exe")
             .args(["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", &script])
