@@ -38,6 +38,33 @@ type ImWirelessSessionCreate =
     unsafe extern "C" fn(*const u16, *const CaptureOptions, *mut u64) -> i32;
 type ImSessionGetStatus = unsafe extern "C" fn(u64, *mut CaptureStatus) -> i32;
 type ImSessionAttachPreview = unsafe extern "C" fn(u64, *mut c_void) -> i32;
+type ImSessionCopyLatestVideoFrame = unsafe extern "C" fn(
+    u64, *mut VideoFrameInfo, *mut u8, *mut u32, u32, u32,
+) -> i32;
+
+#[repr(C)]
+struct VideoFrameInfo {
+    struct_size: u32,
+    api_version: u32,
+    width: u32,
+    height: u32,
+    stride: u32,
+    pixel_format: u32,
+    timestamp_100ns: i64,
+}
+
+impl Default for VideoFrameInfo {
+    fn default() -> Self { unsafe { std::mem::zeroed() } }
+}
+
+#[derive(Debug, Clone)]
+pub struct LatestVideoFrame {
+    pub width: u32,
+    pub height: u32,
+    pub stride: u32,
+    pub timestamp_100ns: i64,
+    pub bgra: Vec<u8>,
+}
 type ImSessionDetachPreview = unsafe extern "C" fn(u64, *mut c_void);
 type ImSessionStop = unsafe extern "C" fn(u64) -> i32;
 type ImSessionDestroy = unsafe extern "C" fn(u64);
@@ -211,6 +238,7 @@ struct Api {
     session_create: ImWirelessSessionCreate,
     session_get_status: ImSessionGetStatus,
     session_attach_preview: ImSessionAttachPreview,
+    session_copy_latest_video_frame: ImSessionCopyLatestVideoFrame,
     session_detach_preview: ImSessionDetachPreview,
     session_stop: ImSessionStop,
     session_destroy: ImSessionDestroy,
@@ -307,6 +335,7 @@ impl IPhoneMirrorCore {
                 session_create: symbol(&library, b"im_wireless_session_create\0")?,
                 session_get_status: symbol(&library, b"im_session_get_status\0")?,
                 session_attach_preview: symbol(&library, b"im_session_attach_preview\0")?,
+                session_copy_latest_video_frame: symbol(&library, b"im_session_copy_latest_video_frame\0")?,
                 session_detach_preview: symbol(&library, b"im_session_detach_preview\0")?,
                 session_stop: symbol(&library, b"im_session_stop\0")?,
                 session_destroy: symbol(&library, b"im_session_destroy\0")?,
@@ -512,6 +541,50 @@ impl IPhoneMirrorCore {
         })
     }
 
+    /// Copy the latest decoded BGRA frame directly from Core, without capturing
+    /// the desktop or the native preview HWND.
+    pub fn copy_latest_video_frame(&self) -> Result<LatestVideoFrame> {
+        let handle = self.session.context("wireless session has not been created")?;
+        let mut info = VideoFrameInfo::default();
+        info.struct_size = size_of::<VideoFrameInfo>() as u32;
+        info.api_version = API_VERSION;
+        let mut required = 0u32;
+        let query = unsafe {
+            (self.api.session_copy_latest_video_frame)(
+                handle, &mut info, ptr::null_mut(), &mut required, 0, 0,
+            )
+        };
+        if query != -3 {
+            self.check(query, "query latest decoded video frame size")?;
+        }
+        ensure!(info.api_version == API_VERSION, "iPhoneMirror returned an unexpected video frame API version");
+        ensure!(info.pixel_format == 1, "iPhoneMirror returned unsupported video pixel format {}", info.pixel_format);
+        ensure!(info.width > 0 && info.height > 0, "iPhoneMirror returned an empty video frame");
+        ensure!(info.stride >= info.width.saturating_mul(4), "iPhoneMirror returned an invalid BGRA stride");
+        let minimum = (info.stride as usize).checked_mul(info.height as usize)
+            .ok_or_else(|| anyhow!("iPhoneMirror video frame dimensions overflow"))?;
+        ensure!(required as usize >= minimum, "iPhoneMirror returned an undersized video frame buffer");
+        ensure!(required as usize <= 512 * 1024 * 1024, "iPhoneMirror video frame exceeds the 512 MiB safety limit");
+        let mut bgra = vec![0u8; required as usize];
+        let mut capacity = required;
+        let result = unsafe {
+            (self.api.session_copy_latest_video_frame)(
+                handle, &mut info, bgra.as_mut_ptr(), &mut capacity, 0, 0,
+            )
+        };
+        self.check(result, "copy latest decoded video frame")?;
+        ensure!(capacity as usize <= bgra.len(), "iPhoneMirror returned an invalid copied frame size");
+        bgra.truncate(capacity as usize);
+        ensure!(info.pixel_format == 1 && info.width > 0 && info.height > 0, "iPhoneMirror returned invalid frame metadata");
+        tracing::info!(width = info.width, height = info.height, stride = info.stride,
+            timestamp_100ns = info.timestamp_100ns, bytes = bgra.len(),
+            "Copied latest iPhoneMirror decoded frame");
+        Ok(LatestVideoFrame {
+            width: info.width, height: info.height, stride: info.stride,
+            timestamp_100ns: info.timestamp_100ns, bgra,
+        })
+    }
+
     /// Attach iPhoneMirror's native D3D11 swap-chain renderer to a child HWND
     /// created and sized by the GPUI host.
     pub fn attach_preview(&mut self, hwnd: *mut c_void) -> Result<()> {
@@ -607,6 +680,7 @@ enum RuntimeCommand {
         reply: std::sync::mpsc::Sender<std::result::Result<(), String>>,
     },
     SessionStatus(std::sync::mpsc::Sender<std::result::Result<WirelessSessionStatus, String>>),
+    CopyLatestVideoFrame(std::sync::mpsc::Sender<std::result::Result<LatestVideoFrame, String>>),
     StopSession(std::sync::mpsc::Sender<std::result::Result<(), String>>),
     Shutdown,
 }
@@ -686,6 +760,13 @@ impl IPhoneMirrorRuntime {
                                 .map_err(|error| format!("{error:#}"));
                             let _ = reply.send(result);
                         }
+                        RuntimeCommand::CopyLatestVideoFrame(reply) => {
+                            let result = core.as_ref()
+                                .context("iPhoneMirror runtime is not started")
+                                .and_then(IPhoneMirrorCore::copy_latest_video_frame)
+                                .map_err(|error| format!("{error:#}"));
+                            let _ = reply.send(result);
+                        }
                         RuntimeCommand::StopSession(reply) => {
                             let result = core.as_mut()
                                 .context("iPhoneMirror runtime is not started")
@@ -759,6 +840,10 @@ impl IPhoneMirrorRuntime {
 
     pub fn session_status(&self) -> Result<WirelessSessionStatus> {
         self.receive(RuntimeCommand::SessionStatus)
+    }
+
+    pub fn latest_video_frame(&self) -> Result<LatestVideoFrame> {
+        self.receive(RuntimeCommand::CopyLatestVideoFrame)
     }
 
     pub fn stop_session(&self) -> Result<()> {
