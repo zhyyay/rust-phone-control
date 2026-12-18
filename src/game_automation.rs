@@ -17,7 +17,7 @@ pub fn find_zhenghao_mafa_secret() -> anyhow::Result<mir::games::zhenghao::npc::
         // the semantic NPC name and its exact text bounds.
         let green_regions = find_green_regions(&rgb, 5);
         let (_backend, text, performance, boxes) =
-            crate::ocr::recognize_rgb_cached_with_boxes(&rgb)?;
+            rust_phone_control::ocr::recognize_rgb_cached_with_boxes(&rgb)?;
         let candidate = find_target_npc(&boxes, width, height)
             .filter(|target| green_regions.iter().any(|region| {
                 let text_area = Rect {
