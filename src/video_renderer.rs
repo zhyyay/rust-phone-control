@@ -2358,7 +2358,9 @@ impl IPhoneMirrorPreviewWindow {
         let suggested_path = directory.join(format!("iPhone-{timestamp}.png"));
 
         let mut file_buffer = vec![0u16; 32_768];
-        let suggested = suggested_path.to_string_lossy();
+        let suggested = suggested_path.file_name()
+            .map(|name| name.to_string_lossy())
+            .unwrap_or_else(|| "iPhone.png".into());
         let suggested_utf16: Vec<u16> = suggested.encode_utf16().collect();
         if suggested_utf16.len() >= file_buffer.len() {
             bail!("默认截图路径过长");
