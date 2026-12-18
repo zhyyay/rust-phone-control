@@ -3640,7 +3640,7 @@ fn render_task_picker(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> i
                                                     .map_err(|error| anyhow::anyhow!("定位并点击任务入口失败：{error}"))?;
                                                 tracing::info!(
                                                     ocr_x = x, ocr_y = y, frame_width, frame_height, nx, ny,
-                                                    "Qishui 去逛街复用手动点击路径：先定位，再发送左键点击"
+                                                    "Qishui 去逛街通过统一 HID 接口：按 OCR 坐标定位并执行原子左键点击"
                                                 );
                                                 Ok(())
                                             })();
