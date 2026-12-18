@@ -1,5 +1,7 @@
 #[cfg(windows)]
 mod airplay;
+#[cfg(windows)]
+mod game_automation;
 mod ui;
 mod automation;
 mod app_settings;
