@@ -315,6 +315,9 @@ pub struct PhoneControlApp {
     #[cfg(windows)]
     qishui_scheduler: Option<crate::automation::TaskScheduler>,
     ocr_task: Option<Task<()>>,
+    /// Retains the asynchronous screenshot workflow while its save dialog is open.
+    #[cfg(windows)]
+    screenshot_task: Option<Task<()>>,
     #[cfg(windows)]
     pending_airplay_controller: Option<String>,
     #[cfg(windows)]
@@ -2450,29 +2453,49 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                         .compact()
                         .disabled(!preview_ready)
                         .on_click(cx.listener(|this, _, _, cx| {
-                            tracing::info!("Screenshot button clicked");
-                            let result = match this.iphonemirror_preview_window.lock() {
-                                Ok(preview) => match preview.as_ref() {
-                                    Some(preview) => preview.save_screenshot(),
-                                    None => Err(anyhow::anyhow!("iPhone 预览窗口尚未准备好")),
-                                },
-                                Err(_) => Err(anyhow::anyhow!("iPhone 预览窗口状态暂时不可用")),
-                            };
-                            match result {
-                                Ok(Some(path)) => {
-                                    this.preview_status = format!("截图已保存：{}", path.display());
-                                    tracing::info!(path = %path.display(), "Screenshot saved successfully");
-                                }
-                                Ok(None) => {
-                                    this.preview_status = "已取消截图保存".to_owned();
-                                    tracing::info!("Screenshot save cancelled by user");
-                                }
-                                Err(error) => {
-                                    this.preview_status = format!("截图失败：{error:#}");
-                                    tracing::error!(error = %format!("{error:#}"), "Screenshot request failed");
-                                }
+                            if this.screenshot_task.is_some() {
+                                tracing::debug!("Screenshot request ignored because one is already active");
+                                return;
                             }
+                            tracing::info!("Screenshot button clicked");
+                            this.preview_status = "正在准备截图并打开保存窗口…".to_owned();
                             cx.notify();
+
+                            // The Win32 common dialog runs a modal message loop. Never invoke it
+                            // from GPUI's event callback: keep the UI thread free and do not hold
+                            // the preview mutex on the UI thread while the dialog is open.
+                            let preview_window = Arc::clone(&this.iphonemirror_preview_window);
+                            let task = cx.spawn(async move |this, cx| {
+                                let result = cx.background_executor().spawn(async move {
+                                    let preview = preview_window
+                                        .lock()
+                                        .map_err(|_| anyhow::anyhow!("iPhone 预览窗口状态暂时不可用"))?;
+                                    let preview = preview
+                                        .as_ref()
+                                        .ok_or_else(|| anyhow::anyhow!("iPhone 预览窗口尚未准备好"))?;
+                                    preview.save_screenshot()
+                                }).await;
+
+                                let _ = this.update(cx, |app, cx| {
+                                    app.screenshot_task = None;
+                                    match result {
+                                        Ok(Some(path)) => {
+                                            app.preview_status = format!("截图已保存：{}", path.display());
+                                            tracing::info!(path = %path.display(), "Screenshot saved successfully");
+                                        }
+                                        Ok(None) => {
+                                            app.preview_status = "已取消截图保存".to_owned();
+                                            tracing::info!("Screenshot save cancelled by user");
+                                        }
+                                        Err(error) => {
+                                            app.preview_status = format!("截图失败：{error:#}");
+                                            tracing::error!(error = %format!("{error:#}"), "Screenshot request failed");
+                                        }
+                                    }
+                                    cx.notify();
+                                });
+                            });
+                            this.screenshot_task = Some(task);
                         })),
                 )
                 .child(
