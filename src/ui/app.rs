@@ -2450,6 +2450,7 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                         .compact()
                         .disabled(!preview_ready)
                         .on_click(cx.listener(|this, _, _, cx| {
+                            tracing::info!("Screenshot button clicked");
                             let result = match this.iphonemirror_preview_window.lock() {
                                 Ok(preview) => match preview.as_ref() {
                                     Some(preview) => preview.save_screenshot(),
@@ -2458,9 +2459,18 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                                 Err(_) => Err(anyhow::anyhow!("iPhone 预览窗口状态暂时不可用")),
                             };
                             match result {
-                                Ok(Some(path)) => tracing::info!(path = %path.display(), "Screenshot saved successfully"),
-                                Ok(None) => tracing::info!("Screenshot save cancelled by user"),
-                                Err(error) => tracing::warn!(error = %format!("{error:#}"), "Screenshot request failed"),
+                                Ok(Some(path)) => {
+                                    this.preview_status = format!("截图已保存：{}", path.display());
+                                    tracing::info!(path = %path.display(), "Screenshot saved successfully");
+                                }
+                                Ok(None) => {
+                                    this.preview_status = "已取消截图保存".to_owned();
+                                    tracing::info!("Screenshot save cancelled by user");
+                                }
+                                Err(error) => {
+                                    this.preview_status = format!("截图失败：{error:#}");
+                                    tracing::error!(error = %format!("{error:#}"), "Screenshot request failed");
+                                }
                             }
                             cx.notify();
                         })),
