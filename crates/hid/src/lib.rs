@@ -155,7 +155,19 @@ impl<B: HidBackend> HidController<B> {
 
     pub fn send(&self, event: InputEvent) -> anyhow::Result<()> {
         let _operation = self.operation_lock.lock().unwrap_or_else(|p| p.into_inner());
-        self.send_unlocked(event)
+        match event {
+            InputEvent::PointerButtons(buttons) => {
+                self.send_unlocked(InputEvent::PointerButtons(buttons))?;
+                *self.mouse_buttons.lock().unwrap_or_else(|p| p.into_inner()) = buttons;
+                Ok(())
+            }
+            InputEvent::ReleaseAll => {
+                self.backend.release_all()?;
+                *self.mouse_buttons.lock().unwrap_or_else(|p| p.into_inner()) = MouseButtons::NONE;
+                Ok(())
+            }
+            other => self.send_unlocked(other),
+        }
     }
 
     fn send_unlocked(&self, event: InputEvent) -> anyhow::Result<()> {
@@ -307,6 +319,34 @@ mod tests {
             self.events.lock().unwrap().push(event);
             Ok(())
         }
+    }
+
+    #[test]
+    fn streamed_pointer_button_state_is_shared_with_controller_operations() {
+        let backend = RecordingBackend { ready: true, ..Default::default() };
+        let controller = HidController::new(backend);
+        controller.send(InputEvent::PointerButtons(MouseButtons::LEFT)).unwrap();
+        controller.mouse_up(MouseButtons::RIGHT).unwrap();
+        let events = controller.backend().events.lock().unwrap();
+        assert_eq!(events.as_slice(), &[
+            InputEvent::PointerButtons(MouseButtons::LEFT),
+            InputEvent::PointerButtons(MouseButtons::LEFT),
+        ]);
+    }
+
+    #[test]
+    fn release_all_resets_shared_mouse_button_state() {
+        let backend = RecordingBackend { ready: true, ..Default::default() };
+        let controller = HidController::new(backend);
+        controller.send(InputEvent::PointerButtons(MouseButtons::LEFT)).unwrap();
+        controller.release_all().unwrap();
+        controller.mouse_up(MouseButtons::LEFT).unwrap();
+        let events = controller.backend().events.lock().unwrap();
+        assert_eq!(events.as_slice(), &[
+            InputEvent::PointerButtons(MouseButtons::LEFT),
+            InputEvent::ReleaseAll,
+            InputEvent::PointerButtons(MouseButtons::NONE),
+        ]);
     }
 
     #[test]
