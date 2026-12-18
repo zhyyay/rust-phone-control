@@ -2369,7 +2369,10 @@ impl IPhoneMirrorPreviewWindow {
 
         // Each filter entry is a NUL-terminated description/pattern pair;
         // the final extra NUL terminates the complete filter list.
-        let filter: Vec<u16> = "PNG 图片 (*.png)\0*.png\0\0".encode_utf16().collect();
+        let filter: Vec<u16> =
+            "PNG 图片 (*.png)\0*.png\0JPEG 图片 (*.jpg; *.jpeg)\0*.jpg;*.jpeg\0\0"
+                .encode_utf16()
+                .collect();
         let title: Vec<u16> = "保存 iPhone 截图\0".encode_utf16().collect();
         let initial_directory: Vec<u16> = directory.to_string_lossy().encode_utf16().chain([0]).collect();
         let default_extension: Vec<u16> = "png\0".encode_utf16().collect();
@@ -2414,9 +2417,22 @@ impl IPhoneMirrorPreviewWindow {
         // Capture only after the modal dialog closes, so the dialog itself is
         // never included in the screenshot.
         let (frame, capture_ms) = self.capture_for_ocr()?;
-        frame.save(&selected_path).with_context(|| {
-            format!("保存 PNG 截图失败：{}", selected_path.display())
-        })?;
+        let extension = selected_path
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or("png");
+        let format = if extension.eq_ignore_ascii_case("jpg")
+            || extension.eq_ignore_ascii_case("jpeg")
+        {
+            image::ImageFormat::Jpeg
+        } else if extension.eq_ignore_ascii_case("png") {
+            image::ImageFormat::Png
+        } else {
+            bail!("不支持的截图格式：{extension}");
+        };
+        frame
+            .save_with_format(&selected_path, format)
+            .with_context(|| format!("保存截图失败：{}", selected_path.display()))?;
         tracing::info!(
             path = %selected_path.display(),
             width = frame.width(),
