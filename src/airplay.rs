@@ -448,6 +448,46 @@ pub fn select_iphonemirror_device(device_id: &str) -> anyhow::Result<u64> {
 }
 
 /// Read live state for the currently selected iPhoneMirror session.
+/// Copy the latest decoded video frame from the iPhoneMirror Core worker.
+/// The Core DLL remains confined to its dedicated runtime thread.
+#[cfg(windows)]
+pub fn iphonemirror_latest_video_frame() -> anyhow::Result<image::RgbaImage> {
+    let started = std::time::Instant::now();
+    let slot = iphonemirror_runtime_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
+    let frame = slot.as_ref()
+        .ok_or_else(|| anyhow::anyhow!("iPhoneMirror receiver is not running"))?
+        .latest_video_frame()?;
+    anyhow::ensure!(frame.stride >= frame.width.saturating_mul(4), "iPhoneMirror returned an invalid BGRA stride");
+    let required = (frame.stride as usize)
+        .checked_mul(frame.height as usize)
+        .ok_or_else(|| anyhow::anyhow!("iPhoneMirror frame dimensions overflow"))?;
+    anyhow::ensure!(frame.bgra.len() >= required, "iPhoneMirror returned an incomplete BGRA frame");
+    let pixel_count = (frame.width as usize)
+        .checked_mul(frame.height as usize)
+        .ok_or_else(|| anyhow::anyhow!("iPhoneMirror frame dimensions overflow"))?;
+    let mut rgba = Vec::with_capacity(pixel_count.checked_mul(4)
+        .ok_or_else(|| anyhow::anyhow!("iPhoneMirror frame allocation overflow"))?);
+    for y in 0..frame.height as usize {
+        let row = &frame.bgra[y * frame.stride as usize..y * frame.stride as usize + frame.width as usize * 4];
+        for pixel in row.chunks_exact(4) {
+            rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
+        }
+    }
+    let image = image::RgbaImage::from_raw(frame.width, frame.height, rgba)
+        .ok_or_else(|| anyhow::anyhow!("Could not construct RGBA image from iPhoneMirror frame"))?;
+    tracing::info!(
+        width = frame.width,
+        height = frame.height,
+        timestamp_100ns = frame.timestamp_100ns,
+        elapsed_ms = started.elapsed().as_millis(),
+        source = "iphonemirror_core_decoded_frame",
+        "Captured direct iPhoneMirror screenshot frame"
+    );
+    Ok(image)
+}
+
 #[cfg(windows)]
 pub fn iphonemirror_session_status() -> anyhow::Result<iphonemirror::WirelessSessionStatus> {
     let slot = iphonemirror_runtime_slot()
