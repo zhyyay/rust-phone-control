@@ -82,7 +82,7 @@ pub fn move_to_normalized(x: f64, y: f64) -> Result<()> {
     if !controller().is_ready() {
         anyhow::bail!("HID 输入设备未就绪或尚未绑定");
     }
-    controller().backend().move_to_normalized(x, y)
+    controller().with_exclusive(|backend| backend.move_to_normalized(x, y))
 }
 
 /// Move and click as one serialized BLE-worker operation.
@@ -90,7 +90,7 @@ pub fn click_at_normalized(x: f64, y: f64) -> Result<()> {
     if !controller().is_ready() {
         anyhow::bail!("HID 输入设备未就绪或尚未绑定");
     }
-    controller().backend().move_to_normalized_and_click(x, y)
+    controller().with_exclusive(|backend| backend.move_to_normalized_and_click(x, y))
 }
 
 /// Unicode text remains a backend capability because it is not a USB HID key usage.
@@ -98,7 +98,7 @@ pub fn type_text(text: impl Into<String>) -> Result<()> {
     if !controller().is_ready() {
         anyhow::bail!("HID 输入设备未就绪或尚未绑定");
     }
-    super::desktop::type_text(text)
+    controller().with_exclusive(|_| super::desktop::type_text(text))
 }
 
 impl DesktopBleBackend {
