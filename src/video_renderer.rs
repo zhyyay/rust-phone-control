@@ -1660,7 +1660,7 @@ unsafe extern "system" fn native_preview_wndproc(
         // A new GATT subscription starts from neutral HID state. Release any
         // state held by the previous subscription before resetting local tracking.
         if take_native_preview_held_input() {
-            if let Err(error) = crate::input::ble::desktop::dispatch_event(InputEvent::ReleaseAll) {
+            if let Err(error) = crate::input::ble::hid_backend::controller().send(InputEvent::ReleaseAll) {
                 tracing::warn!(error = %error, "Could not release preview input after BLE subscription change");
             }
         }
@@ -1722,7 +1722,7 @@ unsafe extern "system" fn native_preview_wndproc(
                 let _ = SetFocus(Some(hwnd));
                 SetCapture(hwnd)
             };
-            if let Err(error) = crate::input::ble::desktop::dispatch_event(
+            if let Err(error) = crate::input::ble::hid_backend::controller().send(
                 InputEvent::PointerButtons(next_buttons),
             ) {
                 tracing::warn!(error = %error, "Could not dispatch native preview mouse-down");
@@ -1773,7 +1773,7 @@ unsafe extern "system" fn native_preview_wndproc(
                 // state instead of leaving a drag/button stuck indefinitely.
                 NATIVE_PREVIEW_HELD_BUTTONS.with(|buttons| buttons.set(MouseButtons::NONE));
                 NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
-                if let Err(error) = crate::input::ble::desktop::dispatch_event(
+                if let Err(error) = crate::input::ble::hid_backend::controller().send(
                     InputEvent::PointerButtons(MouseButtons::NONE),
                 ) {
                     tracing::warn!(error = %error, "Could not clear native preview buttons after lost mouse transition");
@@ -1795,7 +1795,7 @@ unsafe extern "system" fn native_preview_wndproc(
                         if dx != 0 || dy != 0 {
                             let (dx, dy) = map_native_preview_delta(dx, dy);
                             if dx != 0 || dy != 0 {
-                                if let Err(error) = crate::input::ble::desktop::dispatch_event(
+                                if let Err(error) = crate::input::ble::hid_backend::controller().send(
                                     InputEvent::PointerMove { dx, dy },
                                 ) {
                                     tracing::warn!(error = %error, "Could not dispatch native preview BLE pointer movement");
@@ -1824,7 +1824,7 @@ unsafe extern "system" fn native_preview_wndproc(
                 steps
             });
             if vertical != 0 {
-                if let Err(error) = crate::input::ble::desktop::dispatch_event(InputEvent::Scroll {
+                if let Err(error) = crate::input::ble::hid_backend::controller().send(InputEvent::Scroll {
                     horizontal: 0,
                     vertical,
                 }) {
@@ -1841,7 +1841,7 @@ unsafe extern "system" fn native_preview_wndproc(
                 -steps
             });
             if horizontal != 0 {
-                if let Err(error) = crate::input::ble::desktop::dispatch_event(InputEvent::Scroll {
+                if let Err(error) = crate::input::ble::hid_backend::controller().send(InputEvent::Scroll {
                     horizontal,
                     vertical: 0,
                 }) {
@@ -1869,7 +1869,7 @@ unsafe extern "system" fn native_preview_wndproc(
                 NATIVE_PREVIEW_LAST_POINTER.with(|last| last.set(None));
                 let _ = unsafe { ReleaseCapture() };
             }
-            if let Err(error) = crate::input::ble::desktop::dispatch_event(
+            if let Err(error) = crate::input::ble::hid_backend::controller().send(
                 InputEvent::PointerButtons(next_buttons),
             ) {
                 tracing::warn!(error = %error, "Could not dispatch native preview mouse-up");
@@ -1887,7 +1887,7 @@ unsafe extern "system" fn native_preview_wndproc(
                 let next = update_key_modifier(current, modifier, pressed);
                 NATIVE_PREVIEW_HELD_MODIFIERS.with(|held| held.set(next));
                 if let Err(error) =
-                    crate::input::ble::desktop::dispatch_event(InputEvent::KeyModifiers(next))
+                    crate::input::ble::hid_backend::controller().send(InputEvent::KeyModifiers(next))
                 {
                     tracing::warn!(error = %error, "Could not dispatch native preview modifier state");
                 }
@@ -1901,7 +1901,7 @@ unsafe extern "system" fn native_preview_wndproc(
                 match state_changed {
                     Some(true) => {
                         if let Err(error) =
-                            crate::input::ble::desktop::dispatch_event(InputEvent::KeyState {
+                            crate::input::ble::hid_backend::controller().send(InputEvent::KeyState {
                                 usage,
                                 pressed,
                             })
@@ -1927,7 +1927,7 @@ unsafe extern "system" fn native_preview_wndproc(
             // ReleaseCapture may synchronously deliver WM_CAPTURECHANGED.
             if take_native_preview_held_input() {
                 if let Err(error) =
-                    crate::input::ble::desktop::dispatch_event(InputEvent::ReleaseAll)
+                    crate::input::ble::hid_backend::controller().send(InputEvent::ReleaseAll)
                 {
                     tracing::warn!(error = %error, "Could not release native preview input on focus loss");
                 }
@@ -1955,7 +1955,7 @@ unsafe extern "system" fn native_preview_wndproc(
             }
             if had_held_input {
                 if let Err(error) =
-                    crate::input::ble::desktop::dispatch_event(InputEvent::ReleaseAll)
+                    crate::input::ble::hid_backend::controller().send(InputEvent::ReleaseAll)
                 {
                     tracing::warn!(error = %error, "Could not release native preview input capture");
                 }
