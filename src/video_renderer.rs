@@ -2095,7 +2095,7 @@ impl IPhoneMirrorPreviewWindow {
             SetPropW(
                 created,
                 PCWSTR(MAIN_PREVIEW_PROPERTY.as_ptr()),
-                HANDLE(1usize as *mut c_void),
+                Some(HANDLE(1usize as *mut c_void)),
             )
         }.is_err() {
             unsafe {
