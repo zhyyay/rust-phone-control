@@ -2383,8 +2383,14 @@ public sealed class RustPhoneControlDialogOwner : IWin32Window {{
     public IntPtr Handle {{ get; private set; }}
     public RustPhoneControlDialogOwner(IntPtr handle) {{ Handle = handle; }}
 }}
+public static class RustPhoneControlWindowActivation {{
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+}}
 '@
-$owner = New-Object -TypeName RustPhoneControlDialogOwner -ArgumentList ([IntPtr]::new({owner_hwnd}))
+$owner = [RustPhoneControlDialogOwner]::new([IntPtr]::new({owner_hwnd}))
+[RustPhoneControlWindowActivation]::SetForegroundWindow($owner.Handle) | Out-Null
+$dialog.ShowInTaskbar = $true
 if ($dialog.ShowDialog($owner) -ne [System.Windows.Forms.DialogResult]::OK) {{
     [Console]::WriteLine('CANCELLED')
     exit 0
