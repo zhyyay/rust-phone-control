@@ -1148,12 +1148,25 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                                                 Ok(status) => {
                                                     consecutive_errors = 0;
                                                     let message = format!(
-                                                        "{} · USB {}x{} · {:.1} FPS · {:.1} ms · 视频帧 {} · 音频包 {}",
-                                                        device_name, status.width, status.height,
+                                                        "{} · {} · USB {}x{} · {:.1} FPS · {:.1} ms · 视频帧 {} · 音频包 {}",
+                                                        device_name, status.state_label(), status.width, status.height,
                                                         status.fps, status.latency_ms,
                                                         status.video_frames, status.audio_packets
                                                     );
                                                     let terminal = status.is_terminal();
+                                                    tracing::info!(
+                                                        state = status.state,
+                                                        state_label = status.state_label(),
+                                                        width = status.width,
+                                                        height = status.height,
+                                                        fps = status.fps,
+                                                        latency_ms = status.latency_ms,
+                                                        video_frames = status.video_frames,
+                                                        audio_packets = status.audio_packets,
+                                                        native_message = %status.message,
+                                                        terminal,
+                                                        "iPhoneMirror USB capture status"
+                                                    );
                                                     let _ = this.update(cx, |app, cx| {
                                                         if app.usb_capture_active {
                                                             app.usb_status = message;
@@ -1166,7 +1179,17 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                                                         }
                                                     });
                                                     if terminal {
-                                                        let reason = format!("USB 采集{}", status.state_label());
+                                                        let reason = if status.message.trim().is_empty() {
+                                                            format!("USB 采集{}", status.state_label())
+                                                        } else {
+                                                            format!("USB 采集{}：{}", status.state_label(), status.message.trim())
+                                                        };
+                                                        tracing::error!(
+                                                            state = status.state,
+                                                            native_message = %status.message,
+                                                            video_frames = status.video_frames,
+                                                            "iPhoneMirror USB capture entered terminal state"
+                                                        );
                                                         let _ = cx.background_executor().spawn(async move {
                                                             crate::airplay::stop_iphonemirror_usb_capture()
                                                         }).await;
