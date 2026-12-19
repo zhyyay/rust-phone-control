@@ -258,13 +258,15 @@ New-Item -ItemType Directory -Force -Path $OutputDirectory, $BuildDirectory | Ou
 Write-Host "Building pinned iPhoneMirror $ExpectedRevision (Windows x64, Release)..."
 & cmake -S $SourceRoot -B $BuildDirectory -A x64 -DIPHONEMIRROR_BUILD_TESTS=OFF
 if ($LASTEXITCODE -ne 0) { throw "iPhoneMirror CMake configure failed: $LASTEXITCODE" }
-& cmake --build $BuildDirectory --config Release --target iPhoneMirror.Core iPhoneMirror.WirelessHost
+& cmake --build $BuildDirectory --config Release --target iPhoneMirror.Core iPhoneMirror.WirelessHost iPhoneMirror.UsbConfigurationSwitch
 if ($LASTEXITCODE -ne 0) { throw "iPhoneMirror native build failed: $LASTEXITCODE" }
 
 $coreMatches = @(Get-ChildItem -LiteralPath $BuildDirectory -Filter 'iPhoneMirror.Core.dll' -File -Recurse | Where-Object { $_.Directory.Name -eq 'Release' })
 $hostMatches = @(Get-ChildItem -LiteralPath $BuildDirectory -Filter 'iPhoneMirror.WirelessHost.exe' -File -Recurse | Where-Object { $_.Directory.Name -eq 'Release' })
+$usbHelperMatches = @(Get-ChildItem -LiteralPath $BuildDirectory -Filter 'iPhoneMirror.UsbConfigurationSwitch.exe' -File -Recurse | Where-Object { $_.Directory.Name -eq 'Release' })
 if ($coreMatches.Count -ne 1) { throw "Expected one iPhoneMirror.Core.dll, found $($coreMatches.Count)." }
 if ($hostMatches.Count -ne 1) { throw "Expected one iPhoneMirror.WirelessHost.exe, found $($hostMatches.Count)." }
+if ($usbHelperMatches.Count -ne 1) { throw "Expected one iPhoneMirror.UsbConfigurationSwitch.exe, found $($usbHelperMatches.Count)." }
 
 $wirelessOutput = Join-Path $OutputDirectory 'Wireless'
 New-Item -ItemType Directory -Force -Path $wirelessOutput | Out-Null
@@ -272,6 +274,13 @@ New-Item -ItemType Directory -Force -Path $wirelessOutput | Out-Null
 # Avoid wildcard copying: stale or unrelated DLLs in a reused CMake output
 # directory must not silently become part of the application runtime.
 Copy-Item -LiteralPath $coreMatches[0].FullName -Destination $OutputDirectory -Force
+# Core launches this isolated helper by resolving its own executable directory.
+# It must sit beside iPhoneMirror.Core.dll and the desktop executable.
+Copy-Item -LiteralPath $usbHelperMatches[0].FullName -Destination $OutputDirectory -Force
+$usbHelperOutput = Join-Path $OutputDirectory 'iPhoneMirror.UsbConfigurationSwitch.exe'
+if (-not (Test-Path -LiteralPath $usbHelperOutput -PathType Leaf)) {
+    throw "Required iPhoneMirror USB configuration helper was not staged: $usbHelperOutput"
+}
 $coreRuntimeDll = Join-Path $coreMatches[0].DirectoryName 'libusb-1.0.dll'
 if (-not (Test-Path -LiteralPath $coreRuntimeDll -PathType Leaf)) {
     throw "Required iPhoneMirror Core runtime dependency is missing: $coreRuntimeDll"
