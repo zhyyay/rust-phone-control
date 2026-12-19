@@ -378,6 +378,8 @@ pub struct PhoneControlApp {
     #[cfg(windows)]
     usb_refresh_task: Option<Task<()>>,
     #[cfg(windows)]
+    usb_monitor_task: Option<Task<()>>,
+    #[cfg(windows)]
     iphonemirror_busy: bool,
     #[cfg(windows)]
     iphonemirror_active: bool,
@@ -1238,6 +1240,9 @@ fn render_iphonemirror_controls(
                         .disabled(app.iphonemirror_active || app.iphonemirror_busy)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.usb_source_selected = false;
+                            // Stop periodic USB discovery when leaving the USB source.
+                            this.usb_monitor_task.take();
+                            this.usb_refreshing = false;
                             cx.notify();
                         }))
                 })
@@ -1248,7 +1253,54 @@ fn render_iphonemirror_controls(
                         .disabled(app.iphonemirror_active || app.iphonemirror_busy)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.usb_source_selected = true;
-                            this.usb_status = "USB 模式已选中，点击刷新设备扫描有线连接的 iPhone".to_owned();
+                            this.usb_status = "正在初始化 USB 设备管理并自动扫描…".to_owned();
+                            if this.usb_monitor_task.is_none() {
+                                this.usb_refreshing = true;
+                                let task = cx.spawn(async move |this, cx| {
+                                    loop {
+                                        let result = cx.background_executor().spawn(async move {
+                                            crate::airplay::iphonemirror_usb_devices()
+                                        }).await;
+                                        let _ = this.update(cx, |app, cx| {
+                                            app.usb_refreshing = false;
+                                            match result {
+                                                Ok(devices) => {
+                                                    let count = devices.len();
+                                                    if app.selected_usb_device_id.as_ref().is_some_and(|id| {
+                                                        !devices.iter().any(|device| &device.id == id)
+                                                    }) {
+                                                        app.selected_usb_device_id = None;
+                                                    }
+                                                    if app.selected_usb_device_id.is_none() {
+                                                        app.selected_usb_device_id =
+                                                            devices.first().map(|device| device.id.clone());
+                                                    }
+                                                    app.usb_devices = devices;
+                                                    app.usb_status = if count == 0 {
+                                                        "USB 已就绪，暂未发现 iPhone。连接数据线、解锁手机并信任此电脑；程序会继续自动扫描。".to_owned()
+                                                    } else {
+                                                        format!("已发现 {count} 台 USB iPhone，设备插拔会自动更新。")
+                                                    };
+                                                    tracing::info!(
+                                                        device_count = count,
+                                                        "Automatic iPhoneMirror USB device scan completed"
+                                                    );
+                                                }
+                                                Err(error) => {
+                                                    app.usb_status = format!("USB 设备扫描失败：{error:#}");
+                                                    tracing::warn!(
+                                                        error = %format!("{error:#}"),
+                                                        "Automatic iPhoneMirror USB device scan failed"
+                                                    );
+                                                }
+                                            }
+                                            cx.notify();
+                                        });
+                                        cx.background_executor().timer(Duration::from_secs(3)).await;
+                                    }
+                                });
+                                this.usb_monitor_task = Some(task);
+                            }
                             cx.notify();
                         }))
                 }),
@@ -1271,45 +1323,9 @@ fn render_iphonemirror_controls(
                 .child(Label::new("USB 设备"))
                 .child(
                     Button::new("refresh-usb-devices")
-                        .label(if app.usb_refreshing { "扫描中…" } else { "刷新设备" })
+                        .label(if app.usb_refreshing { "扫描中…" } else { "自动扫描中 · 3 秒刷新" })
                         .ghost()
-                        .disabled(app.usb_refreshing || app.iphonemirror_active || app.iphonemirror_busy)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if this.usb_refreshing { return; }
-                            this.usb_refreshing = true;
-                            this.usb_status = "正在扫描 USB 设备…".to_owned();
-                            cx.notify();
-                            let task = cx.spawn(async move |this, cx| {
-                                let result = cx.background_executor().spawn(async move {
-                                    crate::airplay::iphonemirror_usb_devices()
-                                }).await;
-                                let _ = this.update(cx, |app, cx| {
-                                    app.usb_refreshing = false;
-                                    match result {
-                                        Ok(devices) => {
-                                            let count = devices.len();
-                                            if app.selected_usb_device_id.as_ref().is_some_and(|id| !devices.iter().any(|device| &device.id == id)) {
-                                                app.selected_usb_device_id = None;
-                                            }
-                                            if app.selected_usb_device_id.is_none() {
-                                                app.selected_usb_device_id = devices.first().map(|device| device.id.clone());
-                                            }
-                                            app.usb_devices = devices;
-                                            app.usb_status = if count == 0 {
-                                                "没有发现 USB iPhone。请连接数据线、解锁手机并点击“信任此电脑”".to_owned()
-                                            } else {
-                                                format!("发现 {count} 台 USB 设备，请选择用于当前投屏的 iPhone")
-                                            };
-                                        }
-                                        Err(error) => {
-                                            app.usb_status = format!("USB 设备扫描失败：{error:#}");
-                                        }
-                                    }
-                                    cx.notify();
-                                });
-                            });
-                            this.usb_refresh_task = Some(task);
-                        })),
+                        .disabled(true),
                 ),
         )
         .child(Label::new(app.usb_status.clone()));
