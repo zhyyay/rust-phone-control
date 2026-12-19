@@ -1231,27 +1231,27 @@ fn render_iphonemirror_controls(
             div()
                 .flex()
                 .gap_2()
-                .child(
-                    Button::new("projection-source-airplay")
-                        .label("AirPlay")
-                        .ghost()
+                .child({
+                    let button = Button::new("projection-source-airplay").label("AirPlay");
+                    let button = if app.usb_source_selected { button.ghost() } else { button.primary() };
+                    button
                         .disabled(app.iphonemirror_active || app.iphonemirror_busy)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.usb_source_selected = false;
                             cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("projection-source-usb")
-                        .label("USB 有线")
-                        .ghost()
+                        }))
+                })
+                .child({
+                    let button = Button::new("projection-source-usb").label("USB 有线");
+                    let button = if app.usb_source_selected { button.primary() } else { button.ghost() };
+                    button
                         .disabled(app.iphonemirror_active || app.iphonemirror_busy)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.usb_source_selected = true;
                             this.usb_status = "USB 模式已选中，点击刷新设备扫描有线连接的 iPhone".to_owned();
                             cx.notify();
-                        })),
-                ),
+                        }))
+                }),
         );
 
     let mut usb_panel = div()
@@ -1357,6 +1357,18 @@ fn render_iphonemirror_controls(
                 .child(Label::new(format!("连接状态：{}", device.status))),
         );
     }
+
+    usb_panel = usb_panel.child(
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .bg(gpui_kit::rgb(0xF8FAFC))
+            .rounded(px(6.))
+            .child(Label::new("控制通道"))
+            .child(Label::new("USB HID 控制通道待接入；现有蓝牙 HID 控制保持不变。"))
+    );
 
     let mut root = div()
         .flex()
