@@ -364,6 +364,19 @@ pub struct PhoneControlApp {
     iphonemirror_status: String,
     #[cfg(windows)]
     iphonemirror_devices: Vec<crate::airplay::iphonemirror::WirelessDevice>,
+    /// Connection source shown in the projection-source panel.
+    #[cfg(windows)]
+    usb_source_selected: bool,
+    #[cfg(windows)]
+    usb_devices: Vec<crate::airplay::iphonemirror::WirelessDevice>,
+    #[cfg(windows)]
+    usb_refreshing: bool,
+    #[cfg(windows)]
+    usb_status: String,
+    #[cfg(windows)]
+    selected_usb_device_id: Option<String>,
+    #[cfg(windows)]
+    usb_refresh_task: Option<Task<()>>,
     #[cfg(windows)]
     iphonemirror_busy: bool,
     #[cfg(windows)]
@@ -1078,7 +1091,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
 #[cfg(windows)]
 fn render_iphonemirror_controls(
     app: &PhoneControlApp,
-    _cx: &Context<PhoneControlApp>,
+    cx: &Context<PhoneControlApp>,
 ) -> impl IntoElement {
     let device = app.iphonemirror_devices.iter()
         .find(|device| {
@@ -1132,7 +1145,7 @@ fn render_iphonemirror_controls(
             .child(div().text_color(gpui_kit::rgb(0x111827)).child(Label::new(value)))
     };
 
-    div()
+    let airplay_controls = div()
         .flex()
         .flex_col()
         .w_full()
@@ -1199,7 +1212,161 @@ fn render_iphonemirror_controls(
                     div().text_color(gpui_kit::rgb(0x9CA3AF))
                         .child(div().text_size(px(11.)).child(Label::new(format!("数据统计: 视频帧 {video_frames} · 音频包 {audio_packets}")))),
                 ),
+        );
+
+    let source_switch = div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_3()
+        .bg(gpui_kit::rgb(0xFFFFFF))
+        .border_1()
+        .border_color(gpui_kit::rgb(0xE2E8F0))
+        .rounded(px(8.))
+        .child(Label::new("连接方式"))
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    Button::new("projection-source-airplay")
+                        .label("AirPlay")
+                        .ghost()
+                        .disabled(app.iphonemirror_active || app.iphonemirror_busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.usb_source_selected = false;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("projection-source-usb")
+                        .label("USB 有线")
+                        .ghost()
+                        .disabled(app.iphonemirror_active || app.iphonemirror_busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.usb_source_selected = true;
+                            this.usb_status = "USB 模式已选中，点击刷新设备扫描有线连接的 iPhone".to_owned();
+                            cx.notify();
+                        })),
+                ),
+        );
+
+    let mut usb_panel = div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_3()
+        .bg(gpui_kit::rgb(0xFFFFFF))
+        .border_1()
+        .border_color(gpui_kit::rgb(0xE2E8F0))
+        .rounded(px(8.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(Label::new("USB 设备"))
+                .child(
+                    Button::new("refresh-usb-devices")
+                        .label(if app.usb_refreshing { "扫描中…" } else { "刷新设备" })
+                        .ghost()
+                        .disabled(app.usb_refreshing || app.iphonemirror_active || app.iphonemirror_busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if this.usb_refreshing { return; }
+                            this.usb_refreshing = true;
+                            this.usb_status = "正在扫描 USB 设备…".to_owned();
+                            cx.notify();
+                            let task = cx.spawn(async move |this, cx| {
+                                let result = cx.background_executor().spawn(async move {
+                                    crate::airplay::iphonemirror_usb_devices()
+                                }).await;
+                                let _ = this.update(cx, |app, cx| {
+                                    app.usb_refreshing = false;
+                                    match result {
+                                        Ok(devices) => {
+                                            let count = devices.len();
+                                            if app.selected_usb_device_id.as_ref().is_some_and(|id| !devices.iter().any(|device| &device.id == id)) {
+                                                app.selected_usb_device_id = None;
+                                            }
+                                            if app.selected_usb_device_id.is_none() {
+                                                app.selected_usb_device_id = devices.first().map(|device| device.id.clone());
+                                            }
+                                            app.usb_devices = devices;
+                                            app.usb_status = if count == 0 {
+                                                "没有发现 USB iPhone。请连接数据线、解锁手机并点击“信任此电脑”".to_owned()
+                                            } else {
+                                                format!("发现 {count} 台 USB 设备，请选择用于当前投屏的 iPhone")
+                                            };
+                                        }
+                                        Err(error) => {
+                                            app.usb_status = format!("USB 设备扫描失败：{error:#}");
+                                        }
+                                    }
+                                    cx.notify();
+                                });
+                            });
+                            this.usb_refresh_task = Some(task);
+                        })),
+                ),
         )
+        .child(Label::new(app.usb_status.clone()));
+
+    for (index, device) in app.usb_devices.iter().enumerate() {
+        let device_id = device.id.clone();
+        let is_selected = app.selected_usb_device_id.as_deref() == Some(device.id.as_str());
+        let name = if device.name.trim().is_empty() { "iPhone" } else { device.name.as_str() };
+        let model = if device.product_type.trim().is_empty() {
+            "型号暂不可获取".to_owned()
+        } else {
+            iphone_model_name(&device.product_type)
+        };
+        let identity = device.id.clone();
+        usb_panel = usb_panel.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_2()
+                .bg(gpui_kit::rgb(if is_selected { 0xEFF6FF } else { 0xF8FAFC }))
+                .border_1()
+                .border_color(gpui_kit::rgb(if is_selected { 0x93C5FD } else { 0xE2E8F0 }))
+                .rounded(px(6.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(Label::new(format!("{name} · {model}")))
+                        .child(
+                            Button::new(format!("select-usb-device-{index}"))
+                                .label(if is_selected { "当前选择" } else { "选择设备" })
+                                .ghost()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if !this.iphonemirror_active && !this.iphonemirror_busy {
+                                        this.selected_usb_device_id = Some(device_id.clone());
+                                        this.usb_status = format!("已选择 USB 设备：{name}");
+                                        cx.notify();
+                                    }
+                                })),
+                        ),
+                )
+                .child(Label::new(format!("设备标识：{identity}")))
+                .child(Label::new(format!("连接状态：{}", device.status))),
+        );
+    }
+
+    let mut root = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .gap_3()
+        .child(source_switch);
+    if app.usb_source_selected {
+        root = root.child(usb_panel);
+    } else {
+        root = root.child(airplay_controls);
+    }
+    root
 }
 #[cfg(not(windows))]
 fn render_iphonemirror_controls(
