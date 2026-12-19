@@ -409,6 +409,47 @@ function Install-IPhoneMirrorUsbOrientationRecovery {
     else {
         Write-Host 'USB orientation pending-start recovery is already installed.'
     }
+
+    # The pinned CaptureSession still requires a real orientation sample
+    # before native AirPlay can proceed. Extend its bounded startup window
+    # while the Python child retries transient USBMux discovery; do not report
+    # success with an empty orientation timeline.
+    $native = [IO.File]::ReadAllText($nativePath)
+    $retryMarker = '// IPHONE_MIRROR_USB_ORIENTATION_RETRY_V2'
+    if (-not $native.Contains($retryMarker)) {
+        $newline = [regex]::Match($native, "\r\n|\n").Value
+        if ([string]::IsNullOrEmpty($newline)) { throw 'Unable to determine UsbOrientationMonitor.cpp newline format.' }
+        $pendingAnchor = '        // IPHONE_MIRROR_USB_ORIENTATION_PENDING_V1' + $newline +
+            '        if (stop_token.stop_requested() ||' + $newline +
+            '            WaitForSingleObject(impl_->process.value, 0) == WAIT_OBJECT_0) {' + $newline +
+            '            impl_->stop();' + $newline +
+            '            return false;' + $newline +
+            '        }' + $newline +
+            '        logging::write("usb_orientation initial_reading_pending native_airplay=true");' + $newline +
+            '        return true;'
+        $retryReplacement = '        ' + $retryMarker + $newline + '        impl_->stop();'
+        $native = Replace-ExactOnce $native $pendingAnchor $retryReplacement 'restore bounded orientation startup requirement'
+        $deadlineAnchor = 'const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);'
+        $deadlineReplacement = 'const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);'
+        $native = Replace-ExactOnce $native $deadlineAnchor $deadlineReplacement 'extend USB orientation retry startup window'
+
+        $temp = $nativePath + '.orientation-retry.tmp'
+        $backup = $nativePath + '.orientation-retry.backup'
+        if (Test-Path $temp) { Remove-Item $temp -Force }
+        if (Test-Path $backup) { Remove-Item $backup -Force }
+        try {
+            [IO.File]::WriteAllText($temp, $native, [Text.UTF8Encoding]::new($false))
+            [IO.File]::Replace($temp, $nativePath, $backup)
+            Remove-Item $backup -Force
+        }
+        finally {
+            if (Test-Path $temp) { Remove-Item $temp -Force }
+        }
+        Write-Host 'Extended USB orientation startup retry window to 30 seconds.'
+    }
+    else {
+        Write-Host 'USB orientation startup retry window is already installed.'
+    }
 }
 
 Install-IPhoneMirrorUsbOrientationRecovery
