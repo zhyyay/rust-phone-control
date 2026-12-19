@@ -2625,7 +2625,7 @@ fn render_preview_toolbar(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) 
                 .items_center()
                 .gap_2()
                 .child(Label::new("iPhone 预览"))
-                .child(Label::new("无线镜像")),
+                .child(Label::new(if app.usb_source_selected { "USB 有线" } else { "无线镜像" })),
         )
         .child(
             div()
