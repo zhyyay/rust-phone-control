@@ -371,7 +371,7 @@ function Install-IPhoneMirrorUsbOrientationRecovery {
     # terminal native AirPlay failure.
     $native = [IO.File]::ReadAllText($nativePath)
     $nativeMarker = '// IPHONE_MIRROR_USB_ORIENTATION_PENDING_V1'
-    if (-not $native.Contains($nativeMarker)) {
+    if (-not $native.Contains($nativeMarker) -and -not $native.Contains('// IPHONE_MIRROR_USB_ORIENTATION_RETRY_V2')) {
         $newline = [regex]::Match($native, "\r\n|\n").Value
         if ([string]::IsNullOrEmpty($newline)) { throw 'Unable to determine UsbOrientationMonitor.cpp newline format.' }
         $oldTail = '        impl_->stop();' + $newline +
