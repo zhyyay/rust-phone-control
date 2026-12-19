@@ -601,7 +601,7 @@ impl Render for PhoneControlApp {
                         // Wireless discovery is valid only after the AirPlay receiver
                         // has completed startup. The Core runtime may already be loaded
                         // for USB capture while its WirelessHost is intentionally stopped.
-                        let airplay_receiver_ready = this.read(cx, |app| {
+                        let airplay_receiver_ready = this.update(cx, |app, _cx| {
                             !app.usb_source_selected
                                 && (app.airplay_status.contains("运行中")
                                     || app.iphonemirror_active)
