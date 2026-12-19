@@ -34,6 +34,11 @@ type ImWirelessReceiverStart = unsafe extern "C" fn(
 type ImWirelessReceiverStop = unsafe extern "C" fn();
 type ImWirelessReceiverStatus = unsafe extern "C" fn(*mut i32, *mut i32) -> i32;
 type ImRefreshWirelessDevices = unsafe extern "C" fn(*mut DeviceInfo, *mut u32) -> i32;
+type ImRefreshDevices = unsafe extern "C" fn(*mut DeviceInfo, *mut u32) -> i32;
+type ImStartCaptureWithOptions = unsafe extern "C" fn(*const u16, *const CaptureOptions) -> i32;
+type ImStopCapture = unsafe extern "C" fn() -> i32;
+type ImGetCaptureStatus = unsafe extern "C" fn(*mut CaptureStatus) -> i32;
+type ImCopyLatestVideoFrame = unsafe extern "C" fn(*mut VideoFrameInfo, *mut u8, *mut u32) -> i32;
 type ImWirelessSessionCreate =
     unsafe extern "C" fn(*const u16, *const CaptureOptions, *mut u64) -> i32;
 type ImSessionGetStatus = unsafe extern "C" fn(u64, *mut CaptureStatus) -> i32;
@@ -235,6 +240,11 @@ struct Api {
     receiver_stop: ImWirelessReceiverStop,
     receiver_status: ImWirelessReceiverStatus,
     refresh_devices: ImRefreshWirelessDevices,
+    refresh_usb_devices: ImRefreshDevices,
+    start_usb_capture: ImStartCaptureWithOptions,
+    stop_usb_capture: ImStopCapture,
+    get_usb_capture_status: ImGetCaptureStatus,
+    copy_usb_latest_video_frame: ImCopyLatestVideoFrame,
     session_create: ImWirelessSessionCreate,
     session_get_status: ImSessionGetStatus,
     session_attach_preview: ImSessionAttachPreview,
@@ -293,6 +303,7 @@ pub struct IPhoneMirrorCore {
     initialized: bool,
     receiver_started: bool,
     session: Option<u64>,
+    usb_capture_started: bool,
     preview_hwnd: Option<usize>,
 }
 
@@ -332,6 +343,11 @@ impl IPhoneMirrorCore {
                 receiver_stop: symbol(&library, b"im_wireless_receiver_stop\0")?,
                 receiver_status: symbol(&library, b"im_wireless_receiver_get_status\0")?,
                 refresh_devices: symbol(&library, b"im_refresh_wireless_devices\0")?,
+                refresh_usb_devices: symbol(&library, b"im_refresh_devices\0")?,
+                start_usb_capture: symbol(&library, b"im_start_capture_with_options\0")?,
+                stop_usb_capture: symbol(&library, b"im_stop_capture\0")?,
+                get_usb_capture_status: symbol(&library, b"im_get_capture_status\0")?,
+                copy_usb_latest_video_frame: symbol(&library, b"im_copy_latest_video_frame\0")?,
                 session_create: symbol(&library, b"im_wireless_session_create\0")?,
                 session_get_status: symbol(&library, b"im_session_get_status\0")?,
                 session_attach_preview: symbol(&library, b"im_session_attach_preview\0")?,
@@ -365,6 +381,7 @@ impl IPhoneMirrorCore {
             initialized: true,
             receiver_started: false,
             session: None,
+            usb_capture_started: false,
             preview_hwnd: None,
         })
     }
@@ -493,6 +510,127 @@ impl IPhoneMirrorCore {
                 })
             })
             .collect())
+    }
+
+    /// Enumerate physically connected USB devices from the Core device manager.
+    /// This uses the USB/Lockdown management channel and does not start video capture.
+    pub fn usb_devices(&self) -> Result<Vec<WirelessDevice>> {
+        let mut count = 0u32;
+        let result = unsafe { (self.api.refresh_usb_devices)(ptr::null_mut(), &mut count) };
+        self.check(result, "query USB device count")?;
+        ensure!(count <= 64, "iPhoneMirror returned an unreasonable USB device count: {count}");
+        if count == 0 { return Ok(Vec::new()); }
+
+        let mut devices = vec![DeviceInfo::default(); count as usize];
+        for device in &mut devices {
+            device.struct_size = size_of::<DeviceInfo>() as u32;
+            device.api_version = API_VERSION;
+        }
+        let mut capacity = count;
+        let result = unsafe { (self.api.refresh_usb_devices)(devices.as_mut_ptr(), &mut capacity) };
+        self.check(result, "refresh USB devices")?;
+        devices.truncate(capacity.min(count) as usize);
+
+        Ok(devices.into_iter().filter_map(|device| {
+            let id = decode_wide(&device.udid);
+            if id.is_empty() || device.usb_connected == 0 { return None; }
+            Some(WirelessDevice {
+                id,
+                name: decode_wide(&device.name),
+                product_type: decode_wide(&device.product_type),
+                os_version: decode_wide(&device.os_version),
+                connection_type: decode_wide(&device.connection_type),
+                status: decode_wide(&device.status),
+            })
+        }).collect())
+    }
+
+    /// Start QuickTime USB capture for one exact UDID. USB capture is separate
+    /// from AirPlay receiver/session startup and uses the Core's legacy single-capture API.
+    pub fn start_usb_capture(
+        &mut self,
+        udid: &str,
+        width: u32,
+        height: u32,
+        fps: u32,
+        play_audio: bool,
+        volume: f32,
+    ) -> Result<()> {
+        ensure!(!self.usb_capture_started, "a USB capture session is already running");
+        ensure!(!udid.is_empty() && !udid.starts_with("airplay://"), "USB capture requires a physical device UDID");
+        ensure!(width > 0 && height > 0 && fps > 0, "USB capture dimensions and frame rate must be non-zero");
+        ensure!(volume.is_finite() && (0.0..=1.0).contains(&volume), "audio volume must be between 0 and 1");
+
+        let id = wide_null(udid);
+        let mut options = CaptureOptions::new(width, height, fps, play_audio, volume);
+        // Prefer the native QuickTime/AirPlay-compatible USB mode documented by
+        // the pinned Core API; leave decoder and color preferences on Auto.
+        options.reserved[2] = 1;
+        let result = unsafe { (self.api.start_usb_capture)(id.as_ptr(), &options) };
+        self.check(result, "start USB capture")?;
+        self.usb_capture_started = true;
+        tracing::info!(udid, width, height, fps, "iPhoneMirror USB capture started");
+        Ok(())
+    }
+
+    pub fn usb_capture_status(&self) -> Result<WirelessSessionStatus> {
+        ensure!(self.usb_capture_started, "USB capture has not been started");
+        let mut status: CaptureStatus = unsafe { std::mem::zeroed() };
+        status.struct_size = size_of::<CaptureStatus>() as u32;
+        status.api_version = API_VERSION;
+        let result = unsafe { (self.api.get_usb_capture_status)(&mut status) };
+        self.check(result, "query USB capture status")?;
+        Ok(WirelessSessionStatus {
+            state: status.state,
+            width: status.width,
+            height: status.height,
+            fps: status.fps,
+            latency_ms: status.latency_ms,
+            video_frames: status.video_frames,
+            audio_packets: status.audio_packets,
+            audio_sample_rate: status.audio_sample_rate,
+            audio_channels: status.audio_channels,
+            message: decode_wide(&status.message),
+        })
+    }
+
+    /// Copy a decoded frame from the USB capture pipeline without desktop capture.
+    pub fn copy_latest_usb_video_frame(&self) -> Result<LatestVideoFrame> {
+        ensure!(self.usb_capture_started, "USB capture has not been started");
+        let mut info = VideoFrameInfo::default();
+        info.struct_size = size_of::<VideoFrameInfo>() as u32;
+        info.api_version = API_VERSION;
+        let mut required = 0u32;
+        let query = unsafe { (self.api.copy_usb_latest_video_frame)(&mut info, ptr::null_mut(), &mut required) };
+        if query != -3 { self.check(query, "query latest USB video frame size")?; }
+        ensure!(info.api_version == API_VERSION, "iPhoneMirror returned an unexpected USB frame API version");
+        ensure!(info.pixel_format == 1, "iPhoneMirror returned unsupported USB video pixel format {}", info.pixel_format);
+        ensure!(info.width > 0 && info.height > 0, "iPhoneMirror returned an empty USB video frame");
+        ensure!(info.stride >= info.width.saturating_mul(4), "iPhoneMirror returned an invalid USB BGRA stride");
+        let minimum = (info.stride as usize).checked_mul(info.height as usize)
+            .ok_or_else(|| anyhow!("USB video frame dimensions overflow"))?;
+        ensure!(required as usize >= minimum, "iPhoneMirror returned an undersized USB video frame buffer");
+        ensure!(required as usize <= 512 * 1024 * 1024, "USB video frame exceeds the 512 MiB safety limit");
+        let mut bgra = vec![0u8; required as usize];
+        let mut capacity = required;
+        let result = unsafe { (self.api.copy_usb_latest_video_frame)(&mut info, bgra.as_mut_ptr(), &mut capacity) };
+        self.check(result, "copy latest USB video frame")?;
+        ensure!(capacity as usize <= bgra.len(), "iPhoneMirror returned an invalid USB frame size");
+        bgra.truncate(capacity as usize);
+        ensure!(info.pixel_format == 1 && info.width > 0 && info.height > 0, "iPhoneMirror returned invalid USB frame metadata");
+        Ok(LatestVideoFrame {
+            width: info.width, height: info.height, stride: info.stride,
+            timestamp_100ns: info.timestamp_100ns, bgra,
+        })
+    }
+
+    pub fn stop_usb_capture(&mut self) -> Result<()> {
+        if !self.usb_capture_started { return Ok(()); }
+        let result = unsafe { (self.api.stop_usb_capture)() };
+        self.check(result, "stop USB capture")?;
+        self.usb_capture_started = false;
+        tracing::info!("iPhoneMirror USB capture stopped");
+        Ok(())
     }
 
     pub fn create_wireless_session(
@@ -631,6 +769,9 @@ impl IPhoneMirrorCore {
     }
 
     fn shutdown(&mut self) {
+        if let Err(error) = self.stop_usb_capture() {
+            tracing::error!(error = %format!("{error:#}"), "Failed to stop iPhoneMirror USB capture during shutdown");
+        }
         if let Err(error) = self.stop_session() {
             tracing::error!(
                 error = %format!("{error:#}"),
@@ -656,6 +797,18 @@ impl Drop for IPhoneMirrorCore {
 /// Commands are executed on one dedicated thread. The Core DLL, function
 /// pointers, receiver and session never leave that thread.
 enum RuntimeCommand {
+    StartUsb {
+        paths: IPhoneMirrorRuntimePaths,
+        reply: std::sync::mpsc::Sender<std::result::Result<(), String>>,
+    },
+    UsbDevices(std::sync::mpsc::Sender<std::result::Result<Vec<WirelessDevice>, String>>),
+    StartUsbCapture {
+        udid: String, width: u32, height: u32, fps: u32, play_audio: bool, volume: f32,
+        reply: std::sync::mpsc::Sender<std::result::Result<(), String>>,
+    },
+    UsbCaptureStatus(std::sync::mpsc::Sender<std::result::Result<WirelessSessionStatus, String>>),
+    CopyLatestUsbVideoFrame(std::sync::mpsc::Sender<std::result::Result<LatestVideoFrame, String>>),
+    StopUsbCapture(std::sync::mpsc::Sender<std::result::Result<(), String>>),
     Start {
         receiver_name: String,
         paths: IPhoneMirrorRuntimePaths,
@@ -705,18 +858,53 @@ impl IPhoneMirrorRuntime {
                 let mut core: Option<IPhoneMirrorCore> = None;
                 while let Ok(command) = receiver.recv() {
                     match command {
+                        RuntimeCommand::StartUsb { paths, reply } => {
+                            let result = (|| -> Result<()> {
+                                if core.is_none() { core = Some(IPhoneMirrorCore::load(&paths.core_dll)?); }
+                                Ok(())
+                            })().map_err(|error| format!("{error:#}"));
+                            if let Err(error) = &result { tracing::error!(error = %error, "iPhoneMirror USB runtime initialization failed"); }
+                            let _ = reply.send(result);
+                        }
+                        RuntimeCommand::UsbDevices(reply) => {
+                            let result = core.as_ref().context("iPhoneMirror Core runtime is not initialized")
+                                .and_then(IPhoneMirrorCore::usb_devices).map_err(|error| format!("{error:#}"));
+                            let _ = reply.send(result);
+                        }
+                        RuntimeCommand::StartUsbCapture { udid, width, height, fps, play_audio, volume, reply } => {
+                            let result = core.as_mut().context("iPhoneMirror Core runtime is not initialized")
+                                .and_then(|core| core.start_usb_capture(&udid, width, height, fps, play_audio, volume))
+                                .map_err(|error| format!("{error:#}"));
+                            let _ = reply.send(result);
+                        }
+                        RuntimeCommand::UsbCaptureStatus(reply) => {
+                            let result = core.as_ref().context("iPhoneMirror Core runtime is not initialized")
+                                .and_then(IPhoneMirrorCore::usb_capture_status).map_err(|error| format!("{error:#}"));
+                            let _ = reply.send(result);
+                        }
+                        RuntimeCommand::CopyLatestUsbVideoFrame(reply) => {
+                            let result = core.as_ref().context("iPhoneMirror Core runtime is not initialized")
+                                .and_then(IPhoneMirrorCore::copy_latest_usb_video_frame).map_err(|error| format!("{error:#}"));
+                            let _ = reply.send(result);
+                        }
+                        RuntimeCommand::StopUsbCapture(reply) => {
+                            let result = core.as_mut().context("iPhoneMirror Core runtime is not initialized")
+                                .and_then(IPhoneMirrorCore::stop_usb_capture).map_err(|error| format!("{error:#}"));
+                            let _ = reply.send(result);
+                        }
                         RuntimeCommand::Start {
                             receiver_name, paths, width, height, fps, raop_port, reply,
                         } => {
                             let result = (|| -> Result<()> {
-                                ensure!(core.is_none(), "iPhoneMirror runtime is already started");
-                                let mut loaded = IPhoneMirrorCore::load(&paths.core_dll)?;
-                                loaded.start_receiver(
-                                    &receiver_name, &paths.wireless_host_exe,
-                                    width, height, fps, raop_port,
-                                )?;
-                                loaded.wait_until_ready(Duration::from_secs(20))?;
-                                core = Some(loaded);
+                                if core.is_none() { core = Some(IPhoneMirrorCore::load(&paths.core_dll)?); }
+                                let loaded = core.as_mut().context("iPhoneMirror Core runtime failed to initialize")?;
+                                if !loaded.receiver_started {
+                                    loaded.start_receiver(
+                                        &receiver_name, &paths.wireless_host_exe,
+                                        width, height, fps, raop_port,
+                                    )?;
+                                    loaded.wait_until_ready(Duration::from_secs(20))?;
+                                }
                                 Ok(())
                             })().map_err(|error| format!("{error:#}"));
                             if let Err(error) = &result {
@@ -797,6 +985,32 @@ impl IPhoneMirrorRuntime {
         response.recv()
             .map_err(|_| anyhow!("iPhoneMirror runtime worker dropped its response"))?
             .map_err(|error| anyhow!("{error}"))
+    }
+
+    pub fn start_usb_runtime(&self) -> Result<()> {
+        let paths = IPhoneMirrorRuntimePaths::staged_for_current_executable()?;
+        self.receive(|reply| RuntimeCommand::StartUsb { paths, reply })
+    }
+
+    pub fn usb_devices(&self) -> Result<Vec<WirelessDevice>> {
+        self.receive(RuntimeCommand::UsbDevices)
+    }
+
+    pub fn start_usb_capture(&self, udid: impl Into<String>, width: u32, height: u32, fps: u32, play_audio: bool, volume: f32) -> Result<()> {
+        let udid = udid.into();
+        self.receive(|reply| RuntimeCommand::StartUsbCapture { udid, width, height, fps, play_audio, volume, reply })
+    }
+
+    pub fn usb_capture_status(&self) -> Result<WirelessSessionStatus> {
+        self.receive(RuntimeCommand::UsbCaptureStatus)
+    }
+
+    pub fn latest_usb_video_frame(&self) -> Result<LatestVideoFrame> {
+        self.receive(RuntimeCommand::CopyLatestUsbVideoFrame)
+    }
+
+    pub fn stop_usb_capture(&self) -> Result<()> {
+        self.receive(RuntimeCommand::StopUsbCapture)
     }
 
     pub fn start(
