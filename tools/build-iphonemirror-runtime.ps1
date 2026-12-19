@@ -248,6 +248,118 @@ float2 rotateUv(float2 uv) {
     Write-Host 'Installed the iPhoneMirror preview edge crop V2.'
 }
 
+
+function Install-IPhoneMirrorUsbOrientationRecovery {
+    $pythonPath = Join-Path $SourceRoot 'tools\screen_orientation.py'
+    $nativePath = Join-Path $SourceRoot 'src\Core\src\Capture\UsbOrientationMonitor.cpp'
+    foreach ($path in @($pythonPath, $nativePath)) {
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            throw "USB orientation recovery source is missing: $path"
+        }
+    }
+
+    # Retry capture-usbmux discovery after the iPhone has completed its
+    # QuickTime profile switch. The first enumeration can legitimately fail
+    # while Apple USB is changing configurations.
+    $python = [IO.File]::ReadAllText($pythonPath)
+    $pythonMarker = '# IPHONE_MIRROR_USB_ORIENTATION_RETRY_V1'
+    if (-not $python.Contains($pythonMarker)) {
+        $newline = [regex]::Match($python, "\r\n|\n").Value
+        if ([string]::IsNullOrEmpty($newline)) { throw 'Unable to determine screen_orientation.py newline format.' }
+
+        $initialAnchor = '    async def observe():' + $newline +
+            '        await session._start_capture_mux(attempts=1)' + $newline +
+            "        address = capture_mux_address(os.environ.get('USBMUXD_SOCKET_ADDRESS'))" + $newline +
+            '        if not address:' + $newline +
+            "            raise ConnectionError('capture usbmux is unavailable')" + $newline +
+            '        announced_mux = False' + $newline +
+            '        unavailable = False'
+        $initialReplacement = '    async def observe():' + $newline +
+            '        ' + $pythonMarker + $newline +
+            '        announced_mux = False' + $newline +
+            '        unavailable = False'
+        $python = Replace-ExactOnce $python $initialAnchor $initialReplacement 'orientation observer one-shot mux startup'
+
+        $loopAnchor = '            try:' + $newline +
+            '                lockdown = await asyncio.wait_for(bridge.create_using_usbmux('
+        $loopReplacement = '            try:' + $newline +
+            '                if getattr(session, ''_usb_mux_transport'', None) is None:' + $newline +
+            '                    try:' + $newline +
+            '                        await session._start_capture_mux(attempts=1)' + $newline +
+            '                    except Exception:' + $newline +
+            '                        session._close_capture_mux()' + $newline +
+            '                        raise' + $newline +
+            "                address = capture_mux_address(os.environ.get('USBMUXD_SOCKET_ADDRESS'))" + $newline +
+            '                if not address:' + $newline +
+            "                    raise ConnectionError('capture usbmux is unavailable')" + $newline +
+            '                lockdown = await asyncio.wait_for(bridge.create_using_usbmux('
+        $python = Replace-ExactOnce $python $loopAnchor $loopReplacement 'orientation observer mux retry loop'
+
+        $temp = $pythonPath + '.orientation-retry.tmp'
+        $backup = $pythonPath + '.orientation-retry.backup'
+        if (Test-Path $temp) { Remove-Item $temp -Force }
+        if (Test-Path $backup) { Remove-Item $backup -Force }
+        try {
+            [IO.File]::WriteAllText($temp, $python, [Text.UTF8Encoding]::new($false))
+            [IO.File]::Replace($temp, $pythonPath, $backup)
+            Remove-Item $backup -Force
+        }
+        finally {
+            if (Test-Path $temp) { Remove-Item $temp -Force }
+        }
+        Write-Host 'Installed USB orientation capture-usbmux retry.'
+    }
+    else {
+        Write-Host 'USB orientation capture-usbmux retry is already installed.'
+    }
+
+    # Keep the helper alive when the first orientation sample is delayed.
+    # The child retries mux discovery in the background; killing it at the
+    # original 8-second deadline converted a transient startup race into a
+    # terminal native AirPlay failure.
+    $native = [IO.File]::ReadAllText($nativePath)
+    $nativeMarker = '// IPHONE_MIRROR_USB_ORIENTATION_PENDING_V1'
+    if (-not $native.Contains($nativeMarker)) {
+        $newline = [regex]::Match($native, "\r\n|\n").Value
+        if ([string]::IsNullOrEmpty($newline)) { throw 'Unable to determine UsbOrientationMonitor.cpp newline format.' }
+        $oldTail = '        impl_->stop();' + $newline +
+            '    } catch (...) { impl_->stop(); }' + $newline +
+            '    if (required && !stop_token.stop_requested())' + $newline +
+            '        logging::write("usb_orientation unavailable native_airplay=required");' + $newline +
+            '    return false;'
+        $newTail = '        ' + $nativeMarker + $newline +
+            '        if (stop_token.stop_requested() ||' + $newline +
+            '            WaitForSingleObject(impl_->process.value, 0) == WAIT_OBJECT_0) {' + $newline +
+            '            impl_->stop();' + $newline +
+            '            return false;' + $newline +
+            '        }' + $newline +
+            '        logging::write("usb_orientation initial_reading_pending native_airplay=true");' + $newline +
+            '        return true;' + $newline +
+            '    } catch (...) { impl_->stop(); }' + $newline +
+            '    if (required && !stop_token.stop_requested())' + $newline +
+            '        logging::write("usb_orientation unavailable native_airplay=required");' + $newline +
+            '    return false;'
+        $native = Replace-ExactOnce $native $oldTail $newTail 'orientation monitor startup timeout'
+        $temp = $nativePath + '.orientation-pending.tmp'
+        $backup = $nativePath + '.orientation-pending.backup'
+        if (Test-Path $temp) { Remove-Item $temp -Force }
+        if (Test-Path $backup) { Remove-Item $backup -Force }
+        try {
+            [IO.File]::WriteAllText($temp, $native, [Text.UTF8Encoding]::new($false))
+            [IO.File]::Replace($temp, $nativePath, $backup)
+            Remove-Item $backup -Force
+        }
+        finally {
+            if (Test-Path $temp) { Remove-Item $temp -Force }
+        }
+        Write-Host 'Installed USB orientation pending-start recovery.'
+    }
+    else {
+        Write-Host 'USB orientation pending-start recovery is already installed.'
+    }
+}
+
+Install-IPhoneMirrorUsbOrientationRecovery
 Install-IPhoneMirrorDnsSdDiagnostics
 Install-IPhoneMirrorPreviewEdgeCrop
 if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
