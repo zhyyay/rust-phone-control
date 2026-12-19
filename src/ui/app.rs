@@ -1080,6 +1080,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                             || this.iphonemirror_busy;
                         if this.usb_source_selected {
                             if this.usb_capture_active {
+                                tracing::warn!("User requested USB capture stop from projection toggle");
                                 if let Some(task) = this.usb_capture_task.take() {
                                     drop(task);
                                 }
@@ -1119,28 +1120,39 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                             this.usb_status = format!("正在启动 {device_name} 的 USB 视频采集…");
                             cx.notify();
                             let task = cx.spawn(async move |this, cx| {
+                                tracing::info!(device_id = %device_id, "USB capture supervisor task started");
                                 let started = cx.background_executor().spawn(async move {
                                     crate::airplay::start_iphonemirror_usb_capture(&device_id)
                                 }).await;
                                 match started {
                                     Ok(()) => {
-                                        let accepted = this.update(cx, |app, cx| {
+                                        tracing::info!("USB capture start returned successfully; activating supervisor");
+                                        let accepted = match this.update(cx, |app, cx| {
                                             app.iphonemirror_busy = false;
                                             app.usb_capture_active = true;
                                             app.usb_status = format!("{device_name} USB 采集已启动，正在等待视频帧…");
                                             app.preview_status = "USB 视频采集已启动，等待接入预览".to_owned();
                                             app.preview_has_presented_frame = false;
                                             cx.notify();
-                                        }).is_ok();
+                                        }) {
+                                            Ok(()) => true,
+                                            Err(error) => {
+                                                tracing::error!(error = %error, "USB capture supervisor could not update the application entity");
+                                                false
+                                            }
+                                        };
                                         if !accepted {
+                                            tracing::error!("Stopping USB capture because the application entity is no longer available");
                                             let _ = cx.background_executor().spawn(async move {
                                                 crate::airplay::stop_iphonemirror_usb_capture()
                                             }).await;
                                             return;
                                         }
                                         let mut consecutive_errors = 0u8;
+                                        tracing::info!("USB capture supervisor entering status polling loop");
                                         loop {
                                             cx.background_executor().timer(Duration::from_millis(500)).await;
+                                            tracing::debug!("USB capture supervisor polling native status");
                                             let status = cx.background_executor().spawn(async move {
                                                 crate::airplay::iphonemirror_usb_capture_status()
                                             }).await;
