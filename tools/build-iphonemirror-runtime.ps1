@@ -295,6 +295,21 @@ function Install-IPhoneMirrorUsbOrientationRecovery {
             '                lockdown = await asyncio.wait_for(bridge.create_using_usbmux('
         $python = Replace-ExactOnce $python $loopAnchor $loopReplacement 'orientation observer mux retry loop'
 
+        $missingAddressAnchor = "                if not address:" + $newline +
+            "                    raise ConnectionError('capture usbmux is unavailable')"
+        $missingAddressReplacement = "                if not address:" + $newline +
+            "                    session._close_capture_mux()" + $newline +
+            "                    raise ConnectionError('capture usbmux is unavailable')"
+        $python = Replace-ExactOnce $python $missingAddressAnchor $missingAddressReplacement 'missing capture mux cleanup'
+
+        $announcedAnchor = '                if not announced_mux:' + $newline +
+            "                    print('IM_MUX ' + address.rsplit(':', 1)[1], flush=True)" + $newline +
+            '                    announced_mux = True'
+        $announcedReplacement = '                if address != announced_mux:' + $newline +
+            "                    print('IM_MUX ' + address.rsplit(':', 1)[1], flush=True)" + $newline +
+            '                    announced_mux = address'
+        $python = Replace-ExactOnce $python $announcedAnchor $announcedReplacement 'capture mux endpoint change notification'
+
         $temp = $pythonPath + '.orientation-retry.tmp'
         $backup = $pythonPath + '.orientation-retry.backup'
         if (Test-Path $temp) { Remove-Item $temp -Force }
