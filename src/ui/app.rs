@@ -1007,6 +1007,8 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                     "连接中…"
                 } else if receiver_running {
                     "停止投屏"
+                } else if app.usb_source_selected {
+                    "USB 投屏待接入"
                 } else {
                     "开始投屏"
                 };
@@ -1025,6 +1027,7 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                 button
                     .icon(button_icon)
                     .label(button_label)
+                    .disabled(app.usb_source_selected && !receiver_running)
                     .on_click(cx.listener(|this, _, _, cx| {
                         tracing::info!(
                             busy = this.iphonemirror_busy,
@@ -2513,7 +2516,13 @@ fn render_iphonemirror_status_bar(app: &PhoneControlApp) -> impl IntoElement {
             div().flex().flex_col().flex_1().min_w(px(0.)).gap_1().px_3().py_2()
                 .child(Label::new("当前设备"))
                 .child(Label::new(device_name))
-                .child(Label::new(if app.iphonemirror_active { "无线 AirPlay · 已连接" } else { "无线 AirPlay · 等待连接" })),
+                .child(Label::new(if app.usb_source_selected {
+                    "USB 有线 · 设备发现阶段"
+                } else if app.iphonemirror_active {
+                    "无线 AirPlay · 已连接"
+                } else {
+                    "无线 AirPlay · 等待连接"
+                })),
         )
 }
 
