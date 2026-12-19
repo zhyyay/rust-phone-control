@@ -1314,7 +1314,7 @@ fn render_iphonemirror_controls(
     for (index, device) in app.usb_devices.iter().enumerate() {
         let device_id = device.id.clone();
         let is_selected = app.selected_usb_device_id.as_deref() == Some(device.id.as_str());
-        let name = if device.name.trim().is_empty() { "iPhone" } else { device.name.as_str() };
+        let name = if device.name.trim().is_empty() { "iPhone".to_owned() } else { device.name.clone() };
         let model = if device.product_type.trim().is_empty() {
             "型号暂不可获取".to_owned()
         } else {
