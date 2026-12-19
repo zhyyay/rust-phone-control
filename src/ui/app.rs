@@ -379,6 +379,11 @@ pub struct PhoneControlApp {
     usb_refresh_task: Option<Task<()>>,
     #[cfg(windows)]
     usb_monitor_task: Option<Task<()>>,
+    /// Active QuickTime USB capture, independent from the AirPlay session.
+    #[cfg(windows)]
+    usb_capture_active: bool,
+    #[cfg(windows)]
+    usb_capture_task: Option<Task<()>>,
     #[cfg(windows)]
     iphonemirror_busy: bool,
     #[cfg(windows)]
@@ -541,6 +546,16 @@ impl Render for PhoneControlApp {
                 if let Some(task) = this.iphonemirror_task.take() {
                     tracing::debug!("GPUI application-quit cleanup: cancelling iPhoneMirror task");
                     drop(task);
+                }
+                if let Some(task) = this.usb_capture_task.take() {
+                    tracing::debug!("GPUI application-quit cleanup: cancelling USB capture task");
+                    drop(task);
+                }
+                if this.usb_capture_active {
+                    if let Err(error) = crate::airplay::stop_iphonemirror_usb_capture() {
+                        tracing::warn!(error = %format!("{error:#}"), "Could not stop USB capture during application quit");
+                    }
+                    this.usb_capture_active = false;
                 }
                 let _ = crate::airplay::stop();
                 // Destroy the staged Core child on the GPUI/UI thread, after
@@ -1004,13 +1019,14 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
             {
                 let receiver_running = app.airplay_status.contains("运行中")
                     || app.iphonemirror_active
+                    || app.usb_capture_active
                     || app.iphonemirror_busy;
                 let button_label = if app.iphonemirror_busy {
                     "连接中…"
                 } else if receiver_running {
                     "停止投屏"
                 } else if app.usb_source_selected {
-                    "USB 投屏待接入"
+                    "开始 USB 投屏"
                 } else {
                     "开始投屏"
                 };
@@ -1029,7 +1045,10 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                 button
                     .icon(button_icon)
                     .label(button_label)
-                    .disabled(app.usb_source_selected && !receiver_running)
+                    .disabled(app.iphonemirror_busy
+                        || (app.usb_source_selected
+                            && !app.usb_capture_active
+                            && app.selected_usb_device_id.is_none()))
                     .on_click(cx.listener(|this, _, _, cx| {
                         tracing::info!(
                             busy = this.iphonemirror_busy,
@@ -1043,7 +1062,142 @@ fn render_header(app: &PhoneControlApp, cx: &Context<PhoneControlApp>) -> impl I
                         }
                         let receiver_running = this.airplay_status.contains("运行中")
                             || this.iphonemirror_active
+                            || this.usb_capture_active
                             || this.iphonemirror_busy;
+                        if this.usb_source_selected {
+                            if this.usb_capture_active {
+                                if let Some(task) = this.usb_capture_task.take() {
+                                    drop(task);
+                                }
+                                this.usb_capture_active = false;
+                                this.usb_status = "正在停止 USB 视频采集…".to_owned();
+                                let _ = cx.spawn(async move |_this, cx| {
+                                    let result = cx.background_executor().spawn(async move {
+                                        crate::airplay::stop_iphonemirror_usb_capture()
+                                    }).await;
+                                    if let Err(error) = result {
+                                        tracing::warn!(error = %format!("{error:#}"), "Could not stop iPhoneMirror USB capture");
+                                    }
+                                });
+                                cx.notify();
+                                return;
+                            }
+
+                            if receiver_running || this.iphonemirror_busy {
+                                return;
+                            }
+                            let Some(device_id) = this.selected_usb_device_id.clone() else {
+                                this.usb_status = "请先选择一台 USB iPhone。".to_owned();
+                                cx.notify();
+                                return;
+                            };
+                            let Some(device) = this.usb_devices.iter().find(|device| device.id == device_id).cloned() else {
+                                this.usb_status = "所选 USB 设备已断开，请等待扫描后重新选择。".to_owned();
+                                cx.notify();
+                                return;
+                            };
+                            let device_name = if device.name.trim().is_empty() {
+                                "iPhone".to_owned()
+                            } else {
+                                device.name.clone()
+                            };
+                            this.iphonemirror_busy = true;
+                            this.usb_status = format!("正在启动 {device_name} 的 USB 视频采集…");
+                            cx.notify();
+                            let task = cx.spawn(async move |this, cx| {
+                                let started = cx.background_executor().spawn(async move {
+                                    crate::airplay::start_iphonemirror_usb_capture(&device_id)
+                                }).await;
+                                match started {
+                                    Ok(()) => {
+                                        let accepted = this.update(cx, |app, cx| {
+                                            app.iphonemirror_busy = false;
+                                            app.usb_capture_active = true;
+                                            app.usb_status = format!("{device_name} USB 采集已启动，正在等待视频帧…");
+                                            app.preview_status = "USB 视频采集已启动，等待接入预览".to_owned();
+                                            app.preview_has_presented_frame = false;
+                                            cx.notify();
+                                        }).is_ok();
+                                        if !accepted {
+                                            let _ = cx.background_executor().spawn(async move {
+                                                crate::airplay::stop_iphonemirror_usb_capture()
+                                            }).await;
+                                            return;
+                                        }
+                                        let mut consecutive_errors = 0u8;
+                                        loop {
+                                            cx.background_executor().timer(Duration::from_millis(500)).await;
+                                            let status = cx.background_executor().spawn(async move {
+                                                crate::airplay::iphonemirror_usb_capture_status()
+                                            }).await;
+                                            match status {
+                                                Ok(status) => {
+                                                    consecutive_errors = 0;
+                                                    let message = format!(
+                                                        "{} · USB {}x{} · {:.1} FPS · {:.1} ms · 视频帧 {} · 音频包 {}",
+                                                        device_name, status.width, status.height,
+                                                        status.fps, status.latency_ms,
+                                                        status.video_frames, status.audio_packets
+                                                    );
+                                                    let terminal = status.is_terminal();
+                                                    let _ = this.update(cx, |app, cx| {
+                                                        if app.usb_capture_active {
+                                                            app.usb_status = message;
+                                                            app.preview_status = if status.video_frames > 0 {
+                                                                format!("USB 已收到 {} 帧，等待中央预览渲染接入", status.video_frames)
+                                                            } else {
+                                                                "USB 已连接，等待第一帧视频".to_owned()
+                                                            };
+                                                            cx.notify();
+                                                        }
+                                                    });
+                                                    if terminal {
+                                                        let reason = format!("USB 采集{}", status.state_label());
+                                                        let _ = cx.background_executor().spawn(async move {
+                                                            crate::airplay::stop_iphonemirror_usb_capture()
+                                                        }).await;
+                                                        let _ = this.update(cx, |app, cx| {
+                                                            app.usb_capture_active = false;
+                                                            app.usb_status = format!("{reason}，请检查数据线、信任状态和驱动。");
+                                                            app.preview_has_presented_frame = false;
+                                                            cx.notify();
+                                                        });
+                                                        break;
+                                                    }
+                                                }
+                                                Err(error) => {
+                                                    consecutive_errors = consecutive_errors.saturating_add(1);
+                                                    tracing::warn!(
+                                                        consecutive_errors,
+                                                        error = %format!("{error:#}"),
+                                                        "iPhoneMirror USB capture status poll failed"
+                                                    );
+                                                    if consecutive_errors >= 8 {
+                                                        let _ = this.update(cx, |app, cx| {
+                                                            app.usb_status = format!("USB 状态读取暂时失败：{error:#}");
+                                                            cx.notify();
+                                                        });
+                                                        consecutive_errors = 0;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Err(error) => {
+                                        let message = format!("{error:#}");
+                                        let _ = this.update(cx, |app, cx| {
+                                            app.iphonemirror_busy = false;
+                                            app.usb_capture_active = false;
+                                            app.usb_status = format!("USB 投屏启动失败：{message}");
+                                            tracing::error!(error = %message, "Could not start iPhoneMirror USB capture");
+                                            cx.notify();
+                                        });
+                                    }
+                                }
+                            });
+                            this.usb_capture_task = Some(task);
+                            return;
+                        }
                         if receiver_running {
                             this.airplay_status = stop_airplay_status();
                             reset_iphonemirror_ui_state(this);
