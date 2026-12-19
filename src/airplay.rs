@@ -410,6 +410,103 @@ pub fn stop_iphonemirror() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Initialize the shared iPhoneMirror Core runtime for USB device discovery/capture.
+/// This does not start the AirPlay receiver and does not begin capture automatically.
+#[cfg(windows)]
+pub fn start_iphonemirror_usb_runtime() -> anyhow::Result<()> {
+    let mut slot = iphonemirror_runtime_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
+    if slot.is_none() {
+        *slot = Some(iphonemirror::IPhoneMirrorRuntime::new()?);
+    }
+    slot.as_ref()
+        .ok_or_else(|| anyhow::anyhow!("iPhoneMirror runtime is unavailable"))?
+        .start_usb_runtime()
+}
+
+/// List physical USB-connected iPhones without requiring the AirPlay receiver.
+#[cfg(windows)]
+pub fn iphonemirror_usb_devices() -> anyhow::Result<Vec<iphonemirror::WirelessDevice>> {
+    start_iphonemirror_usb_runtime()?;
+    let slot = iphonemirror_runtime_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
+    slot.as_ref()
+        .ok_or_else(|| anyhow::anyhow!("iPhoneMirror runtime is not initialized"))?
+        .usb_devices()
+}
+
+/// Start QuickTime USB capture for the exact selected UDID.
+#[cfg(windows)]
+pub fn start_iphonemirror_usb_capture(device_id: &str) -> anyhow::Result<()> {
+    start_iphonemirror_usb_runtime()?;
+    let (_, _, _, width, height, fps) = iphonemirror_quality_profile();
+    let slot = iphonemirror_runtime_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
+    slot.as_ref()
+        .ok_or_else(|| anyhow::anyhow!("iPhoneMirror runtime is not initialized"))?
+        .start_usb_capture(device_id, width, height, fps, true, 1.0)
+}
+
+/// Return the latest decoded USB frame as RGBA for OCR and automation.
+#[cfg(windows)]
+pub fn iphonemirror_latest_usb_video_frame() -> anyhow::Result<image::RgbaImage> {
+    let started = std::time::Instant::now();
+    let slot = iphonemirror_runtime_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
+    let frame = slot.as_ref()
+        .ok_or_else(|| anyhow::anyhow!("iPhoneMirror runtime is not initialized"))?
+        .latest_usb_video_frame()?;
+    anyhow::ensure!(frame.stride >= frame.width.saturating_mul(4), "iPhoneMirror returned an invalid USB BGRA stride");
+    let required = (frame.stride as usize)
+        .checked_mul(frame.height as usize)
+        .ok_or_else(|| anyhow::anyhow!("USB frame dimensions overflow"))?;
+    anyhow::ensure!(frame.bgra.len() >= required, "iPhoneMirror returned an incomplete USB frame");
+    let pixel_count = (frame.width as usize)
+        .checked_mul(frame.height as usize)
+        .ok_or_else(|| anyhow::anyhow!("USB frame dimensions overflow"))?;
+    let mut rgba = Vec::with_capacity(pixel_count.checked_mul(4)
+        .ok_or_else(|| anyhow::anyhow!("USB frame allocation overflow"))?);
+    for y in 0..frame.height as usize {
+        let row = &frame.bgra[y * frame.stride as usize..y * frame.stride as usize + frame.width as usize * 4];
+        for pixel in row.chunks_exact(4) {
+            rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
+        }
+    }
+    let image = image::RgbaImage::from_raw(frame.width, frame.height, rgba)
+        .ok_or_else(|| anyhow::anyhow!("Could not construct RGBA image from USB frame"))?;
+    tracing::debug!(width = frame.width, height = frame.height,
+        timestamp_100ns = frame.timestamp_100ns, elapsed_ms = started.elapsed().as_millis(),
+        "Copied decoded iPhoneMirror USB frame");
+    Ok(image)
+}
+
+/// Read status for the active USB capture.
+#[cfg(windows)]
+pub fn iphonemirror_usb_capture_status() -> anyhow::Result<iphonemirror::WirelessSessionStatus> {
+    let slot = iphonemirror_runtime_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
+    slot.as_ref()
+        .ok_or_else(|| anyhow::anyhow!("iPhoneMirror runtime is not initialized"))?
+        .usb_capture_status()
+}
+
+/// Stop USB capture but keep the shared Core runtime and AirPlay receiver alive.
+#[cfg(windows)]
+pub fn stop_iphonemirror_usb_capture() -> anyhow::Result<()> {
+    let slot = iphonemirror_runtime_slot()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("iPhoneMirror runtime slot is poisoned"))?;
+    if let Some(runtime) = slot.as_ref() {
+        runtime.stop_usb_capture()?;
+    }
+    Ok(())
+}
+
 /// Query the currently discovered iPhoneMirror wireless devices.
 #[cfg(windows)]
 pub fn iphonemirror_wireless_devices() -> anyhow::Result<Vec<iphonemirror::WirelessDevice>> {
