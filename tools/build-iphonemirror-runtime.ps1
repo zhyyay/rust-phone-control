@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$OutputDirectory = '',
-    [string]$BuildDirectory = ''
+    [string]$BuildDirectory = '',
+    [string]$Python = 'python'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -41,6 +42,42 @@ function Replace-ExactOnce {
     $second = $Text.IndexOf($Anchor, $first + $Anchor.Length, [StringComparison]::Ordinal)
     if ($second -ge 0) { throw "Source patch anchor is not unique: $Description" }
     return $Text.Substring(0, $first) + $Replacement + $Text.Substring($first + $Anchor.Length)
+}
+
+function Build-IPhoneMirrorUsbBridge {
+    $sourceScript = Join-Path $SourceRoot 'scripts\UsbBridgeBuildSource.ps1'
+    $recipeRoot = Join-Path $SourceRoot 'scripts\usb-bridge-recipe'
+    if (-not (Test-Path -LiteralPath $sourceScript -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $recipeRoot -PathType Container)) {
+        throw 'Pinned iPhoneMirror USB bridge build recipe is incomplete.'
+    }
+
+    . $sourceScript
+    $workRoot = Join-Path $RepoRoot 'target\usb-bridge-build'
+    $environmentPath = Join-Path $RepoRoot 'target\usb-touch-bridge-python'
+    $stage = New-UsbBridgeBuildSource -RecipeRoot $recipeRoot -SourceRoot (Join-Path $SourceRoot 'tools') -WorkRoot $workRoot
+    try {
+        $bridgeDirectory = Join-Path $OutputDirectory 'tools'
+        New-Item -ItemType Directory -Force -Path $bridgeDirectory | Out-Null
+        $bridgeOutput = Join-Path $bridgeDirectory 'iUsbBridge.exe'
+        & (Join-Path $stage 'build.ps1') -BridgeOnly -BridgeOutputPath $bridgeOutput -EnvironmentPath $environmentPath -Python $Python
+        if ($LASTEXITCODE -ne 0) {
+            throw "iUsbBridge PyInstaller build failed: $LASTEXITCODE"
+        }
+        foreach ($required in @(
+            $bridgeOutput,
+            (Join-Path $bridgeDirectory '_internal'),
+            (Join-Path $bridgeDirectory 'iUsbBridge.runtime.json')
+        )) {
+            if (-not (Test-Path -LiteralPath $required)) {
+                throw "Packaged iUsbBridge runtime is incomplete: $required"
+            }
+        }
+        Write-Host "iUsbBridge runtime staged: $bridgeOutput"
+    }
+    finally {
+        Remove-UsbBridgeBuildSource -Stage $stage -WorkRoot $workRoot
+    }
 }
 
 function Install-IPhoneMirrorDnsSdDiagnostics {
@@ -382,6 +419,7 @@ if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
 }
 
 New-Item -ItemType Directory -Force -Path $OutputDirectory, $BuildDirectory | Out-Null
+Build-IPhoneMirrorUsbBridge
 Write-Host "Building pinned iPhoneMirror $ExpectedRevision (Windows x64, Release)..."
 & cmake -S $SourceRoot -B $BuildDirectory -A x64 -DIPHONEMIRROR_BUILD_TESTS=OFF
 if ($LASTEXITCODE -ne 0) { throw "iPhoneMirror CMake configure failed: $LASTEXITCODE" }
