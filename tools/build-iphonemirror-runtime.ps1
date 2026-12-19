@@ -278,6 +278,19 @@ if (-not (Test-Path -LiteralPath $coreRuntimeDll -PathType Leaf)) {
 }
 Copy-Item -LiteralPath $coreRuntimeDll -Destination $OutputDirectory -Force
 
+# USB QuickTime capture delay-loads the libusb-win32 runtime. CMake links
+# libusb0-dynamic.lib but does not stage libusb0.dll beside the Core DLL.
+# Keep this DLL next to iPhoneMirror.Core.dll so USB capture can load it.
+$usbRuntimeDll = Join-Path $SourceRoot 'src\\DriverInstaller\\Assets\\libusb-win32-1.2.6.0\\amd64\\libusb0.dll'
+if (-not (Test-Path -LiteralPath $usbRuntimeDll -PathType Leaf)) {
+    throw "Required iPhoneMirror USB capture runtime dependency is missing: $usbRuntimeDll"
+}
+$usbRuntimeHash = (Get-FileHash -LiteralPath $usbRuntimeDll -Algorithm SHA256).Hash
+if ($usbRuntimeHash -ne '4F18B5D2C28AA66B648C8683C6D09B52B92CBBEE85984BBEFAD5F38A64BC2A14') {
+    throw "Unexpected libusb0.dll SHA-256: $usbRuntimeHash"
+}
+Copy-Item -LiteralPath $usbRuntimeDll -Destination $OutputDirectory -Force
+
 Copy-Item -LiteralPath $hostMatches[0].FullName -Destination $wirelessOutput -Force
 $wirelessRuntimeDlls = @(
     'dnssd.dll',
