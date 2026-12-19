@@ -798,7 +798,6 @@ impl Drop for IPhoneMirrorCore {
 /// pointers, receiver and session never leave that thread.
 enum RuntimeCommand {
     StartUsb {
-        paths: IPhoneMirrorRuntimePaths,
         reply: std::sync::mpsc::Sender<std::result::Result<(), String>>,
     },
     UsbDevices(std::sync::mpsc::Sender<std::result::Result<Vec<WirelessDevice>, String>>),
@@ -858,9 +857,16 @@ impl IPhoneMirrorRuntime {
                 let mut core: Option<IPhoneMirrorCore> = None;
                 while let Ok(command) = receiver.recv() {
                     match command {
-                        RuntimeCommand::StartUsb { paths, reply } => {
+                        RuntimeCommand::StartUsb { reply } => {
                             let result = (|| -> Result<()> {
-                                if core.is_none() { core = Some(IPhoneMirrorCore::load(&paths.core_dll)?); }
+                                if core.is_none() {
+                                    // Resolve packaged files only when the Core DLL is first loaded.
+                                    // USB polling calls this command every few seconds; resolving paths
+                                    // on every poll only adds filesystem work and repetitive logs.
+                                    let paths = IPhoneMirrorRuntimePaths::staged_for_current_executable()?;
+                                    core = Some(IPhoneMirrorCore::load(&paths.core_dll)?);
+                                    tracing::info!("iPhoneMirror Core runtime initialized for USB");
+                                }
                                 Ok(())
                             })().map_err(|error| format!("{error:#}"));
                             if let Err(error) = &result { tracing::error!(error = %error, "iPhoneMirror USB runtime initialization failed"); }
@@ -988,8 +994,7 @@ impl IPhoneMirrorRuntime {
     }
 
     pub fn start_usb_runtime(&self) -> Result<()> {
-        let paths = IPhoneMirrorRuntimePaths::staged_for_current_executable()?;
-        self.receive(|reply| RuntimeCommand::StartUsb { paths, reply })
+        self.receive(|reply| RuntimeCommand::StartUsb { reply })
     }
 
     pub fn usb_devices(&self) -> Result<Vec<WirelessDevice>> {
