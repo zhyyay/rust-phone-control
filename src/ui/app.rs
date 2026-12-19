@@ -597,6 +597,20 @@ impl Render for PhoneControlApp {
                     device_refresh_ticks = device_refresh_ticks.wrapping_add(1);
                     if device_refresh_ticks >= 4 {
                         device_refresh_ticks = 0;
+
+                        // Wireless discovery is valid only after the AirPlay receiver
+                        // has completed startup. The Core runtime may already be loaded
+                        // for USB capture while its WirelessHost is intentionally stopped.
+                        let airplay_receiver_ready = this.read(cx, |app| {
+                            !app.usb_source_selected
+                                && (app.airplay_status.contains("运行中")
+                                    || app.iphonemirror_active)
+                        }).unwrap_or(false);
+
+                        if !airplay_receiver_ready {
+                            continue;
+                        }
+
                         let devices = cx.background_executor().spawn(async move {
                             crate::airplay::iphonemirror_wireless_devices()
                         }).await;
